@@ -115,6 +115,32 @@ test('paragraph commands turn the block at the caret into Markdown and back', ()
   }
 })
 
+test('paragraph movement and duplication keep the caret and use one undo step', () => {
+  const { tab, editor, press } = editing('one\n\ntwo\n\nthree', 8)
+  press('moveParagraphUp')
+  expect(tab.snapshot()).toBe('two\n\none\n\nthree')
+  expect(editor.selection.head).toBe(3)
+  expect(editor.undoDepth).toBe(1)
+  editor.run(undo())
+  expect(tab.snapshot()).toBe('one\n\ntwo\n\nthree')
+
+  editor.run(setTextSelection(8))
+  press('moveParagraphDown')
+  expect(tab.snapshot()).toBe('one\n\nthree\n\ntwo')
+  expect(editor.selection.head).toBe(15)
+  expect(editor.undoDepth).toBe(1)
+  editor.run(undo())
+  expect(tab.snapshot()).toBe('one\n\ntwo\n\nthree')
+
+  editor.run(setTextSelection(8))
+  press('duplicateParagraph')
+  expect(tab.snapshot()).toBe('one\n\ntwo\n\ntwo\n\nthree')
+  expect(editor.selection.head).toBe(13)
+  expect(editor.undoDepth).toBe(1)
+  editor.run(undo())
+  expect(tab.snapshot()).toBe('one\n\ntwo\n\nthree')
+})
+
 test('marks wrap the selection, a link is checked before it is set, and reading changes nothing', () => {
   for (const [id, source] of Object.entries({ bold: '**文**档', italic: '*文*档', strike: '~~文~~档', code: '`文`档',
     underline: '<u>文</u>档', highlight: '==文==档' })) {

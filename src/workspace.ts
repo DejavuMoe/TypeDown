@@ -2,8 +2,9 @@ import { homedir } from 'os'
 import { isAbsolute, join, normalize } from 'path'
 import { fileURLToPath } from 'url'
 import { Clipboard, Picker, Storage, batch, signal } from 'nsh'
-import { AlertDialog, chain, extendMarkRange, insertContentAt, setLink, setNodeAttribute, unsetLink, type EditorRef,
-  type EditorSelection, type RichCommand, type RichEditorRef, type TreeItem } from 'nsh/base'
+import { AlertDialog, chain, cut, extendMarkRange, insertContentAt, setLink, setNodeAttribute, setTextSelection,
+  unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef, type RichNodeJSON,
+  type TreeItem } from 'nsh/base'
 import { Application } from 'nsh/desktop'
 import { activeHeading, buildIndex, createFinder, findMatches, jumpTo, spaceCjk,
   type DocumentIndex, type Extent } from './analysis'
@@ -12,7 +13,7 @@ import { basename, documentStamp, importImage, isConflict, isFolder, isMarkdownF
   listVersions, parentPath, pickSave, readDocument, readVersion, recordVersion, removeRecovery, sameStamp, saveFile,
   uniqueId, writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
 import { exportDocument } from './export'
-import { createDocument, resolve, type MarkdownDocument } from './markdown'
+import { createDocument, resolve, sizeOf, type MarkdownDocument } from './markdown'
 
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
@@ -455,6 +456,40 @@ export function createWorkspace() {
     const editor = active().editor()
     if (editor && !reading() && !active().composing && editor.run(command)) editor.focus()
   }
+  // Paragraph commands stay at the document's top level so list, quote and table structure cannot be split apart.
+  function paragraph() {
+    const editor = active().editor(), found = editor?.findParentNode('paragraph') as {
+      pos: number; depth: number; node: RichNodeJSON } | null
+    if (!editor || !found || found.depth !== 1) return
+    const blocks = editor.doc.content ?? []
+    let pos = 0, index = -1
+    for (const [i, block] of blocks.entries()) {
+      if (pos === found.pos) { index = i; break }
+      pos += sizeOf(block)
+    }
+    if (index < 0) return
+    const { anchor = 0, head = 0 } = editor.selection
+    return { editor, blocks, index, node: found.node, size: sizeOf(found.node), pos: found.pos,
+      offset: head - found.pos - 1, anchorOffset: anchor - found.pos - 1 }
+  }
+  function moveParagraph(direction: -1 | 1) {
+    const current = paragraph()
+    if (!current) return
+    const targetIndex = current.index + direction
+    if (targetIndex < 0 || targetIndex >= current.blocks.length) return
+    const target = direction < 0 ? current.pos - sizeOf(current.blocks[targetIndex]) :
+      current.pos + current.size + sizeOf(current.blocks[targetIndex])
+    const start = direction < 0 ? target : target - current.size
+    const head = Math.max(1, start + 1 + current.offset), anchor = Math.max(1, start + 1 + current.anchorOffset)
+    edit(chain([cut({ from: current.pos, to: current.pos + current.size }, target), setTextSelection(anchor, head)]))
+  }
+  function duplicateParagraph() {
+    const current = paragraph()
+    if (!current) return
+    const start = current.pos + current.size
+    edit(chain([insertContentAt(start, current.node), setTextSelection(start + 1 + current.anchorOffset,
+      start + 1 + current.offset)]))
+  }
   const zoomIn = () => configure({ fontSize: prefs().fontSize + 1 })
   const zoomOut = () => configure({ fontSize: prefs().fontSize - 1 })
   const zoomReset = () => configure({ fontSize: 17 })
@@ -565,7 +600,8 @@ export function createWorkspace() {
     versions, comparison, ready, finder, notify, fail, invoke, start, newTab: () => add(createTab(), false),
     activate, cycle, open, reopen, receive, browse, showPanel, openFolder, showSide, changed, toggleSource: () => turn(true),
     read: () => turn(false), checkDisk, reload, save, openCopy, compare, exportFile, close, quit, edit, link,
-    zoomIn, zoomOut, zoomReset, copyMarkdown, pastePlain, spacing, reveal, image, drop, footnote, align }
+    zoomIn, zoomOut, zoomReset, copyMarkdown, pastePlain, spacing, reveal, image, drop, footnote, align,
+    moveParagraph, duplicateParagraph }
 }
 // The window, the menus and the key bindings all act on this one workspace.
 export const w = createWorkspace()

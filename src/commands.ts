@@ -84,6 +84,10 @@ export const commands: Row[] = [
   ['edit', 'findPrevious', '查找上一个', 'Find Previous', 'shift+f3|mod+shift+g', w => w.finder.move(-1)],
   ['edit', 'findInFolder', '在文件夹中查找…', 'Find in Folder…', 'mod+shift+f', w => w.showPanel('search')],
   ['paragraph', 'paragraph', '正文', 'Paragraph', 'mod+0', rich('setParagraph')],
+  ['paragraph', 'moveParagraphUp', '上移段落', 'Move Paragraph Up', 'alt+up|mod+alt+up', w => w.moveParagraph(-1)],
+  ['paragraph', 'moveParagraphDown', '下移段落', 'Move Paragraph Down', 'alt+down|mod+alt+down', w => w.moveParagraph(1)],
+  ['paragraph', 'duplicateParagraph', '复制段落', 'Duplicate Paragraph', 'alt+shift+down|mod+alt+shift+down',
+    w => w.duplicateParagraph()],
   ...[1, 2, 3, 4, 5, 6].map((n): Row =>
     ['paragraph', 'heading' + n, '标题 ' + n, 'Heading ' + n, 'mod+' + n, rich('toggleHeading', { level: n })]),
   ['paragraph', 'quote', '引用', 'Quote', 'mod+shift+q|mod+alt+q', rich('toggleBlockquote')],

@@ -1,8 +1,9 @@
 import { homedir } from 'os'
 import { isAbsolute, normalize } from 'path'
-import { Image, List, Text, View, batch, cleanup, createMotion, effect, keymap, signal, type JSX,
+import { Image, List, Text, View, batch, cleanup, createMotion, effect, keymap, signal, windowSize, type JSX,
   type ListRef } from 'nsh'
-import { Command, Dialog, DiffView, Input, NumberInput, Switch, Tab, Tabs, Tooltip, Tree } from 'nsh/base'
+import { Command, Dialog, DiffView, Input, NumberInput, Switch, Tab, Tabs, Tooltip, Tree,
+  type DiffLayout, type DiffViewRef } from 'nsh/base'
 import { count } from './analysis'
 import { configure, keysOf, mono, palette, prefs, rowOf, run, t } from './commands'
 import { basename, parentPath, searchFolder, type Hit } from './disk'
@@ -280,15 +281,34 @@ function Compare() {
   const c = w.comparison()!, large = c.before.length + c.after.length > 4 << 20
   const note = large ? t('文稿过大，无法显示逐行差异。', 'Too large for a line-by-line view.') :
     t('两个版本内容相同', 'The versions are identical')
+  const layout = signal<DiffLayout>('unified'), manual = signal(false), diff = signal<DiffViewRef>()
+  const stats = signal({ added: 0, deleted: 0 })
+  let statsRequest = 0
+  effect(() => {
+    if (!manual()) layout.set(windowSize().width < 760 ? 'unified' : 'split')
+  })
+  effect(() => {
+    const ref = diff(), request = ++statsRequest
+    if (ref) ref.stats().then(value => {
+      if (request === statsRequest) stats.set({ added: value.added, deleted: value.deleted })
+    })
+  })
   return <View testID="compare" class="flex-1 gap-2 p-2">
     <View class="flex-row items-center gap-2">
       <Text class={label + ' flex-1 line-clamp-1'}>{c.label}  →  {t('当前编辑', 'Current edits')}</Text>
+      <View class="w-40">
+        <Segments id="compare-layout" value={layout()} options={[[
+          'unified', t('统一', 'Unified')], ['split', t('并排', 'Split')]]}
+          change={value => { manual.set(true); layout.set(value) }} />
+      </View>
+      <Text testID="compare-stats" role="status" class="text-xs tabular-nums text-muted-foreground">
+        +{stats().added} / -{stats().deleted}</Text>
       <Action id="compare-copy" label={t('打开原文副本', 'Open Original Copy')} onPress={() => w.openCopy(c.before)} />
       <Tool icon="x" id="panel-close" label={t('关闭', 'Close')} onPress={() => w.showPanel(null)} />
     </View>
     <If when={!large && c.before !== c.after} else={<Text role="status" class={label + ' p-4'}>{note}</Text>}>
-      <DiffView class="flex-1" oldValue={c.before} newValue={c.after} language="markdown" inline="wordAlt"
-        layout="unified" softWrap fontFamily={mono} accessibilityLabel={t('逐行差异', 'Line changes')} />
+      <DiffView ref={ref => diff.set(ref)} class="flex-1" oldValue={c.before} newValue={c.after} language="markdown"
+        inline="wordAlt" layout={layout()} softWrap fontFamily={mono} accessibilityLabel={t('逐行差异', 'Line changes')} />
     </If>
   </View>
 }
