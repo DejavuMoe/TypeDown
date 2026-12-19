@@ -92,7 +92,10 @@ test('source edits, focus mode, settings and quick open use native controls', as
   await app.press('id:lang-en')
   expect(app.texts().includes('Settings')).toBe(true)
   await app.press('id:panel-close')
-  await app.waitUntil(() => /"autoSave":true/.test(app.storage().preferences ?? ''))
+  await app.waitUntil(() => {
+    const preferences = app.storage().preferences ?? ''
+    return /"appearance":"dark"/.test(preferences) && /"language":"en"/.test(preferences) && /"autoSave":true/.test(preferences)
+  })
   expect(JSON.parse(app.storage().preferences)).toMatchObject({ appearance: 'dark', language: 'en', width: 668 })
   await app.keyboard.press('mod+p')
   expect(app.shows('id:chooser')).toBe(true)
