@@ -77,6 +77,19 @@ test('a literal is found whatever its case, in Chinese, across surrogate pairs a
   expect(many.snapshot()).toBe('a '.repeat(10001))
 })
 
+test('find options filter case, whole-word, regular-expression and selection matches', () => {
+  const doc = createDocument('Alpha alpha alphabet ALPHA\n\nalpha'), index = buildIndex(doc.editor)
+  const text = (options = {}) => findMatches(index, 'alpha', options).map(hit => doc.editor.textBetween(hit.from, hit.to))
+  expect(text()).toEqual(['Alpha', 'alpha', 'alpha', 'ALPHA', 'alpha'])
+  expect(text({ caseSensitive: true })).toEqual(['alpha', 'alpha', 'alpha'])
+  expect(text({ wholeWord: true })).toEqual(['Alpha', 'alpha', 'ALPHA', 'alpha'])
+  expect(text({ caseSensitive: true, wholeWord: true })).toEqual(['alpha', 'alpha'])
+  expect(findMatches(index, 'ALPHA|alphabet', { regex: true, caseSensitive: true }).map(hit =>
+    doc.editor.textBetween(hit.from, hit.to))).toEqual(['alphabet', 'ALPHA'])
+  expect(text({ scope: { from: 1, to: 17 } })).toEqual(['Alpha', 'alpha'])
+  doc.dispose()
+})
+
 test('jumps select without touching the history and ignore positions that do not exist', () => {
   const doc = createDocument('Alpha beta'), calls: EditorSelection[][] = []
   doc.editor.insertContent('x')

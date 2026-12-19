@@ -67,7 +67,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     <Editor testID="source" accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
       language="markdown" lineNumbers={false} folding={false} softWrap autoFocus autoClose={false} tabSize={2}
       fontFamily={mono} fontSize={prefs().fontSize - 2} lineHeight={Math.round(prefs().fontSize * 1.5)}
-      search={f.visible() ? { query: f.query() } : undefined} onSearchChange={e => f.report(e.result)}
+      search={f.visible() ? f.search() : undefined} onSearchChange={e => f.report(e.result)}
       class="flex-1" onScroll={e => scrolled(e.offset.y)}
       ref={ref => {
         view.ref = ref
@@ -153,7 +153,7 @@ function Header() {
         <Each of={w.tabs()}>{(doc, i) => <View class="group min-w-0 max-w-52 shrink flex-row items-center">
           <Tab testID={`tab-${i()}`} selected={doc() === w.active()} accessibilityLabel={doc().title()}
             onPress={() => doc() === w.active() ? w.showPanel('open') : w.activate(doc())}
-            class={`h-7 min-w-0 shrink flex-row items-center gap-1.5 rounded-md pl-3 focus-visible:ring-2
+            class={`h-7 min-w-0 shrink flex-row items-center gap-1.5 rounded-md pl-3 focus-visible:ring-2 focus-visible:ring-primary/45
               ${one() ? 'pr-3 hover:bg-accent' : 'pr-8'}`}>
             <Text class={`text-[13px] line-clamp-1
               ${doc() === w.active() ? 'text-foreground' : 'text-muted-foreground'}`}>{doc().title()}</Text>
@@ -185,9 +185,9 @@ function Status() {
       align="end" offset={10} popupClass={card + ' w-60 p-3 transition duration-150'}
       popupStartingClass="translate-y-1 opacity-0"
       trigger={<View testID="stats" role="button" accessibilityLabel={t('字数统计', 'Word Count')}
-        class="h-7 justify-center rounded-full px-2 focus-visible:ring-2">
+        class="h-7 justify-center rounded-full px-2 focus-visible:ring-2 focus-visible:ring-primary/45">
         <Text class="text-[11px] text-muted-foreground">
-          {t(`${words()} 词 · ${minutes()} 分钟`, `${words()} words · ${minutes()} min`)}</Text>
+          {words() ? t(`${words()} 词 · ${minutes()} 分钟`, `${words()} words · ${minutes()} min`) : t('0 词', '0 words')}</Text>
       </View>}>
       <Stats />
     </Popover>

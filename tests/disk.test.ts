@@ -35,7 +35,8 @@ test("folder lists visible directories first, then Markdown files without traver
   for (const name of ["a.md", "B.mkd", "Z.markDown", "C.mdown", ".draft.md", "img.png", "notes.txt"]) {
     await writeFile(join(root, name), "");
   }
-  for (const name of ["sub", "Zoo", ".git"]) await mkdir(join(root, name));
+  for (const name of ["sub", "Zoo", ".git", "AppData", "Saved Games", "Searches", "Contacts", "Links", "Favorites",
+    "$RECYCLE.BIN", "System Volume Information", "node_modules"]) await mkdir(join(root, name));
   await writeFile(join(root, "sub", "nested.md"), "");
   const entries = await listFolder(root);
   expect(entries.map((e) => e.name)).toEqual(["sub", "Zoo", "a.md", "B.mkd", "C.mdown", "Z.markDown"]);

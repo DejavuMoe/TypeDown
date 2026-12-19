@@ -50,7 +50,10 @@ const valid = (text: string) => text.length > max ? fail('ERR_OUT_OF_RANGE', 'Fi
 function decode(bytes: Uint8Array) {
   try { return valid(decoder.decode(bytes)) } catch { return fail('EILSEQ', 'Expected UTF-8 text.') }
 }
-const kinds = ['md', 'markdown', 'mdown', 'mkd']
+const kinds = ['md', 'markdown', 'mdown', 'mkd'], hiddenFolders = new Set([
+  'appdata', 'saved games', 'searches', 'contacts', 'links', 'favorites', '$recycle.bin',
+  'system volume information', 'node_modules',
+])
 export const isMarkdownFile = (s: string) => kinds.includes(extname(s).toLowerCase().slice(1))
 export const isFolder = async (s: string) => (await lstat(check(s))).isDirectory()
 // Asks where to save a file. A name without an extension takes the first one offered.
@@ -175,6 +178,7 @@ export async function readVersion(path: string, id: string, base = process.dataD
 // The visible folders, then the Markdown files, of one folder. Links are skipped and a long listing is cut.
 export async function listFolder(dir: string, limit = 1000): Promise<Entry[]> {
   const listed = (await readdir(check(dir), { withFileTypes: true })).filter(e => !e.name.startsWith('.') &&
+    (!e.isDirectory() || !hiddenFolders.has(e.name.toLowerCase())) &&
     (e.isDirectory() || isMarkdownFile(e.name))).slice(0, 4096)
   const entries = await Promise.all(listed.map(async ({ name }) => {
     const path = join(dir, name), info = await lstat(path).catch(() => null), directory = !!info?.isDirectory()

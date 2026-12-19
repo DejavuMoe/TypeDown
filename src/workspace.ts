@@ -175,7 +175,7 @@ export function createWorkspace() {
   const first = createTab(), active = signal(first), tabs = signal([first]), typewriter = signal(false)
   const side = signal<'outline' | 'files'>('outline'), focus = signal(false), reading = signal(false)
   const editing = signal(false), panel = signal<Panel>(null), recent = signal<string[]>([]), ready = signal(false)
-  const toast = signal<{ text: string; warning: boolean }>(), versions = signal<Version[]>([])
+  const toast = signal<{ text: string; warning: boolean }>(), versions = signal<Version[]>([]), closed = signal<string[]>([])
   const folder = signal(home()), folders = signal(new Map<string, Entry[]>())
   const comparison = signal<{ before: string; after: string; label: string }>()
   const finder = createFinder(active, tab => changed(tab))
@@ -199,6 +199,7 @@ export function createWorkspace() {
       loadPreferences(raw)
       recent.set(paths(session.recent))
       if (paths([session.folder]).length) folder.set(session.folder)
+      else if (await isFolder(join(home(), 'Documents')).catch(() => false)) folder.set(join(home(), 'Documents'))
       for (const d of [...drafts].reverse()) {
         const tab = createTab(d.source, byPath(d.path) ? '' : d.path, d.stamp, d.id)
         tab.saved = null
@@ -264,6 +265,12 @@ export function createWorkspace() {
     record(path)
     if (follow && parentPath(path) !== folder()) invoke(() => browse(parentPath(path), true))
   }
+  async function reopen() {
+    const path = closed()[0]
+    if (!path) return
+    await open(path, false)
+    closed.update(list => list.slice(1))
+  }
   // Launch arguments and files opened by the system arrive here. Only Markdown files are taken, relative to `cwd`.
   async function receive(list: string[], cwd = '') {
     for (const p of list) if (isMarkdownFile(p)) await open(cwd && !isAbsolute(p) ? join(cwd, p) : p).catch(fail)
@@ -297,6 +304,8 @@ export function createWorkspace() {
     })
     if (!next) tab.view().ref?.focus()
   }
+  // NSH 0.10.1's folder picker returns files relative to the picked folder, so Quick Open remains the safe path entry.
+  const openFolder = () => showPanel('open')
   function showSide(next?: 'outline' | 'files', root = folder()) {
     focus.set(false)
     configure({ showSide: !!next || !prefs().showSide })
@@ -413,7 +422,9 @@ export function createWorkspace() {
         tabs.set(rest.length ? rest : [next])
         if (tab === active()) activate(next)
       })
+      const path = tab.path()
       tab.dispose()
+      if (path) closed.update(list => [path, ...list.filter(item => item !== path)].slice(0, 20))
       remember()
       await tab.checkpoint(true)
     } finally { confirming = false }
@@ -440,6 +451,9 @@ export function createWorkspace() {
     const editor = active().editor()
     if (editor && !reading() && !active().composing && editor.run(command)) editor.focus()
   }
+  const zoomIn = () => configure({ fontSize: prefs().fontSize + 1 })
+  const zoomOut = () => configure({ fontSize: prefs().fontSize - 1 })
+  const zoomReset = () => configure({ fontSize: 17 })
   function link(href: string) {
     const editor = active().editor(), url = href.trim(), at = editor?.selection, bare = at?.head === at?.anchor
     if (!editor || editor.composing) return
@@ -452,8 +466,9 @@ export function createWorkspace() {
   }
   return { active, tabs, side, focus, typewriter, reading, editing, panel, toast, recent, folder, folders, tree,
     versions, comparison, ready, finder, notify, fail, invoke, start, newTab: () => add(createTab(), false),
-    activate, cycle, open, receive, browse, showPanel, showSide, changed, toggleSource: () => turn(true),
-    read: () => turn(false), checkDisk, reload, save, openCopy, compare, exportFile, close, quit, edit, link }
+    activate, cycle, open, reopen, receive, browse, showPanel, openFolder, showSide, changed, toggleSource: () => turn(true),
+    read: () => turn(false), checkDisk, reload, save, openCopy, compare, exportFile, close, quit, edit, link,
+    zoomIn, zoomOut, zoomReset }
 }
 // The window, the menus and the key bindings all act on this one workspace.
 export const w = createWorkspace()

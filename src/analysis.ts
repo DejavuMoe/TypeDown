@@ -7,6 +7,7 @@ import type { Tab } from './workspace'
 type Heading = { level: number; title: string; pos: number }
 type Matches = Range[] & { index?: DocumentIndex; truncated?: boolean }
 type Run = { pos: number; text: string; nodes?: Node[] }
+export type FindOptions = { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; scope?: Range }
 export type DocumentIndex = { flat: string; lower?: string; offsets: number[]; runs: Run[]
   headings: Heading[]; words: number; characters: number; lines: number; lineStarts?: number[] }
 const pairs = (text: string) => text.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length ?? 0
@@ -88,16 +89,30 @@ function fold(s: string) {
   const lower = s.toLowerCase()
   return lower.length === s.length ? lower : s.replace(/[A-Z]+/g, c => c.toLowerCase())
 }
-// A literal is found in the flat string in one pass, whatever its case. A match never spans two blocks.
-export function findMatches(index: DocumentIndex, query: string): Matches {
+const wordBoundary = (text: string, from: number, to: number) => {
+  const value = Array.from(text.slice(0, from)).at(-1) ?? '', next = Array.from(text.slice(to)).at(0) ?? ''
+  return /[\p{L}\p{N}_]/u.test(value) || /[\p{L}\p{N}_]/u.test(next)
+}
+// A match never spans two blocks. Literal matching keeps the old folded-string fast path, while the same loop
+// handles native-style options and protects invalid regular expressions from escaping into the editor.
+export function findMatches(index: DocumentIndex, query: string, options: FindOptions = {}): Matches {
   const hits: Matches = Object.assign([], { index }), { runs, offsets } = index
   if (!query || query.length > 1024 || /[\ud800-\udfff]/u.test(query)) return hits
-  const needle = fold(query), text = index.lower ??= fold(index.flat)
-  for (let at = text.indexOf(needle), i = 0; at >= 0 && !hits.truncated; at = text.indexOf(needle, at + 1)) {
+  const folded = !options.caseSensitive && !options.regex, needle = folded ? fold(query) : query
+  const text = folded ? index.lower ??= fold(index.flat) : index.flat
+  let matcher: RegExp
+  try { matcher = options.regex ? new RegExp(query, 'gu' + (options.caseSensitive ? '' : 'i')) :
+    new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g') } catch { return hits }
+  for (let match = matcher.exec(text); match && !hits.truncated; match = matcher.exec(text)) {
+    const at = match.index, end = at + match[0].length
+    if (!match[0].length) { matcher.lastIndex++ ; continue }
+    let i = 0
     while (offsets[i + 1] <= at) i++
-    const end = at + needle.length, shift = runs[i].pos - offsets[i]
+    const shift = runs[i].pos - offsets[i], from = at + shift, to = end + shift
+    if (end > offsets[i] + runs[i].text.length || options.wholeWord && wordBoundary(text, at, end) ||
+      options.scope && (from < options.scope.from || to > options.scope.to)) continue
     if (hits.length === 10000) hits.truncated = true
-    else if (end <= offsets[i] + runs[i].text.length) hits.push({ from: at + shift, to: end + shift })
+    else hits.push({ from, to })
   }
   return hits
 }
@@ -145,9 +160,26 @@ export function replaceMatches(editor: Editor, hits: Matches, value: string, cur
 // The find bar's state. A rich document is searched here. A source editor searches itself and reports the result.
 export function createFinder(tab: () => Tab, changed: (tab: Tab) => void) {
   const visible = signal(false), replacing = signal(false), query = signal(''), replacement = signal('')
+  const caseSensitive = signal(false), wholeWord = signal(false), regex = signal(false), inSelection = signal(false)
+  const selectionAvailable = signal(false)
   const total = signal(0), current = signal(-1)
   let hits: Matches = [], timer: ReturnType<typeof setTimeout> | undefined, serial = -1
+  let scope: Range | undefined
   const source = () => { const view = tab().view(); return view.kind === 'source' ? view.ref : undefined }
+  const selection = () => {
+    const view = tab().view()
+    if (view.kind === 'rich') {
+      const { anchor = 0, head = 0 } = view.doc.editor.selection, from = Math.min(anchor, head), to = Math.max(anchor, head)
+      return from === to ? undefined : { from, to }
+    }
+    const selected = view.selections?.at(-1), index = tab().refresh()
+    if (!selected || !index.lineStarts) return undefined
+    const at = (pos: { line: number; column: number }) => (index.lineStarts![pos.line] ?? 0) + pos.column
+    const from = at(selected.anchor), to = at(selected.head)
+    return from === to ? undefined : { from: Math.min(from, to), to: Math.max(from, to) }
+  }
+  const search = () => ({ query: query(), caseSensitive: caseSensitive(), wholeWord: wholeWord(), regex: regex(),
+    inSelection: inSelection() })
   function show(index: number) {
     const editor = tab().editor()
     current.set(index)
@@ -160,13 +192,16 @@ export function createFinder(tab: () => Tab, changed: (tab: Tab) => void) {
     clearTimeout(timer)
     timer = undefined
     if (!editor) return
-    hits = findMatches(tab().refresh(), query())
+    hits = findMatches(tab().refresh(), query(), { ...search(), scope: inSelection() ? scope : undefined })
     serial = tab().serial
     total.set(hits.length)
     show(hits.length ? bound(hits.length, i => hits[i].from < (pos ?? Math.min(anchor, head))) % hits.length : -1)
   }
   function open(replace = false) {
     replacing.set(replace)
+    scope = selection()
+    selectionAvailable.set(!!scope)
+    inSelection.set(false)
     visible.set(true)
     run()
     finder.field?.focus()
@@ -201,9 +236,13 @@ export function createFinder(tab: () => Tab, changed: (tab: Tab) => void) {
     if (result.count) changed(target)
     if (result.count) run(result.pos)
   }
-  const finder = { visible, replacing, query, replacement, total, current, open, close, schedule, move, replace,
+  const finder = { visible, replacing, query, replacement, caseSensitive, wholeWord, regex, inSelection, selectionAvailable, total, current,
+    open, close, schedule, move, replace, search,
     field: undefined as InputRef | undefined,
-    edited: () => { if (tab().serial !== serial) schedule(220) },
+    edited: () => {
+      if (inSelection()) { inSelection.set(false); selectionAvailable.set(false); scope = undefined }
+      if (tab().serial !== serial) schedule(220)
+    },
     report: (r: EditorSearchResult) => { total.set(r.count); current.set(r.current ?? -1) } }
   return finder
 }

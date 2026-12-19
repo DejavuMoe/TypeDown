@@ -4,6 +4,7 @@ import { join, resolve } from 'path'
 import { afterEach, beforeEach, expect, test } from 'nsh/test'
 import { Storage } from 'nsh'
 import { setTextSelection } from 'nsh/base'
+import { configure, prefs } from '../src/commands'
 import { basename, listRecoveries, listVersions, parentPath, readDocument, removeRecovery, writeRecovery } from '../src/disk'
 import { createTab, createWorkspace, type Workspace } from '../src/workspace'
 
@@ -128,6 +129,24 @@ test('navigation, search and stale editor callbacks cannot change a document', a
   expect(tab.snapshot()).toBe('# 第一章\n\n第二章\n')
   await w.open(file)
   expect(w.tabs().length).toBe(1)
+})
+
+test('reopen restores the last closed named file and zoom commands change the font size', async () => {
+  const before = prefs().fontSize
+  w.zoomIn()
+  expect(prefs().fontSize).toBe(before + 1)
+  w.zoomOut()
+  expect(prefs().fontSize).toBe(before)
+  w.zoomReset()
+  expect(prefs().fontSize).toBe(17)
+  configure({ fontSize: before }, false)
+  await writeFile(file, 'Closed file')
+  await w.open(file)
+  await w.close()
+  expect(w.active().path()).toBe('')
+  await w.reopen()
+  expect(w.active().path()).toBe(file)
+  expect(w.active().snapshot()).toBe('Closed file')
 })
 
 test('searching again keeps the selected match, and replacing one moves on to the next', async () => {

@@ -68,6 +68,22 @@ test('outline, find and replace in the focused native document', async () => {
   expect(app.texts().includes('Some snow, some rain.')).toBe(true)
 })
 
+test('find options are visible, and an empty document has no reading-time claim', async () => {
+  const app = await launch()
+  expect(app.texts().includes('0 词')).toBe(true)
+  expect(app.texts().includes('0 词 · 1 分钟')).toBe(false)
+  await app.paste('id:rich', { text: 'Alpha alpha alphabet ALPHA' })
+  await app.keyboard.press('mod+f')
+  for (const id of ['find-case-sensitive', 'find-whole-word', 'find-regex']) expect(app.shows('id:' + id)).toBe(true)
+  await app.press('id:find-case-sensitive')
+  await app.press('id:find-whole-word')
+  await app.press('id:find-regex')
+  await app.keyboard.press('escape')
+  for (let i = 0; i < 4; i++) await app.keyboard.press('shift+left')
+  await app.keyboard.press('mod+f')
+  expect(app.shows('id:find-in-selection')).toBe(true)
+})
+
 test('source edits, focus mode, settings and quick open use native controls', async () => {
   const app = await launch()
   await app.press('id:do-source')

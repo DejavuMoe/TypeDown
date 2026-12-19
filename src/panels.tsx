@@ -1,6 +1,6 @@
 import { homedir } from 'os'
 import { isAbsolute, normalize } from 'path'
-import { Image, List, Text, View, createMotion, keymap, signal, type JSX } from 'nsh'
+import { Image, List, Text, View, createMotion, effect, keymap, signal, type JSX, type ListRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, NumberInput, Switch, Tab, Tabs, Tooltip, Tree } from 'nsh/base'
 import { count } from './analysis'
 import { configure, keysOf, mono, palette, prefs, rowOf, run, t } from './commands'
@@ -21,7 +21,8 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
   </Tooltip>
   return <View testID={p.id} role="button" accessibilityLabel={p.label} tooltip={tip} onPress={() => p.onPress()}
     class={`group size-7 items-center justify-center rounded-md transition duration-[130ms] active:scale-[0.92]
-      motion-reduce:transition-none focus-visible:ring-2 ${p.on ? 'bg-primary/[0.14]' : 'hover:bg-accent'}`}>
+      motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary/45
+      ${p.on ? 'bg-primary/[0.14]' : 'hover:bg-accent'}`}>
     <Image src={icons[p.icon]} class={`size-4 transition duration-150 motion-reduce:transition-none
       ${p.class ?? ''} ${p.on ? 'tint-primary' : 'tint-muted-foreground group-hover:tint-foreground'}`} />
   </View>
@@ -35,7 +36,7 @@ export function Do(p: { id: string; icon: IconName; on?: boolean }) {
 export function Action(p: { label: string; id?: string; primary?: boolean; onPress: () => void }) {
   return <View testID={p.id} role="button" accessibilityLabel={p.label} onPress={() => p.onPress()}
     class={`h-7 items-center justify-center rounded-md px-2.5 transition duration-[130ms] active:scale-[0.96]
-      focus-visible:ring-2 ${p.primary ? 'bg-primary' : 'bg-secondary hover:bg-accent'}`}>
+      focus-visible:ring-2 focus-visible:ring-primary/45 ${p.primary ? 'bg-primary' : 'bg-secondary hover:bg-accent'}`}>
     <Text class={`text-xs font-medium ${p.primary ? 'text-primary-foreground' : 'text-foreground'}`}>
       {p.label}</Text>
   </View>
@@ -71,6 +72,8 @@ export function Sidebar() {
     <View class="flex-row items-center gap-1 pl-4 pr-2">
       <Text class="flex-1 text-xs font-semibold text-muted-foreground line-clamp-1">
         {basename(w.folder()) || w.folder()}</Text>
+      <Tool icon="folderOpen" id="open-folder" label={t('打开文件夹…', 'Open Folder…')}
+        onPress={() => w.openFolder()} />
       <Tool icon="chevronRight" class="-rotate-90" id="parent" label={t('上级文件夹', 'Parent Folder')}
         onPress={() => w.invoke(() => w.browse(parentPath(w.folder()), true))} />
     </View>
@@ -88,16 +91,30 @@ export function Sidebar() {
   </View>
   return <View class="flex-1">
     <If when={w.side() === 'outline'} else={files}>
-      <List testID="outline" each={headings()} estimatedItemSize={30} keyExtractor={(_, i) => String(i)}
+      {(() => {
+        const visible = signal<[number, number]>([0, -1])
+        let ref: ListRef | undefined
+        effect(() => {
+          const row = w.active().outlineRow(), [first, last] = visible()
+          if (row >= 0 && (row < first || row > last)) ref?.scrollToIndex({ index: row, viewPosition: 0.5, animated: false })
+        })
+        return <List testID="outline" ref={node => { ref = node }} each={headings()} estimatedItemSize={30}
+          keyExtractor={(_, i) => String(i)} onViewableItemsChange={({ viewableItems }) => {
+            const indexes = viewableItems.map(item => item.index)
+            if (indexes.length) visible.set([Math.min(...indexes), Math.max(...indexes)])
+          }}
         class="flex-1" empty={hint(t('输入 # 和空格即可创建标题。', 'Type # and a space to add a heading.'))}>
         {(h, i) => <View testID={`heading-${i()}`} role="button" accessibilityLabel={h().title}
           onPress={() => w.active().jump(h().pos)} style={{ paddingLeft: 10 + (h().level - 1) * 12 }}
-          class={`mx-2 h-[30px] justify-center rounded-md pr-2 focus-visible:ring-2
+          class={`relative mx-2 h-[30px] justify-center rounded-md pr-2 focus-visible:ring-2 focus-visible:ring-primary/45
             ${at(i()) ? 'bg-primary/[0.14]' : 'hover:bg-sidebar-accent'}`}>
-          <Text class={`text-[13px] line-clamp-1
+          <If when={at(i())}><View class="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-primary" /></If>
+          <Text class={`line-clamp-1 ${h().level === 1 ? 'text-[13px] font-medium' :
+            h().level === 2 ? 'text-[13px]' : 'text-[12px] opacity-85'}
             ${at(i()) ? 'font-semibold text-primary' : 'text-sidebar-foreground'}`}>{h().title}</Text>
         </View>}
-      </List>
+        </List>
+      })()}
     </If>
     <View class="flex-row items-center gap-1 px-2 py-1.5">
       <Do id="versions" icon="history" />
@@ -111,6 +128,8 @@ export function Sidebar() {
 // Nothing is counted for an empty query, a query without a match shows a quiet 0, and a match shows its place.
 export function FindBar() {
   const f = w.finder, found = () => !f.query() ? '' : (f.current() < 0 ? '' : f.current() + 1 + '/') + f.total()
+  const option = (id: string, icon: IconName, label: string, on: () => boolean, toggle: () => void) =>
+    <Tool icon={icon} id={id} label={label} on={on()} onPress={() => { toggle(); f.schedule(0) }} />
   return <Rise id="find-bar" class={float + ' w-[440px] gap-1.5'}>
     <View class="flex-row items-center gap-0.5">
       <Tool icon="chevronRight" id="toggle-replace" label={t('替换', 'Replace')}
@@ -124,6 +143,16 @@ export function FindBar() {
         onPress={() => f.move(-1)} />
       <Tool icon="chevronRight" class="rotate-90" id="next" label={t('下一处', 'Next')} onPress={() => f.move(1)} />
       <Tool icon="x" id="find-close" label={t('关闭', 'Close')} onPress={() => f.close()} />
+    </View>
+    <View class="flex-row items-center gap-0.5 pl-8">
+      {option('find-case-sensitive', 'caseSensitive', t('区分大小写', 'Case Sensitive'), f.caseSensitive,
+        () => f.caseSensitive.update(on => !on))}
+      {option('find-whole-word', 'wholeWord', t('全字匹配', 'Whole Word'), f.wholeWord,
+        () => f.wholeWord.update(on => !on))}
+      {option('find-regex', 'regex', t('正则表达式', 'Regular Expression'), f.regex,
+        () => f.regex.update(on => !on))}
+      <If when={f.selectionAvailable()}>{option('find-in-selection', 'textSelect', t('选区内查找', 'Find in Selection'), f.inSelection,
+        () => f.inSelection.update(on => !on))}</If>
     </View>
     <If when={f.replacing()}>
       <Rise class="flex-row items-center gap-1 pl-8">

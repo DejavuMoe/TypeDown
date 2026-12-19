@@ -51,6 +51,7 @@ const flip = (key: 'focus' | 'typewriter'): Run => w => w[key].update(on => !on)
 export const commands: Row[] = [
   ['file', 'new', '新建', 'New', 'mod+n|mod+n mod+t', w => w.newTab()],
   ['file', 'open', '快速打开…', 'Quick Open…', 'mod+p mod+o', w => w.showPanel('open')],
+  ['file', 'openFolder', '打开文件夹…', 'Open Folder…', '', w => w.openFolder()],
   ['file', 'save', '保存', 'Save', 'mod+s', w => w.save()],
   ['file', 'saveAs', '另存为…', 'Save As…', 'mod+shift+s', w => w.save(w.active(), true)],
   ['file', 'versions', '本地版本…', 'Local Versions…', '', w => w.showPanel('versions')],
@@ -59,6 +60,7 @@ export const commands: Row[] = [
   ['file', 'exportHtml', '导出可打印 HTML…', 'Export Printable HTML…', 'mod+alt+p', w => w.exportFile('html')],
   ['file', 'exportText', '导出纯文本…', 'Export Plain Text…', '', w => w.exportFile('txt')],
   ['file', 'close', '关闭标签页', 'Close Tab', 'mod+w', w => w.close()],
+  ['file', 'reopen', '重新打开已关闭文件', 'Reopen Closed File', 'mod+shift+t', w => w.reopen()],
   ['file', 'settings', '设置…', 'Settings…', 'mod+,', w => w.showPanel('settings')],
   ['edit', 'find', '查找', 'Find', 'mod+f', w => w.finder.open()],
   ['edit', 'replace', '查找和替换', 'Find and Replace', 'mod+h|mod+alt+f', w => w.finder.open(true)],
@@ -92,6 +94,8 @@ export const commands: Row[] = [
   ['table', 'deleteTable', '删除表格', 'Delete Table', '', native(deleteTable())],
   ['view', 'palette', '命令面板…', 'Command Palette…', 'mod+shift+p', w => w.showPanel('commands')],
   ['view', 'sidebar', '切换侧栏', 'Toggle Sidebar', 'mod+shift+l', w => w.showSide()],
+  ['view', 'outline', '显示大纲', 'Show Outline', 'mod+shift+1|mod+ctrl+1', w => w.showSide('outline')],
+  ['view', 'files', '显示文件', 'Show Files', 'mod+shift+2|mod+ctrl+2', w => w.showSide('files')],
   ['view', 'source', '源码模式', 'Source Code Mode', 'mod+/', w => w.toggleSource(), w => !w.active().editor()],
   ['view', 'read', '阅读模式', 'Read Mode', 'mod+shift+r', w => w.read(), w => w.reading()],
   ['view', 'focus', '专注模式', 'Focus Mode', 'f8', flip('focus'), w => w.focus()],
@@ -99,6 +103,9 @@ export const commands: Row[] = [
   ['view', 'stats', '字数统计', 'Word Count', '', w => w.showPanel('stats')],
   ['view', 'nextTab', '下一个标签页', 'Next Tab', 'ctrl+tab', w => w.cycle(1)],
   ['view', 'previousTab', '上一个标签页', 'Previous Tab', 'ctrl+shift+tab', w => w.cycle(-1)],
+  ['view', 'zoomIn', '放大字号', 'Zoom In', 'mod+shift+=', w => w.zoomIn()],
+  ['view', 'zoomOut', '缩小字号', 'Zoom Out', 'mod+shift+-', w => w.zoomOut()],
+  ['view', 'zoomReset', '重置字号', 'Reset Font Size', 'mod+shift+0', w => w.zoomReset()],
 ]
 const groups: Record<string, [string, string]> = { file: ['文件', 'File'], edit: ['编辑', 'Edit'],
   paragraph: ['段落', 'Paragraph'], format: ['格式', 'Format'], table: ['表格', 'Table'], view: ['视图', 'View'] }

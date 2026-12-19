@@ -44,6 +44,12 @@ test('commands have unique ids, unique bindable shortcuts on every platform and 
     expect(key('strike')).toEqual([apple ? 'ctrl+shift+`' : 'alt+shift+5'])
     expect(key('findNext')).toEqual([apple ? 'mod+g' : 'f3'])
     expect(key('replace')).toEqual([apple ? 'mod+alt+f' : 'mod+h'])
+    expect(key('reopen')).toEqual(['mod+shift+t'])
+    expect(key('outline')).toEqual([apple ? 'mod+ctrl+1' : 'mod+shift+1'])
+    expect(key('files')).toEqual([apple ? 'mod+ctrl+2' : 'mod+shift+2'])
+    expect(key('zoomIn')).toEqual(['mod+shift+='])
+    expect(key('zoomOut')).toEqual(['mod+shift+-'])
+    expect(key('zoomReset')).toEqual(['mod+shift+0'])
     expect(['heading1', 'heading6', 'paragraph', 'bold', 'link', 'source', 'focus', 'typewriter', 'versions'].map(key))
       .toEqual([['mod+1'], ['mod+6'], ['mod+0'], ['mod+b'], ['mod+k'], ['mod+/'], ['f8'], ['f9'], []])
   }
