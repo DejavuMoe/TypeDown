@@ -23,7 +23,16 @@ jobs:
         with:
           node-version: '24.22.1'
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Cargo dependencies and targets
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json') }}
+          restore-keys: cargo-${{ runner.os }}-
       - name: Cache NSH releases
         uses: actions/cache@v4
         with:
