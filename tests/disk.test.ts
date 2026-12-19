@@ -5,7 +5,7 @@ import { join, resolve } from "path";
 import {
   digest, basename, documentStamp, isConflict, isFolder, isMarkdownFile,
   listRecoveries, listVersions, parentPath, readDocument, readVersion, recordVersion,
-  removeRecovery, sameStamp, saveFile, listFolder, writeRecovery,
+  removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
 } from "../src/disk";
 
 let root: string;
@@ -48,6 +48,109 @@ test("folder lists visible directories first, then Markdown files without traver
   expect(isMarkdownFile("note.md.exe")).toBe(false);
   for (const bad of [".", "//server/share", root + "/../outside"]) await expect(listFolder(bad)).rejects.toMatchObject({ code: "EINVAL" });
   await expect(listFolder(join(root, "missing"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("folder search reads nested Markdown files only, and finds lines whatever their case", async () => {
+  await mkdir(join(root, "sub", "deep"), { recursive: true });
+  for (const skipped of [".git", "node_modules"]) {
+    await mkdir(join(root, skipped));
+    await writeFile(join(root, skipped, "x.md"), "needle");
+  }
+  await writeFile(join(root, "a.md"), "\ufeff# Alpha\r\n\r\n  The Needle is here.  \r\nnothing\r\nneedle again");
+  await writeFile(join(root, "sub", "b.markdown"), "x\n" + "长".repeat(300) + "NEEDLE" + "尾".repeat(300));
+  await writeFile(join(root, "sub", "deep", "c.md"), "no match");
+  await writeFile(join(root, "notes.txt"), "needle in a text file");
+  await writeFile(join(root, ".hidden.md"), "needle in a hidden file");
+  await writeFile(join(root, "binary.md"), new Uint8Array([0x6e, 0xff, 0xfe]));
+  const found = async (query: string, alive?: () => boolean) => (await searchFolder(root, query, alive))
+    .map(hit => [hit.path.slice(root.length + 1).replace(/\\/g, "/"), hit.line, hit.text]);
+  expect(await found("needle")).toEqual([["a.md", 2, "The Needle is here."], ["a.md", 4, "needle again"],
+    ["sub/b.markdown", 1, "…" + "长".repeat(40) + "NEEDLE" + "尾".repeat(114)]]);
+  expect(await found("长长NEEDLE尾")).toHaveLength(1);
+  expect(await found("# alpha")).toEqual([["a.md", 0, "# Alpha"]]);
+  for (const none of ["", "  ", "absent", "n".repeat(257)]) expect(await found(none)).toEqual([]);
+  expect([!!(await searchFolder(root, "needle")).partial, !!(await searchFolder(root, "")).partial]).toEqual([false, false]);
+  // The text of a file that is being edited stands in for what the disk still holds.
+  const edited = new Map([[join(root, "a.md"), "unsaved\nneedle moved"], [join(root, "sub", "deep", "c.md"), "a new needle"]]);
+  expect((await searchFolder(root, "needle", undefined, edited)).map(hit => [hit.line, hit.text])).toEqual(
+    [[1, "needle moved"], [1, "…" + "长".repeat(40) + "NEEDLE" + "尾".repeat(114)], [0, "a new needle"]]);
+  // A search nobody waits for any more ends at the next file.
+  expect(await found("needle", () => false)).toEqual([]);
+  for (const bad of ["relative", "//server/share"]) await expect(searchFolder(bad, "x")).rejects.toMatchObject({ code: "EINVAL" });
+  expect(await searchFolder(join(root, "missing"), "x")).toHaveLength(0);
+});
+
+test("folder search stops at 200 hits, 512 files, 2 MiB a file and 12 levels", async () => {
+  const search = async (dir = root, query = "needle") => {
+    const hits = await searchFolder(dir, query);
+    return [hits.length, hits.partial];
+  };
+  // Whatever cuts a search short marks its result as partial.
+  await writeFile(join(root, "many.md"), "needle\n".repeat(300));
+  expect(await search()).toEqual([200, true]);
+  await writeFile(join(root, "many.md"), "needle\n".repeat(199));
+  expect(await search()).toEqual([199, false]);
+  await unlink(join(root, "many.md"));
+  await writeFile(join(root, "big.md"), "needle\n" + "x".repeat(2 << 20));
+  expect(await search()).toEqual([0, true]);
+  await unlink(join(root, "big.md"));
+  let dir = root;
+  for (let level = 1; level <= 12; level++) {
+    await mkdir(dir = join(dir, "d" + level));
+    await writeFile(join(dir, "note.md"), "needle " + level);
+  }
+  expect((await searchFolder(root, "needle")).map(hit => hit.text)).toEqual(
+    Array.from({ length: 11 }, (_, i) => "needle " + (i + 1)));
+  expect(await search()).toEqual([11, true]);
+  expect(await search(join(root, "d1"))).toEqual([12, false]);
+  await mkdir(join(root, "crowd"));
+  await Promise.all(Array.from({ length: 512 }, (_, i) => writeFile(join(root, "crowd", `f${i}.md`), "x")));
+  await writeFile(join(root, "crowd", "zzz.md"), "last straw");
+  expect(await search(join(root, "crowd"), "straw")).toEqual([0, true]);
+  await unlink(join(root, "crowd", "f0.md"));
+  expect(await search(join(root, "crowd"), "straw")).toEqual([1, false]);
+});
+
+test("a picture is stored once in assets beside the document, under a safe name", async () => {
+  const png = (fill: number, size = 64) => Uint8Array.from({ length: size }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill);
+  const jpg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  expect(await importImage(path, png(1), "Screen Shot 1.PNG")).toBe("assets/Screen-Shot-1.png");
+  // The same bytes under the same name are the same picture. Other bytes, or another size, get a number.
+  expect(await importImage(path, png(1), "Screen Shot 1.png")).toBe("assets/Screen-Shot-1.png");
+  expect(await importImage(path, png(2), "Screen Shot 1.png")).toBe("assets/Screen-Shot-1-2.png");
+  expect(await importImage(path, png(2), "Screen Shot 1.png")).toBe("assets/Screen-Shot-1-2.png");
+  expect(await importImage(path, png(1, 65), "Screen Shot 1.png")).toBe("assets/Screen-Shot-1-3.png");
+  // The content names the kind, and a name is only ever a file name inside assets.
+  expect(await importImage(path, jpg, "照片.jpeg")).toBe("assets/照片.jpg");
+  expect(await importImage(path, jpg, "notes.png")).toBe("assets/notes.jpg");
+  expect(await importImage(path, jpg)).toBe("assets/image.jpg");
+  expect(await importImage(path, jpg, "../../evil/shot.jpg")).toBe("assets/shot.jpg");
+  await writeFile(join(root, "from disk.png"), png(3));
+  expect(await importImage(path, join(root, "from disk.png"))).toBe("assets/from-disk.png");
+  expect(await importImage(path, join(root, "assets", "from-disk.png"))).toBe("assets/from-disk.png");
+  expect((await readdir(join(root, "assets"))).sort()).toEqual(["Screen-Shot-1-2.png", "Screen-Shot-1-3.png",
+    "Screen-Shot-1.png", "from-disk.png", "image.jpg", "notes.jpg", "shot.jpg", "照片.jpg"]);
+  expect(await readFile(join(root, "assets", "Screen-Shot-1-2.png"))).toEqual(Buffer.from(png(2)));
+  expect(await readdir(root)).toEqual(["assets", "from disk.png"]);
+});
+
+test("a picture that is no PNG or JPEG, too large, or without a place beside a saved document is refused", async () => {
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1]), big = new Uint8Array((8 << 20) + 1);
+  big.set(png);
+  for (const bytes of [new TextEncoder().encode("<svg/>"), new Uint8Array(0), Uint8Array.from([0x47, 0x49, 0x46])])
+    await expect(importImage(path, bytes, "x.png")).rejects.toMatchObject({ code: "EINVAL" });
+  await expect(importImage("", png, "a.png")).rejects.toMatchObject({ code: "ERR_UNSAVED" });
+  await expect(importImage("relative.md", png, "a.png")).rejects.toMatchObject({ code: "EINVAL" });
+  await expect(importImage(path, join(root, "missing.png"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(importImage(path, root)).rejects.toMatchObject({ code: "EINVAL" });
+  expect(await readdir(root)).toEqual([]);
+  await expect(importImage(path, big, "big.png")).rejects.toMatchObject({ code: "ERR_OUT_OF_RANGE" });
+  expect(await readdir(join(root, "assets"))).toEqual([]);
+  // A file named assets is never replaced by a folder.
+  await mkdir(join(root, "other"));
+  await writeFile(join(root, "other", "assets"), "mine");
+  await expect(importImage(join(root, "other", "doc.md"), png, "a.png")).rejects.toMatchObject({ code: "ENOTDIR" });
+  expect(await readFile(join(root, "other", "assets"), "utf8")).toBe("mine");
 });
 
 test("BOM, Unicode, mixed line endings, trailing space and empty files survive disk round-trips", async () => {

@@ -84,6 +84,34 @@ test('find options are visible, and an empty document has no reading-time claim'
   expect(app.shows('id:find-in-selection')).toBe(true)
 })
 
+test('the find bar is one row with its options beside the query, and Replace opens the second row', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: 'Alpha alpha alphabet ALPHA' })
+  for (let i = 0; i < 4; i++) await app.keyboard.press('shift+left')
+  await app.keyboard.press('mod+f')
+  await app.waitFor('id:find-in-selection')
+  const box = (id: string) => app.layout('id:' + id)!
+  const bar = box('find-bar'), query = box('query'), middle = query.y + query.height / 2
+  // The controls stand in reading order on one line, inside the bar.
+  const row = ['toggle-replace', 'query', 'find-case-sensitive', 'find-whole-word', 'find-regex', 'find-in-selection',
+    'prev', 'next', 'find-close'].map(box)
+  row.forEach((item, i) => {
+    expect(Math.abs(item.y + item.height / 2 - middle)).toBeLessThan(1.5)
+    expect(item.x).toBeGreaterThan(i ? row[i - 1].x + row[i - 1].width - 0.5 : bar.x)
+    expect(item.x + item.width).toBeLessThan(bar.x + bar.width)
+  })
+  expect(bar.width).toBe(496)
+  expect(bar.height).toBeLessThan(48)
+  expect(query.width).toBeGreaterThan(150)
+  await app.press('id:toggle-replace')
+  await app.waitFor('id:replacement')
+  expect(box('replacement').y).toBeGreaterThan(query.y + query.height - 0.5)
+  expect(box('find-bar').height).toBeGreaterThan(bar.height + 24)
+  await app.press('id:toggle-replace')
+  await app.waitFor('id:replacement', { state: 'gone' })
+  expect(box('find-bar').height).toBe(bar.height)
+})
+
 test('source edits, focus mode, settings and quick open use native controls', async () => {
   const app = await launch()
   await app.press('id:do-source')

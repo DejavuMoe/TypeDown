@@ -1,10 +1,11 @@
 import { homedir } from 'os'
 import { isAbsolute, normalize } from 'path'
-import { Image, List, Text, View, createMotion, effect, keymap, signal, type JSX, type ListRef } from 'nsh'
+import { Image, List, Text, View, batch, cleanup, createMotion, effect, keymap, signal, type JSX,
+  type ListRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, NumberInput, Switch, Tab, Tabs, Tooltip, Tree } from 'nsh/base'
 import { count } from './analysis'
 import { configure, keysOf, mono, palette, prefs, rowOf, run, t } from './commands'
-import { basename, parentPath } from './disk'
+import { basename, parentPath, searchFolder, type Hit } from './disk'
 import { icons, type IconName } from './icons'
 import { w } from './workspace'
 
@@ -126,33 +127,29 @@ export function Sidebar() {
 }
 
 // Nothing is counted for an empty query, a query without a match shows a quiet 0, and a match shows its place.
+// The options stand beside the query, so the bar is one row until Replace opens a second.
 export function FindBar() {
   const f = w.finder, found = () => !f.query() ? '' : (f.current() < 0 ? '' : f.current() + 1 + '/') + f.total()
-  const option = (id: string, icon: IconName, label: string, on: () => boolean, toggle: () => void) =>
-    <Tool icon={icon} id={id} label={label} on={on()} onPress={() => { toggle(); f.schedule(0) }} />
-  return <Rise id="find-bar" class={float + ' w-[440px] gap-1.5'}>
+  const option = (id: string, icon: IconName, label: string, on: typeof f.regex) =>
+    <Tool icon={icon} id={id} label={label} on={on()} onPress={() => { on.update(v => !v); f.schedule(0) }} />
+  return <Rise id="find-bar" class={float + ' w-[496px] gap-1.5'}>
     <View class="flex-row items-center gap-0.5">
       <Tool icon="chevronRight" id="toggle-replace" label={t('替换', 'Replace')}
         class={f.replacing() ? 'rotate-90' : ''} onPress={() => f.replacing.update(on => !on)} />
       <Input testID="query" ref={ref => { f.field = ref; ref.setSelection(0, f.query().length) }} class={field}
         autoFocus selectTextOnFocus autoCorrect={false} autoCapitalize="none" placeholder={t('查找', 'Find')}
         value={f.query()} onSubmit={() => f.move(1)} onChange={e => { f.query.set(e.value); f.schedule() }} />
+      {option('find-case-sensitive', 'caseSensitive', t('区分大小写', 'Case Sensitive'), f.caseSensitive)}
+      {option('find-whole-word', 'wholeWord', t('全字匹配', 'Whole Word'), f.wholeWord)}
+      {option('find-regex', 'regex', t('正则表达式', 'Regular Expression'), f.regex)}
+      <If when={f.selectionAvailable()}>
+        {option('find-in-selection', 'textSelect', t('选区内查找', 'Find in Selection'), f.inSelection)}</If>
       <Text testID="find-count" class={`px-1 text-[11px] ${f.total() ? 'text-muted-foreground' : 'text-warning'}`}>
         {found()}</Text>
       <Tool icon="chevronRight" class="-rotate-90" id="prev" label={t('上一处', 'Previous')}
         onPress={() => f.move(-1)} />
       <Tool icon="chevronRight" class="rotate-90" id="next" label={t('下一处', 'Next')} onPress={() => f.move(1)} />
       <Tool icon="x" id="find-close" label={t('关闭', 'Close')} onPress={() => f.close()} />
-    </View>
-    <View class="flex-row items-center gap-0.5 pl-8">
-      {option('find-case-sensitive', 'caseSensitive', t('区分大小写', 'Case Sensitive'), f.caseSensitive,
-        () => f.caseSensitive.update(on => !on))}
-      {option('find-whole-word', 'wholeWord', t('全字匹配', 'Whole Word'), f.wholeWord,
-        () => f.wholeWord.update(on => !on))}
-      {option('find-regex', 'regex', t('正则表达式', 'Regular Expression'), f.regex,
-        () => f.regex.update(on => !on))}
-      <If when={f.selectionAvailable()}>{option('find-in-selection', 'textSelect', t('选区内查找', 'Find in Selection'), f.inSelection,
-        () => f.inSelection.update(on => !on))}</If>
     </View>
     <If when={f.replacing()}>
       <Rise class="flex-row items-center gap-1 pl-8">
@@ -195,30 +192,53 @@ export function Stats() {
   </View>
 }
 
-// Quick Open, the command palette and the version list are one native command list with different items.
+// Quick Open, the command palette, the version list and the folder search are one native command list.
 function Chooser() {
-  const kind = w.panel(), query = signal('')
+  const kind = w.panel(), query = signal(''), hits = signal<Hit[] & { partial?: boolean }>([]), busy = signal(false)
+  let request = 0, timer: ReturnType<typeof setTimeout> | undefined
   const typed = () => [normalize(query().trim().replace(/^~(?=[\\/]|$)/, homedir))].filter(isAbsolute)
   const listed = () => (w.folders().get(w.folder()) ?? []).filter(e => !e.directory).map(e => e.path)
   const items = () => kind === 'commands' ? palette(w) : kind === 'versions' ?
-    w.versions().map(v => ({ id: v.id, label: new Date(v.updatedAt).toLocaleString() })) :
+    w.versions().map(v => ({ id: v.id, label: new Date(v.updatedAt).toLocaleString() })) : kind === 'search' ?
+    [...hits().map((h, i) => ({ id: String(i), label: h.line + 1 + '  ' + h.text,
+      group: h.path.slice(w.folder().length).replace(/^[\\/]/, '') })), ...(hits().partial ? [{ id: 'partial',
+      label: t('搜索已达上限，仅显示部分结果', 'The search reached its limits. These are partial results.'), disabled: true }] : [])] :
     [...new Set([...typed(), ...w.recent(), ...listed()])].map(path =>
       ({ id: path, label: basename(path) || path, keywords: [path, query()], group: parentPath(path) }))
   const ask = kind === 'commands' ? t('搜索命令', 'Search commands') : kind === 'versions' ?
-    t('选择要比较的版本', 'Choose a version to compare') : t('搜索文件名，或输入完整路径', 'Search by name, or enter a full path')
+    t('选择要比较的版本', 'Choose a version to compare') : kind === 'search' ?
+    t('在文件夹的 Markdown 文稿中查找', 'Find in the folder’s Markdown files') :
+    t('搜索文件名，或输入完整路径', 'Search by name, or enter a full path')
+  // A folder search starts once typing pauses. A newer query, or closing the panel, ends the one before it.
+  function search(text: string) {
+    const id = ++request
+    query.set(text)
+    clearTimeout(timer)
+    if (kind !== 'search') return
+    busy.set(!!text.trim())
+    timer = setTimeout(() => w.invoke(async () => {
+      const edited = w.tabs().filter(tab => tab.dirty() && tab.path()).map(tab => [tab.path(), tab.snapshot()] as const)
+      const found = await searchFolder(w.folder(), text.trim(), () => id === request, new Map(edited))
+      if (id === request) batch(() => { hits.set(found); busy.set(false) })
+    }), 200)
+  }
+  cleanup(() => { request++; clearTimeout(timer) })
   function choose(id: string) {
-    const version = w.versions().find(v => v.id === id)
+    const version = w.versions().find(v => v.id === id), hit = hits()[+id]
     if (kind === 'versions') return w.invoke(() => w.compare(version))
     w.showPanel(null)
-    return kind === 'commands' ? run(w, id) : w.invoke(() => w.open(id))
+    if (kind === 'commands') return run(w, id)
+    w.invoke(() => kind === 'search' ? w.reveal(hit, query().trim()) : w.open(id))
   }
-  return <Command testID="chooser" autoFocus items={items()} onSelect={({ id }) => choose(id)}
-    onQueryChange={e => query.set(e.query)} onCancel={() => w.showPanel(null)} placeholder={ask}
-    searchAccessibilityLabel={ask} searchClass={field + ' h-9 text-[15px]'} class="max-h-[420px]" listClass="pt-2"
+  return <Command testID="chooser" autoFocus items={items()} filterable={kind !== 'search'} loading={busy()}
+    onSelect={({ id }) => choose(id)} onQueryChange={e => search(e.query)} onCancel={() => w.showPanel(null)}
+    placeholder={ask} searchAccessibilityLabel={ask} searchClass={field + ' h-9 text-[15px]'} class="max-h-[420px]"
+    listClass="pt-2"
     groupClass="px-2 pt-2 pb-1 text-[11px] text-muted-foreground"
     itemClass="group h-8 flex-row items-center gap-2 rounded-md px-2 focus:bg-accent checked:text-primary"
     empty={<Text class="p-4 text-[13px] text-muted-foreground">{kind === 'versions' ?
-      t('保存后将在这里列出本地版本。', 'Saved versions are listed here.') : t('没有匹配项', 'No matches')}</Text>}
+      t('保存后将在这里列出本地版本。', 'Saved versions are listed here.') : kind === 'search' && !query().trim() ?
+      t('查找范围：', 'Looking in ') + w.folder() : t('没有匹配项', 'No matches')}</Text>}
     renderItem={e => <View class="flex-1 flex-row items-center gap-2">
       <Text class={label + ' flex-1 line-clamp-1'}>{e.label}</Text>
       <Text class="text-[11px] text-muted-foreground">{e.shortcutLabel ?? ''}</Text>

@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer'
 import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'
@@ -8,6 +9,7 @@ export { basename, dirname as parentPath }
 export type Stamp = { size: number; mtimeMs: number; digest: string }
 export type Version = { id: string; updatedAt: number }
 export type Entry = { path: string; name: string; directory: boolean }
+export type Hit = { path: string; line: number; text: string }
 type Draft = { id: string; path: string; source: string; stamp?: Stamp }
 type Coded = { code?: string }
 const utf8 = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), max = 8 << 20
@@ -185,4 +187,53 @@ export async function listFolder(dir: string, limit = 1000): Promise<Entry[]> {
     return { path, name, directory, key: +!directory + name.toLowerCase(), real: directory || info?.isFile() }
   }))
   return entries.filter(e => e.real).sort((a, b) => a.key < b.key ? -1 : 1).slice(0, limit)
+}
+// The lines that hold `query`, whatever its case, in the Markdown files under `root`. The walk is bounded: 12 levels,
+// 128 folders, 512 files of up to 2 MiB, 32 MiB in all and 200 hits, and a result that a bound cut short is
+// `partial`. `open` holds the unsaved text of files being edited. `alive` ends a search nobody waits for.
+export async function searchFolder(root: string, query: string, alive = () => true, open = new Map<string, string>()) {
+  const hits: Hit[] & { partial?: boolean } = [], queue: [string, number][] = [[check(root), 0]]
+  const needle = query.toLowerCase()
+  let folders = 0, files = 0, budget = 32 << 20
+  if (!needle.trim() || query.length > 256) return hits
+  while (queue.length && folders++ < 128) {
+    const [dir, depth] = queue.shift()!, list = await listFolder(dir).catch((): Entry[] => [])
+    hits.partial ||= list.length >= 1000
+    for (const { path, directory } of list) {
+      const size = directory ? 0 : (await lstat(path).catch(() => null))?.size ?? Infinity
+      if (!alive() || hits.length >= 200 || files >= 512) return Object.assign(hits, { partial: true })
+      if (directory && depth < 11) queue.push([path, depth + 1])
+      else hits.partial ||= directory || size > 2 << 20 || size > budget
+      if (directory || size > 2 << 20 || size > budget) continue
+      const text = open.get(path) ?? await readFile(path).then(decode).catch(() => '')
+      files++
+      budget -= size
+      // A hit shows its line from the start, or from a little before the match in a long one.
+      if (text.toLowerCase().includes(needle)) text.split(/\r\n?|\n/).forEach((line, i) => {
+        const at = line.toLowerCase().indexOf(needle), from = at > 80 ? at - 40 : 0
+        if (at >= 0 && hits.length < 200)
+          hits.push({ path, line: i, text: (from ? '…' : '') + line.slice(from, from + 160).trim() })
+      })
+    }
+  }
+  return Object.assign(hits, { partial: hits.partial || queue.length > 0 || hits.length >= 200 })
+}
+// Copies a PNG or JPEG of up to 8 MiB, given as bytes or as a path, into `assets` beside the document and gives
+// its Markdown address. A picture is stored once: a name that is taken is used again when it holds the same bytes,
+// and numbered when it does not.
+export async function importImage(document: string, source: Uint8Array | string, name = '') {
+  const from = typeof source === 'string' ? source : '', bytes = from ? (await stable(from)).bytes : source as Uint8Array
+  const kind = bytes[0] === 0x89 && bytes[1] === 0x50 ? '.png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? '.jpg' :
+    fail('EINVAL', 'Expected a PNG or JPEG image.')
+  const stem = basename(from || name).replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 48) || 'image'
+  const dir = join(dirname(check(document)), 'assets')
+  const same = (other: Uint8Array) => Buffer.from(other).toString('base64') === Buffer.from(bytes).toString('base64')
+  if (await lstat(dir).then(info => !info.isDirectory(), missing)) fail('ENOTDIR', 'assets is not a folder.')
+  await mkdir(dir, { recursive: true })
+  for (let n = 1; n < 100; n++) {
+    const file = stem + (n > 1 ? '-' + n : '') + kind, path = join(dir, file), info = await lstat(path).catch(missing)
+    if (!info) await atomic(path, bytes)
+    if (!info || info.isFile() && info.size === bytes.length && same((await stable(path)).bytes)) return 'assets/' + file
+  }
+  return fail('EEXIST', 'Too many pictures share this name.')
 }

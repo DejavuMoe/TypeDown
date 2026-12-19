@@ -15,6 +15,12 @@ test('print HTML is offline, escaped and made for A4 paper', async () => {
   for (const part of ['<script', '<img', 'invalid.test', 'b.png', 'http-equiv="refresh"']) expect(text.includes(part)).toBe(false)
   expect(kept).toBe(0)
 })
+test('underline and highlight are exported as their HTML elements, and as plain words in text', async () => {
+  const marked = '甲 ==高 *亮*== 与 <u>下划线</u>，\\==字面\\== 和 <mark>原样</mark>'
+  const { text } = await renderExport(marked, 'T')
+  expect(text).toContain('<p>甲 <mark>高 </mark><em><mark>亮</mark></em> 与 <u>下划线</u>，==字面== 和 &lt;mark&gt;原样&lt;/mark&gt;</p>')
+  expect((await renderExport(marked, 'T', true)).text).toBe('甲 高 亮 与 下划线，==字面== 和 <mark>原样</mark>')
+})
 test('plain text keeps image labels, code examples and table text', async () => {
   const { text, kept } = await renderExport(source + '\n\n' + figure('graph LR\nA-->B'), 'Title', true, async () => png)
   expect(text).toBe('A & B\nlocal <b>picture</b> and\ndone\na\tb\n1\t2\n$$\nx^2\n$$\n<script>evil()</script>\ngraph LR\nA-->B')

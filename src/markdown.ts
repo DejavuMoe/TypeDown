@@ -1,10 +1,10 @@
 import { dirname, join } from 'path'
 import { Image, signal, Text } from 'nsh'
 import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteRange, first, goToNextCell,
-  liftListItem, markdown, RichEditorPlugin, RichImage, StarterKit, TableKit, textRule, updateAttributes,
+  liftListItem, markdown, markRule, RichEditorPlugin, RichImage, StarterKit, TableKit, textRule, updateAttributes,
   type RichEditorSession as Editor, type RichNodeJSON as Node, type RichSliceJSON,
   type RichTransactionJSON } from 'nsh/base'
-import { Diagram } from './diagram'
+import { Diagram, layoutDiagram } from './diagram'
 
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
@@ -59,8 +59,9 @@ const literalPrefix = String.raw`(?:${mathPrefix}|\[\^[^\]]*)`, codePrefix = '^(
 // In a table Enter moves on as Tab does, adding a row after the last cell. A cell never gets a second paragraph.
 const typing = defineExtension({ name: 'markdownLiterals', priority: 2000,
   addKeyboardShortcuts: () => ({ Enter: first([goToNextCell(), chain([addRowAfter(), goToNextCell()])]) }),
-  addInputRules: () => ['*', '_', '~', '`'].map(char => textRule((char === '`' ? literalPrefix :
-    `(?:${literalPrefix}|${codePrefix})`) + `(${char === '*' ? '\\' : ''}${char})$`, char)) })
+  addInputRules: () => [...['*', '_', '~', '=', '`'].map(char => textRule((char === '`' ? literalPrefix :
+    `(?:${literalPrefix}|${codePrefix})`) + `(${char === '*' ? '\\' : ''}${char})$`, char)),
+    markRule(String.raw`==([^\s=](?:[^=]*[^\s=])?)==$`, 'highlight')] })
 
 const fence = /^ {0,3}(\x60{3,}|~{3,})/, heading = /^ {0,3}#{1,6}(?:[ \t]|$)/, toc = /^ {0,3}\[toc\][ \t]*$/i
 const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/, noteStart = /^ {0,3}\[\^([^\]\r\n]+)\]:[ \t]*/
@@ -76,7 +77,7 @@ const literalCode = (n: Node, b?: Block) =>
   n.type === 'codeBlock' && !n.attrs?.fenced && !fence.test(b?.raw ?? '') &&
   (b?.literal || literalTypes.get(String(n.attrs?.language))?.test(n.content?.[0]?.text ?? ''))
 // Source slices include every original break between blocks, even with mixed CRLF and LF.
-export function splitSource(text: string) {
+function splitSource(text: string) {
   const lines = text.includes('\r') ? text.split(/\r\n?|\n/) : text.split('\n'), blocks: Block[] = []
   const skip = (at: number) => at + (text.startsWith('\r\n', at) ? 2 : 1)
   let offset = 0, end = 0
@@ -131,16 +132,67 @@ export function splitSource(text: string) {
 const price = /(?!\d+(?:[.,]\d+)*[.,;:!?]?[ \t]+(?:\$|\p{L}{2,}|[*_~=]{2}))/u.source
 const inlineMath = new RegExp(String.raw`\$\$|\$${price}(?:\\[^\n]|[^$\\\n])+\$(?!\d)`, 'u')
 // Parsing hides what the native parser would mangle. Writing keeps what its serializer would escape.
-const guard = new RegExp(/\\[^\n]|(?<!\x60)(\x60+)(?!\x60)[^\x60\n]*\1(?!\x60)|~{2,}|~[^~\s]+~(?!~)|^==/.source +
-  /|\[toc\]|\[\^[^\[\]\n]+\]|\[[^\[\]\n]+\]\[[^\[\]\n]*\]|<(?![a-z][\w+.-]*:\S|\S+@)\/?[a-z!][^<>\n]*>|/.source +
-  inlineMath.source, 'giu')
-const shield = (text: string, mask: (s: string) => string) =>
-  text.replace(guard, s => /^(?:[\\\x60]|~~)/.test(s) ? s : mask(s))
+const guard = new RegExp(/\\[^\n]|(?<!\x60)(\x60+)(?!\x60)[^\x60\n]*\1(?!\x60)|~{2,}|~[^~\s]+~(?!~)/.source +
+  /|(?<![=\s])==(?!=)|(?<!=)==(?![=\s])|<\/?u>|\[toc\]|\[\^[^\[\]\n]+\]|\[[^\[\]\n]+\]\[[^\[\]\n]*\]/.source +
+  /|<(?![a-z][\w+.-]*:\S|\S+@)\/?[a-z!][^<>\n]*>|/.source + inlineMath.source, 'giu')
+// Highlight and underline have no native spelling. Their delimiters pass the native parser and serializer as
+// private characters, which no other text holds. The same characters typed as text are written escaped, also
+// behind a backslash or a backtick that is text itself.
+const spelled: Record<string, string> = { '==': '\ue002', '<u>': '\ue003', '</u>': '\ue004' }
+const literal = Object.fromEntries(Object.entries(spelled).map(([text, mark]) => [mark, text]))
+const styles = [['highlight', '\ue002', '\ue002'], ['underline', '\ue003', '\ue004']].map(([type, open, close]) =>
+  ({ type, open, close, pair: new RegExp(`${open}(?=\\S)[^${open}${close}]+?(?<=\\S)${close}`) }))
+const shield = (text: string, mask: (s: string) => string, write = false): string => text.replace(guard, s =>
+  write && s === '\\=' ? '\\' + mask(s) : write && s[0] === '\x60' ? s[0] + shield(s.slice(1), mask, true) :
+  /^(?:[\\\x60]|~~)/.test(s) ? s : !spelled[s] ? mask(s) : write ? mask('\\' + s) : spelled[s])
 const caretMath = new RegExp('\\\\.|' + inlineMath.source, 'gu')
 const isCode = (n: Node) => !!n.marks?.some(m => m.type === 'code')
 function tokens(saved: string[] = []) {
-  return { mask: (s: string) => `\ue000${saved.push(s) - 1}\ue001`,
-    restore: (s: string) => s.replace(/\ue000(\d+)\ue001/g, (all, i) => saved[i] ?? all) }
+  return { mask: (s: string) => `\ue000${saved.push(s) - 1}\ue001`, restore: (s: string) =>
+    s.replace(/\ue000(\d+)\ue001|[\ue002-\ue004]/g, (all, i) => saved[i] ?? literal[all] ?? all) }
+}
+// Each pair of delimiters found in one text block, outside code, becomes a mark on the text between them.
+function style(content: Node[]) {
+  const size = (n: Node) => n.text?.length ?? 1
+  const flat = () => content.map(n => n.text == null || isCode(n) ? '\ufffc'.repeat(size(n)) : n.text).join('')
+  // Makes a node start at offset `at` of the block's text, and tells which node that is.
+  function cut(at: number) {
+    let i = 0
+    while (i < content.length && at >= size(content[i])) at -= size(content[i++])
+    if (at) content.splice(i, 1, { ...content[i], text: content[i].text!.slice(0, at) },
+      { ...content[i], text: content[i].text!.slice(at) })
+    return i + +!!at
+  }
+  for (const { type, pair } of styles) for (let m = pair.exec(flat()); m; m = pair.exec(flat())) {
+    const from = m.index + 1, to = m.index + m[0].length - 1
+    for (const at of [to + 1, to, from, from - 1]) cut(at)
+    const first = cut(from), last = cut(to)
+    for (let i = first; i < last; i++) if (content[i].text != null && !isCode(content[i]))
+      content[i] = { ...content[i], marks: [...content[i].marks ?? [], { type }] }
+    content.splice(last, 1)
+    content.splice(first - 1, 1)
+  }
+}
+// The native serializer writes neither mark. Each run of marked text is spelled around its words, inside the
+// marks all of it has and outside those a part of it has.
+function spell(content: Node[]) {
+  for (const { type, open, close } of styles) {
+    const on = (n?: Node) => !!n?.marks?.some(m => m.type === type), solid = (n: Node) => on(n) && /\S/.test(n.text ?? '')
+    for (let i = 0; i < content.length; i++) if (solid(content[i])) {
+      let last = i
+      for (let j = i; on(content[j]); j++) if (solid(content[j])) last = j
+      const run = content.slice(i, last + 1), a = run[0], b = run[run.length - 1]
+      const marks = a.marks!.filter(m => run.every(n => n.marks?.some(o => sameTree(m, o))))
+      const lead = a.text!.search(/\S/), tail = b.text!.trimEnd().length
+      const part = (n: Node, from: number, to?: number) => ({ ...n, text: n.text!.slice(from, to) })
+      const next = [part(a, 0, lead), { type: 'text', text: open, marks }, ...(a === b ? [part(a, lead, tail)] :
+        [part(a, lead), ...run.slice(1, -1), part(b, 0, tail)]), { type: 'text', text: close, marks }, part(b, tail)]
+        .filter(n => n.text !== '')
+      content.splice(i, run.length, ...next)
+      i += next.length - 1
+    }
+  }
+  return content
 }
 function walk(nodes: Node[], visit: (n: Node) => void) {
   for (const n of nodes) {
@@ -166,10 +218,13 @@ function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) 
   result += source.slice(pos)
   if (result !== source && sameTree(parse(result), nodes)) return result
 }
-// Marks that Markdown cannot spell are left out of the schema, so nothing typed or pasted is lost on save.
-const settings = { typography: false, trailingNode: false, codeBlockHighlight: false, underline: false,
-  highlight: false, subscript: false, superscript: false, textStyle: false,
-  codeBlock: { enableTabIndentation: true } }
+// Marks that neither Markdown nor TypeDown can spell are left out of the schema, so nothing typed or pasted is
+// lost on save.
+const settings = { typography: false, trailingNode: false, codeBlockHighlight: false, subscript: false,
+  superscript: false, textStyle: false, codeBlock: { enableTabIndentation: true } }
+// The size a node takes in document positions: its text, or its content between an opening and a closing token.
+export const sizeOf = (n: Node): number => n.text?.length ?? (n.content ? n.content.reduce((sum, c) => sum + sizeOf(c), 2) :
+  /^(?:image|hardBreak|horizontalRule|diagram)$/.test(n.type) ? 1 : 2)
 let shared: Editor | undefined
 // One scratch session parses and writes every block, and counts the words of source text.
 export const codec = () => shared ??= createRichEditor({
@@ -197,7 +252,8 @@ function plainLine(raw: string, sourceIndex: number): Node | undefined {
 const decode = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
 const cells = (line: string) => line.trim().replace(/\\./g, '.').replace(/^\||\|$/g, '').split('|').length
 
-// `reading` makes a read-only copy for the reading view, where Mermaid blocks are shown as drawings.
+// `reading` makes a read-only copy for the reading view, where up to 16 Mermaid blocks are shown as drawings.
+// One that cannot be drawn stays the code it is.
 export function createDocument(source: string, path = '', reading = false) {
   const bom = source.startsWith('\ufeff') ? '\ufeff' : '', eol = /\r\n?|\n/.exec(source)?.[0] ?? '\n'
   const { blocks, tail } = splitSource(source.slice(bom.length)), location = signal(path)
@@ -224,7 +280,13 @@ export function createDocument(source: string, path = '', reading = false) {
   function parse(raw: string): Node[] {
     const code = fence.test(raw) || indented.test(raw), { mask, restore } = tokens()
     codec().setContent(code ? raw : shield(raw, mask), 'markdown')
-    const nodes = codec().doc.content!
+    let nodes = codec().doc.content!
+    // Styled pairs become marks, which the codec then puts in the schema's order.
+    if (!code && /==|<u>/.test(raw)) {
+      walk(nodes, n => { if (n.type !== 'codeBlock' && n.content?.some(c => c.text)) style(n.content) })
+      codec().setContent(nodes)
+      nodes = codec().doc.content!
+    }
     walk(nodes, n => {
       if (n.text) n.text = restore(n.text)
       for (const { attrs } of [n, ...n.marks ?? []])
@@ -242,7 +304,7 @@ export function createDocument(source: string, path = '', reading = false) {
       return [plain]
     }
     // What the parser would lose stays editable source: empty results and rows wider than the header.
-    let nodes = block.literal || raw.includes('\ue000') ? [] : parse(raw)
+    let nodes = block.literal || /[\ue000-\ue004]/.test(raw) ? [] : parse(raw)
     const wide = (n: Node) => n.type === 'table' &&
       raw.split('\n').some(s => cells(s) > n.content![0].content!.length)
     if (!nodes.length || raw && nodes.length === 1 && nodes[0].type === 'paragraph' && !nodes[0].content ||
@@ -260,7 +322,7 @@ export function createDocument(source: string, path = '', reading = false) {
     const { mask, restore } = tokens()
     function encode(n: Node, table = false): Node {
       const text = table ? n.text?.replace(/\n/g, ' ') : n.text
-      if (text != null) return isCode(n) ? n : { ...n, text: shield(text, mask) }
+      if (text != null) return isCode(n) ? n : { ...n, text: shield(text, mask, true) }
       if (n.type === 'hardBreak' && table) return { type: 'text', text: mask('<br>') }
       // A GFM cell is one line of text. Whatever blocks a cell was given are joined by breaks.
       if (/^table(?:Cell|Header)$/.test(n.type) && (n.content!.length > 1 || n.content![0].type !== 'paragraph')) {
@@ -271,7 +333,8 @@ export function createDocument(source: string, path = '', reading = false) {
       // GFM spells the first row as the header, whatever the cells say after rows were added or removed.
       if (n.type === 'table') n = { ...n, content: n.content!.map((row, i) => ({ ...row,
         content: row.content!.map(cell => ({ ...cell, type: i ? 'tableCell' : 'tableHeader' })) })) }
-      if (n.type !== 'image') return { ...n, content: n.content!.map(c => encode(c, table || n.type === 'table')) }
+      if (n.type !== 'image')
+        return { ...n, content: spell(n.content!.map(c => encode(c, table || n.type === 'table'))) }
       const image = { ...n, attrs: { ...n.attrs, src: n.attrs?.markdownSrc ?? n.attrs?.src } }
       // The native serializer falls back to an HTML table for a cell holding an image or a break.
       return !table ? image : { type: 'text',
@@ -292,8 +355,10 @@ export function createDocument(source: string, path = '', reading = false) {
   const content = blocks.flatMap(read), tree = { type: 'doc', content }
   let figures = 0
   if (reading) content.forEach((n, i) => {
-    if (n.type === 'codeBlock' && n.attrs?.language === 'mermaid' && figures++ < 16)
-      content[i] = { type: 'diagram', attrs: { source: n.content?.[0]?.text ?? '' } }
+    const source = n.content?.[0]?.text ?? ''
+    if (n.type !== 'codeBlock' || n.attrs?.language !== 'mermaid' || figures === 16 || !layoutDiagram(source)) return
+    figures++
+    content[i] = { type: 'diagram', attrs: { source } }
   })
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
   const editor: Editor = createRichEditor({ doc: tree, editable: !reading,
@@ -319,9 +384,11 @@ export function createDocument(source: string, path = '', reading = false) {
           updateAttributes('taskItem', { checked: marker[1] !== ' ' })]))
     })
   })
-  // Unedited blocks are written back exactly as they were read.
-  function serialize(content: Node[]) {
-    let output = bom + blocks[0].gap, previous = -1, previousChanged = false
+  // Unedited blocks are written back exactly as they were read. Metadata that was added opens the file, in place
+  // of the blank lines the first block came with. A part of the document is written without the file's lead and tail.
+  function serialize(content: Node[], whole = true) {
+    const added = content[0]?.attrs?.sourceIndex == null && content[0]?.attrs?.language === 'yaml'
+    let output = whole ? bom + (added ? '' : blocks[0].gap) : '', previous = -1, previousChanged = false
     for (let i = 0; i < content.length;) {
       const first = i, node = content[i++], id = node.attrs?.sourceIndex, text = node.content?.[0]
       const block = typeof id === 'number' ? blocks[id] : undefined, fixed = !block || !!block.literal
@@ -345,7 +412,22 @@ export function createDocument(source: string, path = '', reading = false) {
         output += value
       }
     }
-    return output + tail
+    return whole ? output + tail : output
+  }
+  // The Markdown between two positions. Whole blocks keep the file's spelling, cut ones keep their selected
+  // text, and a selection inside one text block is spelled inline, or as it stands in code.
+  function slice(from: number, to: number) {
+    const cut = (nodes: Node[], pos: number): Node[] => nodes.flatMap(n => {
+      const start = pos, end = pos += sizeOf(n)
+      if (end <= from || start >= to) return []
+      if (n.text != null) return [{ ...n, text: n.text.slice(Math.max(0, from - start), to - start) }]
+      return !n.content || from <= start && to >= end ? [n] : [{ ...n, content: cut(n.content, start + 1) }]
+    })
+    const at = resolve(editor, from), inline = /^(?:paragraph|heading|codeBlock)$/.test(at.parent) &&
+      at.start === resolve(editor, to).start && editor.nodeAt(at.start - 1)
+    if (inline && at.parent === 'codeBlock') return editor.textBetween(from, to)
+    return inline ? write([{ type: 'paragraph', content: cut(inline.content ?? [], at.start) }]) :
+      serialize(cut(richTree(editor).content!, 0), false).replace(/^(?:[ \t]*\r?\n)+|\s+$/g, '')
   }
   let revision = editor.revision, saved = source, live = true
   function snapshot() {
@@ -358,7 +440,7 @@ export function createDocument(source: string, path = '', reading = false) {
     live = false
     cacheTree(editor)
   }
-  return { editor, snapshot, setPath: (next: string) => location.set(next), dispose }
+  return { editor, snapshot, slice, setPath: (next: string) => location.set(next), dispose }
 }
 
 // Looks at the caret's text block only. A keystroke never serializes the document.

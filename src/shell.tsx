@@ -9,7 +9,11 @@ import { Action, Do, FindBar, LinkCard, Panels, Rise, Segments, Sidebar, Stats, 
 import { w, type Mode, type Tab as Doc } from './workspace'
 
 type Size = { width: number; height: number }
-const bar = 'items-center ' + (mac ? 'h-10' : 'h-9'), marks = ['bold', 'italic', 'strike', 'code', 'link'] as const
+const bar = 'items-center ' + (mac ? 'h-10' : 'h-9')
+const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
+// An open task is a quiet outlined box. A finished one fills with the accent under a contrasting check.
+const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary checked:bg-primary',
+  taskCheckmark: 'text-primary-foreground' }
 // Centers the measure in the pane. Beside an open sidebar it stands a little right, toward the window's middle.
 function insets(pane: number) {
   const edge = pane < 500 ? 24 : 72, inset = Math.max(edge, Math.round((pane - prefs().width) / 2))
@@ -23,6 +27,7 @@ function pageStyles(pane: Size, reading = false): RichEditorStyles {
   const accent = token('primary'), soft = token('muted'), base = { fontSize: f, lineHeight: Math.round(f * 1.72) }
   const dim = w.focus() && !reading, middle = w.typewriter() && !reading ? Math.round(pane.height / 2) : 0
   const fixed = { fontFamily: mono, fontSize: f - 2, lineHeight: Math.round(f * 1.5) }
+  const cell = { paddingHorizontal: 14, paddingVertical: 9, borderColor: rule }
   const heading = (scale: number, ruled = false) => ({ fontSize: Math.round(f * scale), fontWeight: '700' as const,
     lineHeight: Math.round(f * scale * 1.35), marginTop: 21, marginBottom: 12,
     ...(ruled ? { borderBottomWidth: 1, borderColor: rule, paddingBottom: 7 } : {}) })
@@ -33,21 +38,28 @@ function pageStyles(pane: Size, reading = false): RichEditorStyles {
     selection: { backgroundColor: accent.slice(0, 7) + '40' }, focusedNode: dim ? { color: ink } : {},
     bulletMarker: { color: quiet }, orderedMarker: { color: quiet },
     taskCheckbox: { width: f, height: f, alignSelf: 'flex-start', marginTop: Math.round(f * 0.36), marginRight: 9,
-      alignItems: 'center', justifyContent: 'center', borderColor: accent, borderWidth: 1.4, borderRadius: 4 },
-    taskCheckmark: { color: accent, fontWeight: '700', fontSize: f - 4, lineHeight: f - 2 },
+      alignItems: 'center', justifyContent: 'center', borderWidth: 1.4, borderRadius: 4 },
+    taskCheckmark: { fontWeight: '700', fontSize: f - 4, lineHeight: f - 2 },
     tableGrip: { backgroundColor: rule }, tableResizeHandle: { backgroundColor: accent },
     nodes: {
       paragraph: { ...base, marginBottom: 10 }, heading: heading(1.12), 'heading[level=1]': heading(2, true),
       'heading[level=2]': heading(1.48, true), 'heading[level=3]': heading(1.23), 'heading[level=5]': heading(1),
-      'heading[level=6]': heading(0.94), blockquote: { paddingLeft: 15, borderLeftWidth: 3, borderColor: rule },
+      'heading[level=6]': heading(0.94),
+      // A quotation steps back: softer ink beside a rule tinted with the accent. Focus mode keeps its own dimming.
+      blockquote: { paddingLeft: 16, borderLeftWidth: 3, borderColor: accent.slice(0, 7) + '66', marginVertical: 10,
+        ...(dim ? {} : { color: quiet }) },
       codeBlock: { ...fixed, padding: 16, marginVertical: 10, backgroundColor: soft, borderRadius: 9 },
       horizontalRule: { backgroundColor: rule, height: 1, marginVertical: 16 }, bulletList: { paddingLeft: 24 },
       orderedList: { paddingLeft: 30 }, taskList: { paddingLeft: 26 },
-      table: { borderColor: rule, marginVertical: 10 }, tableCell: { padding: 8, borderColor: rule },
-      tableHeader: { backgroundColor: soft, fontWeight: '600', padding: 8, borderColor: rule },
+      table: { borderColor: rule, marginVertical: 14 }, tableCell: cell,
+      tableHeader: { ...cell, backgroundColor: soft, fontWeight: '600' },
+      // A GFM column's alignment is kept on the paragraphs of its cells.
+      'paragraph[textAlign=center]': { textAlign: 'center' }, 'paragraph[textAlign=right]': { textAlign: 'right' },
     },
     marks: { bold: { fontWeight: '700' }, italic: { fontStyle: 'italic' },
-      strike: { textDecorationLine: 'line-through' }, code: { ...fixed, backgroundColor: soft, borderRadius: 4 },
+      strike: { textDecorationLine: 'line-through' }, underline: { textDecorationLine: 'underline' },
+      highlight: { backgroundColor: token('warning').slice(0, 7) + '59', borderRadius: 3 },
+      code: { ...fixed, backgroundColor: soft, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1.5 },
       link: { color: accent, textDecorationLine: 'underline' } },
   }
 }
@@ -57,8 +69,12 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const { tab, view } = p, f = w.finder, preview = signal<Preview | null>(null), on = signal<string[]>([])
   const selected = signal(false)
   let frame = 0, restore = tab.offset
+  // A new view first goes where a jump made before it was laid out points, or back where its tab was scrolled.
   function scrolled(y: number) {
-    if (restore && view.ref) view.ref.setScrollOffset({ x: 0, y: restore })
+    const [from, to] = tab.reveal ?? []
+    tab.reveal = undefined
+    if (from != null && view.ref) tab.jump(from, to, false)
+    else if (restore && view.ref) view.ref.setScrollOffset({ x: 0, y: restore })
     else tab.offset = y
     restore = 0
   }
@@ -108,8 +124,9 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   return <View class="flex-1">
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoFocus autoCorrect={false}
       accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={t('开始写作…', 'Start writing…')}
-      class="flex-1" styles={pageStyles(p.pane())} focusMode={w.focus() ? 'shallowest' : undefined}
-      pasteMaxSize={8 << 20} scrollMargin={{ top: f.visible() ? 98 : 22, bottom: 56 }}
+      class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() ? 'shallowest' : undefined}
+      pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
+      onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
       bubbleMenu={<If when={!f.visible() && !w.panel() && (formula() || selected())}>
         <If when={formula()} else={tools}>
           <Text testID="formula-preview" class={card + ' max-w-[360px] px-3 py-2 text-[13px] text-foreground'}
@@ -124,7 +141,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         inspect()
       }}
       onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }}
-      onScroll={e => scrolled(e.offset.y)}
+      onScroll={e => {
+        view.extent = { content: e.contentSize.height, height: e.size.height }
+        scrolled(e.offset.y)
+      }}
       onTableMenu={({ bounds: b }) => w.invoke(() =>
         Menu.popup(menu(w, 'table'), { x: b.origin.x, y: b.origin.y + b.size.height }))} />
     <If when={kind() === 'diagram' && !w.focus()}>
@@ -138,7 +158,7 @@ function Reader(p: { tab: Doc; pane: () => Size }) {
   const copy = createDocument(p.tab.snapshot(), p.tab.path(), true)
   cleanup(copy.dispose)
   return <RichEditor testID="reader" accessibilityLabel={t('阅读视图', 'Reading view')} editor={copy.editor}
-    editable={false} class="flex-1" styles={pageStyles(p.pane(), true)} />
+    editable={false} class="flex-1" styles={pageStyles(p.pane(), true)} classes={boxes} />
 }
 
 // One tab is a plain centered title. Pressing the tab that is already shown opens Quick Open.
@@ -232,7 +252,7 @@ export function Shell() {
           <Action id="save-as" primary label={t('另存为…', 'Save As…')} onPress={() => w.save(w.active(), true)} />
         </View>
       </If>
-      <View class="flex-1" onLayout={e => pane.set(e.bounds.size)}>
+      <View class="flex-1" onLayout={e => pane.set(e.bounds.size)} onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
         <Each of={[shown()]}>{v => 'kind' in v() ? <Surface tab={w.active()} view={v() as Mode} pane={pane} /> :
           <Reader tab={v() as Doc} pane={pane} />}</Each>
         <If when={w.finder.visible()}><FindBar /></If>
