@@ -1,0 +1,33 @@
+# Node only bootstraps the verified NSH CLI in scripts/nsh.mjs.
+[tools]
+node = "24.22.1"
+
+[tasks.setup]
+run = "node scripts/nsh.mjs --version"
+
+[tasks.dev]
+run = "node scripts/nsh.mjs run"
+
+[tasks.test]
+run = "node scripts/nsh.mjs test tests"
+
+[tasks.check]
+run = "node scripts/nsh.mjs check"
+
+[tasks.native]
+run = "node scripts/nsh.mjs native"
+
+[tasks.bench]
+run = "node scripts/nsh.mjs test bench --release"
+
+[tasks.build]
+run = "node scripts/nsh.mjs package"
+
+[tasks.build-macos]
+run = "node scripts/nsh.mjs package macos"
+
+[tasks.build-linux]
+run = "node scripts/nsh.mjs package linux"
+
+[tasks.build-windows]
+run = "node scripts/nsh.mjs package windows"

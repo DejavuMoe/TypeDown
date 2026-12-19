@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.host }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-15, windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache NSH releases
+        uses: actions/cache@v4
+        with:
+          path: |
+            .tools/nsh
+            .tools/targets
+          key: nsh-${{ runner.os }}-${{ hashFiles('scripts/nsh-release.json') }}
+      - name: Install Linux host dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-1 libvulkan1 xvfb xauth fonts-noto-cjk lld
+      - name: Check source
+        run: node scripts/nsh.mjs check
+      - name: Native UI tests on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node scripts/nsh.mjs native
+      - name: Native UI tests
+        if: runner.os != 'Linux'
+        run: node scripts/nsh.mjs native
+      - name: Package desktop app
+        run: node scripts/nsh.mjs package
+      - name: Prepare Windows archives
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item dist/windows/TypeDown.zip "TypeDown-${{ github.ref_name }}-windows-x64.zip"
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (Test-Path $iscc) {
+            & $iscc (Resolve-Path dist/windows/TypeDown.iss)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $installer = Get-ChildItem dist/windows -Filter 'TypeDown-setup.exe' -Recurse | Select-Object -First 1
+            if (-not $installer) { throw 'Inno Setup completed without TypeDown-setup.exe' }
+            Copy-Item $installer.FullName "TypeDown-${{ github.ref_name }}-windows-x64-setup.exe"
+          }
+      - name: Prepare macOS archive
+        if: runner.os == 'macOS'
+        shell: bash
+        run: ditto -c -k --sequesterRsrc --keepParent dist/macos/TypeDown.app "TypeDown-${{ github.ref_name }}-macos-arm64.zip"
+      - name: Prepare Linux archive
+        if: runner.os == 'Linux'
+        run: cp dist/linux/TypeDown.tar.gz "TypeDown-${{ github.ref_name }}-linux-x64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.host }}
+          path: TypeDown-*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate SHA-256 checksums
+        working-directory: artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          find . -maxdepth 1 -type f -name 'TypeDown-*' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+      - name: Publish release and assets
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/TypeDown-*
+            artifacts/SHA256SUMS.txt

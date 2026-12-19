@@ -1,0 +1,5 @@
+{
+  "extends": "./.nsh/tsconfig.json",
+  "compilerOptions": { "noFallthroughCasesInSwitch": true, "noUnusedLocals": true },
+  "include": ["App.tsx", "src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts", "tests/**/*.tsx", "bench/**/*.ts"]
+}

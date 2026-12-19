@@ -1,0 +1,222 @@
+// Development only. Keep the CLI and its platform runtime together.
+import { deepStrictEqual } from 'node:assert'
+import { createHash } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { crc32, deflateRawSync } from 'node:zlib'
+import release from './nsh-release.json' with { type: 'json' }
+
+const target = { darwin: 'macos', win32: 'windows', linux: 'linux' }[process.platform]
+const machine = `${target}-${process.arch === 'x64' ? 'x86_64' : process.arch}`
+if (!release.hashes[machine]) throw Error(`Unsupported build host ${machine}`)
+const windows = target === 'windows'
+const windowsTar = resolve(process.env.SystemRoot || 'C:/Windows', 'System32/tar.exe')
+const tar = windows && existsSync(windowsTar) ? windowsTar : 'tar'
+const runnerFlags = '-C opt-level=z -C panic=abort -C debuginfo=0 -C strip=symbols'
+const dir = resolve('.tools/nsh')
+const binary = resolve(dir, 'nsh/bin', windows ? 'nsh.exe' : 'nsh')
+async function install(id, directory) {
+  const zip = id.startsWith('windows-')
+  const name = `nsh-${id}.${zip ? 'zip' : 'tar.gz'}`
+  const cache = resolve('.tools/targets', target, name)
+  const file = id === machine && existsSync(cache) ? cache : resolve(directory, name)
+  const verified = data => createHash('sha256').update(data).digest('hex') === release.hashes[id]
+  mkdirSync(directory, { recursive: true })
+  if (!existsSync(file) || !verified(readFileSync(file))) {
+    const response = await fetch(`https://github.com/longbridge/nsh/releases/download/v${release.version}/${name}`)
+    if (!response.ok) throw Error(`${name} HTTP ${response.status}`)
+    const data = await response.bytes()
+    if (!verified(data)) throw Error(`Invalid checksum for ${name}`)
+    writeFileSync(file, data)
+  }
+  if (zip && target === 'linux') execFileSync('unzip', ['-qo', file, '-d', directory])
+  else execFileSync(tar, ['-xf', file, '-C', directory])
+}
+
+async function runtime(platform) {
+  if (platform === target) return
+  if (platform === 'macos') throw Error('Build and sign the macOS application on macOS.')
+  const destination = resolve(dir, 'nsh/runtime', platform)
+  const id = `${platform}-x86_64`
+  const stamp = resolve(destination, '.release')
+  if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== release.hashes[id]) {
+    // Never unpack a foreign CLI on top of the host toolchain.
+    const folder = resolve('.tools/targets', platform)
+    await install(id, folder)
+    cpSync(resolve(folder, 'nsh/runtime', platform), destination, { recursive: true })
+    writeFileSync(stamp, release.hashes[id])
+  }
+  // The target's linker is not executable on the host. Prefer an explicit
+  // host linker (for Linux it also needs the target GTK shared libraries).
+  if (!process.env.NSH_LLD) {
+    const rust = spawnSync('rustc', ['--print', 'target-libdir'], { encoding: 'utf8' })
+    if (rust.status === 0) {
+      const lld = resolve(rust.stdout.trim(), '../bin', windows ? 'rust-lld.exe' : 'rust-lld')
+      if (existsSync(lld)) process.env.NSH_LLD = lld
+    }
+  }
+}
+if (!existsSync(binary)) {
+  rmSync(resolve(dir, 'nsh'), { recursive: true, force: true })
+  await install(machine, dir)
+}
+const actual = execFileSync(binary, ['--version'], { encoding: 'utf8' }).split(/\s+/)[1]
+if (actual !== release.version) throw Error(`Expected nsh ${release.version}, found ${actual} in ${dir}`)
+
+function run(...args) {
+  const env = { ...process.env }
+  if (!env.HOME && !env.USERPROFILE) env.HOME = resolve('.tools/home')
+  const packaging = args[0] === 'package' && !args.includes('--help')
+  if (packaging) Object.assign(env, {
+    NO_COLOR: '1', RUSTFLAGS: runnerFlags, CARGO_PROFILE_RUNNER_OPT_LEVEL: 'z', CARGO_PROFILE_RUNNER_PANIC: 'abort',
+    CARGO_PROFILE_RUNNER_STRIP: 'symbols', CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '1',
+  })
+  const result = spawnSync(binary, args, { stdio: packaging ? ['inherit', 'pipe', 'pipe'] : 'inherit', env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+  if (result.stdout) process.stdout.write(result.stdout)
+  if (result.stderr) process.stderr.write(result.stderr)
+  if (result.error) throw result.error
+  if (result.status !== 0) process.exit(result.status ?? 1)
+  if (packaging) {
+    const log = result.stdout + result.stderr
+    if (!/Linked the runner without \d+ parts/.test(log) && /has the prebuilt one|untrimmed|using (?:the )?(?:prebuilt|full) runner/i.test(log)) {
+      throw Error('NSH fell back to a generic runtime. Check the target linker before distributing this package.')
+    }
+    if (windows && args[2] === 'windows' && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg)) &&
+        !/Linked the runner without \d+ parts/.test(log)) trimmedRunner(env)
+  }
+}
+
+// NSH 0.10.1 conservatively enables networking for any image, math for RichEditor
+// and highlighting for Editor. Build the generated offline Windows runner explicitly.
+function trimmedRunner(env) {
+  const rc = globSync('Windows Kits/10/bin/*/x64/rc.exe', { cwd: env['ProgramFiles(x86)'] }).sort().at(-1)
+  if (!rc) throw Error('The Windows SDK resource compiler is required for the offline runner.')
+  const icon = 'dist/windows/TypeDown/nsh/icon.ico'
+  const hash = createHash('sha256').update(readFileSync(icon)).digest('hex').slice(0, 16)
+  const resource = resolve(`.tools/icon-${hash}.res`)
+  writeFileSync('.tools/app.rc', `1 ICON "${icon}"\n`)
+  execFileSync(resolve(env['ProgramFiles(x86)'], rc), ['/nologo', '/fo', resource, '.tools/app.rc'])
+  const features = 'js,svg,editor,rich-editor'
+  const linker = (() => {
+    if (spawnSync('where.exe', ['rust-lld.exe'], { stdio: 'ignore' }).status === 0) return 'rust-lld.exe'
+    const rust = spawnSync('rustc', ['--print', 'target-libdir'], { encoding: 'utf8' })
+    if (rust.status === 0) {
+      const candidate = resolve(rust.stdout.trim(), '../bin', 'rust-lld.exe')
+      if (existsSync(candidate)) return candidate
+    }
+    console.warn('rust-lld.exe is unavailable; using the default MSVC linker.')
+    return undefined
+  })()
+  const linkerArgs = linker ? ['-C', `linker=${linker}`, '-C', 'linker-flavor=lld-link'] : []
+  const cargo = ['rustc', '--manifest-path', '.nsh/rust/windows-app/Cargo.toml',
+    '--locked', '--profile', 'runner', '--target-dir', 'target/lean',
+    '--no-default-features', '--features', features, '--', '-C', `link-arg=${resource}`, '-C', 'link-arg=/OPT:REF',
+    '-C', 'link-arg=/OPT:ICF', ...linkerArgs, '-C', 'link-arg=/Brepro']
+  console.log(`Offline Windows runner keeps ${features} and leaves out net,highlight,math,webp,zlib,crypto`)
+  try {
+    execFileSync('cargo', [...cargo.slice(0, 3), '--offline', ...cargo.slice(3)], { env, stdio: 'inherit' })
+  } catch {
+    console.warn('Offline Windows runner build failed; retrying with the locked Cargo cache and network access.')
+    execFileSync('cargo', cargo, { env, stdio: 'inherit' })
+  }
+  cpSync('target/lean/runner/nsh-app--windows-app.exe', 'dist/windows/TypeDown/TypeDown.exe')
+}
+
+// The portable package is small enough for classic ZIP. Keep timestamps reproducible.
+function zipWindows() {
+  const cwd = resolve('dist/windows'), body = [], directory = []
+  const files = readdirSync(resolve(cwd, 'TypeDown'), { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile()).map(e => resolve(e.parentPath, e.name).slice(cwd.length + 1).replaceAll('\\', '/')).sort()
+  const u16 = n => Buffer.from([n, n >> 8])
+  const u32 = n => Buffer.concat([u16(n), u16(n >>> 16)])
+  let offset = 0
+  for (const path of files) {
+    const data = readFileSync(resolve(cwd, path)), name = Buffer.from(path)
+    const packed = deflateRawSync(data, { level: 9 })
+    const header = Buffer.concat([u16(20), u16(0x800), u16(8), u16(0), u16(33), u32(crc32(data)),
+      u32(packed.length), u32(data.length), u16(name.length), u16(0)])
+    body.push(u32(0x04034b50), header, name, packed)
+    directory.push(u32(0x02014b50), u16(20), header, Buffer.alloc(10), u32(offset), name)
+    offset += 30 + name.length + packed.length
+  }
+  const index = Buffer.concat(directory), count = u16(files.length), zip = resolve(cwd, 'TypeDown.zip')
+  writeFileSync(zip, Buffer.concat([...body, index, u32(0x06054b50), u32(0), count, count, u32(index.length), u32(offset), u16(0)]))
+  const check = mkdtempSync(resolve('.tools/verify-zip-'))
+  try {
+    // 7-Zip can optimize Deflate blocks across multiple passes. Node remains the no-install path.
+    const archive = resolve(check, 'portable.zip')
+    const packed = spawnSync('7z', ['a', '-tzip', '-mm=Deflate', '-mx=9', '-mpass=15', '-mfb=258',
+      '-mtc=off', '-mtm=off', '-mta=off', archive, ...files], { cwd, windowsHide: true })
+    if (packed.status === 0 && readFileSync(archive).length < readFileSync(zip).length) {
+      cpSync(archive, zip)
+      console.log('Applied multipass level-9 Deflate')
+    }
+    execFileSync(tar, ['-xf', zip, '-C', check])
+    const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex')
+    for (const file of files) deepStrictEqual(digest(resolve(check, file)), digest(resolve(cwd, file)))
+    console.log(`Verified ${files.length} ZIP members by SHA-256`)
+  } finally { rmSync(check, { recursive: true }) }
+}
+
+function stripWindows() {
+  const cwd = resolve('dist/windows')
+  const exe = resolve(cwd, 'TypeDown/TypeDown.exe')
+  function hasSymbols() {
+    const data = readFileSync(exe), pe = data.readUInt32LE(0x3c)
+    return data.readUInt32LE(pe + 12) !== 0 || data.readUInt32LE(pe + 16) !== 0
+  }
+  if (!hasSymbols()) return
+  const rust = spawnSync('rustc', ['--print', 'target-libdir'], { encoding: 'utf8' })
+  const tools = ['llvm-strip', 'strip']
+  if (!rust.status && rust.stdout) tools.push(resolve(rust.stdout.trim(), '../bin/llvm-strip' + (windows ? '.exe' : '')))
+  for (const tool of tools) {
+    const result = spawnSync(tool, ['--strip-all', exe], { encoding: 'utf8' })
+    if (result.error?.code === 'ENOENT') continue
+    if (result.status !== 0) throw result.error ?? Error(result.stderr)
+    if (hasSymbols()) throw Error(`${tool} left COFF symbols in TypeDown.exe`)
+    return
+  }
+  console.warn('COFF symbols remain. Install llvm-strip to trim the Windows package.')
+}
+
+// Check the effective manifest in the finished application, including NSH's
+// defaults. A new capability or a change in defaults needs explicit review.
+function verifyPackage(platform) {
+  const app = platform === 'macos' ? 'TypeDown.app/Contents/Resources' : 'TypeDown'
+  const manifest = resolve('dist', platform, app, 'nsh/capabilities.json')
+  deepStrictEqual(JSON.parse(readFileSync(manifest, 'utf8')), {
+    network: { hosts: [], http: [] }, process: { execute: [], exit: false, env: [] },
+    fs: { read: ['/', '${dataDir}'], write: ['/', '${dataDir}'] },
+    statusBar: false, clipboard: true, picker: true, application: true, homeDir: true,
+    openUrl: false, windows: { kinds: ['normal', 'dialog'] },
+  })
+}
+const [task, ...args] = process.argv.slice(2)
+function suite(folder, ...flags) {
+  const files = readdirSync(folder).filter(file => /\.test\.tsx?$/.test(file)).sort()
+  if (!files.length) throw Error(`No tests found in ${folder}`)
+  for (const file of files) run('test', `${folder}/${file}`, ...flags)
+}
+switch (task) {
+  case 'check':
+    run('check')
+    suite('tests')
+    break
+  case 'test':
+    if (['tests', 'bench'].includes(args[0])) suite(...args)
+    else run(task, ...args)
+    break
+  case 'native': run('test', 'tests/ui.test.ts', '--target', target, '--headless', ...args); break
+  case 'package': {
+    if (args.includes('--help')) { run('package', '--help'); break }
+    const platform = args[0] ?? target
+    if (!['macos', 'windows', 'linux'].includes(platform)) throw Error(`Unsupported target ${platform}`)
+    await runtime(platform)
+    run('package', '--target', platform, '-o', `dist/${platform}`, ...(platform === 'macos' ? ['--sign', '-'] : []), ...args.slice(1))
+    verifyPackage(platform)
+    if (platform === 'windows') { stripWindows(); zipWindows() }
+    break
+  }
+  default: run(task ?? '--version', ...args)
+}

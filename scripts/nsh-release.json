@@ -1,0 +1,11 @@
+{
+  "version": "0.10.1",
+  "hashes": {
+    "linux-arm64": "5930aa77a4ad1d809f06dabf4dafd65f474e6ac0e751d51923c14e68a4e3acbf",
+    "linux-x86_64": "2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6",
+    "macos-arm64": "cc5d47a2b914517ccf87d1077562daf8c4f1849ae2bd5a885290642f1aa50678",
+    "macos-x86_64": "c30785be36c32b79ab788fd0aa60a2b316a4bb188a43daf3311490b36f7835e3",
+    "windows-arm64": "925eee18999207fdc5fec95db7b54af9003e67ba26c4bd89baf33cb0905fac76",
+    "windows-x86_64": "85f8fd4be215834b92863a0fe882bab6fd4a35873017730331e6d3f253d0b896"
+  }
+}

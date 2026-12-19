@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request: {}
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: ${{ matrix.host }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-15, windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache NSH releases
+        uses: actions/cache@v4
+        with:
+          path: |
+            .tools/nsh
+            .tools/targets
+          key: nsh-${{ runner.os }}-${{ hashFiles('scripts/nsh-release.json') }}
+      - name: Install Linux host dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-1 libvulkan1 xvfb xauth fonts-noto-cjk lld
+      - name: Type and headless tests
+        run: node scripts/nsh.mjs check
+      - name: Release tests
+        run: node scripts/nsh.mjs test tests --release
+      - name: Native UI tests on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node scripts/nsh.mjs native
+      - name: Native UI tests
+        if: runner.os != 'Linux'
+        run: node scripts/nsh.mjs native
+      - name: Release benchmark
+        run: node scripts/nsh.mjs test bench --release
+      - name: Package desktop app
+        run: node scripts/nsh.mjs package
