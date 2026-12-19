@@ -366,23 +366,35 @@ export function createDocument(source: string, path = '', reading = false) {
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
       new RichEditorPlugin('typedown-find').filterTransaction(tr => observe(editor, tr))] })
   cacheTree(editor, tree)
+  let pendingTask: { run: () => void; timer?: ReturnType<typeof setTimeout> } | undefined
+  let applyingTask = false
+  const flushTask = () => {
+    const task = pendingTask
+    if (!task || applyingTask) return
+    pendingTask = undefined
+    clearTimeout(task.timer)
+    applyingTask = true
+    try { task.run() } finally { applyingTask = false }
+  }
   // The native "- " rule has made a bullet by the time "[ ] " follows it. The typed marker then turns that item
   // into a task, lifted out of a list that holds other bullets.
   editor.on('transaction', event => {
-    if (!live || (event as { origin?: string }).origin !== 'input') return
+    if (applyingTask || !live || (event as { origin?: string }).origin !== 'input') return
     const { head, anchor } = editor.selection, at = resolve(editor, head ?? 0)
     const marker = head === anchor && at.parent === 'paragraph' ? editor.textBetween(at.start, head) : ''
     if (head! - at.start !== 4 || !/^\[[ xX]\] $/.test(marker)) return
     const item = resolve(editor, at.start - 1), list = resolve(editor, item.start - 1)
     if (item.parent !== 'listItem' || item.index || list.parent !== 'bulletList') return
     const lift = !list.index && item.end + 1 === list.end ? [] : [liftListItem('listItem')]
-    // The view is still laying out the new bullet, so the item changes a frame later if the marker is intact.
-    requestAnimationFrame(() => {
+    // A display frame is absent in headless tests, so use a timer and flush it before any snapshot.
+    clearTimeout(pendingTask?.timer)
+    const task: { run: () => void; timer?: ReturnType<typeof setTimeout> } = pendingTask = { run: () => {
       const now = live ? editor.selection.head ?? 0 : -1
       if (now >= head! && resolve(editor, now).start === at.start && editor.textBetween(at.start, head) === marker)
         editor.run(chain([deleteRange({ from: at.start, to: head }), ...lift, command('toggleTaskList'),
           updateAttributes('taskItem', { checked: marker[1] !== ' ' })]))
-    })
+    } }
+    task.timer = setTimeout(flushTask, 0)
   })
   // Unedited blocks are written back exactly as they were read. Metadata that was added opens the file, in place
   // of the blank lines the first block came with. A part of the document is written without the file's lead and tail.
@@ -417,6 +429,7 @@ export function createDocument(source: string, path = '', reading = false) {
   // The Markdown between two positions. Whole blocks keep the file's spelling, cut ones keep their selected
   // text, and a selection inside one text block is spelled inline, or as it stands in code.
   function slice(from: number, to: number) {
+    flushTask()
     const cut = (nodes: Node[], pos: number): Node[] => nodes.flatMap(n => {
       const start = pos, end = pos += sizeOf(n)
       if (end <= from || start >= to) return []
@@ -431,11 +444,14 @@ export function createDocument(source: string, path = '', reading = false) {
   }
   let revision = editor.revision, saved = source, live = true
   function snapshot() {
+    flushTask()
     if (revision !== editor.revision) saved = serialize(richTree(editor).content!)
     revision = editor.revision
     return saved
   }
   function dispose() {
+    clearTimeout(pendingTask?.timer)
+    pendingTask = undefined
     if (live) editor.dispose()
     live = false
     cacheTree(editor)
