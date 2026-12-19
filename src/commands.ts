@@ -1,6 +1,7 @@
 import { Storage, computed, effect, keymap, locale, platform, setColorScheme, signal } from 'nsh'
-import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, command, deleteColumn, deleteRow, deleteTable,
-  insertContentAt, insertTable, type CommandItem, type RichCommand } from 'nsh/base'
+import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, command, deleteColumn, deleteRow,
+  deleteTable, insertContentAt, insertTable, scrollIntoView, setTextSelection, unsetAllMarks, type CommandItem,
+  type RichCommand } from 'nsh/base'
 import { Menu, type MenuItem } from 'nsh/desktop'
 import type { Workspace } from './workspace'
 
@@ -43,10 +44,23 @@ export function loadPreferences(raw: string | null) {
 
 const rich = (name: string, args?: Record<string, unknown>): Run => w => w.edit(command(name, args))
 const native = (c: RichCommand): Run => w => w.edit(c)
+const text = (value: string) => ({ type: 'text', text: value })
+const code = (language: string, value: string) => ({ type: 'codeBlock', attrs: { language }, content: [text(value)] })
 // A block goes in whole at the caret: the paragraph there is split around it.
-const block = (language: string, text: string): Run => w => w.edit(insertContentAt(
-  w.active().editor()?.selection.head,
-  { type: 'codeBlock', attrs: { language }, content: [{ type: 'text', text }] }))
+const block = (node: unknown): Run => w => w.edit(insertContentAt(w.active().editor()?.selection.head, node))
+// Dollar signs go around the selection, which stays selected between them. An empty one leaves the caret inside.
+const math: Run = w => {
+  const { type, anchor = 0, head = 0 } = w.active().editor()?.selection ?? {}, from = Math.min(anchor, head)
+  const to = Math.max(anchor, head), marks = [insertContentAt(to, text('$')), insertContentAt(from, text('$'))]
+  if (type === 'text') w.edit(chain([...marks, setTextSelection(from + 1, to + 1)]))
+}
+// Metadata opens the document. The caret goes to its title, or into the metadata that is already there.
+const frontMatter: Run = w => {
+  const first = w.active().editor()?.nodeAt(0), has = first?.type === 'codeBlock' && !first.attrs?.fenced &&
+    /^(?:yaml|toml)$/.test(String(first.attrs?.language))
+  w.edit(chain([...(has ? [] : [insertContentAt(0, code('yaml', '---\ntitle: \n---'))]),
+    setTextSelection(has ? 5 : 12), scrollIntoView()]))
+}
 const flip = (key: 'focus' | 'typewriter'): Run => w => w[key].update(on => !on)
 export const commands: Row[] = [
   ['file', 'new', '新建', 'New', 'mod+n|mod+n mod+t', w => w.newTab()],
@@ -62,10 +76,13 @@ export const commands: Row[] = [
   ['file', 'close', '关闭标签页', 'Close Tab', 'mod+w', w => w.close()],
   ['file', 'reopen', '重新打开已关闭文件', 'Reopen Closed File', 'mod+shift+t', w => w.reopen()],
   ['file', 'settings', '设置…', 'Settings…', 'mod+,', w => w.showPanel('settings')],
+  ['edit', 'copyMarkdown', '复制为 Markdown', 'Copy as Markdown', 'mod+shift+c', w => w.copyMarkdown()],
+  ['edit', 'pastePlain', '粘贴为纯文本', 'Paste as Plain Text', 'mod+shift+v', w => w.pastePlain()],
   ['edit', 'find', '查找', 'Find', 'mod+f', w => w.finder.open()],
   ['edit', 'replace', '查找和替换', 'Find and Replace', 'mod+h|mod+alt+f', w => w.finder.open(true)],
   ['edit', 'findNext', '查找下一个', 'Find Next', 'f3|mod+g', w => w.finder.move(1)],
   ['edit', 'findPrevious', '查找上一个', 'Find Previous', 'shift+f3|mod+shift+g', w => w.finder.move(-1)],
+  ['edit', 'findInFolder', '在文件夹中查找…', 'Find in Folder…', 'mod+shift+f', w => w.showPanel('search')],
   ['paragraph', 'paragraph', '正文', 'Paragraph', 'mod+0', rich('setParagraph')],
   ...[1, 2, 3, 4, 5, 6].map((n): Row =>
     ['paragraph', 'heading' + n, '标题 ' + n, 'Heading ' + n, 'mod+' + n, rich('toggleHeading', { level: n })]),
@@ -74,17 +91,28 @@ export const commands: Row[] = [
   ['paragraph', 'bulletList', '无序列表', 'Unordered List', 'mod+shift+]|mod+alt+u', rich('toggleBulletList')],
   ['paragraph', 'taskList', '任务列表', 'Task List', 'mod+shift+x', rich('toggleTaskList')],
   ['paragraph', 'codeBlock', '代码块', 'Code Fences', 'mod+shift+k|mod+alt+c', rich('toggleCodeBlock')],
-  ['paragraph', 'mathBlock', '公式块', 'Math Block', 'mod+shift+m|mod+alt+b', block('latex', '$$\nE = mc^2\n$$')],
+  ['paragraph', 'mathBlock', '公式块', 'Math Block', 'mod+shift+m|mod+alt+b',
+    block(code('latex', '$$\nE = mc^2\n$$'))],
   ['paragraph', 'mermaid', 'Mermaid 图表', 'Mermaid Diagram', '',
-    block('mermaid', 'flowchart LR\n  A[Start] --> B[Finish]')],
+    block(code('mermaid', 'flowchart LR\n  A[Start] --> B[Finish]'))],
+  ['paragraph', 'footnote', '插入脚注', 'Insert Footnote', 'mod+alt+n', w => w.footnote()],
+  ['paragraph', 'toc', '插入目录 [TOC]', 'Table of Contents', '',
+    block({ type: 'paragraph', content: [text('[TOC]')] })],
+  ['paragraph', 'frontMatter', '文稿元数据', 'Front Matter', '', frontMatter],
   ['paragraph', 'rule', '分隔线', 'Horizontal Rule', '', rich('setHorizontalRule')],
   ['paragraph', 'table', '插入表格', 'Insert Table', 'mod+t|mod+alt+t',
     native(insertTable({ rows: 3, cols: 3, withHeaderRow: true }))],
   ['format', 'bold', '粗体', 'Bold', 'mod+b', rich('toggleBold')],
   ['format', 'italic', '斜体', 'Italic', 'mod+i', rich('toggleItalic')],
+  ['format', 'underline', '下划线', 'Underline', 'mod+u', rich('toggleUnderline')],
   ['format', 'strike', '删除线', 'Strikethrough', 'alt+shift+5|ctrl+shift+`', rich('toggleStrike')],
+  ['format', 'highlight', '高亮', 'Highlight', 'mod+shift+h', rich('toggleHighlight')],
   ['format', 'code', '行内代码', 'Inline Code', 'mod+shift+`', rich('toggleCode')],
+  ['format', 'math', '行内公式', 'Inline Math', 'mod+alt+m|ctrl+m', math],
   ['format', 'link', '链接…', 'Link…', 'mod+k', w => w.showPanel('link')],
+  ['format', 'image', '插入图片…', 'Insert Image…', 'mod+shift+i|mod+ctrl+i', w => w.image()],
+  ['format', 'clearFormat', '清除格式', 'Clear Formatting', 'mod+\\', native(unsetAllMarks())],
+  ['format', 'spacing', '添加中西文间距', 'Add CJK-Latin Spacing', 'mod+alt+s', w => w.spacing()],
   ['table', 'addRowBefore', '在上方插入行', 'Insert Row Above', '', native(addRowBefore())],
   ['table', 'addRowAfter', '在下方插入行', 'Insert Row Below', 'mod+enter', native(addRowAfter())],
   ['table', 'deleteRow', '删除行', 'Delete Row', 'mod+shift+backspace', native(deleteRow())],
@@ -92,6 +120,9 @@ export const commands: Row[] = [
   ['table', 'addColumnAfter', '在右侧插入列', 'Insert Column Right', '', native(addColumnAfter())],
   ['table', 'deleteColumn', '删除列', 'Delete Column', '', native(deleteColumn())],
   ['table', 'deleteTable', '删除表格', 'Delete Table', '', native(deleteTable())],
+  ['table', 'alignLeft', '左对齐', 'Align Left', '', w => w.align('left')],
+  ['table', 'alignCenter', '居中', 'Align Center', '', w => w.align('center')],
+  ['table', 'alignRight', '右对齐', 'Align Right', '', w => w.align('right')],
   ['view', 'palette', '命令面板…', 'Command Palette…', 'mod+shift+p', w => w.showPanel('commands')],
   ['view', 'sidebar', '切换侧栏', 'Toggle Sidebar', 'mod+shift+l', w => w.showSide()],
   ['view', 'outline', '显示大纲', 'Show Outline', 'mod+shift+1|mod+ctrl+1', w => w.showSide('outline')],
@@ -109,7 +140,9 @@ export const commands: Row[] = [
 ]
 const groups: Record<string, [string, string]> = { file: ['文件', 'File'], edit: ['编辑', 'Edit'],
   paragraph: ['段落', 'Paragraph'], format: ['格式', 'Format'], table: ['表格', 'Table'], view: ['视图', 'View'] }
-const editing = ['paragraph', 'format', 'table'], divider: MenuItem = { type: 'separator' }
+// The formatting groups and the plain paste act on the rich editor, and take their keys only while it has the focus.
+const editing = ['paragraph', 'format', 'table', 'pastePlain'], divider: MenuItem = { type: 'separator' }
+const held = (w: Workspace, row: Row) => w.editing() || !editing.includes(row[0]) && !editing.includes(row[1])
 const roles = (...names: string[]) => names.map(role => (role ? { role } : divider) as MenuItem)
 export const keysOf = (row: Row, apple = mac) =>
   (row[4].split('|')[+apple] ?? row[4].split('|')[0]).split(' ').filter(Boolean)
@@ -122,9 +155,8 @@ export function run(w: Workspace, id: string) {
 // One table feeds the application menu, the overflow and table menus, the palette and the key bindings.
 // A formatting key is listed only while the rich editor has the focus, so no menu takes it from another input.
 export function menu(w: Workspace, group: string): MenuItem[] {
-  const keys = w.editing() || !editing.includes(group)
   return commands.filter(row => row[0] === group).map(row => ({ label: t(row[2], row[3]), when: 'always',
-    shortcut: keys ? keysOf(row)[0] : undefined, checked: row[6]?.(w), onSelect: () => run(w, row[1]) }))
+    shortcut: held(w, row) ? keysOf(row)[0] : undefined, checked: row[6]?.(w), onSelect: () => run(w, row[1]) }))
 }
 export function menus(w: Workspace, application = false): MenuItem[] {
   const edit = roles('undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', '')
@@ -140,7 +172,7 @@ export function installCommands(w: Workspace) {
   effect(() => { if (w.ready()) Menu.setApplicationMenu(menus(w, true)) })
   // Formatting keys belong to the rich editor only while it has the focus, so other inputs keep their own editing.
   effect(() => {
-    const active = commands.filter(row => w.editing() || !editing.includes(row[0]))
+    const active = commands.filter(row => held(w, row))
     if (!w.ready() || w.panel()) return
     const keys = active.flatMap(row => keysOf(row).map(key => [key, () => run(w, row[1])]))
     return keymap.bind(Object.fromEntries(keys), options)

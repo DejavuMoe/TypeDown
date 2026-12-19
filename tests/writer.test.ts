@@ -1,0 +1,235 @@
+import { randomUUID } from 'crypto'
+import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
+import { basename, dirname, join, resolve } from 'path'
+import { pathToFileURL } from 'url'
+import { expect, open, test } from 'nsh/test'
+
+// The writer's commands in the simulated desktop: the clipboard, the file picker, dropped files and a folder on disk.
+const size = { platform: 'windows', width: 1090, height: 750, locale: 'zh-CN' } as const
+type App = Awaited<ReturnType<typeof open>>
+const png = (fill: number) => Uint8Array.from({ length: 48 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill)
+async function source(app: App) {
+  if (!app.shows('id:source')) await app.keyboard.press('mod+/')
+  await app.waitFor('id:source')
+  return app.value('id:source')
+}
+// Runs a command by its name in the palette.
+async function command(app: App, name: string) {
+  await app.keyboard.press('mod+shift+p')
+  await app.type('label:搜索命令', name)
+  await app.keyboard.press('enter')
+}
+async function clean(folder: string): Promise<void> {
+  for (const name of await readdir(folder))
+    await ((await lstat(join(folder, name))).isDirectory() ? clean(join(folder, name)) : unlink(join(folder, name)))
+  await rmdir(folder)
+}
+// A folder of its own for one test, removed when the test ends. `files` are written into it first.
+async function inFolder(files: Record<string, string | Uint8Array>, body: (root: string) => Promise<void>) {
+  const root = resolve(`.typedown-writer-${randomUUID()}`)
+  await mkdir(root, { mode: 0o700 })
+  try {
+    for (const [name, data] of Object.entries(files)) {
+      await mkdir(dirname(join(root, name)), { recursive: true })
+      await writeFile(join(root, name), data)
+    }
+    await body(root)
+  } finally {
+    if (dirname(root) !== resolve('.') || !basename(root).startsWith('.typedown-writer-')) throw Error('Bad test directory')
+    await clean(root)
+  }
+}
+const launched = (root: string, file: string, more: Record<string, unknown> = {}) => open('../App.tsx', { ...size,
+  modules: { 'nsh/desktop': { 'Application.launch': { args: [file], cwd: root }, ...more } } })
+
+test('a selection is copied as Markdown, the whole document without one, and clipboard text is pasted as it stands', async () => {
+  const app = await open('../App.tsx', { ...size, clipboard: '**not bold**\r\n\r\n\r\n# no heading' })
+  await app.type('id:rich', '前')
+  await app.keyboard.press('mod+shift+v')
+  // Two lines make two paragraphs of plain text, which the file spells with escapes.
+  await app.waitUntil(() => app.texts().includes('# no heading'))
+  expect(await source(app)).toBe('前\\*\\*not bold\\*\\*\n\n\\# no heading')
+  await app.keyboard.press('mod+/')
+  await app.keyboard.press('mod+n')
+  await app.paste('id:rich', { text: '# 标题\n\n一段 **粗体** 与 ==高亮==。\n\n* 甲\n* 乙' })
+  await app.keyboard.press('mod+shift+c')
+  await app.waitFor('text:已复制为 Markdown')
+  expect(app.clipboard()).toBe('# 标题\n\n一段 **粗体** 与 ==高亮==。\n\n* 甲\n* 乙')
+  // The caret stands after 乙. Three characters back the selection crosses into the item before it.
+  for (let i = 0; i < 3; i++) await app.keyboard.press('shift+left')
+  await app.keyboard.press('mod+shift+c')
+  await app.waitUntil(() => app.clipboard() === '* 甲\n* 乙')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:source')
+  await app.keyboard.press('mod+shift+c')
+  await app.waitUntil(() => app.clipboard()?.startsWith('# 标题') === true)
+  // In the source the clipboard goes in at the caret, as the text it is.
+  await command(app, '粘贴为纯文本')
+  await app.waitUntil(() => app.value('id:source')?.split('# 标题').length === 3)
+}, 25000)
+
+test('plain paste keeps one line in a table cell and the lines of a code block', async () => {
+  const app = await open('../App.tsx', { ...size, clipboard: 'one\n\n  two  \nthree' })
+  await command(app, 'Insert Table')
+  await app.keyboard.press('mod+shift+v')
+  await app.waitUntil(() => app.texts().includes('one two three'))
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', '``` ')
+  await app.keyboard.press('mod+shift+v')
+  await app.waitUntil(() => app.texts().some(text => text.includes('three')))
+  expect(await source(app)).toBe('```\none\n\n  two  \nthree\n```')
+}, 20000)
+
+test('find in folder lists the matching lines, and a chosen line opens its file with the match selected', async () => {
+  await inFolder({ 'a.md': '# A\n\n这里有 needle 一处。\n', 'sub/b.md': '第一行\n\n' + '填充\n\n'.repeat(30) + '深处的 Needle 在此\n',
+    'c.txt': 'needle in a text file' }, async root => {
+    const app = await launched(root, 'a.md')
+    await app.waitFor('id:heading-0')
+    await app.type('id:rich', '未保存 ')
+    await app.keyboard.press('mod+shift+f')
+    await app.waitFor('id:chooser')
+    expect(app.texts().some(text => text.includes(root))).toBe(true)
+    await app.type('label:在文件夹的 Markdown 文稿中查找', 'needle')
+    await app.waitFor('text:63  深处的 Needle 在此')
+    // The edited tab is searched as it stands, and the text file is not searched at all.
+    expect(app.texts().filter(text => /^\d+  /.test(text))).toEqual(['3  这里有 needle 一处。', '63  深处的 Needle 在此'])
+    expect(app.texts().includes(join('sub', 'b.md'))).toBe(true)
+    await app.keyboard.press('down')
+    await app.keyboard.press('enter')
+    await app.waitFor('id:tab-1')
+    expect(app.shows('id:panel')).toBe(false)
+    await app.waitUntil(() => app.texts().includes('深处的 Needle 在此'))
+    // The match is selected, so what is typed next takes its place.
+    await app.type('id:rich', '针')
+    expect((await source(app))?.endsWith('深处的 针 在此\n')).toBe(true)
+    await app.keyboard.press('mod+shift+f')
+    await app.type('label:在文件夹的 Markdown 文稿中查找', 'needle')
+    await app.waitFor('text:3  这里有 needle 一处。')
+    expect(app.texts().filter(text => /^\d+  /.test(text))).toEqual(['3  这里有 needle 一处。'])
+    await app.keyboard.press('enter')
+    await app.waitUntil(() => !app.shows('id:panel'))
+    // The first file was open already, with its unsaved words: it is shown again, not read again.
+    expect(app.count('id:tab-2')).toBe(0)
+    expect(await source(app)).toBe('# 未保存 A\n\n这里有 needle 一处。\n')
+  })
+}, 30000)
+
+test('a picture is picked, pasted or dropped into assets beside the document and linked from there', async () => {
+  await inFolder({ 'doc.md': '图：', 'drop me.png': png(3), 'clip.jpg': Uint8Array.from([0xff, 0xd8, 0xff, 9]) }, async root => {
+    const app = await launched(root, 'doc.md')
+    await app.waitFor('text:图：')
+    app.onPick(() => [{ name: 'Pick 1.png', data: png(1) }, { name: 'Pick 1.png', data: png(1) }, { name: 'Pick 1.png', data: png(2) }])
+    await app.keyboard.press('mod+shift+i')
+    await app.waitUntil(() => app.picks().length === 1)
+    expect(app.picks()[0]).toMatchObject({ multiple: true })
+    const stored = async () => (await readdir(join(root, 'assets')).catch(() => [])).sort()
+    for (let i = 0; i < 100 && (await stored()).length < 2; i++) await app.wait(20)
+    expect(await stored()).toEqual(['Pick-1-2.png', 'Pick-1.png'])
+    await app.paste('id:rich', { files: [join(root, 'clip.jpg')] })
+    for (let i = 0; i < 100 && (await stored()).length < 3; i++) await app.wait(20)
+    await app.dropFiles('id:rich', [pathToFileURL(join(root, 'drop me.png')).href])
+    for (let i = 0; i < 100 && (await stored()).length < 4; i++) await app.wait(20)
+    expect(await stored()).toEqual(['Pick-1-2.png', 'Pick-1.png', 'clip.jpg', 'drop-me.png'])
+    expect(await readFile(join(root, 'assets', 'drop-me.png'))).toEqual(Buffer.from(png(3)))
+    await app.waitUntil(() => app.shows('id:dirty'))
+    const text = await source(app) ?? ''
+    expect(text.startsWith('![](assets/Pick-1.png)![](assets/Pick-1.png)![](assets/Pick-1-2.png)')).toBe(true)
+    expect(text.includes('![](assets/clip.jpg)') && text.includes('![](assets/drop-me.png)')).toBe(true)
+    // In source mode the picture goes in as its Markdown.
+    app.onPick(() => [{ name: 'again.png', data: png(1) }])
+    await command(app, '插入图片')
+    await app.waitUntil(() => app.value('id:source')?.includes('![](assets/again.png)') === true)
+    // The file on disk is the user's to save: importing pictures has not written it.
+    expect(await readFile(join(root, 'doc.md'), 'utf8')).toBe('图：')
+  })
+}, 30000)
+
+test('an untitled document is saved before its first picture, and a cancelled save imports nothing', async () => {
+  await inFolder({}, async root => {
+    let target: string | null = null
+    const app = await open('../App.tsx', { ...size, modules: { 'nsh/desktop': { pickSavePath: () => target } } })
+    await app.type('id:rich', '新文稿')
+    app.onPick(() => [{ name: 'first.png', data: png(1) }])
+    await app.keyboard.press('mod+shift+i')
+    await app.waitFor('text:请先保存文稿，图片将存入它旁边的 assets 文件夹')
+    await app.waitUntil(() => app.picks().length === 1)
+    await app.wait(200)
+    expect(await readdir(root)).toEqual([])
+    expect(await source(app)).toBe('新文稿')
+    await app.keyboard.press('mod+/')
+    target = join(root, 'new.md')
+    await app.keyboard.press('mod+shift+i')
+    for (let i = 0; i < 100 && !(await readdir(root)).includes('assets'); i++) await app.wait(20)
+    await app.waitUntil(() => app.texts().includes('new.md'))
+    expect((await readdir(root)).sort()).toEqual(['assets', 'new.md'])
+    expect(await readdir(join(root, 'assets'))).toEqual(['first.png'])
+    expect(await source(app)).toBe('新文稿![](assets/first.png)')
+  })
+}, 30000)
+
+test('underline, highlight and clearing act from the keyboard and the selection tools, and a typed == pair highlights', async () => {
+  const app = await open('../App.tsx', size)
+  await app.type('id:rich', '重点 word')
+  for (let i = 0; i < 4; i++) await app.keyboard.press('shift+left')
+  await app.waitFor('id:do-underline')
+  expect(app.shows('id:do-highlight')).toBe(true)
+  await app.keyboard.press('mod+u')
+  await app.press('id:do-highlight')
+  expect(await source(app)).toBe('重点 <u>==word==</u>')
+  await app.keyboard.press('mod+/')
+  await app.keyboard.press('mod+a')
+  await app.keyboard.press('mod+\\')
+  expect(await source(app)).toBe('重点 word')
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', '这是==要点==，而 a == b 不是')
+  expect(await source(app)).toBe('这是==要点==，而 a == b 不是')
+  await app.keyboard.press('mod+/')
+  await app.keyboard.press('mod+a')
+  await app.keyboard.press('mod+shift+h')
+  await app.keyboard.press('mod+shift+h')
+  expect(await source(app)).toBe('这是要点，而 a == b 不是')
+}, 25000)
+
+test('a footnote, a contents marker, metadata, inline math and spacing come from their commands', async () => {
+  const app = await open('../App.tsx', size)
+  await app.type('id:rich', '正文English')
+  await app.keyboard.press('mod+alt+n')
+  await app.type('id:rich', '注释Note')
+  await app.keyboard.press('mod+alt+n')
+  await app.type('id:rich', '续')
+  await app.keyboard.press('mod+alt+s')
+  // The mark and its note keep their spelling: only the seam in the sentence is spaced.
+  await app.waitFor('text:已添加 1 处间距')
+  await app.keyboard.press('mod+alt+m')
+  await app.type('id:rich', 'x^2')
+  expect(await source(app)).toBe('正文 English[^1]续$x^2$\n\n[^1]: 注释Note')
+  await app.keyboard.press('mod+/')
+  await command(app, '插入目录')
+  await command(app, '文稿元数据')
+  await app.type('id:rich', '题')
+  const text = await source(app) ?? ''
+  expect(text.startsWith('---\ntitle: 题\n---\n\n')).toBe(true)
+  expect(text.includes('\n\n[TOC]\n\n')).toBe(true)
+}, 25000)
+
+test('a table column is aligned from the table commands, and drawings follow the appearance', async () => {
+  const app = await open('../App.tsx', { ...size, colorScheme: 'dark' })
+  await command(app, 'Insert Table')
+  await app.type('id:rich', '名称')
+  await app.keyboard.press('tab')
+  await app.type('id:rich', '数量')
+  await command(app, '居中')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:source')
+  expect(app.value('id:source')?.split('\n')[1]).toBe('| --- | :---: | --- |')
+  await app.keyboard.press('mod+n')
+  await app.paste('id:rich', { text: ['sequenceDiagram\nA->>B: 你好\nB-->>A: 收到', 'pie title 占比\n"甲": 2\n"乙": 1',
+    'flowchart TD\nA --> B', 'gantt\ntitle 不支持'].map(code => '```mermaid\n' + code + '\n```').join('\n\n') })
+  await app.keyboard.press('mod+shift+r')
+  await app.waitFor('id:reader')
+  // Three kinds are drawn, in the dark as in the light. The fourth stays the code it is, with no note in its place.
+  expect(app.count('id:diagram-canvas')).toBe(3)
+  expect(app.texts().includes('图表保留为源码')).toBe(false)
+  await app.setColorScheme('light')
+  expect(app.count('id:diagram-canvas')).toBe(3)
+}, 25000)

@@ -1,5 +1,6 @@
 import { command, insertContentAt, insertText, setTextSelection, undo } from "nsh/base";
 import { expect, open, test } from "nsh/test";
+import { buildIndex, findMatches } from "../src/analysis";
 import { createDocument } from "../src/markdown";
 
 // The original source-fidelity cases now also preserve the final newline.
@@ -85,6 +86,7 @@ test("prose optimization leaves single-item lists and hard breaks to Markdown", 
 
 for (const [name, spelling] of [
   ["Bold", "**abc**"], ["Italic", "*abc*"], ["Strike", "~~abc~~"], ["Code", "`abc`"],
+  ["Underline", "<u>abc</u>"], ["Highlight", "==abc=="],
 ]) {
   test(`save and reload ${name}`, () => {
     const doc = createDocument("abc");
@@ -155,8 +157,9 @@ test("stacked marks and literal backslashes reopen as entered", () => {
   const back = createDocument(doc.snapshot());
   expect(back.editor.getText()).toBe(path);
   expect(back.editor.doc.content?.[0]?.content?.[0]?.marks?.map(m => m.type).sort()).toEqual(["bold", "italic", "strike"]);
-  // Marks without a Markdown spelling are not part of the schema.
-  expect(() => doc.editor.run(command("toggleUnderline"))).toThrow();
+  // Marks that neither Markdown nor TypeDown can spell are not part of the schema.
+  expect(() => doc.editor.run(command("toggleSubscript"))).toThrow();
+  expect(() => doc.editor.run(command("toggleSuperscript"))).toThrow();
 });
 
 test("insert a new formula in a paragraph and undo", () => {
@@ -263,8 +266,8 @@ test("Typora scripts, highlight and GFM strikethrough remain distinct after a st
   const raw = "H~2~O x^2^ ==高亮== ~~旧~~ a~i_j~";
   const doc = createDocument(raw);
   const marks = doc.editor.doc.content![0].content!.filter(n => n.marks);
-  expect(marks.map(n => n.marks![0].type)).toEqual(["strike"]);
-  expect(doc.editor.getText()).toBe("H~2~O x^2^ ==高亮== 旧 a~i_j~");
+  expect(marks.map(n => n.marks![0].type)).toEqual(["highlight", "strike"]);
+  expect(doc.editor.getText()).toBe("H~2~O x^2^ 高亮 旧 a~i_j~");
   doc.editor.run(setTextSelection(1, 2));
   doc.editor.run(command("toggleBold"));
   expect(doc.snapshot()).toBe("**H**" + raw.slice(1));
@@ -277,9 +280,10 @@ test("highlight can span bold and subscript runs without consuming escaped or co
   const source = "A ==bold **within** H~2~O== `x^2^` \\~no\\~ \\^no\\^ \\==no\\== `$` $a_b$";
   const doc = createDocument(source);
   const children = doc.editor.doc.content![0].content!;
-  expect(children.find(n => n.text === "within")?.marks?.map(m => m.type)).toEqual(["bold"]);
+  expect(children.find(n => n.text === "within")?.marks?.map(m => m.type)).toEqual(["bold", "highlight"]);
+  expect(children.filter(n => n.marks?.some(m => m.type === "highlight")).map(n => n.text)).toEqual(["bold ", "within", " H~2~O"]);
   expect(children.find(n => n.text === "x^2^")?.marks).toEqual([{ type: "code" }]);
-  expect(doc.editor.getText()).toBe("A ==bold within H~2~O== x^2^ ~no~ ^no^ ==no== $ $a_b$");
+  expect(doc.editor.getText()).toBe("A bold within H~2~O x^2^ ~no~ ^no^ ==no== $ $a_b$");
   doc.editor.run(setTextSelection(1, 2));
   doc.editor.run(command("toggleBold"));
   expect(createDocument(doc.snapshot()).editor.getText()).toBe(doc.editor.getText());
@@ -340,16 +344,24 @@ test("pasting extended Markdown into the native editor round trips through sourc
   expect(app.value("id:source")).toBe(raw.trimEnd());
   const back = createDocument(app.value("id:source")!);
   expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["yaml", "paragraph", "paragraph", "markdown", "latex"]);
-  expect(back.editor.getText()).toContain("H~2~O x^2^ ==note== $a_1 * b_2 \\pi$ [^Foo]");
+  expect(back.editor.getText()).toContain("H~2~O x^2^ note $a_1 * b_2 \\pi$ [^Foo]");
+  expect(back.snapshot()).toBe(raw.trimEnd());
   expect(app.requests().length).toBe(0);
 });
 
 test("unmarked literal text stays unmarked when it resembles an extension", () => {
-  const value = "<u>hi</u> a^b^ H~2~O <sup>hi</sup> <sub>lo</sub> <mark>yellow</mark> ==word==";
+  const value = "<u>hi</u> a^b^ H~2~O <sup>hi</sup> <sub>lo</sub> <mark>yellow</mark> <U>no</U> a == b ==word== ==";
   const doc = createDocument("");
   doc.editor.run(insertText(value));
+  // Only the delimiters TypeDown reads as underline and highlight need an escape to stay text.
+  expect(doc.snapshot()).toBe(value.replace(/<\/?u>|(?<=\S)==|==(?=\S|$)/g, "\\$&"));
   const reopened = createDocument(doc.snapshot());
   expect(reopened.editor.doc.content?.[0].content).toEqual([{ type: "text", text: value }]);
+  for (const text of ["\\==a\\==", "\\=x ==", "=== a ==b== ===", "$a==b$ c==d== `e==f==`", "==", "a==", "<u>", "x</u>"]) {
+    const typed = createDocument("");
+    typed.editor.run(insertText(text));
+    expect(createDocument(typed.snapshot()).editor.doc.content?.[0].content).toEqual([{ type: "text", text }]);
+  }
 });
 
 test("table formatting preserves local and blocked Markdown images without emitting HTML", () => {
@@ -384,7 +396,7 @@ test("typing literal math and footnotes preserves asterisks alongside native Mar
   await app.keyboard.press("mod+/");
   expect(app.value("id:source")).toBe(raw);
   const doc = createDocument(raw);
-  expect(doc.editor.getText()).toBe("A $x_1 * y * z^2 + \\pi + \\$5 + **b**$ [^A_b*c*] bold H~2~O x^2^ old ==yes==");
+  expect(doc.editor.getText()).toBe("A $x_1 * y * z^2 + \\pi + \\$5 + **b**$ [^A_b*c*] bold H~2~O x^2^ old yes");
 });
 
 test("fenced Markdown examples are distinct from footnote definitions", () => {
@@ -437,7 +449,7 @@ test("fast prose and ATX lines keep their spelling", () => {
   const doc = createDocument(source);
   const blocks = doc.editor.doc.content!;
   expect(blocks[0].content?.[0].text).toBe("Title, v2.3");
-  expect(blocks[2].content).toEqual([{ type: "text", text: "A ==test== H~2~O" }]);
+  expect(blocks[2].content?.map(n => [n.text, n.marks?.[0].type])).toEqual([["A ", undefined], ["test", "highlight"], [" H~2~O", undefined]]);
   doc.editor.run(setTextSelection(1));
   doc.editor.run(insertText("!"));
   expect(doc.snapshot()).toBe(source.replace("Title", "!Title"));
@@ -486,4 +498,81 @@ test("a table is written as a GFM table whatever its rows and cells were given",
   expect(edited(4, command("addRowBefore")).split("\n").slice(0, 3)).toEqual(["|  |  |", "| --- | --- |", "| A | B |"]);
   expect(edited(4, command("deleteRow"))).toBe("| ab | c |\n| :---: | --- |");
   expect(edited(17, command("deleteRow"))).toBe("| A | B |\n| :---: | --- |");
+});
+
+const marked = (doc: ReturnType<typeof createDocument>, type: string) =>
+  [...JSON.stringify(doc.editor.doc).matchAll(/"marks":(\[[^\]]*\]),"text":("(?:[^"\\]|\\.)*")/g)]
+    .filter(m => m[1].includes(`"type":"${type}"`)).map(m => JSON.parse(m[2]) as string);
+
+test("underline and highlight are marks spelled around their words, in every kind of block", () => {
+  const source = "前 <u>下划线 **粗**</u> 与 ==高 亮==、x==a==y [==链==](https://example.com)\n\n# ==标题==\n\n" +
+    "- <u>项</u>\n\n| ==甲== | b |\n| --- | --- |\n| <u>c</u> | d |\n\n==<u>both</u>== ==first  \nsecond==\n";
+  const doc = createDocument(source);
+  expect(marked(doc, "underline")).toEqual(["下划线 ", "粗", "项", "c", "both"]);
+  expect(marked(doc, "highlight")).toEqual(["高 亮", "a", "链", "标题", "甲", "both", "first", "second"]);
+  expect(doc.editor.getText()).not.toMatch(/==|<\/?u>/);
+  expect(doc.snapshot()).toBe(source);
+  // A style edit asks the native writer for each block. The marks it cannot spell are written around their runs.
+  for (const word of ["前", "标题", "项", "b", "second"]) {
+    const { from, to } = findMatches(buildIndex(doc.editor), word)[0];
+    doc.editor.run(setTextSelection(from, to));
+    doc.editor.run(command("toggleItalic"));
+  }
+  expect(doc.snapshot()).toBe(source.replace("前", "*前*").replace("==标题==", "*==标题==*").replace("<u>项</u>", "*<u>项</u>*")
+    .replace("| b |", "| *b* |").replace(/==<u>both[^]*$/, "<u>==both==</u> ==first==\\\n*==second==*\n"));
+  const back = createDocument(doc.snapshot());
+  expect(back.editor.doc.content).toEqual(doc.editor.doc.content);
+  // Spaces at the ends of a marked range stay outside the delimiters, which would not close around them.
+  const spaced = createDocument("a b  c");
+  spaced.editor.run(setTextSelection(2, 6));
+  spaced.editor.run(command("toggleHighlight"));
+  spaced.editor.run(command("toggleUnderline"));
+  expect(spaced.snapshot()).toBe("a <u>==b==</u>  c");
+  expect(createDocument(spaced.snapshot()).editor.doc.content![0].content![1]).toEqual(
+    { type: "text", marks: [{ type: "underline" }, { type: "highlight", attrs: { color: null } }], text: "b" });
+  spaced.editor.run(setTextSelection(1, 7));
+  spaced.editor.run(command("unsetAllMarks"));
+  expect(spaced.snapshot()).toBe("a b  c");
+  // The delimiters nest with the other marks: inside those the whole run has, outside those a part of it has.
+  for (const [source, ranges, spelling] of [
+    ["x a y", [[1, 6, "Bold"], [3, 4, "Highlight"]], "**x ==a== y**"],
+    ["a bc", [[1, 4, "Highlight"], [3, 5, "Bold"]], "==a **b**==**c**"],
+    ["[ab](https://example.com) z", [[2, 3, "Underline"]], "[a<u>b</u>](https://example.com) z"],
+  ] as [string, [number, number, string][], string][]) {
+    const nested = createDocument(source);
+    for (const [from, to, style] of ranges) {
+      nested.editor.run(setTextSelection(from, to));
+      nested.editor.run(command("toggle" + style));
+    }
+    expect(nested.snapshot()).toBe(spelling);
+    expect(createDocument(spelling).editor.doc.content![0].content).toEqual(nested.editor.doc.content![0].content);
+  }
+});
+
+test("delimiters that close nothing, or stand in code and formulae, stay the text they are", () => {
+  for (const source of ["a ==b", "<u>x", "==x ==", "== x==", "===x===", "==a===", "<u></u>", "====", "a == b == c",
+    "`==x==` $a==b==c$ \\==no\\== \\<u>no\\</u>", "```\n==x== <u>y</u>\n```", "    ==x=="]) {
+    const doc = createDocument(source);
+    expect(marked(doc, "highlight").concat(marked(doc, "underline"))).toEqual([]);
+    expect(doc.snapshot()).toBe(source);
+    doc.editor.run(insertContentAt(1, "!"));
+    const back = createDocument(doc.snapshot());
+    expect(marked(back, "highlight").concat(marked(back, "underline"))).toEqual([]);
+    expect(back.editor.getText()).toBe(doc.editor.getText());
+  }
+});
+
+test("a selection is copied as Markdown in the file's spelling, and a cut block as its selected text", () => {
+  const source = "# Title\n\nSome **bold** and ==marked== text.\n\n* one\n* two\n\n```js\nlet a = 1\n```\n";
+  const doc = createDocument(source);
+  const copy = (first: string, last: string) => doc.slice(findMatches(buildIndex(doc.editor), first)[0].from,
+    findMatches(buildIndex(doc.editor), last)[0].to);
+  expect(copy("bold", "marked")).toBe("**bold** and ==marked==");
+  expect(copy("old", "mark")).toBe("**old** and ==mark==");
+  expect(copy("one", "two")).toBe("* one\n* two");
+  expect(copy("tle", "one")).toBe("# tle\n\nSome **bold** and ==marked== text.\n\n- one");
+  expect(copy("let", "a =")).toBe("let a =");
+  expect(copy("two", "let a")).toBe("- two\n\n```js\nlet a\n```");
+  expect(doc.slice(0, 1e9)).toBe(source.trimEnd());
+  expect(doc.snapshot()).toBe(source);
 });

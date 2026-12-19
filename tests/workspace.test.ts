@@ -1,11 +1,13 @@
 import { randomUUID } from 'crypto'
-import { mkdir, readdir, rmdir, unlink, writeFile } from 'fs/promises'
+import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { join, resolve } from 'path'
+import { pathToFileURL } from 'url'
 import { afterEach, beforeEach, expect, test } from 'nsh/test'
 import { Storage } from 'nsh'
-import { setTextSelection } from 'nsh/base'
+import { insertContentAt, setTextSelection, undo } from 'nsh/base'
 import { configure, prefs } from '../src/commands'
-import { basename, listRecoveries, listVersions, parentPath, readDocument, removeRecovery, writeRecovery } from '../src/disk'
+import { basename, listRecoveries, listVersions, parentPath, readDocument, removeRecovery, searchFolder,
+  writeRecovery } from '../src/disk'
 import { createTab, createWorkspace, type Workspace } from '../src/workspace'
 
 let root: string, file: string
@@ -23,9 +25,14 @@ afterEach(async () => {
     await removeRecovery(tab.id)
   }
   await Storage.removeItem('workspace')
-  for (const name of await readdir(root)) await unlink(join(root, name))
-  await rmdir(root)
+  await clean(root)
 })
+async function clean(folder: string): Promise<void> {
+  for (const name of await readdir(folder))
+    await ((await lstat(join(folder, name))).isDirectory() ? clean(join(folder, name)) : unlink(join(folder, name)))
+  await rmdir(folder)
+}
+const png = (fill: number) => Uint8Array.from({ length: 32 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill)
 
 test('source mode is lossless until an edit and keeps the first newline convention and BOM', () => {
   const original = '\uFEFF# 山\r\n\r\nLake  \n'
@@ -258,4 +265,103 @@ test('closing the active file waits for the deferred neighbor without discarding
   await closing
   expect(first.closed).toBe(false)
   expect(w.active().snapshot()).toBe('new first')
+})
+
+test('a search hit opens its file once and selects the match, in a tab with unsaved edits and in source mode too', async () => {
+  const other = join(root, '其它.md'), last = '末段有 **Needle** 和 needle。'
+  await writeFile(file, '# 标题\n\n第一段 needle 在此。\n\n' + '填充\n\n'.repeat(40) + last + '\n')
+  await writeFile(other, 'x 在此')
+  const hits = await searchFolder(root, 'needle')
+  expect(hits.map(hit => [basename(hit.path), hit.line])).toEqual([['山湖.md', 2], ['山湖.md', 84]])
+  await w.reveal(hits[1], 'needle')
+  const tab = w.active(), editor = tab.editor()!
+  const chosen = () => [editor.textBetween(editor.selection.anchor!, editor.selection.head!),
+    editor.textBetween(0, editor.selection.anchor!).length]
+  expect(tab.path()).toBe(file)
+  expect(chosen()).toEqual(['Needle', editor.getText().indexOf('Needle')])
+  // A view that is yet to be laid out is left the jump to show. One that is shown already has scrolled.
+  expect(tab.reveal).toEqual([editor.selection.anchor, editor.selection.head])
+  tab.reveal = undefined
+  await w.reveal(hits[0], 'needle')
+  expect(tab.reveal).toBeUndefined()
+  expect(w.tabs().length).toBe(1)
+  expect(chosen()).toEqual(['needle', editor.getText().indexOf('needle')])
+  // Lines added above move the text down. The match is looked for from the hit's line on, in the text as it stands.
+  editor.run(insertContentAt(0, { type: 'paragraph', content: [{ type: 'text', text: '新增一段' }] }))
+  w.changed(tab)
+  await w.reveal(hits[1], 'needle')
+  expect(chosen()[0]).toBe('Needle')
+  expect(tab.dirty()).toBe(true)
+  // Text that is gone leaves the selection where it was.
+  await w.reveal(hits[1], 'absent')
+  expect(chosen()[0]).toBe('Needle')
+  w.toggleSource()
+  await w.reveal(hits[0], 'NEEDLE')
+  expect(tab.position).toBe(tab.snapshot().indexOf('needle') + 6)
+  await w.reveal({ path: other, line: 0, text: 'x 在此' }, '在此')
+  expect(w.tabs().map(doc => basename(doc.path()))).toEqual(['山湖.md', '其它.md'])
+  expect(w.active().editor()!.selection).toMatchObject({ anchor: 3, head: 5 })
+  expect(w.active().reveal).toEqual([3, 5])
+  await expect(w.reveal({ path: join(root, 'gone.md'), line: 0, text: '' }, 'x')).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(w.active().path()).toBe(other)
+})
+
+test('pictures are imported beside the saved document and linked from assets, once each', async () => {
+  await writeFile(file, '图：')
+  await w.open(file, false)
+  const tab = w.active(), editor = tab.editor()!
+  editor.run(setTextSelection(3))
+  await w.image([{ name: 'shot.png', data: png(1) }, { name: 'shot.png', data: png(1) }, { name: 'shot.png', data: png(2) }])
+  expect(tab.snapshot()).toBe('图：![](assets/shot.png)![](assets/shot.png)![](assets/shot-2.png)')
+  expect((await readdir(join(root, 'assets'))).sort()).toEqual(['shot-2.png', 'shot.png'])
+  expect(await readFile(join(root, 'assets', 'shot-2.png'))).toEqual(Buffer.from(png(2)))
+  // The picture is drawn from the file beside the document, and its address stays relative.
+  expect(editor.doc.content![0].content![1]).toMatchObject({ type: 'image', attrs: { src: 'assets/shot.png' } })
+  // A dropped picture is read from its path. A dropped Markdown file opens, and other files are left alone.
+  const dropped = join(root, '拖入 图.png'), note = join(root, 'note.md'), text = join(root, 'plain.txt')
+  await writeFile(dropped, png(3))
+  await writeFile(note, '# Note')
+  await writeFile(text, 'text')
+  await w.drop([pathToFileURL(dropped).href, pathToFileURL(text).href])
+  expect(tab.snapshot().endsWith('![](assets/shot-2.png)![](assets/拖入-图.png)')).toBe(true)
+  await w.drop([], [{ name: 'pasted.jpg', data: Uint8Array.from([0xff, 0xd8, 0xff, 1]) }])
+  expect(tab.snapshot().endsWith('![](assets/拖入-图.png)![](assets/pasted.jpg)')).toBe(true)
+  const before = tab.snapshot()
+  // A file that only claims to be a picture is refused, and nothing is linked.
+  await writeFile(join(root, 'fake.png'), '<svg/>')
+  await expect(w.drop([pathToFileURL(join(root, 'fake.png')).href])).rejects.toMatchObject({ code: 'EINVAL' })
+  w.read()
+  await w.image([{ name: 'late.png', data: png(4) }])
+  w.read()
+  tab.composing = true
+  await w.image([{ name: 'late.png', data: png(4) }])
+  tab.composing = false
+  expect(tab.snapshot()).toBe(before)
+  expect((await readdir(join(root, 'assets'))).sort()).toEqual(['pasted.jpg', 'shot-2.png', 'shot.png', '拖入-图.png'])
+  await w.drop([pathToFileURL(note).href])
+  expect(w.active().path()).toBe(note)
+  expect(tab.snapshot()).toBe(before)
+  editor.run(undo())
+  expect(tab.snapshot()).not.toBe(before)
+})
+
+test('spacing acts on the selection or the whole document and says what it did', async () => {
+  w.openCopy('中文English，第2章Draft')
+  const tab = w.active(), editor = tab.editor()!
+  editor.run(setTextSelection(1, 6))
+  w.spacing()
+  expect(tab.snapshot()).toBe('中文 English，第2章Draft')
+  expect(w.toast()?.text).toMatch(/1/)
+  w.changed(tab)
+  editor.run(setTextSelection(4))
+  w.spacing()
+  expect(tab.snapshot()).toBe('中文 English，第 2 章 Draft')
+  expect(w.toast()?.text).toMatch(/3/)
+  w.changed(tab)
+  w.spacing()
+  expect(w.toast()).toMatchObject({ warning: false })
+  expect(w.toast()?.text).not.toMatch(/\d/)
+  w.read()
+  w.spacing()
+  expect(tab.snapshot()).toBe('中文 English，第 2 章 Draft')
 })

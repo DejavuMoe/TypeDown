@@ -1,22 +1,25 @@
 import { homedir } from 'os'
 import { isAbsolute, join, normalize } from 'path'
-import { Storage, batch, signal } from 'nsh'
-import { AlertDialog, chain, extendMarkRange, setLink, unsetLink, type EditorRef, type EditorSelection,
-  type RichCommand, type RichEditorRef, type TreeItem } from 'nsh/base'
+import { fileURLToPath } from 'url'
+import { Clipboard, Picker, Storage, batch, signal } from 'nsh'
+import { AlertDialog, chain, extendMarkRange, insertContentAt, setLink, setNodeAttribute, unsetLink, type EditorRef,
+  type EditorSelection, type RichCommand, type RichEditorRef, type TreeItem } from 'nsh/base'
 import { Application } from 'nsh/desktop'
-import { activeHeading, buildIndex, createFinder, jumpTo, type DocumentIndex } from './analysis'
+import { activeHeading, buildIndex, createFinder, findMatches, jumpTo, spaceCjk,
+  type DocumentIndex, type Extent } from './analysis'
 import { configure, loadPreferences, persistPreferences, prefs, t } from './commands'
-import { basename, documentStamp, isConflict, isFolder, isMarkdownFile, listFolder, listRecoveries, listVersions,
-  parentPath, pickSave, readDocument, readVersion, recordVersion, removeRecovery, sameStamp, saveFile, uniqueId,
-  writeRecovery, type Entry, type Stamp, type Version } from './disk'
+import { basename, documentStamp, importImage, isConflict, isFolder, isMarkdownFile, listFolder, listRecoveries,
+  listVersions, parentPath, pickSave, readDocument, readVersion, recordVersion, removeRecovery, sameStamp, saveFile,
+  uniqueId, writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
 import { exportDocument } from './export'
-import { createDocument, type MarkdownDocument } from './markdown'
+import { createDocument, resolve, type MarkdownDocument } from './markdown'
 
-type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef }
+type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
   text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string }
 type Timer = ReturnType<typeof setTimeout>
-type Panel = 'open' | 'commands' | 'settings' | 'versions' | 'compare' | 'link' | 'stats' | null
+type Panel = 'open' | 'commands' | 'search' | 'settings' | 'versions' | 'compare' | 'link' | 'stats' | null
+type Picture = { name: string; data: Uint8Array | string }
 export type Mode = Rich | Source
 export type Tab = ReturnType<typeof createTab>
 export type Workspace = ReturnType<typeof createWorkspace>
@@ -49,8 +52,9 @@ function mapCaret(index: DocumentIndex, source: string, pos: number, toSource: b
 export function createTab(pending: string | null | undefined = '', file = '', stamp?: Stamp, id = uniqueId()) {
   const path = signal(file), mode = signal<Mode>(), dirty = signal(false), conflict = signal(false)
   const saving = signal(false), index = signal<DocumentIndex>(), outlineRow = signal(-1)
+  // `reveal` is a jump made before the view was laid out, which shows it once it is.
   const state = { id, serial: 0, offset: 0, position: 0, composing: false, closed: false, stamp,
-    saved: pending ?? null, saveTask: undefined as Promise<boolean> | undefined,
+    reveal: undefined as number[] | undefined, saved: pending ?? null, saveTask: undefined as Promise<boolean> | undefined,
     autoTimer: undefined as Timer | undefined, recoveryTimer: undefined as Timer | undefined }
   let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true
   // A restored tab holds no text until its first activation reads the file.
@@ -136,10 +140,10 @@ export function createTab(pending: string | null | undefined = '', file = '', st
     outlineRow.set(activeHeading(index()?.headings ?? [], pos))
   }
   function jump(from: number, to = from, focus = true) {
-    const ref = view().ref
+    const v = view()
     if (state.composing) return
-    if (focus) ref?.focus()
-    jumpTo(editor() ?? refresh(), from, to, ref)
+    if (focus) v.ref?.focus()
+    jumpTo(editor() ?? refresh(), from, to, v.ref, () => v.kind === 'rich' ? v.extent : undefined)
     select(to)
   }
   // Serialize draft removal after in-flight writes. Failed saves keep their recovery source.
@@ -464,11 +468,104 @@ export function createWorkspace() {
     else editor.run(bare ? chain([extendMarkRange('link'), mark]) : mark)
     showPanel(null)
   }
+  function range() {
+    const { anchor = 0, head = 0 } = active().editor()?.selection ?? {}
+    return { from: Math.min(anchor, head), to: Math.max(anchor, head) }
+  }
+  // The selection as Markdown, or the whole document when nothing is selected.
+  async function copyMarkdown() {
+    const tab = active(), v = tab.view(), { from, to } = range()
+    const text = reading() ? '' : v.kind === 'source' ? await v.ref?.selectedText() : v.doc.slice(from, to)
+    if (await Clipboard.writeText(text || tab.snapshot()) === 'failed') throw Error(t('无法写入剪贴板', 'Clipboard unavailable'))
+    notify(t('已复制为 Markdown', 'Copied as Markdown'))
+  }
+  // Clipboard text goes in as it stands, never read as Markdown: a paragraph per line, and one line in a cell.
+  async function pastePlain() {
+    const tab = active(), v = tab.view(), text = (await Clipboard.readText()).replace(/\r\n?/g, '\n'), flat = text.trim()
+    if (!flat || reading() || tab.closed || tab.composing || v !== tab.view()) return
+    if (v.kind === 'source') return v.ref?.insert(text)
+    const editor = v.doc.editor, code = editor.isActive('codeBlock'), cell = editor.isActive('table')
+    editor.insertContent(code ? text : flat.replace(cell ? /\s*\n\s*/g : /\n{2,}/g, cell ? ' ' : '\n'))
+  }
+  // Spaces the seams between CJK and Latin text in the selection, or in the whole document without one.
+  function spacing() {
+    const tab = active(), editor = tab.editor(), { from, to } = range()
+    if (!editor || reading() || tab.composing) return
+    const count = spaceCjk(editor, from === to ? undefined : { from, to })
+    notify(count ? t(`已添加 ${count} 处间距`, `Spaces added: ${count}`) : t('没有需要添加的间距', 'No spacing needed'))
+  }
+  // Opens a search hit, in the tab that already holds the file if there is one, and selects the first place at or
+  // after the hit's line that still holds the query. Unsaved edits are searched as they stand.
+  async function reveal(hit: Hit, query: string) {
+    const shown = active()
+    await open(hit.path, false)
+    const tab = active(), v = tab.view(), text = tab.snapshot().replace(/^\ufeff/, '').replace(/\r\n?/g, '\n')
+    const fold = text.toLowerCase(), needle = query.toLowerCase()
+    const found = fold.indexOf(needle, text.split('\n').slice(0, hit.line).join('\n').length)
+    const at = found < 0 ? fold.lastIndexOf(needle) : found
+    if (at < 0 || tab.path() !== normalize(hit.path)) return
+    const pos = v.kind === 'source' ? at : mapCaret(tab.refresh(), text, at, false)
+    const { from, to } = v.kind === 'source' ? { from: at, to: at + query.length } :
+      findMatches(tab.refresh(), query).find(r => r.to > pos) ?? { from: pos, to: pos }
+    tab.jump(from, to)
+    if (tab !== shown) tab.reveal = [from, to]
+  }
+  // Pictures are copied into `assets` beside the document and linked from there, so an untitled one is saved first.
+  async function image(list?: Picture[]) {
+    const tab = active(), stop = () => tab.closed || tab.composing || active() !== tab || reading()
+    list ??= await Promise.all((await Picker.pickFiles({ multiple: true, limit: 16, maxSize: 8 << 20,
+      filters: [{ name: t('图片', 'Images'), extensions: ['png', 'jpg', 'jpeg'] }] }))
+      .map(async f => ({ name: f.name, data: new Uint8Array(await f.file?.arrayBuffer() ?? []) })))
+    if (!list.length || stop()) return
+    if (!tab.path()) notify(t('请先保存文稿，图片将存入它旁边的 assets 文件夹', 'Save first: pictures go into assets beside the document'))
+    if (!tab.path() && !await save(tab) || stop()) return
+    for (const { name, data } of list) {
+      const src = await importImage(tab.path(), data, name), v = tab.view()
+      if (stop()) return
+      if (v.kind === 'source') v.ref?.insert(`![](${src})`)
+      else v.doc.editor.insertContent({ type: 'image', attrs: { src } })
+    }
+  }
+  // Dropped or pasted Markdown files open as tabs. Pictures are imported into the document that is shown.
+  async function drop(uris: string[], files: Picture[] = []) {
+    const paths = uris.map(uri => fileURLToPath(uri))
+    await receive(paths)
+    await image([...files, ...paths.filter(p => /\.(?:png|jpe?g)$/i.test(p)).map(data => ({ name: '', data }))])
+  }
+  // A footnote takes the first free number: its mark stays at the caret, and the caret moves into the new note at
+  // the end of the document. From inside a note, the same command returns to the first mark that refers to it.
+  // Other code takes no footnote.
+  function footnote() {
+    const tab = active(), editor = tab.editor(), head = editor?.selection.head ?? 0
+    if (!editor || reading() || tab.composing) return
+    const { runs, flat } = tab.refresh(), at = resolve(editor, head)
+    const own = at.parent === 'codeBlock' && /^\[\^[^\]\n]+\]/.exec(editor.textBetween(at.start, at.end))?.[0]
+    const back = own && runs.find(run => !run.code && run.text.includes(own))
+    if (own || at.parent === 'codeBlock') return back && tab.jump(back.pos + back.text.indexOf(own) + own.length)
+    let n = 1
+    while (flat.includes(`[^${n}]`)) n++
+    const note = { type: 'codeBlock', attrs: { language: 'markdown' }, content: [{ type: 'text', text: `[^${n}]: ` }] }
+    if (editor.run(chain([insertContentAt(resolve(editor, 0).end, note),
+      insertContentAt(head, { type: 'text', text: `[^${n}]` })]))) tab.jump(resolve(editor, 0).end - 1)
+  }
+  // GFM aligns a column where its header says so. Every cell of the caret's column takes the alignment.
+  function align(value: string) {
+    const editor = active().editor(), cells: number[] = []
+    const find = (name: string) => editor?.findParentNode(name) as { pos: number; start: number } | null
+    const table = find('table'), cell = find('tableCell') ?? find('tableHeader')
+    if (!editor || !table || !cell) return
+    for (let row = table.start; row < resolve(editor, table.start).end; row = resolve(editor, row + 1).end + 1) {
+      let at = row + 1
+      for (let i = resolve(editor, cell.pos).index; i > 0; i--) at = resolve(editor, at + 1).end + 1
+      cells.push(at + 1)
+    }
+    edit(chain(cells.map(pos => setNodeAttribute(pos, 'textAlign', value))))
+  }
   return { active, tabs, side, focus, typewriter, reading, editing, panel, toast, recent, folder, folders, tree,
     versions, comparison, ready, finder, notify, fail, invoke, start, newTab: () => add(createTab(), false),
     activate, cycle, open, reopen, receive, browse, showPanel, openFolder, showSide, changed, toggleSource: () => turn(true),
     read: () => turn(false), checkDisk, reload, save, openCopy, compare, exportFile, close, quit, edit, link,
-    zoomIn, zoomOut, zoomReset }
+    zoomIn, zoomOut, zoomReset, copyMarkdown, pastePlain, spacing, reveal, image, drop, footnote, align }
 }
 // The window, the menus and the key bindings all act on this one workspace.
 export const w = createWorkspace()

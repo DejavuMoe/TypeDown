@@ -32,7 +32,8 @@ test('the reading copy is read-only, and jumps in it leave the document, its sel
 test('reading draws up to 16 diagrams, and no view ever gets a remote image to load', () => {
   const images = '![remote](https://example.com/r.png)\n\n![good](pic.png)\n\n> ![share](//server/x.jpg)\n\n' +
     '| A |\n| --- |\n| ![host](file://server/r.png) |\n\n![data](data:image/png;base64,AAAA) ![ftp](ftp://example.com/a.png)'
-  const source = images + '\n\n' + Array(18).fill(figure).join('\n\n') + '\n\n```mermaid\nunknownKind\n```'
+  // A block that cannot be drawn stays code and takes no place among the sixteen.
+  const source = images + '\n\n```mermaid\nunknownKind\n```\n\n' + Array(18).fill(figure).join('\n\n')
   for (const reading of [false, true]) {
     const d = createDocument(source, '/book/doc.md', reading), blocks = d.editor.doc.content!, found: string[] = []
     const visit = (n: (typeof blocks)[number]): unknown => n.type === 'image' ? found.push(String(n.attrs!.src)) :

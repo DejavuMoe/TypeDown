@@ -1,7 +1,8 @@
 import { expect, test } from 'nsh/test'
 import { createRichEditor, RichEditorPlugin, StarterKit, TableKit, undo, type EditorRef, type EditorSelection,
   type RichNodeJSON } from 'nsh/base'
-import { activeHeading, buildIndex, count, findMatches, highlightMatches, jumpTo, replaceMatches } from '../src/analysis'
+import { activeHeading, buildIndex, count, findMatches, highlightMatches, jumpTo, replaceMatches,
+  spaceCjk } from '../src/analysis'
 import { createDocument } from '../src/markdown'
 
 const editorFor = (doc: RichNodeJSON) => createRichEditor({ doc,
@@ -105,6 +106,69 @@ test('jumps select without touching the history and ignore positions that do not
   expect(calls).toEqual([[{ anchor: { line: 1, column: 1 }, head: { line: 3, column: 0 } }]])
 })
 
+// A model of the native view: a screen of 600 points that has measured only the blocks within two screens of what
+// it shows. The others are guessed at 30 points each, and it can neither place them nor scroll to them.
+function lazyView(heights: number[], sizes: number[]) {
+  const known = heights.map(() => false), starts = [0]
+  for (const size of sizes.slice(0, -1)) starts.push(starts.at(-1)! + size)
+  const total = starts.at(-1)! + sizes.at(-1)!, screen = 600, moves: number[] = []
+  let top = 0, selection = { anchor: 0, head: 0 }
+  const tall = (i: number) => known[i] ? heights[i] : 30
+  const tops = () => {
+    const list = [0]
+    for (let i = 1; i < heights.length; i++) list.push(list[i - 1] + tall(i - 1))
+    return list
+  }
+  const content = () => tops().at(-1)! + tall(heights.length - 1)
+  const block = (pos: number) => Math.max(0, starts.findLastIndex(start => start <= pos))
+  function scroll(y: number) {
+    top = Math.max(0, Math.min(y, content() - screen))
+    moves.push(top)
+    tops().forEach((at, i) => { if (at + tall(i) > top - 2 * screen && at < top + 3 * screen) known[i] = true })
+  }
+  scroll(0)
+  moves.length = 0
+  const editor = { dispatch: (tr: { selection: typeof selection }) => { selection = tr.selection },
+    get selection() { return selection }, resolve: () => ({ end: total }),
+    coordsAtPos: (pos: number) => known[block(pos)] ? { x: 0, y: tops()[block(pos)], width: 0, height: 20 } : null,
+    posAtCoords: ({ y }: { y: number }) => {
+      const i = tops().findLastIndex(at => at <= y)
+      return known[i] ? starts[i] + 1 : null
+    } }
+  const ref = { scrollToPosition: (pos: number) => { if (known[block(pos)]) scroll(tops()[block(pos)] - screen / 2) },
+    setScrollOffset: ({ y }: { y: number }) => scroll(y), scrollOffset: async () => ({ x: 0, y: top }) }
+  // A place is shown once it stands near the middle of the screen, or as near as the ends of the document allow.
+  const shows = (pos: number) => known[block(pos)] && (Math.abs(tops()[block(pos)] - top - screen / 2) < screen * 0.3 ||
+    tops()[block(pos)] >= top && tops()[block(pos)] < top + screen && (!top || top >= content() - screen))
+  return { editor: editor as never, ref: ref as never, total, shows, moves,
+    extent: () => ({ content: content(), height: screen }) }
+}
+test('a jump reaches a block the view has not measured, however unevenly the document is laid out', async () => {
+  const short = (n: number) => Array.from({ length: n }, () => [20, 6]), long = (n: number) =>
+    Array.from({ length: n }, () => [900, 4000])
+  for (const blocks of [short(900), [...long(12), ...short(900)], [...short(900), ...long(12)],
+    [...short(300), ...long(6), ...short(300), ...long(6), ...short(300)]]) {
+    const view = lazyView(blocks.map(b => b[0]), blocks.map(b => b[1]))
+    for (const part of [0.97, 0.5, 0.02, 0.8]) {
+      const pos = Math.round(view.total * part), before = view.moves.length
+      jumpTo(view.editor, pos, pos, view.ref, view.extent)
+      // A jump takes its steps 50 ms apart. Once it has arrived, the steps that are left must not move it away.
+      for (let i = 0; i < 150 && !view.shows(pos); i++) await new Promise(resolve => setTimeout(resolve, 20))
+      await new Promise(resolve => setTimeout(resolve, 200))
+      expect(view.shows(pos)).toBe(true)
+      expect(view.moves.length - before).toBeLessThan(14)
+    }
+  }
+  // A place already measured is shown at once, and without what the view reports of itself nothing is guessed.
+  const near = lazyView([20, 20, 20], [6, 6, 6])
+  jumpTo(near.editor, 8, 8, near.ref, near.extent)
+  expect(near.shows(8)).toBe(true)
+  const blind = lazyView(short(900).map(b => b[0]), short(900).map(b => b[1]))
+  jumpTo(blind.editor, 5000, 5000, blind.ref)
+  await new Promise(resolve => setTimeout(resolve, 150))
+  expect(blind.moves).toEqual([])
+}, 30000)
+
 test('one replacement keeps the marks of its text, and all of them are one undo step', () => {
   const source = 'Some **snow**, some rain.\n\n> Some more *snow*.', doc = createDocument(source)
   const some = findMatches(buildIndex(doc.editor), 'some')
@@ -129,4 +193,47 @@ test('highlights and read-only copies never change the text', () => {
   expect(replaceMatches(copy.editor, findMatches(buildIndex(copy.editor), 'some'), 'none').count).toBe(0)
   expect(copy.snapshot()).toBe(source)
   expect(replaceMatches(doc.editor, [], 'none').count).toBe(0)
+})
+
+test('CJK and Latin text are spaced at their seams, beside code, formulas and addresses and never inside them', () => {
+  const source = '---\ntitle: 标题Title\n---\n\n中文English混排123数字，こんにちはWorld，カタカナOK，Ελληνικά和кириллица。\n\n' +
+    '使用`npm`安装，公式$E=mc^2$成立，邮件a@b.co联系，访问https://example.com/路径a了解。\n\n' +
+    '**粗体Bold**与*斜体*Text，[链接Link](https://example.com/中文a)后，脚注[^n1]后<br>标签[参考Ref][引用ref1]。\n\n' +
+    '```js\nconst 变量a = 1\n```\n\n| 表头A | B列 |\n| --- | --- |\n| 值1 | x |\n\n' +
+    '> 引用Quote\n\n- 列表Item\n\n**中文*English***与<https://例子.com/a文>后\n'
+  const doc = createDocument(source)
+  expect(spaceCjk(doc.editor)).toBe(28)
+  expect(doc.snapshot()).toBe('---\ntitle: 标题Title\n---\n\n中文 English 混排 123 数字，こんにちは World，カタカナ OK，Ελληνικά 和 кириллица。\n\n' +
+    '使用 `npm` 安装，公式 $E=mc^2$ 成立，邮件 a@b.co 联系，访问 https://example.com/路径a了解。\n\n' +
+    '**粗体 Bold** 与*斜体* Text，[链接 Link](https://example.com/中文a) 后，脚注[^n1]后<br>标签[参考Ref][引用ref1]。\n\n' +
+    '```js\nconst 变量a = 1\n```\n\n| 表头 A | B 列 |\n| --- | --- |\n| 值 1 | x |\n\n' +
+    '> 引用 Quote\n\n- 列表 Item\n\n**中文 *English*** 与 <https://例子.com/a文>后\n')
+  // Spaced text has no seam left, and the whole pass is one step of the history.
+  expect(spaceCjk(doc.editor)).toBe(0)
+  expect(createDocument(doc.snapshot()).editor.doc.content).toEqual(doc.editor.doc.content)
+  doc.editor.run(undo())
+  expect(doc.snapshot()).toBe(source)
+  expect(doc.editor.undoDepth).toBe(0)
+})
+
+test('spacing keeps to a selection, and leaves a read-only copy and text without a seam alone', () => {
+  const doc = createDocument('中文English和中文Latin，第3章')
+  const { from } = findMatches(buildIndex(doc.editor), '和')[0]
+  expect(spaceCjk(doc.editor, { from, to: from + 5 })).toBe(1)
+  expect(doc.snapshot()).toBe('中文English和中文 Latin，第3章')
+  // A seam on the edge of the selection is outside it.
+  expect(spaceCjk(doc.editor, { from: 3, to: 3 + 7 })).toBe(0)
+  expect(spaceCjk(doc.editor, { from: 1, to: 11 })).toBe(2)
+  expect(doc.snapshot()).toBe('中文 English 和中文 Latin，第3章')
+  // A selected picture stays selected, and a block between two spaced ones keeps its own spelling.
+  const mixed = createDocument('中文A\n\nTitle\n=====\n\n* item  \n\n![图](a.png)\n\n中文B尾\n')
+  mixed.editor.dispatch({ steps: [], selection: { type: 'node', anchor: 23 } })
+  expect(spaceCjk(mixed.editor)).toBe(3)
+  expect(mixed.editor.selection).toEqual({ type: 'node', anchor: 24 })
+  expect(mixed.snapshot()).toBe('中文 A\n\nTitle\n=====\n\n* item  \n\n![图](a.png)\n\n中文 B 尾\n')
+  const copy = createDocument('中文English', '', true)
+  expect(spaceCjk(copy.editor)).toBe(0)
+  expect(copy.snapshot()).toBe('中文English')
+  for (const plain of ['', 'Latin only, 123.', '只有中文，没有西文。', '中文 English 已有 123 空格', '100%完成（English）', '한글Latin'])
+    expect(spaceCjk(createDocument(plain).editor)).toBe(0)
 })

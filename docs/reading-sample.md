@@ -14,6 +14,27 @@ flowchart LR
  D -.-> A
 ```
 
+## 一次采样
+
+```mermaid
+sequenceDiagram
+ participant O as 观测员
+ participant S as 水位计
+ participant N as 记录本
+ O->>S: 读取水位
+ S-->>O: 3.2 m
+ O->>N: 记下东岸
+```
+
+## 水域构成
+
+```mermaid
+pie title 湖面分区
+ "开阔水面": 62
+ "芦苇带": 23
+ "浅滩": 15
+```
+
 ## 观测记录
 
 | 地点 | 水温 | 水深 |
