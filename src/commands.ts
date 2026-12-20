@@ -1,11 +1,12 @@
 import process from 'process'
-import { Storage, computed, effect, keymap, locale, platform, setColorScheme, signal } from 'nsh'
+import { Storage, colorScheme, computed, effect, keymap, locale, platform, setColorScheme, setTheme, signal } from 'nsh'
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, command, deleteColumn, deleteRange,
   deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setNodeSelection, setTextSelection,
   unsetAllMarks,
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { parentPath } from './disk'; import type { IconName } from './icons'
 import { blockPlace, resolve } from './markdown'; import { lightbox } from './picture'
+import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
 type Run<T = unknown> = (w: Workspace) => T
 type Row = [group: string, id: string, zh: string, en: string, keys: string, run: Run, on?: Run<boolean>]
@@ -21,28 +22,43 @@ export const NSH_VERSION = '0.10.1'
 // The files sidebar at the left and the outline rail at the right open and close on their own. Remote pictures
 // and opening links in the browser are on until Preferences turn them off; build and hidden folders stay out of
 // the tree until asked for.
-const defaults = { appearance: 'system' as 'system' | 'light' | 'dark', fontSize: 17, width: 668, sideWidth: 244,
+const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668, sideWidth: 244,
   language: 'system' as 'system' | 'zh' | 'en', showFiles: true, showOutline: true, autoSave: false, restore: true,
   lineHeight: 1.72, embedImages: 'ask' as 'ask' | 'always' | 'never', imageTheme: 'editor' as 'editor' | 'paper',
-  remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string> }
+  remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
+  // The light paper System pairs with Charcoal Ink, the template exports start from, and whether the Export
+  // sheet asks for one each time.
+  systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId, exportAsk: true }
 export type Preferences = typeof defaults
 export const prefs = signal(defaults)
 const chinese = computed(() => /^zh\b/i.test(prefs().language === 'system' ? locale() : prefs().language))
 export const t = (zh: string, en: string) => chinese() ? zh : en
+// The paper the editor wears now. It decides what diagrams, formulas and code are drawn in, and what the editor's
+// own serif headings and callouts look like.
+export const look = computed<Look>(() => looking(prefs().appearance, prefs().systemLight, colorScheme()))
+let paper: 'light' | 'kami' | undefined
+// Kami Editorial lives in the light section of the theme, put on while the app runs. The theme `nsh.json` was built
+// with is given back as soon as no choice needs it.
+function dress(appearance: Appearance, systemLight: 'light' | 'kami') { const next = paperOf(appearance, systemLight)
+  if (next === paper || !paper && next === 'light') return
+  setTheme(next === 'light' ? null : themeOf(next)); paper = next === 'light' ? undefined : next
+}
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 let timer: ReturnType<typeof setTimeout> | undefined
 export function persistPreferences() {
   clearTimeout(timer); return Storage.setItem('preferences', JSON.stringify(prefs()))
 }; export function configure(patch: Partial<Preferences>, persist = true) { const p = { ...prefs(), ...patch }
-  if (!['system', 'light', 'dark'].includes(p.appearance)) p.appearance = 'system'
+  if (!['system', 'light', 'dark', 'kami'].includes(p.appearance)) p.appearance = 'system'
   if (!['system', 'zh', 'en'].includes(p.language)) p.language = 'system'
   if (!['ask', 'always', 'never'].includes(p.embedImages)) p.embedImages = 'ask'
   if (!['editor', 'paper'].includes(p.imageTheme)) p.imageTheme = 'editor'
+  if (!['light', 'kami'].includes(p.systemLight)) p.systemLight = 'light'
+  if (!isTemplate(p.exportTemplate)) p.exportTemplate = 'editorial'
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
   if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
     sideWidth: clamp(p.sideWidth, 188, 390), lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
-  prefs.set(p); setColorScheme(p.appearance)
+  dress(p.appearance, p.systemLight); prefs.set(p); setColorScheme(schemeOf(p.appearance))
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
 }; export function loadPreferences(raw: string | null) {
   const p: Record<string, unknown> = { ...defaults }; let saved: Record<string, unknown> = {}

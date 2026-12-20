@@ -1,9 +1,9 @@
-import { Image, OffscreenCanvas, Text, View, cleanup, colorScheme, computed, effect, keymap, platform, signal,
+import { Image, OffscreenCanvas, Text, View, cleanup, computed, effect, keymap, platform, signal,
   untracked, type CanvasRenderingContext2D as Context, type InputRef, type JSX } from 'nsh'
 import { Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
   type RichNodeViewProps } from 'nsh/base'
-import { mono, prefs, t } from './commands'; import { icons, type IconName } from './icons'
-import { cjkFaces, renderMathSvg } from './math'
+import { look, mono, prefs, t } from './commands'; import { icons, type IconName } from './icons'
+import { cjkFaces, renderMathSvg } from './math'; import { lookName, type Look } from './themes'
 import type { TextMeasurer } from './vendor/pele.js'
 // Diagrams fenced as `mermaid` or `pele` are drawn by pele as SVG and made concrete here: every CSS variable
 // becomes the paper's own color, and nothing that could load, link or run stays in the picture. The editor and
@@ -55,9 +55,22 @@ export const diagramPalettes = {
     '--pele-line': '#9AA1AB', '--pele-surface': '#1E2126', '--pele-surface-alt': '#262A31',
     '--pele-border': '#2C3038', '--pele-accent': '#7AA2F7', '--pele-critical': '#E07A66', '--pele-error': '#E07A66',
     '--pele-fg-on-light': '#16181C', '--pele-fg-on-dark': '#F4F5F7', ...series(['#7FA3D6', '#E0A869', '#86BC8E',
-      '#E08A8A', '#A994D6', '#6FBAC2', '#CBA67F', '#A9ACB2']) } }
+      '#E08A8A', '#A994D6', '#6FBAC2', '#CBA67F', '#A9ACB2']) },
+  // Kami Editorial's drawings sit on parchment in ink, with one ink-blue accent and sand surfaces; the Minimal
+  // print keeps to black, white and grays.
+  kami: { ...weights, '--pele-bg': '#FBF8F1', '--pele-fg': '#1F2430', '--pele-muted': '#666459',
+    '--pele-line': '#55524A', '--pele-surface': '#F4EFE1', '--pele-surface-alt': '#EAE3D0',
+    '--pele-border': '#DDD5BD', '--pele-accent': '#2B4C7E', '--pele-critical': '#B8503C', '--pele-error': '#B8503C',
+    '--pele-fg-on-light': '#1F2430', '--pele-fg-on-dark': '#FFFFFF', ...series(['#4F6D9C', '#B98544', '#6E9A78',
+      '#B96A62', '#8672A8', '#4E8D96', '#A38662', '#8A8C90']) },
+  mono: { ...weights, '--pele-bg': '#FFFFFF', '--pele-fg': '#111111', '--pele-muted': '#555555',
+    '--pele-line': '#333333', '--pele-surface': '#FFFFFF', '--pele-surface-alt': '#F0F0F0',
+    '--pele-border': '#888888', '--pele-accent': '#222222', '--pele-critical': '#111111', '--pele-error': '#111111',
+    '--pele-fg-on-light': '#111111', '--pele-fg-on-dark': '#FFFFFF', ...series(['#333333', '#666666', '#999999',
+      '#4D4D4D', '#808080', '#B3B3B3', '#262626', '#737373']) } } satisfies Record<Look, Record<string, string>>
 function series(hues: string[]) { return Object.fromEntries(hues.map((hue, i) => [`--pele-series-${i + 1}`, hue])) }
-const ink = (dark: boolean) => dark ? '#E3E5E8' : '#25282D'
+const inks: Record<Look, string> = { light: '#25282D', dark: '#E3E5E8', kami: '#1F2430', mono: '#111111' }
+const ink = (look: Look | boolean) => inks[lookName(look)]
 const quoted = (family: string) => family.split(',').map(name => name.trim()).map(name =>
   /\s/.test(name) ? `"${name}"` : name).join(', ')
 let ruler: Context | null | undefined; const widths = new Map<string, number>()
@@ -103,15 +116,16 @@ function expand(text: string, vars: Map<string, string>, dark: boolean, depth = 
 }
 // The picture pele drew, with concrete colors and nothing in it that loads, links or runs. Given a size, the
 // root is that many points wide and high, over the view box it was drawn in.
-export function concreteSvg(svg: string, dark: boolean, size?: { width: number; height: number }) {
-  const close = svg.indexOf('>'); if (!svg.startsWith('<svg') || close < 0) return
-  const head = svg.slice(0, close + 1), vars = new Map<string, string>(Object.entries(diagramPalettes[dark ?
-    'dark' : 'light'])), declared = / style="([^"]*)"/.exec(head)?.[1] ?? '', own: Record<string, string> = {}
+export function concreteSvg(svg: string, paper: Look | boolean, size?: { width: number; height: number }) {
+  const name = lookName(paper), dark = name === 'dark', close = svg.indexOf('>')
+  if (!svg.startsWith('<svg') || close < 0) return
+  const head = svg.slice(0, close + 1), vars = new Map<string, string>(Object.entries(diagramPalettes[name]))
+  const declared = / style="([^"]*)"/.exec(head)?.[1] ?? '', own: Record<string, string> = {}
   for (const decl of declared.split(';')) { const at = decl.indexOf(':'); if (at < 0) continue
-    const name = decl.slice(0, at).trim(), value = decl.slice(at + 1).trim()
-    if (name.startsWith('--')) vars.set(name, expand(value, vars, dark)); else own[name] = value }
+    const key = decl.slice(0, at).trim(), value = decl.slice(at + 1).trim()
+    if (key.startsWith('--')) vars.set(key, expand(value, vars, dark)); else own[key] = value }
   const family = expand(own['font-family'] ?? '', vars, dark) || svgFamily()
-  const px = /([\d.]+)px/.exec(own.font ?? '')?.[1] ?? '16', color = expand(own.color ?? '', vars, dark) || ink(dark)
+  const px = /([\d.]+)px/.exec(own.font ?? '')?.[1] ?? '16', color = expand(own.color ?? '', vars, dark) || ink(name)
   let root = expand(head.replace(/ style="[^"]*"/, ''), vars, dark).replace(/\s(on[\w-]*)="[^"]*"/gi, '')
     .replace(/>$/, ` font-family="${family.replace(/"/g, "'")}" font-size="${px}" color="${color}">`)
   if (size) { const box = /\sviewBox="[^"]*"/.test(root) ? '' : ` viewBox="0 0 ${size.width} ${size.height}"`
@@ -147,12 +161,13 @@ function problem(e: unknown) {
 export const DIAGRAM_CACHE = 12, DIAGRAM_CACHE_BYTES = 8 << 20
 export const drawings = new Recent<Drawn>(DIAGRAM_CACHE, DIAGRAM_CACHE_BYTES, weight)
 // The diagram of a source for the light or dark paper, or why there is none. Recent ones are kept.
-export function renderMermaidSvg(source: string, dark = false, idPrefix = 'pele'): Drawn {
-  const key = `${+dark}${idPrefix}\n${source}`, known = drawings.get(key); if (known) return known
+export function renderMermaidSvg(source: string, paper: Look | boolean = false, idPrefix = 'pele'): Drawn {
+  const dark = lookName(paper), key = `${dark}/${idPrefix}\n${source}`, known = drawings.get(key)
+  if (known) return known
   const result = drawDiagram(source, dark, idPrefix); return result.ok === false && result.waiting ? result :
     drawings.set(key, result)
 }
-function drawDiagram(source: string, dark: boolean, idPrefix: string): Drawn {
+function drawDiagram(source: string, dark: Look, idPrefix: string): Drawn {
   if (!source.trim()) return { ok: false, error: t('图表是空的', 'The diagram is empty') }
   if (bytes(source) > DIAGRAM_SOURCE_LIMIT)
     return { ok: false, error: t('图表源码超过 32 KiB', 'The diagram source is over 32 KiB') }
@@ -181,8 +196,8 @@ export const svgUrl = (svg: string) => 'data:image/svg+xml;utf8,' + encodeURICom
 // Formulas for the page: the paper's ink at the size of the text around them. Recent ones are kept.
 export const FORMULA_CACHE = 96, FORMULA_CACHE_BYTES = 2 << 20
 export const formulas = new Recent<ReturnType<typeof renderMathSvg>>(FORMULA_CACHE, FORMULA_CACHE_BYTES, weight)
-export function formula(tex: string, display: boolean, dark: boolean, size: number) {
-  const key = `${+display}${+dark}${size}\n${tex}`
+export function formula(tex: string, display: boolean, paper: Look | boolean, size: number) {
+  const dark = lookName(paper), key = `${+display}${dark}/${size}\n${tex}`
   return formulas.get(key) ?? formulas.set(key, renderMathSvg(tex, display, { ink: ink(dark) }, size))
 }
 // A node view is given an editor object of its own, so a document is known by a key: its session is bound to
@@ -288,7 +303,7 @@ function Button(p: { id: string; label: string; icon?: IconName; primary?: boole
 type Picture = { ok: true; url: string; width: number; height: number; label: string; baseline?: number } |
   { ok: false; error: string; waiting?: boolean }
 type Card = { id: 'diagram' | 'math'; attr: 'source' | 'tex'; title: () => string; empty: () => string
-  draw: (source: string, dark: boolean) => Picture }
+  draw: (source: string, paper: Look) => Picture }
 const diagramCard: Card = { id: 'diagram', attr: 'source', title: () => t('图表', 'Diagram'),
   empty: () => t('输入 Mermaid 或 Pele 源码，例如 flowchart LR', 'Type Mermaid or Pele source, such as flowchart LR'),
   draw(source, dark) { const d = renderMermaidSvg(source, dark)
@@ -312,7 +327,7 @@ export const closingHint = () => t('自动保存 · 点按别处或 Esc 收起',
 // opens its source in place with a preview that follows the typing.
 function SourceCard(props: RichNodeViewProps, card: Card) {
   const live = useLiveSource(props, { attr: card.attr }), source = live.value
-  const dark = () => colorScheme() === 'dark', room = signal(0)
+  const dark = look, room = signal(0)
   const shown = computed(() => card.draw(source(), dark()))
   const waiting = () => { const now = shown(); return !now.ok && !!now.waiting }
   const preview = signal<Picture>(shown()), good = signal<Picture | undefined>(shown().ok ? shown() : undefined)
@@ -387,7 +402,7 @@ export const MathCard = (props: RichNodeViewProps) => SourceCard(props, mathCard
 // whose typing goes into the formula as it is typed; Return, Escape or a press elsewhere close it.
 export function MathInline(props: RichNodeViewProps): JSX.Element {
   const live = useLiveSource(props, { attr: 'tex', inline: true, clean: s => s.replace(/\s*\n\s*/g, ' ').trim() })
-  const tex = live.value, dark = () => colorScheme() === 'dark', size = () => prefs().fontSize
+  const tex = live.value, dark = look, size = () => prefs().fontSize
   const shown = computed(() => formula(tex(), false, dark(), size())); let input: InputRef | undefined
   const preview = computed(() => formula(live.draft(), false, dark(), size()))
   const chip = <View testID="math-inline" role="button" accessibilityLabel={tex() || t('公式', 'Formula')}

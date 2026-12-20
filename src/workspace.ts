@@ -18,7 +18,7 @@ import { contextBundle, exportDocument, type Format } from './export'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { createDocument, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { findReference } from './notes'
-import { lightbox } from './picture'
+import { lightbox } from './picture'; import { isTemplate, type TemplateId } from './themes'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 // `middle` is where the text in the middle of the source view starts, once it was scrolled.
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
@@ -31,8 +31,10 @@ export type Section = 'general' | 'appearance' | 'writing' | 'shortcuts' | 'expo
 export type Slash = { query: string; from: number; to: number }
 // A question TypeDown asks in a card of its own. With `input` it asks for a name, and `act` runs on the
 // answer while the card stays open, so a refused name can be corrected in place.
+// With `template` it is the Export sheet: the four templates to choose from, the one named marked, and the answer's
+// value the one chosen.
 export type Ask = { title: string; description?: string; primary: string; discard?: string; input?: string
-  placeholder?: string; stem?: number; act?: (value: string) => unknown }
+  placeholder?: string; stem?: number; template?: TemplateId; act?: (value: string) => unknown }
 export type MenuState = { kind: 'main' | 'table' | 'file' | 'recent'; at: ViewRef | Point | Bounds; target?: Target }
 // A note or a folder being named in its row of the tree, before it exists, with the name it is offered.
 export type Naming = { dir: string; directory: boolean; name: string }
@@ -398,8 +400,20 @@ export function createWorkspace(system = desktop) {
       primary: t('嵌入图片', 'Embed'), discard: t('不嵌入', 'Don’t Embed') })
     return choice === 'cancel' ? undefined : choice === 'primary'
   } // A long picture follows the editor onto its dark page, unless Preferences keep it on light paper.
-  async function exportFile(format: Format) { const dark = prefs().imageTheme === 'editor' && colorScheme() === 'dark'
-    const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text), dark })
+  // Before a PDF, a long picture or a page is saved, the Export sheet offers the four templates, starting from the one
+  // last used. Preferences may turn it off, and the last template is used at once.
+  const kinds = { pdf: ['PDF', 'PDF'], png: ['长图 PNG', 'Long Image (PNG)'], html: ['可打印 HTML', 'Printable HTML'] }
+  async function pickTemplate(format: 'pdf' | 'png' | 'html') { const current = prefs().exportTemplate
+    if (!prefs().exportAsk) return current; const [zh, en] = kinds[format]
+    const { choice, value } = await ask({ title: t(`导出为 ${zh}`, `Export as ${en}`),
+      description: t('选一种版式。PDF、长图和 HTML 共用这四种模板，下次导出会从这里选的开始。',
+        'Choose a look. PDF, long image and HTML share these four templates, and the next export starts from ' +
+        'the one chosen here.'), primary: t('选择文件…', 'Choose File…'), template: current })
+    if (choice !== 'primary') return undefined; const picked = isTemplate(value) ? value : current
+    if (picked !== current) configure({ exportTemplate: picked }); return picked
+  } async function exportFile(format: Format) { const dark = prefs().imageTheme === 'editor' && colorScheme() === 'dark'
+    const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text), dark,
+      template: pickTemplate })
     if (done) notify(done.text, done.warn)
   } async function close(tab = active()) { if (tab.closed || tab.composing || confirming || quitting) return
     confirming = true

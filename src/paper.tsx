@@ -4,6 +4,8 @@ import { Dialog, Input } from 'nsh/base'
 import { fileMenu, friendlyError, menuGroups, mono, paperMenu, recentMenu, t, tableMenu, type Item } from './commands'
 import { createEntry, listFolder, listPlaces, nameOf, parentPath, type Entry, type Place } from './disk'
 import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, ring, tip } from './panels'
+import { TemplatePicker, chooseTemplate } from './templates'
+import { isTemplate, templates, type TemplateId } from './themes'
 import { home, w } from './workspace'
 // What TypeDown asks and offers is drawn on its own paper: no dialog or menu of the system's comes up.
 const keys = { scope: 'app', when: 'always', overFocused: true } as const
@@ -11,7 +13,7 @@ const input = 'h-8 rounded-lg border border-input bg-card px-2.5 text-[13px] tex
 const quiet = 'px-1 text-[11px] text-muted-foreground line-clamp-1'
 // A question in a card. Return takes the primary answer and Escape cancels. A name is typed in its field.
 export function Confirm() {
-  const asked = w.confirmDialog()!, value = signal(asked.input ?? ''), named = asked.input != null
+  const asked = w.confirmDialog()!, value = signal(asked.input ?? asked.template ?? ''), named = asked.input != null
   const answer = (choice: 'primary' | 'discard' | 'cancel') => w.invoke(() => w.answer(choice, value()))
   const stem = () => asked.stem ?? value().length
   if (!named) keymap.bind('enter', () => answer('primary'), { ...keys, overFocused: 'pointer' })
@@ -19,12 +21,23 @@ export function Confirm() {
     backdropTestID="confirm-backdrop" accessibilityLabel={asked.title}
     accessibilityDescription={asked.description} autoFocus={false} closeOnEscape={false}
     closeOnBackdropPress={false} onCancel={() => answer('cancel')}
-    class={card + ' m-auto w-[420px] max-w-[92%] gap-2.5 p-5'}>
+    class={card + (asked.template ? ' m-auto w-[560px] max-w-[94%] gap-2.5 p-5' :
+      ' m-auto w-[420px] max-w-[92%] gap-2.5 p-5')}>
     <Text testID="confirm-title" class="text-[15px] font-semibold leading-[22px] text-foreground">
       {asked.title}</Text>
     <If when={asked.description}>
       <Text testID="confirm-description" class="text-[13px] leading-5 text-muted-foreground">
         {asked.description}</Text>
+    </If>
+    <If when={asked.template}>
+      <View testID="export-sheet" class="gap-2 pt-1">
+        <TemplatePicker id="export-templates" value={isTemplate(value()) ? value() as TemplateId : 'editorial'}
+          change={id => { value.set(id); chooseTemplate(id) }} />
+        <Text testID="template-about" class="min-h-[36px] px-1 text-xs leading-[18px] text-muted-foreground">
+          {isTemplate(value()) ?
+            t(templates[value() as TemplateId].aboutZh, templates[value() as TemplateId].aboutEn) : ''}
+        </Text>
+      </View>
     </If>
     <If when={named}>
       <Input testID="confirm-input" class={input + ' mt-1'} autoFocus autoCorrect={false} autoCapitalize="none"

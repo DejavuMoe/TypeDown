@@ -1,40 +1,88 @@
 import { Buffer } from 'buffer'; import type { RichNodeJSON as Node } from 'nsh/base'
 import { t } from './commands'; import { DIAGRAMS_PER_DOCUMENT, renderMermaidSvg } from './diagram'
 import { basename, exportStamp, pickSave, saveFile } from './disk'
-import { BLOCK_LIMIT, codeColors, languageLabel, tokenize } from './highlight'
+import { count } from './analysis'
+import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { createDocument } from './markdown'; import { renderMathSvg } from './math'
 import { noteContent } from './notes'
 import { buildPdf } from './pdf'
-import { A4, Cancelled, LONG, drawLong, drawPages, localPictures, prepareAssets, releaseAssets,
-  type Assets } from './pages'
+import { Cancelled, colophonOf, drawLong, drawPages, localPictures, prepareAssets, printOf, releaseAssets, skinOf,
+  type Assets } from './pages'; import type { Look, TemplateId } from './themes'
 import type { Tab } from './workspace'
 // Exports are made from a snapshot of the document, in a copy of their own: what is edited meanwhile stays out,
 // and the open document keeps its caret, its selection and its history. Nothing is fetched while exporting:
 // local pictures are read only when the person chose to carry them, and a picture on the web stays its words.
 export type Format = 'pdf' | 'png' | 'html' | 'txt'
+// `template` asks which of the four templates a PDF, long picture or page is made in; no answer ends the export, and
+// without it the Editorial template is used.
 export type Asking = { overwrite: (path: string) => Promise<boolean>
-  embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string) => void; dark?: boolean }
-const paperCss = ':root{color-scheme:light}body{margin:0 auto;max-width:46em;padding:3em 1.5em;' +
-  'background:#FAF9F5;color:#25282D;font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",' +
-  '"Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere}h1,h2{border-bottom:1px solid #E4E1D8;' +
-  'padding-bottom:.3em}h6{color:#676C75}a{color:#3B62A3}img{max-width:100%}code,pre{font-family:Consolas,Menlo,' +
-  '"DejaVu Sans Mono",monospace}:not(pre)>code{background:#ECE9E1;border-radius:4px;padding:.1em .3em;' +
-  'font-size:.9em}pre{position:relative;background:#F1EFE9;border-radius:8px;padding:1em 1.2em;white-space:pre-wrap;' +
-  'color:#33383F}pre[data-language]{padding-top:2em}pre[data-language]::before{content:attr(data-language);' +
-  'position:absolute;top:.5em;right:.9em;font:12px/1.4 sans-serif;color:#676C75}blockquote{margin:1em 0;' +
-  'padding-left:1em;border-left:3px solid rgba(74,111,165,.5);color:#565B63}table{border-collapse:collapse}' +
-  'td,th{padding:.4em .7em;border:1px solid #DDD9CF}th{background:#F1EFE9}mark{background:#F3E4A4;' +
-  'border-radius:3px}hr{border:0;border-top:1px solid #D6D2C7;margin:2em 0}figure{margin:1.4em 0;' +
-  'text-align:center}figure svg{max-width:100%;height:auto}.math-display{margin:1em 0;text-align:center;' +
-  'overflow-x:auto}.math svg{display:inline}ul.tasks{list-style:none;padding-left:1.2em}' +
-  'ul.tasks input{margin:0 .5em 0 -1.3em}sup.fn{line-height:0}sup.fn a{text-decoration:none}' +
-  '.footnote{margin:.3em 0;font-size:.9em;color:#565B63}.footnote.first{margin-top:2em;padding-top:1em;' +
-  'border-top:1px solid #E4E1D8}.footnote b{color:#25282D;margin-right:.4em}.footnote .back{margin-left:.4em}' +
-  'pre.frontmatter{font-size:.85em}.missing{color:#676C75;font-style:italic}.failed{color:#B86E12}' +
-  Object.entries(codeColors).map(([kind, [light]]) => `.tk-${kind}{color:${light}${kind === 'comment' ?
-    ';font-style:italic' : ''}}`).join('')
-const style = '@page { size: A4; margin: 18mm } ' + paperCss + '@media print { body{max-width:none;padding:0;' +
-  'background:#fff}a{color:inherit}h1,h2,h3{break-after:avoid}tr,img,figure,pre{break-inside:avoid} }'
+  embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string) => void; dark?: boolean
+  template?: (format: 'pdf' | 'png' | 'html') => Promise<TemplateId | undefined> }
+const sansCss = '-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI",' +
+  '"Noto Sans CJK SC",sans-serif'
+const serifCss = '"Songti SC","Noto Serif CJK SC","Source Han Serif SC",Georgia,SimSun,serif'
+const monoCss = 'Consolas,Menlo,"DejaVu Sans Mono",monospace'
+// A string for CSS that is safe inside a style element: the characters that could close it or start an entity are
+// written as escapes.
+const cssString = (value: string) => '"' + value.replace(/[\\"]/g, c => '\\' + c).replace(/[\r\n\f]/g, ' ')
+  .replace(/[<>&]/g, c => '\\' + c.charCodeAt(0).toString(16) + ' ') + '"'
+// The style of a page for one template. Every color is written out: nothing here is a variable, so the page reads the
+// same in any program that opens it. Editorial and Tech Spec print with a running header and `page / pages` in the
+// margin, in the browsers that draw page margin boxes.
+function stylesheet(id: TemplateId, title: string) {
+  const k = skinOf(id, 'png'), social = id === 'social', tech = id === 'tech', minimal = id === 'minimal'
+  const width = tech ? '58em' : social ? '40em' : '46em', size = tech ? 15 : social ? 17 : 16
+  const heads = k.serif ? `font-family:${serifCss};` : ''
+  const tokens = Object.keys(codeColors).map(kind => `.tk-${kind}{color:${codeInk(kind as Kind, k.look)}` +
+    `${kind === 'comment' ? ';font-style:italic' : ''}}`).join('')
+  const rule = k.h1 === 'accent' ? `h1{border-bottom:2px solid ${k.accent};padding-bottom:.3em}` +
+    `h2{border-bottom:1px solid ` +
+    `${k.border};padding-bottom:.3em}` : `h1,h2{border-bottom:1px solid ${k.border};padding-bottom:.3em}` +
+    (k.h1 === 'tab' ? `h1{position:relative}h1::after{content:"";position:absolute;left:0;bottom:-1px;width:3.4em;` +
+      `height:2px;background:${k.accent}}` : '')
+  const label = k.badge === 'pill' ? `pre[data-language]{padding-top:2.6em}pre[data-language]::before{content:` +
+    `attr(data-language);position:absolute;top:.7em;left:1em;background:${k.accent};color:#fff;border-radius:99px;` +
+    `padding:.1em .75em;font:600 11px/1.6 ${sansCss}}` : `pre[data-language]{padding-top:2em}` +
+    `pre[data-language]::before` +
+    `{content:attr(data-language);position:absolute;top:.5em;right:.9em;font:12px/1.4 sans-serif;color:${k.muted}}`
+  const card = social ? `main{background:${k.paper};padding:3.4em 3em 2em;border-radius:22px;box-shadow:0 1px 0 ` +
+    `rgba(120,100,60,.22),0 22px 44px -14px rgba(70,50,20,.32),0 3px 8px rgba(70,50,20,.1)}.colophon{margin-top:3em;` +
+    `padding-top:1em;border-top:1px solid ${k.border};text-align:center;color:${k.muted};font-size:.8em}` : ''
+  const ground = social ? 'background:radial-gradient(rgba(110,84,40,.10) 1px,transparent 1.2px) 0 0/9px 9px,' +
+    'radial-gradient(rgba(110,84,40,.07) 1px,transparent 1.2px) 4px 5px/13px 13px,#E6DCC6;' : `background:${k.paper};`
+  const margins = id === 'editorial' || tech ? `@page{@top-center{content:${cssString(title)};` +
+    `font:11px ${heads ? serifCss : sansCss};color:${k.muted}}@bottom-center{content:counter(page) " / " ` +
+    `counter(pages);font:11px ${sansCss};color:${k.muted}}}` +
+    (id === 'editorial' ? '@page:first{@top-center{content:none}}' : '') : ''
+  const base = ':root{color-scheme:light}' + `body{margin:0 auto;max-width:${width};` +
+    `padding:${social ? '3em 1em' : '3em 1.5em'};` +
+    `${ground}color:${k.ink};font:${size}px/${k.lh} ${sansCss};overflow-wrap:anywhere}` +
+    `h1,h2,h3,h4,h5,h6{color:${k.head};` +
+    `${heads}line-height:1.3}${rule}h6{color:${k.muted}}a{color:${k.link}}img{max-width:100%}code,pre{font-family:` +
+    `${monoCss}}:not(pre)>code{background:${k.chip};border-radius:4px;padding:.1em .3em;font-size:.9em}` +
+    `pre{position:relative;` +
+    `background:${k.fill ?? 'none'};${k.outline ? `border:1px solid ${k.border};` : ''}border-radius:8px;` +
+    `padding:1em 1.2em;` +
+    `white-space:pre-wrap;color:${k.text}}${label}blockquote{margin:1em 0;padding-left:1em;border-left:3px solid ` +
+    `${minimal ? k.ink : k.accent};color:${k.quiet}}table{border-collapse:collapse${tech ? ';width:100%' : ''}}td,th{` +
+    `padding:${tech ? '.3em .6em' : '.4em .7em'};border:1px solid ${k.border}}th{background:${k.th};${minimal ?
+    `border-bottom:2px solid ${k.ink};` : ''}${tech ? `color:${k.head};` +
+    `` : ''}}mark{background:${k.marker};border-radius:3px}` +
+    `hr{border:0;border-top:1px solid ${k.rule};margin:2em 0}figure{margin:1.4em 0;text-align:center}figure svg{` +
+    `max-width:100%;height:auto}.math-display{margin:1em 0;text-align:center;overflow-x:auto}` +
+    `.math svg{display:inline}` +
+    `ul.tasks{list-style:none;padding-left:1.2em}ul.tasks input{margin:0 .5em 0 -1.3em}sup.fn{line-height:0}sup.fn a{` +
+    `text-decoration:none}.footnote{margin:.3em 0;font-size:.9em;color:${k.quiet}}.footnote.first{margin-top:2em;` +
+    `padding-top:1em;border-top:1px solid ${k.border}}.footnote b{color:${k.ink};margin-right:.4em}.footnote .back{` +
+    `margin-left:.4em}pre.frontmatter{font-size:.85em}.missing{color:${k.muted};font-style:italic}.failed{color:` +
+    `${k.warning}}${card}${tokens}`
+  // Ink is spared where the template says so; the others keep their tints on paper.
+  const print = `@media print{html{-webkit-print-color-adjust:${minimal ? 'economy' : 'exact'};print-color-adjust:` +
+    `${minimal ? 'economy' : 'exact'}}body{max-width:none;padding:0;background:${social ? '#E6DCC6' : '#fff'}}` +
+    `${social ? 'body{padding:1em}main{box-shadow:none}' : ''}a{color:inherit}h1,h2,h3{break-after:avoid}` +
+    'tr,img,figure,pre{break-inside:avoid} }'
+  return `@page { size: A4; margin: 18mm } ${margins}${base}${print}`
+}
 const csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 const escape = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const tags: Record<string, string> = { bold: 'strong', italic: 'em', underline: 'u', strike: 's', highlight: 'mark',
@@ -45,7 +93,7 @@ function open(mark: { type: string; attrs?: Record<string, unknown> }) {
   return /^(?:https?:|mailto:|#)/i.test(href) ? `<a href="${escape(href)}" rel="noopener noreferrer">` : '<a>'
 }
 const close = (mark: { type: string }) => mark.type === 'link' ? '</a>' : tags[mark.type] ? `</${tags[mark.type]}>` : ''
-type HtmlAssets = { images: Assets['images']; diagrams: number }
+type HtmlAssets = { images: Assets['images']; diagrams: number; look: Look; ink: string; muted: string }
 // The body of a page as HTML of its own: marks nest as the editor nests them, code is colored by the same
 // scanner, a diagram is its drawing and a formula its picture, both as SVG in the page.
 function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0
@@ -67,7 +115,7 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0
     const pic = assets.images.get(src); if (!pic) return escape(alt)
     return `<img alt="${escape(alt)}" src="data:${pic.mime};base64,${Buffer.from(pic.bytes).toString('base64')}">` }
   function formula(tex: string, display: boolean) {
-    const drawn = renderMathSvg(tex, display, { ink: '#25282D', muted: '#676C75' }, display ? 18 : 16)
+    const drawn = renderMathSvg(tex, display, { ink: assets.ink, muted: assets.muted }, display ? 18 : 16)
     if (!drawn.ok) return `<code class="failed" title="${escape(drawn.error)}">${escape(display ? `$$${tex}$$` :
       `$${tex}$`)}</code>`
     const svg = drawn.svg.replace('<svg ', `<svg style="vertical-align:${display ? 'middle' :
@@ -102,7 +150,7 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0
         return `<${tag}${span.join('')}${align}>${inner()}</${tag}>` }
       case 'mathBlock': return formula(String(n.attrs?.tex ?? ''), true)
       case 'diagram': { const source = String(n.attrs?.source ?? ''), id = assets.diagrams++
-        const drawn = id < DIAGRAMS_PER_DOCUMENT ? renderMermaidSvg(source, false, `d${id}-`) : undefined
+        const drawn = id < DIAGRAMS_PER_DOCUMENT ? renderMermaidSvg(source, assets.look, `d${id}-`) : undefined
         return drawn?.ok ? `<figure class="diagram">${drawn.svg}</figure>` :
           code(source, n.attrs?.language || 'mermaid') }
       case 'image': return `<p>${picture(n)}</p>`
@@ -116,13 +164,24 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0
       default: return n.content ? inner() : n.text != null ? escape(n.text) : '' }
   } return nodes.map(block).join('')
 }
-// The document as a page that opens anywhere offline: nothing in it loads, runs or sends.
-export function renderHtml(nodes: Node[], title: string, images: Assets['images'] = new Map()) {
+// The document as a page that opens anywhere offline: nothing in it loads, runs or sends. The template is marked on the
+// page (\`data-template\`), and sets its paper, rules, tables and code; a social card carries its colophon below.
+export function renderHtml(nodes: Node[], title: string, images: Assets['images'] = new Map(),
+  template: TemplateId = 'editorial') {
+  const k = skinOf(template, 'png'), mark = escape(template)
   const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">` +
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="generator" content="TypeDown">' +
-    `<title>${title.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)}</title><style>${style}</style>`
-  return `<!doctype html><html><head>${head}</head><body>${html(nodes, { images, diagrams: 0 })}</body></html>`
+    `<meta name="typedown-template" content="${mark}">` +
+    `<title>${title.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)}</title>` +
+    `<style>${stylesheet(template, title)}</style>`
+  const body = html(nodes, { images, diagrams: 0, look: k.look, ink: k.ink, muted: k.muted })
+  const colophon = template === 'social' ?
+    `<footer class="colophon">${escape(colophonOf(title, wordsOf(nodes)))}</footer>` : ''
+  return `<!doctype html><html data-template="${mark}"><head>${head}</head><body class="tpl-${mark}"><main>${body}` +
+    `${colophon}</main></body></html>`
 }
+// The words of a document as the editor counts them: what a colophon says of its length.
+const wordsOf = (nodes: Node[]) => count(renderText(nodes)).words
 // The words of the document: one line a paragraph, a table row with its cells between tabs, code and formulas
 // as their source, a picture as its description.
 export function renderText(nodes: Node[]) { const lines: string[] = []
@@ -155,6 +214,9 @@ const labels: Record<Format, [string, string]> = { pdf: ['PDF', 'PDF'], png: ['�
 export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
   if (tab.closed || tab.composing) return; const alive = () => !tab.closed
   const source = tab.snapshot(), base = tab.path(), title = tab.title().replace(/\.[^.]+$/, '')
+  // The template comes first, so a person who changes their mind about it has not yet chosen a file.
+  const template = format === 'txt' ? undefined : asking.template ? await asking.template(format) : 'editorial'
+  if (format !== 'txt' && !template || !alive()) return
   const path = await pickSave(`${title}.${format}`, [format]); if (!path || !alive()) return
   if (!path.toLowerCase().endsWith('.' + format)) throw Error(t('请保留导出文件的扩展名', 'Keep the export extension'))
   const expected = await exportStamp(path); if (expected && !await asking.overwrite(path) || !alive()) return
@@ -163,13 +225,19 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
   const notes: string[] = []; let warn = false, data: Uint8Array
   if (format === 'txt') data = new TextEncoder().encode(renderText(nodes))
   else { asking.busy?.(t(`正在导出${labels[format][0]}…`, `Exporting ${labels[format][1]}…`))
-    const dark = format === 'png' && !!asking.dark, assets = await prepareAssets(nodes, embed, format !== 'html', dark)
-    try { if (format === 'html') data = new TextEncoder().encode(renderHtml(nodes, title, assets.images))
-      else if (format === 'png') { const drawn = await drawLong(nodes, assets, LONG, dark); data = drawn.bytes
+    // Only the Editorial template follows the editor onto the night page; the others are always on their own paper.
+    const dark = format === 'png' && template === 'editorial' && !!asking.dark
+    const kind = format === 'pdf' ? 'pdf' as const : 'png' as const, words = template === 'social' ? wordsOf(nodes) : 0
+    const print = format === 'html' ? undefined : printOf(template!, kind, { title, words, dim: dark })
+    const look = print?.skin.look ?? skinOf(template!, 'png').look
+    const assets = await prepareAssets(nodes, embed, format !== 'html', look)
+    try { if (format === 'html') data = new TextEncoder().encode(renderHtml(nodes, title, assets.images, template))
+      else if (format === 'png') {
+        const drawn = await drawLong(nodes, assets, print!.sheet, dark, print); data = drawn.bytes
         if (drawn.truncated) { warn = true; notes.push(t('内容过长，长图已截断', 'too long: the picture is cut')) }
         if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`))
-      } else { const drawn = await drawPages(nodes, assets, alive)
-        data = buildPdf(drawn.pictures, { title, width: A4.width, height: A4.height })
+      } else { const drawn = await drawPages(nodes, assets, alive, print!.sheet, undefined, print)
+        data = buildPdf(drawn.pictures, { title, width: print!.sheet.width, height: print!.sheet.height })
         notes.unshift(t(`${drawn.pages} 页`, `${drawn.pages} ${drawn.pages === 1 ? 'page' : 'pages'}`))
         if (drawn.truncated) { warn = true; notes.push(t(`仅导出前 ${drawn.pages} 页`, `first ${drawn.pages} pages only`)) }
         if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`)) }

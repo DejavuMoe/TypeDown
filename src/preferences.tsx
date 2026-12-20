@@ -4,7 +4,9 @@ import mark from '../resources/icon.png'
 import { NSH_VERSION, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, rowOf, run, setShortcut, t, type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { icons, type IconName } from './icons'
-import { Action, Segments, Tool, bar, ring } from './panels'; import { w, type Section } from './workspace'
+import { Action, Segments, Tool, bar, ring } from './panels'
+import { Paper, TemplatePicker, chooseTemplate } from './templates'
+import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
 // returns to the document as it was left.
@@ -74,18 +76,12 @@ function General() { const versions = signal<number>(), path = w.active().path()
         onPress={() => run(w, 'versions')} />
     </Line>
   </Group>]
-} // The three ways the page can look, each as a small sheet of its paper.
-const sheets = { light: ['#FAF9F5', '#25282D', '#E4E1D8'], dark: ['#16181C', '#E3E5E8', '#2B2F36'] }
-function Paper(p: { tone: 'light' | 'dark' }) { const [paper, ink, rule] = sheets[p.tone]
-  return <View class="flex-1 gap-1.5 px-3 pt-3" style={{ backgroundColor: paper }}>
-    <View class="h-1.5 w-1/2 rounded-full" style={{ backgroundColor: ink }} />
-    <View class="h-px" style={{ backgroundColor: rule }} />
-    {[0.92, 0.8, 0.86].map(width => <View class="h-1 rounded-full" style={{ width: `${width * 100}%`,
-      backgroundColor: ink, opacity: 0.38 }} />)}
-  </View>
 } function Appearance() {
-  const themes: [Prefs['appearance'], string][] = [['system', t('跟随系统', 'System')], ['light', t('浅色', 'Light')],
-    ['dark', t('深色', 'Dark')]]
+  // The papers the page can be written on, each as a small sheet of itself. System pairs the light paper chosen
+  // below it with Charcoal Ink.
+  const themes: [Prefs['appearance'], string][] = [['light', t('暖纸浅色', 'Warm Paper')],
+    ['dark', t('炭墨深色', 'Charcoal Ink')], ['kami', t('和纸・印刷', 'Kami Editorial')],
+    ['system', t('跟随系统', 'System')]]
   const heights: [string, number, string][] = [['compact', 1.55, t('紧凑', 'Compact')], ['standard', 1.72,
     t('标准', 'Standard')], ['loose', 1.9, t('宽松', 'Loose')]]
   const height = () => heights.find(([, value]) => Math.abs(value - prefs().lineHeight) < 0.005)?.[0] ?? ''
@@ -101,21 +97,28 @@ function Paper(p: { tone: 'light' | 'dark' }) { const [paper, ink, rule] = sheet
       <Text class="w-6 text-xs text-muted-foreground">pt</Text>
     </View>
   return [<Group title={t('主题', 'Theme')}>
-    <View class="flex-row gap-3 py-4" role="radiogroup" accessibilityLabel={t('主题', 'Theme')}>
+    <View class="flex-row flex-wrap gap-3 py-4" role="radiogroup" accessibilityLabel={t('主题', 'Theme')}>
       {themes.map(([id, name]) => { const on = () => prefs().appearance === id
         return <View testID={'theme-' + id} role="radio" accessibilityLabel={name}
           accessibilityState={{ checked: on() }} onPress={() => configure({ appearance: id })}
-          class={`flex-1 cursor-pointer gap-2 rounded-lg p-1.5 transition duration-[130ms] ${on() ?
+          class={`min-w-[112px] flex-1 cursor-pointer gap-2 rounded-lg p-1.5 transition duration-[130ms] ${on() ?
             'bg-accent' : 'hover:bg-accent/50'} ${ring}`}>
-          <View class={`h-[76px] flex-row overflow-hidden rounded-md border-2 ${on() ? 'border-primary' :
+          <View class={`h-[84px] flex-row overflow-hidden rounded-md border-2 ${on() ? 'border-primary' :
             'border-border'}`}>
-            <If when={id !== 'dark'}><Paper tone="light" /></If>
-            <If when={id !== 'light'}><Paper tone="dark" /></If>
+            <If when={id === 'light' || id === 'kami'}><Paper look={id === 'kami' ? 'kami' : 'light'} /></If>
+            <If when={id === 'system'}><Paper look={prefs().systemLight} /></If>
+            <If when={id === 'dark' || id === 'system'}><Paper look="dark" /></If>
           </View>
           <Text class={`text-center text-xs ${on() ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>
             {name}</Text>
         </View> })}
     </View>
+    <Line label={t('跟随系统时的浅色主题', 'Light Paper for System')} note={t('系统为浅色时用哪一张纸；系统为深色时始终是炭墨深色。',
+      'Which paper System puts on while the system is light. While it is dark, the page is Charcoal Ink.')}>
+      <View class="w-60"><Segments id="system-light" value={prefs().systemLight}
+        change={systemLight => configure({ systemLight })} options={[['light', t('暖纸浅色', 'Warm Paper')],
+        ['kami', t('和纸・印刷', 'Kami Editorial')]]} /></View>
+    </Line>
   </Group>, <Group title={t('排版', 'Typography')}>
     <Line first label={t('字号', 'Font Size')} note={t('也可以用放大、缩小字号的快捷键调整。',
       'The Zoom In and Zoom Out shortcuts change it too.')}>
@@ -294,6 +297,19 @@ function Shortcuts() {
         <Action id={'prefs-' + id} label={t('导出…', 'Export…')} onPress={() => run(w, id)} />
       </View>
     </Line>)}
+  </Group>, <Group id="export-templates" title={t('版式模板', 'Templates')}>
+    <View class="gap-3 py-4">
+      <Text class={hint}>{t('PDF、长图和 HTML 共用四种版式。导出时可在“导出面板”里随手切换，这里设置的是默认模板。',
+        'PDF, long image and HTML share four templates. The Export sheet switches between them; ' +
+        'this is the one it starts on.')}</Text>
+      <TemplatePicker value={prefs().exportTemplate} change={chooseTemplate} id="template-default" />
+    </View>
+    <Line label={t('导出时选择模板', 'Choose a Template When Exporting')} note={t('开启后，导出 PDF、长图或 HTML 前会先弹出导出面板；' +
+      '关闭则直接使用上面的默认模板。', 'When on, the Export sheet opens before a PDF, long image or HTML. When off, ' +
+      'the template above is used at once.')}>
+      <Toggle id="export-ask" label={t('导出时选择模板', 'Choose a Template When Exporting')} on={prefs().exportAsk}
+        change={() => configure({ exportAsk: !prefs().exportAsk })} />
+    </Line>
   </Group>, <Group title={t('默认设置', 'Defaults')}>
     <Line first label={t('本地图片', 'Local Pictures')} note={t('导出 PDF、长图和 HTML 时，如何处理文稿引用的本机图片。',
       'What PDF, long image and HTML exports do with pictures on this computer.')}>
@@ -301,8 +317,9 @@ function Shortcuts() {
         configure({ embedImages })} options={[['ask', t('每次询问', 'Ask')], ['always', t('嵌入', 'Embed')],
         ['never', t('不嵌入', 'Skip')]]} /></View>
     </Line>
-    <Line label={t('长图主题', 'Long Image Theme')} note={t('“跟随编辑器”在深色主题下导出深色长图。',
-      'Follow Editor exports a dark picture while the editor is dark.')}>
+    <Line label={t('长图主题', 'Long Image Theme')} note={t('“跟随编辑器”在深色主题下，用纸墨长文模板导出深色长图；' +
+      '其他模板始终是浅色纸张。', 'Follow Editor makes a dark picture with the Editorial template while the editor is dark. ' +
+      'The other templates are always on light paper.')}>
       <View class="w-60"><Segments id="image-theme" value={prefs().imageTheme} change={imageTheme =>
         configure({ imageTheme })} options={[['editor', t('跟随编辑器', 'Follow Editor')],
         ['paper', t('始终浅色纸张', 'Light Paper')]]} /></View>

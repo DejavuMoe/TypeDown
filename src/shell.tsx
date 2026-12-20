@@ -5,9 +5,9 @@ import { Editor, Input, Popover, RichEditor, TitleBar, setNodeAttribute, setSugg
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
 import { titleBar } from 'nsh/desktop'; import { gliding, type Run } from './analysis'
-import { configure, insertBlock, keysOf, mac, mono, prefs, rowOf, run, slashMatches, t } from './commands'
+import { configure, insertBlock, keysOf, look, mac, mono, prefs, rowOf, run, slashMatches, t } from './commands'
 import { createHighlighter, languageLabel, languageNames, type Part } from './highlight'
-import { icons, type IconName } from './icons'; import { linkHint } from './notes'
+import { icons, type IconName } from './icons'; import { linkHint } from './notes'; import { serif } from './themes'
 import { Action, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, Rise, Sidebar, Stats, Tool, bar, card, figure,
   minutesOf, ring, tip } from './panels'
 import { Confirm, FolderDialog, PaperMenu } from './paper'; import { Lightbox, lightbox, textWidth } from './picture'
@@ -28,12 +28,15 @@ function pageStyles(pane: Size): RichEditorStyles {
   const f = prefs().fontSize, ink = token('foreground'), quiet = token('muted-foreground'), rule = token('border')
   const accent = token('primary'), soft = token('muted'), lead = prefs().lineHeight
   const base = { fontSize: f, lineHeight: Math.round(f * lead) }
-  const dim = w.focus(), middle = Math.round(pane.height / 2)
+  const dim = w.focus(), middle = Math.round(pane.height / 2), kami = look() === 'kami'
   const fixed = { fontFamily: mono, fontSize: f - 2, lineHeight: Math.round(f * 1.5) }
   const cell = { paddingHorizontal: 14, paddingVertical: 9, borderColor: rule }
+  // Kami Editorial sets its headings in a CJK-aware serif, and rules the first two in ink-blue sand.
   const heading = (scale: number, ruled = false) => ({ fontSize: Math.round(f * scale), fontWeight: '700' as const,
-    lineHeight: Math.round(f * scale * 1.35), marginTop: 21, marginBottom: 12,
-    ...(ruled ? { borderBottomWidth: 1, borderColor: rule, paddingBottom: 7 } : {}) }); return {
+    lineHeight: Math.round(f * scale * 1.35), marginTop: 21, marginBottom: 12, ...(kami ? { fontFamily: serif } : {}),
+    ...(ruled ? { borderBottomWidth: 1, borderColor: kami ? accent.slice(0, 7) + '55' : rule,
+      paddingBottom: 7 } : {}) })
+  return {
     root: { ...base, color: dim ? ink.slice(0, 7) + '61' : ink, backgroundColor: token('background') },
     content: { ...insets(pane.width), ...w.typewriter() ? { paddingTop: Math.max(22, middle - f),
       paddingBottom: middle } : { paddingTop: 22, paddingBottom: 64 } },
@@ -48,8 +51,9 @@ function pageStyles(pane: Size): RichEditorStyles {
       paragraph: { ...base, marginBottom: 10 }, heading: heading(1.12), 'heading[level=1]': heading(2, true),
       'heading[level=2]': heading(1.48, true), 'heading[level=3]': heading(1.23), 'heading[level=5]': heading(1),
       'heading[level=6]': heading(0.94),
-      blockquote: { paddingLeft: 16, borderLeftWidth: 3, borderColor: accent.slice(0, 7) + '66',
-        marginVertical: 10, ...(dim ? {} : { color: quiet }) },
+      blockquote: { paddingLeft: 16, borderLeftWidth: 3, borderColor: accent.slice(0, 7) + (kami ? 'CC' : '66'),
+        marginVertical: 10, ...(dim ? {} : { color: quiet }), ...(kami ? { backgroundColor: accent.slice(0, 7) + '0F',
+        paddingVertical: 4, paddingRight: 12, borderTopRightRadius: 6, borderBottomRightRadius: 6 } : {}) },
       // Room above the code for its copy button and below it for its language, so neither covers a line.
       codeBlock: { ...fixed, paddingTop: 30, paddingBottom: 18, paddingHorizontal: 16, marginTop: 10, marginBottom: 14,
         backgroundColor: soft, borderRadius: 8 },
@@ -57,7 +61,8 @@ function pageStyles(pane: Size): RichEditorStyles {
       orderedList: { paddingLeft: 30 }, taskList: { paddingLeft: 26 },
       // Above a table is room for its bar while the caret is in it.
       table: { borderColor: rule, marginTop: 30, marginBottom: 14 }, tableCell: cell,
-      tableHeader: { ...cell, backgroundColor: soft, fontWeight: '600' },
+      tableHeader: { ...cell, backgroundColor: kami ? token('secondary') : soft, fontWeight: '600',
+        ...(kami ? { fontFamily: serif } : {}) },
       'paragraph[textAlign=center]': { textAlign: 'center' }, 'paragraph[textAlign=right]': { textAlign: 'right' },
     }, marks: { bold: { fontWeight: '700' }, italic: { fontStyle: 'italic' },
       strike: { textDecorationLine: 'line-through' }, underline: { textDecorationLine: 'underline' },
@@ -75,7 +80,7 @@ type Badge = Box & { pos: number; end: number; height: number; label: string; la
 // whenever the laid-out document changes size.
 function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => number | undefined,
   refocus: () => void) {
-  const paint = createHighlighter(), badges = signal<Badge[]>([]), copied = signal(-1)
+  const paint = createHighlighter(undefined, () => look() === 'kami'), badges = signal<Badge[]>([]), copied = signal(-1)
   let frame = 0, timer: ReturnType<typeof setTimeout> | undefined, rest: ReturnType<typeof setTimeout> | undefined
   let last: Run[] = [], behind = false, view = { top: 0, height: 900 }, shown: RichDecoration[] = []
   const rect = (run: Run) => { try { return editor.nodeRect(run.pos - 1) as Box | null } catch { return null } }
@@ -110,7 +115,7 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
     color() }) }
   const scrolled = (top: number, height: number) => { view = { top, height: height || view.height }
     clearTimeout(rest); rest = setTimeout(color, 120) }
-  effect(() => { const list = runs()?.filter(run => run.code) ?? []; untracked(() => {
+  effect(() => { const list = runs()?.filter(run => run.code) ?? []; look(); untracked(() => {
     last = list; behind = false; color(); measure() }) })
   cleanup(() => { cancelAnimationFrame(frame); clearTimeout(timer); clearTimeout(rest) })
   // What is copied is the block's code as it is now, which the badge was measured for.
