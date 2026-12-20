@@ -21,13 +21,13 @@ jobs:
       matrix:
         host: [macos-15, windows-2025, ubuntu-24.04]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '24.22.1'
       - uses: dtolnay/rust-toolchain@stable
       - name: Cache Cargo dependencies and targets
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -37,7 +37,7 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json') }}
           restore-keys: cargo-${{ runner.os }}-
       - name: Cache NSH releases
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             .tools/nsh
