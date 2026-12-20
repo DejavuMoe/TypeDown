@@ -477,23 +477,26 @@ test('the corners are quiet: the count alone at the bottom, the source switch be
   const app = await launch()
   await app.paste('id:rich', { text: '# 雪山\n\ntext\n\n## 山脚\n\nLake\n\n### 湖\n\nmore' })
   await app.waitFor('id:heading-2')
+  // The window opens within the screen, so a small one makes it smaller than it asked for: it is measured.
+  const { width, height } = box(app, 'shell')
   // Top right: the source switch stands beside the menu button, and they end the title bar. Only the buttons
   // the system draws for the window itself may follow them.
   const source = box(app, 'do-source'), menu = box(app, 'menu')
   expect(menu.x - (source.x + source.width)).toBeGreaterThan(-0.5)
   expect(menu.x - (source.x + source.width)).toBeLessThan(8)
   expect(Math.abs(source.y - menu.y)).toBeLessThan(0.5)
-  expect(1090 - (menu.x + menu.width)).toBeLessThan(200)
+  expect(width - (menu.x + menu.width)).toBeLessThan(200)
   // Bottom right: the count's capsule and nothing beside it. It alone stays a pill.
   const status = box(app, 'status'), stats = box(app, 'stats')
   expect(app.texts().some(text => /^\d+ 词 · \d+ 分钟$/.test(text))).toBe(true)
   expect(status.width - stats.width).toBeLessThan(3)
   expect(app.viewStyle('id:status')?.cornerRadii?.[0]).toBeGreaterThan(13)
-  expect([1090 - (status.x + status.width), 750 - (status.y + status.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
+  expect([width - (status.x + status.width), height - (status.y + status.height)].every(gap => gap > 8 && gap < 24))
+    .toBe(true)
   // Bottom left: one settings button. Versions, the palette and reading are in the menu and the popover.
   const settings = box(app, 'do-settings'), side = box(app, 'side')
   expect(settings.x).toBeGreaterThan(side.x)
-  expect(settings.y + settings.height).toBeGreaterThan(750 - 16)
+  expect(settings.y + settings.height).toBeGreaterThan(height - 16)
   expect(app.accessibility('id:do-settings')?.label).toBe('设置')
   for (const id of ['do-read', 'do-versions', 'do-palette', 'do-focus', 'do-typewriter', 'do-stats']) {
     expect(app.shows('id:' + id)).toBe(false)

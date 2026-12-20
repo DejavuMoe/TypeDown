@@ -205,7 +205,7 @@ function Status() {
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
   const nudge = (by: number) => configure({ sideWidth: prefs().sideWidth + by })
-  return <View class="flex-1 flex-row bg-background">
+  return <View testID="shell" class="flex-1 flex-row bg-background">
     <If when={side()}>
       <View testID="side" class="bg-sidebar/90" style={{ width: prefs().sideWidth }}>
         <TitleBar class={bar}>
