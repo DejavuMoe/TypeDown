@@ -2,14 +2,14 @@ import { readFile, readdir } from 'fs/promises'
 import { join, resolve } from 'path'
 import process from 'process'
 import { keymap } from 'nsh'
-import { command, setNodeAttribute, setTextSelection, undo } from 'nsh/base'
+import { command, setNodeAttribute, setNodeSelection, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
 import { NSH_VERSION, canonical, commands, configure, fileMenu, friendlyError, insertBlock, keysOf, loadPreferences,
   mac, menu, menuGroups, menus, ownerOf, palette, paperMenu, prefs, reserved, resetShortcut, rowOf, run, setShortcut,
   slashMatches, t, tableMenu, windows, type Item } from '../src/commands'
 import { removeRecovery } from '../src/disk'
 import { icons } from '../src/icons'
-import { createDocument } from '../src/markdown'
+import { createDocument } from '../src/markdown'; import { findNote } from '../src/notes'
 import { createWorkspace, type Workspace } from '../src/workspace'
 
 const table = '| A | B |\n| --- | --- |\n| a | b |'
@@ -204,25 +204,31 @@ test('a footnote takes the first free number, and its note leads back to its mar
   const { w, tab, editor, press } = editing(source, 3)
   press('footnote')
   w.changed(tab)
-  expect(tab.snapshot()).toBe('正文[^2][^1]与[^3]。\n\n[^1]: 一\n\n[^3]: 三\n\n[^2]: ')
-  // The caret waits at the end of the new note. From there the command goes back to the mark.
-  editor.insertContent('二')
+  expect(tab.snapshot()).toBe('正文[^2][^1]与[^3]。\n\n[^1]: 一\n\n[^3]: 三\n\n[^2]:')
+  // The reference is an atom of the line and the note one of the page, at its end.
+  expect(editor.doc.content![0].content![1]).toMatchObject({ type: 'footnoteRef', attrs: { label: '2' } })
+  const note = findNote(editor.doc, '2')!
+  expect(editor.nodeAt(note.pos)).toMatchObject({ type: 'footnoteDef', attrs: { label: '2', text: '' } })
+  // What is typed in the note goes in as its text. From the note the command goes back to the mark.
+  editor.run(setNodeAttribute(note.pos, 'text', '二'))
   w.changed(tab)
   expect(tab.snapshot().endsWith('[^2]: 二')).toBe(true)
+  editor.run(setNodeSelection(note.pos))
   press('footnote')
-  expect(editor.selection.head).toBe(7)
+  expect(editor.selection.head).toBe(4)
   expect(tab.snapshot().endsWith('[^2]: 二')).toBe(true)
   // One undo takes the mark and its note away together.
   editor.run(undo())
   editor.run(undo())
   expect(tab.snapshot()).toBe(source)
   // A note nothing refers to has nowhere to go back to, and a block of code takes no footnote.
-  const orphan = editing('正文\n\n[^9]: 孤\n\n```\ncode\n```', 8)
+  const orphan = editing('正文\n\n[^9]: 孤\n\n\`\`\`\ncode\n\`\`\`', 2)
+  orphan.editor.run(setNodeSelection(4))
   orphan.press('footnote')
-  expect(orphan.editor.selection.head).toBe(8)
-  orphan.editor.run(setTextSelection(16))
+  expect(orphan.editor.selection).toMatchObject({ type: 'node', anchor: 4 })
+  orphan.editor.run(setTextSelection(8))
   orphan.press('footnote')
-  expect(orphan.tab.snapshot()).toBe('正文\n\n[^9]: 孤\n\n```\ncode\n```')
+  expect(orphan.tab.snapshot()).toBe('正文\n\n[^9]: 孤\n\n\`\`\`\ncode\n\`\`\`')
   expect(orphan.editor.undoDepth).toBe(0)
 })
 
@@ -233,21 +239,22 @@ test('a contents marker goes in as its own block, and metadata opens the documen
   expect(editor.doc.content![2]).toMatchObject({ type: 'paragraph', content: [{ type: 'text', text: '[TOC]' }] })
   press('frontMatter')
   expect(tab.snapshot()).toBe('---\ntitle: \n---\n\n# 标题\n\n正\n\n[TOC]\n\n文')
-  expect(editor.selection.head).toBe(12)
-  editor.insertContent('山')
+  expect(editor.doc.content![0]).toMatchObject({ type: 'frontmatter', attrs: { source: '---\ntitle: \n---' } })
+  editor.run(setNodeAttribute(0, 'source', '---\ntitle: 山\n---'))
   editor.run(setTextSelection(30))
   press('frontMatter')
-  expect(editor.selection.head).toBe(5)
+  expect(editor.selection).toMatchObject({ type: 'node', anchor: 0 })
   expect(tab.snapshot()).toBe('---\ntitle: 山\n---\n\n# 标题\n\n正\n\n[TOC]\n\n文')
   // Taken back, the document opens with its own blank lines again.
   while (editor.undoDepth) editor.run(undo())
   expect(tab.snapshot()).toBe('\n\n# 标题\n\n正文')
   // Metadata the file came with is kept as it is, TOML as well, and a fence that merely says yaml is no metadata.
-  for (const [source, caret] of [['+++\ntitle = "x"\n+++\n\n正文', 5], ['```yaml\na: 1\n```', 12]] as const) {
-    const made = editing(source, source.length)
-    made.press('frontMatter')
-    expect(made.editor.selection.head).toBe(caret)
-    expect(made.tab.snapshot().startsWith('---\ntitle: \n---\n\n')).toBe(caret === 12)
+  for (const [source, made] of [['+++\ntitle = "x"\n+++\n\n正文', false], ['\`\`\`yaml\na: 1\n\`\`\`', true]] as const) {
+    const doc = editing(source, 3)
+    doc.press('frontMatter')
+    expect(doc.editor.doc.content![0].type).toBe('frontmatter')
+    expect(doc.tab.snapshot().startsWith('---\ntitle: \n---\n\n')).toBe(made)
+    expect(doc.tab.snapshot().endsWith(source)).toBe(true)
   }
 })
 

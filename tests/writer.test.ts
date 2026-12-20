@@ -209,8 +209,11 @@ test('a footnote, a contents marker, metadata, inline math and spacing come from
   const app = await open('../App.tsx', size)
   await app.type('id:rich', '正文English')
   await app.keyboard.press('mod+alt+n')
-  await app.type('id:rich', '注释Note')
-  await app.keyboard.press('mod+alt+n')
+  // The note goes in at the end of the page, open for its text; its arrow leads back to the mark.
+  await app.waitFor('id:note-input')
+  await app.type('id:note-input', '注释Note')
+  await app.press('id:note-back')
+  await app.waitFor('id:note-input', { state: 'gone' })
   await app.type('id:rich', '续')
   await app.keyboard.press('mod+alt+s')
   // The mark and its note keep their spelling: only the seam in the sentence is spaced.
@@ -225,7 +228,13 @@ test('a footnote, a contents marker, metadata, inline math and spacing come from
   await app.keyboard.press('mod+/')
   await command(app, '插入目录')
   await command(app, '文稿元数据')
-  await app.type('id:rich', '题')
+  // The metadata opens for its fields, and what is typed there is in the document at once.
+  await app.waitFor('id:frontmatter-input')
+  await app.clear('id:frontmatter-input')
+  await app.type('id:frontmatter-input', 'title: 题')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:frontmatter-input', { state: 'gone' })
+  expect(app.texts().includes('题')).toBe(true)
   const text = await source(app) ?? ''
   expect(text.startsWith('---\ntitle: 题\n---\n\n')).toBe(true)
   expect(text.includes('\n\n[TOC]\n\n')).toBe(true)

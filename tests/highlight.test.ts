@@ -83,8 +83,9 @@ test('a document is decorated block by block, within 64 KiB a block and 256 KiB 
     language: 'ts' })), decorated = decorate(runs)
   const blocks = new Set(decorated.map(d => Math.floor(d.from / 100_000)))
   expect([...blocks]).toEqual(Array.from({ length: Math.floor(DOCUMENT_LIMIT / block.length) }, (_, i) => i))
-  // The same blocks again are not scanned again: their tokens are kept by text and language.
-  const start = performance.now(); decorate(runs); expect(performance.now() - start < 120).toBe(true)
+  // The same blocks again are not scanned again: their tokens are kept by text and language. Counted, not timed,
+  // so a busy machine cannot fail it; the bench keeps the time.
+  const scanned = decorate.scans; decorate(runs); expect(decorate.scans).toBe(scanned)
 })
 
 test('the view wears at most 600 colored tokens: the parts given first, and the lines in sight of a tall block', () => {

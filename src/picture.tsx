@@ -7,6 +7,8 @@ import { prefs, t } from './commands'; import { icons } from './icons'
 export type Shot = { src: string; label: string; width: number; height: number }
 export const lightbox = signal<Shot>()
 export const PICTURE_WIDTH = 640
+// The width of the text in the pane that shows the page, which a picture never passes in a narrow window.
+export const textWidth = signal(668)
 const nameOf = (src: string) => { const last = src.split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).at(-1) ?? src
   try { return decodeURIComponent(last) } catch { return last } }
 export function PictureView(props: RichNodeViewProps, place: (src: string) => string) {
@@ -39,7 +41,7 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
         </If>
       </View>
     }
-    const known = size()?.src === at ? size() : undefined, room = Math.min(prefs().width, PICTURE_WIDTH)
+    const known = size()?.src === at ? size() : undefined, room = Math.min(prefs().width, textWidth(), PICTURE_WIDTH)
     const w = Number(width) || known?.width || 0, h = Number(height) || known?.height || 0
     const box = w && h ? { width: Math.min(w, room), aspectRatio: w / h } : { width: room, aspectRatio: 16 / 9 }
     return <View testID={known ? 'picture' : 'picture-pending'} role="button" accessibilityLabel={label || nameOf(raw)}

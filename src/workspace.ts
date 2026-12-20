@@ -15,7 +15,9 @@ import { basename, collectMarkdown, createEntry, documentStamp, entryName, exist
   pictureKinds, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameStamp, saveFile, uniqueId,
   writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
 import { contextBundle, exportDocument, type Format } from './export'
+import { editorKey, openNext, pageHooks } from './diagram'
 import { createDocument, resolve, sizeOf, type MarkdownDocument } from './markdown'
+import { findReference } from './notes'
 import { lightbox } from './picture'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 // `middle` is where the text in the middle of the source view starts, once it was scrolled.
@@ -265,7 +267,8 @@ export function createWorkspace(system = desktop) {
     finder.close(false); compareRequest++
     batch(() => { panel.set(null); menuState.set(undefined); comparison.set(undefined); linkPeek.set(undefined)
       renaming.set(false); active.set(tab) })
-    tab.refresh()
+    // The outline marks the section of the document switched to at once, before its page reports where it is.
+    tab.refresh(); tab.select(tab.position)
     tab.view().ref?.focus(); remember(); if (tab !== current && ready()) invoke(() => checkDisk(tab))
     used = [tab, ...used.filter(other => other !== tab)]; setTimeout(rest, 0)
   } // The documents shown longest ago rest once their editors are out of sight.
@@ -530,17 +533,24 @@ export function createWorkspace(system = desktop) {
     const paths = uris.map(uri => fileURLToPath(uri)), pictures = paths.filter(p =>
       pictureKinds.includes(extname(p).toLowerCase().slice(1))); await receive(paths)
     await image([...files, ...pictures.map(data => ({ name: '', data }))])
-  }; function footnote() { const tab = active(), editor = tab.editor(), head = editor?.selection.head ?? 0
-    if (!editor || tab.composing) return
-    const { runs, flat } = tab.refresh(), at = resolve(editor, head)
-    const own = at.parent === 'codeBlock' && /^\[\^[^\]\n]+\]/.exec(editor.textBetween(at.start, at.end))?.[0]
-    const back = own && runs.find(run => !run.code && run.text.includes(own))
-    if (own || at.parent === 'codeBlock') return back && tab.jump(back.pos + back.text.indexOf(own) + own.length)
-    let n = 1; while (flat.includes(`[^${n}]`)) n++
-    const note = { type: 'codeBlock', attrs: { language: 'markdown' },
-      content: [{ type: 'text', text: `[^${n}]: ` }] }
-    if (editor.run(chain([insertContentAt(resolve(editor, 0).end, note),
-      insertContentAt(head, { type: 'text', text: `[^${n}]` })]))) tab.jump(resolve(editor, 0).end - 1)
+  } // A footnote takes the first free number: its reference goes in at the caret and its note at the end of the
+  // page, open for its text. On a note, the command leads back to its first reference.
+  function footnote() { const tab = active(), editor = tab.editor(), head = editor?.selection.head ?? 0
+    if (!editor || tab.composing) return; const doc = editor.doc as RichNodeJSON
+    const chosen = editor.nodeAt(editor.selection.anchor ?? head)
+    if (editor.selection.type === 'node' && chosen?.type === 'footnoteDef') {
+      const back = findReference(doc, String(chosen.attrs?.label ?? ''))
+      return back == null ? undefined : tab.jump(back + 1, back + 1, true, 'center') }
+    if (resolve(editor, head).parent === 'codeBlock') return
+    const used = new Set<string>(); const walk = (nodes: RichNodeJSON[]) => { for (const n of nodes) {
+      if (n.type === 'footnoteRef' || n.type === 'footnoteDef') used.add(String(n.attrs?.label ?? ''))
+      if (n.content) walk(n.content) } }; walk(doc.content ?? [])
+    let n = 1; while (used.has(String(n)) || tab.refresh().flat.includes(`[^${n}]`)) n++
+    const end = resolve(editor, 0).end, label = String(n)
+    openNext(editor, 'footnoteDef', '')
+    editor.run(chain([insertContentAt(end, { type: 'footnoteDef', attrs: { label, text: '' } }),
+      insertContentAt(head, { type: 'footnoteRef', attrs: { label } })]))
+    tab.jump(end, end, false, 'center')
   }; function align(value: string) { const editor = active().editor(), cells: number[] = []
     const find = (name: string) => editor?.findParentNode(name) as { pos: number; start: number } | null
     const table = find('table'), cell = find('tableCell') ?? find('tableHeader')
@@ -603,17 +613,30 @@ export function createWorkspace(system = desktop) {
   } // A link followed from the page: a web or mail address opens in the system's browser while Preferences allow
   // it, a Markdown file beside the document opens here and a heading of the page is glided to. Anything else is
   // shown under the pointer, to be copied.
+  // A file the link names beside the document's own file, or nothing for an address of another kind.
+  function linkTarget(href: string) { const url = href.trim(), tab = active()
+    const file = unescape(url.split(/[?#]/)[0]), local = !/^[a-z][\w+.-]*:/i.test(url) && !!tab.path() && !!file
+    return local && !isAbsolute(file) ? join(parentPath(tab.path()), file) : '' }
+  // The heading of a document an anchor names, glided to; whether there was one.
+  function toHeading(tab: Tab, anchor: string) { const slug = (s: string) => s.trim().toLowerCase()
+    .replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, ''), want = slug(unescape(anchor))
+    const found = tab.refresh().headings.find(h => slug(h.title) === want || h.title === unescape(anchor))
+    if (found) tab.jump(found.pos, found.pos, true, 'start'); return !!found }
   async function openLink(href: string, at?: Point) { const url = href.trim(), tab = active(); if (!url) return
-    if (url.startsWith('#')) { const slug = (s: string) => s.trim().toLowerCase().replace(/\s+/g, '-')
-        .replace(/[^\p{L}\p{N}_-]/gu, ''), want = slug(unescape(url.slice(1)))
-      const found = tab.refresh().headings.find(h => slug(h.title) === want)
-      return found ? tab.jump(found.pos, found.pos, true, 'start') : linkPeek.set({ href: url, at }) }
-    if (/^(?:https?|mailto):/i.test(url)) { if (!prefs().openLinks) return linkPeek.set({ href: url, at })
+    if (url.startsWith('#')) return toHeading(tab, url.slice(1)) ? undefined : linkPeek.set({ href: url, at })
+    if (/^(?:https?|mailto):/i.test(url)) { if (!prefs().openLinks) { await copy(url)
+        return notify(t('已复制链接：打开外部链接已在偏好设置中关闭', 'Link copied: opening links is off in Preferences')) }
       const { opened } = await system.browse(url)
       return opened ? undefined : notify(t('系统没有打开这个链接', 'The system did not open the link'), true) }
-    const file = unescape(url.split(/[?#]/)[0]), local = !/^[a-z][\w+.-]*:/i.test(url) && !!tab.path() && !!file
-    const path = local ? join(parentPath(tab.path()), file) : ''
-    if (path && isMarkdownFile(path)) return open(path); linkPeek.set({ href: url, at })
+    const path = linkTarget(url), anchor = /#(.+)$/.exec(url)?.[1]
+    if (path && isMarkdownFile(path)) { await open(path); const next = active()
+      if (anchor && next.path() === normalize(path))
+        setTimeout(() => { if (active() === next) toHeading(next, anchor) }, 120)
+      return }
+    // Another file beside the document is shown in the system's file manager, where its own app opens it.
+    if (path && await exists(path)) { await system.reveal(path)
+      return notify(t('已在文件管理器中显示', 'Shown in the file manager')) }
+    linkPeek.set({ href: url, at })
   } // The saved versions of a file are kept under its path, so they move with it. Those of the files in a
   // renamed folder are looked for one by one, within bounds.
   async function carry(from: string, to: string, directory: boolean) {
@@ -642,7 +665,13 @@ export function createWorkspace(system = desktop) {
     batch(() => { tab.path.set(''); tab.conflict.set(false); tab.gone.set(false); tab.dirty.set(true) })
     invoke(() => tab.checkpoint()); remember()
   } async function copyPath(path: string) { await copy(path); notify(t('已复制路径', 'Path copied'))
-  }; return { active, tabs, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
+  } // A footnote's reference glides to its note and the note back to its reference, in the document shown.
+  Object.assign(pageHooks, { jump(key: string, pos: number, select = true) {
+    const tab = active(), v = tab.mode(); if (v?.kind !== 'rich' || editorKey(v.doc.editor) !== key) return
+    if (select) return tab.jump(pos, pos, true, 'center')
+    v.ref?.scrollToPosition(pos, { block: 'center', animated: true }) },
+    openLink: (href: string) => invoke(() => openLink(href)) })
+  return { active, tabs, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
     tree, recentFolders, chosen, revealed, confirmDialog, problem, menuState, versions, comparison, ready, finder,
     naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start, newTab: () => add(createTab(), false),
     activate, cycle,
@@ -650,7 +679,7 @@ export function createWorkspace(system = desktop) {
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, forgetFolder, clearRecentFolders, showMenu,
     held, answer, changed, toggleSource, checkDisk, reload, save, saveName, openCopy, compare, exportFile, close,
     quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext, copyPath, perform,
-    pastePlain, spacing, reveal, image, drop, footnote, align, alignment, moveParagraph, duplicateParagraph,
+    pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
     createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, trash, detach,
     revealInFolder: (path: string) => system.reveal(path) }
 }; export const w = createWorkspace()

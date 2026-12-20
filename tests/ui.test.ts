@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
 import { expect, open, test } from 'nsh/test'
-import { inflateSync } from 'zlib'
+import { deflateSync, inflateSync } from 'zlib'
 import { codeColors } from '../src/highlight'
 import { readPng } from '../src/pdf'
 
@@ -17,14 +17,31 @@ async function source(app: App) {
   return app.value('id:source')
 }
 // Undo from the menu TypeDown draws: it acts on the document itself, wherever the keyboard focus is. A Mac test
-// app runs in the background, where Cmd+Z reaches the system menu's Undo only through the window's focus.
+// app runs in the background, where Cmd+Z reaches the system menu's Undo only through the window's focus. The
+// menu is a panel of its own on a Mac, so each step waits for what it presses to show.
 async function undo(app: App) {
   await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  await app.waitFor('id:menu-tab-edit')
   await app.press('id:menu-tab-edit')
+  await app.waitFor('id:menu-undo')
   await app.press('id:menu-undo')
   await app.waitFor('id:paper-menu', { state: 'gone' })
 }
 const box = (app: App, id: string) => app.layout('id:' + id)!
+// A grey RGB PNG of the given size, for a picture a native host can draw.
+function solidPng(width: number, height: number) {
+  const crcs = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ n >>> 1 : n >>> 1
+    return n >>> 0 })
+  const crc = (bytes: Buffer) => { let c = ~0; for (const b of bytes) c = crcs[(c ^ b) & 255] ^ c >>> 8; return ~c >>> 0 }
+  const chunk = (type: string, data: Buffer) => { const body = Buffer.concat([Buffer.from(type), data])
+    const out = Buffer.alloc(body.length + 8); out.writeUInt32BE(data.length); body.copy(out, 4)
+    out.writeUInt32BE(crc(body), body.length + 4); return out }
+  const head = Buffer.alloc(13); head.writeUInt32BE(width); head.writeUInt32BE(height, 4); head.set([8, 2], 8)
+  const row = Buffer.alloc(1 + width * 3, 0x9a); row[0] = 0
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head),
+    chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk('IEND', Buffer.alloc(0))])
+}
 // A step a native host does not take yet resolves false, so what needs it is left to the headless run.
 const taken = (step: Promise<void>) => step.then(() => true, (e: { code?: string }) => {
   if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED') return false; throw e })
@@ -276,7 +293,7 @@ test('a typed formula stands on its line, and typewriter scrolling leaves the Ma
   expect((await source(app))?.includes('r^2')).toBe(false)
 }, 20000)
 
-test('the command palette inserts a diagram card open for its source, and Done draws it', async () => {
+test('the command palette inserts a diagram card open for its source, and Mod+Enter draws it', async () => {
   const app = await launch()
   await app.paste('id:rich', { text: '# Lake\n\n## Water\n\nText' })
   await app.waitFor('id:heading-1')
@@ -307,8 +324,12 @@ test('a diagram edited in its card goes into the document as one change, and the
   await app.waitFor('id:diagram-image')
   await app.press('id:diagram-view')
   await app.waitFor('id:diagram-input')
+  // No button to finish: what is typed goes in a moment later, and Escape shows the drawing again.
+  expect(app.shows('id:diagram-done')).toBe(false)
   await app.type('id:diagram-input', '\n  B --> C')
-  await app.press('id:diagram-done')
+  await app.wait(400)
+  expect(app.shows('id:diagram-input')).toBe(true)
+  await app.keyboard.press('escape')
   await app.waitFor('id:diagram-input', { state: 'gone' })
   expect(await source(app)).toBe('Intro\n\n```mermaid\nflowchart LR\n  A --> B\n  B --> C\n```\n\nEnd')
   await app.keyboard.press('mod+/')
@@ -353,10 +374,13 @@ test('pressing a formula edits its TeX in a popover beside it, as one change', a
   await app.press('id:math-inline')
   await app.waitFor('id:math-inline-input')
   expect(app.value('id:math-inline-input')).toBe('r^2')
-  // Done puts what was typed in. Each key here leaves a formula that draws: on a Mac the popover is a panel of its
-  // own, and in a test app running in the background it has closed while the line of a problem came and went.
+  // What is typed goes in as it is typed, and Return closes the popover. Each key here leaves a formula that
+  // draws: on a Mac the popover is a panel of its own, and in a test app running in the background it has closed
+  // while the line of a problem came and went.
+  expect(app.shows('id:math-inline-done')).toBe(false)
   await app.type('id:math-inline-input', '+1')
-  await app.press('id:math-inline-done')
+  await app.wait(400)
+  await app.keyboard.press('enter')
   await app.waitFor('id:math-inline-input', { state: 'gone' })
   expect(await source(app)).toBe('Area $r^2+1$ end\n\n$$\nE = mc^2\n$$')
   await app.keyboard.press('mod+/')
@@ -378,11 +402,89 @@ test('pressing a formula edits its TeX in a popover beside it, as one change', a
   expect(await source(app)).toBe('Area $r^2$ end\n\n$$\nE = mc^2 + \\frac{1}{2}\n$$')
 }, 22000)
 
-test('a code block wears its language and a button that copies its exact code, leaving the caret where it was', async () => {
+test('footnotes read as raised labels and quiet notes whose links work, and a note opens for its Markdown', async () => {
+  const app = await launch(), note = 'See [PC 版](https://example.org/pc) and **bold**'
+  await app.paste('id:rich', { text: `Body[^1] here.\n\n[^1]: ${note}` })
+  await app.waitFor('id:note-def')
+  // The page shows the note's words and a label, not its Markdown, a grey box or a badge.
+  expect([app.count('id:note-ref'), app.shows('id:note-input'), app.shows('id:code-badge-0')])
+    .toEqual([1, false, false])
+  expect(app.texts().some(s => s.includes('[^1]') || s.includes('**'))).toBe(false)
+  await app.press('id:note-text >> text:PC 版')
+  await app.waitUntil(() => app.openedUrls().includes('https://example.org/pc'))
+  expect(app.shows('id:note-input')).toBe(false)
+  // A press on its words opens the Markdown, which goes in as it is typed; Escape shows the note again.
+  await app.press('id:note-text', { position: { x: 6, y: 8 } })
+  await app.waitFor('id:note-input')
+  expect(app.value('id:note-input')).toBe(note)
+  await app.type('id:note-input', ' too')
+  await app.wait(400)
+  expect(app.shows('id:note-input')).toBe(true)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:note-input', { state: 'gone' })
+  expect(await source(app)).toBe(`Body[^1] here.\n\n[^1]: ${note} too`)
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:note-back')
+  // The arrow goes back to the reference, with the caret after it.
+  await app.press('id:note-back')
+  await app.keyboard.press('x')
+  expect(await source(app)).toBe(`Body[^1]x here.\n\n[^1]: ${note} too`)
+}, 22000)
+
+test('front matter folds to what it names, opens for its YAML, and stays byte for byte until edited', async () => {
+  const app = await launch(), head = '---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b]\n---'
+  await app.paste('id:rich', { text: `${head}\n\nBody` })
+  await app.waitFor('id:frontmatter-summary')
+  expect(app.texts()).toContain('札记 · 2026-12-01 · a, b')
+  await app.press('id:frontmatter-head')
+  await app.waitFor('id:frontmatter-input')
+  expect(app.value('id:frontmatter-input')).toBe('title: 札记\ndate: 2026-12-01\ntags: [a, b]')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:frontmatter-input', { state: 'gone' })
+  expect(await source(app)).toBe(`${head}\n\nBody`)
+  await app.keyboard.press('mod+/')
+  await app.press('id:frontmatter-head')
+  await app.waitFor('id:frontmatter-input')
+  await app.type('id:frontmatter-input', '\nauthor: 我')
+  await app.press('id:frontmatter-head')
+  await app.waitFor('id:frontmatter-input', { state: 'gone' })
+  expect(await source(app)).toBe('---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b]\nauthor: 我\n---\n\nBody')
+}, 22000)
+
+test('an arrow from the line below opens a diagram for its source, and Escape leaves the page as it was', async () => {
+  const app = await launch(), text = 'Intro\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nEnd'
+  await app.paste('id:rich', { text })
+  await app.waitFor('id:diagram-image')
+  await app.keyboard.press('home')
+  await app.keyboard.press('up')
+  await app.waitFor('id:diagram-input')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:diagram-input', { state: 'gone' })
+  expect(await source(app)).toBe(text)
+}, 22000)
+
+test('a table shows a quiet bar of its commands while the caret is in it, and no grip to drag', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: 'Intro\n\n| a | b |\n| --- | --- |\n| 1 | 2 |' })
+  await app.waitFor('id:table-bar')
+  await app.press('id:table-addRowAfter')
+  await app.press('id:table-alignCenter')
+  const text = await source(app) ?? ''
+  expect(text.split('\n').filter(line => line.startsWith('|')).length).toBe(4)
+  expect(text).toContain(':---:')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await app.press('id:table-deleteTable')
+  await app.waitFor('id:table-bar', { state: 'gone' })
+  expect(await source(app)).toBe('Intro')
+}, 22000)
+
+test('a code block keeps a quiet copy button, and the caret in it shows its language to type over as one change', async () => {
   const app = await launch(), code = 'const a = 1\n  // 缩进 & <b>'
   await app.paste('id:rich', { text: `Intro\n\n\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`\nplain\n\`\`\`\n\nEnd` })
   await app.waitFor('id:code-badge-1')
-  expect([app.texts().includes('TypeScript'), app.texts().includes('Text')]).toEqual([true, true])
+  // At rest the blocks show only their copy buttons, above the code's first line.
+  expect([app.texts().includes('TypeScript'), app.shows('id:code-language')]).toEqual([false, false])
   await app.press('id:code-copy-0')
   await app.waitUntil(() => app.clipboard() === code)
   expect(app.accessibility('id:code-copy-0')?.label).toBe('已复制')
@@ -392,6 +494,19 @@ test('a code block wears its language and a button that copies its exact code, l
   await app.keyboard.press('mod+/')
   await app.waitFor('id:code-badge-0')
   await app.waitUntil(() => app.accessibility('id:code-copy-0')?.label === '复制代码', { timeout: 4000 })
+  // The caret in a block shows its language at the block's foot, to be typed over or picked from a list.
+  await app.keyboard.press('up')
+  await app.waitFor('id:code-language')
+  expect(app.value('id:code-language')).toBe('')
+  await app.type('id:code-language', 'rus')
+  await app.waitFor('id:code-language-rust')
+  await app.press('id:code-language-rust')
+  await app.waitFor('id:code-language-list', { state: 'gone' })
+  expect(await source(app)).toBe(`Intro\n\n\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`rust\nplain\n\`\`\`\n\nEndx`)
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await undo(app)
+  expect((await source(app))?.includes('\`\`\`rust')).toBe(false)
 }, 22000)
 
 // How many pixels of the window are near one of the inks (#rrggbb) on a real platform; a headless run draws
@@ -430,8 +545,7 @@ test('code is colored where it shows: in a file just opened, after the caret mov
     const app = await launch(), keyword = [...codeColors.keyword]
     await openPath(app, join(root, 'code.md'))
     await app.waitFor('id:code-badge-0')
-    expect(app.texts().includes('TypeScript')).toBe(true)
-    // Natively the keywords wear their ink. Headless there is no picture, and the badge above is what shows.
+    // Natively the keywords wear their ink. Headless there is no picture, and the copy button above is what shows.
     const colored = async (least: number) => { for (let i = 0; i < 20; i++) {
       const found = await inked(app, keyword); if (found == null || found > least) return true; await app.wait(250) }
       return false }
@@ -487,6 +601,26 @@ test('a selection gets its tools, a link is edited in a floating card, and table
   await app.type('id:rich', 'Lake')
   expect(await source(app)).toBe('| Place | Time |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n| Lake |  |  |')
 }, 22000)
+
+test('the pointer over a link is told where it goes and how to follow it', async () => {
+  const app = await launch()
+  // Every line is link text, so the middle of the editor rests on one.
+  const lines = (href: string) => Array.from({ length: 12 }, () => `[${'很长的链接文字'.repeat(20)}](${href})`)
+  await app.paste('id:rich', { text: lines('https://example.org/lake').join('\n\n') })
+  await app.hover('id:rich')
+  await app.waitFor('id:link-tip')
+  expect(app.shows('text:https://example.org/lake')).toBe(true)
+  // A native run follows its own system: Ctrl on Windows and Linux.
+  expect(app.shows('text:· ⌘+点击打开') || app.shows('text:· Ctrl+点击打开')).toBe(true)
+  await app.keyboard.press('mod+a')
+  await app.paste('id:rich', { text: lines('旁边.md#水位').join('\n\n') })
+  await app.hover('id:status')
+  await app.hover('id:rich')
+  await app.waitFor('text:目标文件 旁边.md#水位')
+  await app.keyboard.press('mod+a')
+  await app.type('id:rich', 'x')
+  expect(app.shows('id:link-tip')).toBe(false)
+}, 15000)
 
 test('replacing one match at a time follows the caret, and the source editor replaces with UTF-16 columns', async () => {
   const app = await launch()
@@ -1063,6 +1197,20 @@ test('a heading with headings under it folds them in the outline, and the mark f
   expect(app.count('id:outline-mark')).toBe(1)
 }, 30000)
 
+test('a picture stays within the text of a narrow window, where both sidebars leave less than its 640 points', () =>
+  inFolder(async root => {
+    await writeFile(join(root, 'p.md'), 'Intro\n\n![wide](wide.png)\n\nEnd')
+    // A real picture, so a native host draws it too: headless it may stay pending, which is sized the same.
+    await writeFile(join(root, 'wide.png'), solidPng(1200, 300))
+    const app = await launch()
+    await openPath(app, join(root, 'p.md'))
+    await app.waitUntil(() => app.shows('id:picture-pending') || app.shows('id:picture'))
+    // The pane is 614 points wide here, with 48 on each side of the text.
+    const rich = box(app, 'rich'), picture = box(app, app.shows('id:picture') ? 'picture' : 'picture-pending')
+    expect(picture.width).toBeLessThanOrEqual(rich.width - 96)
+    expect(picture.x + picture.width).toBeLessThanOrEqual(rich.x + rich.width - 48)
+  }), 20000)
+
 test('a picture from the web loads only while Preferences allow it, and a blocked one is a badge with its address',
   async () => {
   const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
@@ -1256,7 +1404,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.8 \(9\) · NSH \d+\.\d+\.\d+$/)
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.9 \(10\) · NSH \d+\.\d+\.\d+$/)
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
   // Keys are named as the platform names them.

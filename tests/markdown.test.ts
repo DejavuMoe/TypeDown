@@ -49,7 +49,8 @@ test("a rich edit preserves raw source on both sides and inside the paragraph", 
   const yaml = "---\ntitle: A\n---";
   expect(doc.editor.getText()).toContain(yaml);
   expect(doc.editor.getText()).toContain("[^1]");
-  const start = yaml.length + 3;
+  // The metadata is one atom of the page, before the paragraph.
+  const start = 2;
   doc.editor.run(setTextSelection(start, start + 4));
   doc.editor.run(insertText("正文"));
   expect(doc.snapshot()).toBe(source.replace("body", "正文"));
@@ -217,27 +218,27 @@ test("footnote definitions keep labels, continued paragraphs and adjacent defini
   const source = "Look[^One_a]\n" + first + "\n" + second + "\n[ref]: /url\n\n[link][ref]";
   const doc = createDocument(source);
   const blocks = doc.editor.doc.content!;
-  expect(blocks.map(n => n.type)).toEqual(["paragraph", "codeBlock", "codeBlock", "codeBlock", "paragraph"]);
-  expect(blocks[0].content).toEqual([{ type: "text", text: "Look[^One_a]" }]);
-  for (const [i, text] of [first, second].entries()) {
-    expect(blocks[i + 1]).toMatchObject({ attrs: { language: "markdown" }, content: [{ text }] });
-  }
+  expect(blocks.map(n => n.type)).toEqual(["paragraph", "footnoteDef", "footnoteDef", "codeBlock", "paragraph"]);
+  expect(blocks[0].content).toEqual([{ type: "text", text: "Look" }, { type: "footnoteRef", attrs: { label: "One_a" } }]);
+  const text = first.slice("[^One_a]: ".length);
+  expect(blocks[1]).toMatchObject({ type: "footnoteDef", attrs: { label: "One_a", text } });
+  expect(blocks[2]).toMatchObject({ type: "footnoteDef", attrs: { label: "Two", text: "" } });
   expect(blocks[4].content).toEqual([{ type: "text", text: "[link][ref]" }]);
-  const pos = "Look[^One_a]".length + 3 + first.indexOf("literal");
-  doc.editor.run(setTextSelection(pos, pos + 7));
-  doc.editor.run(insertText("new"));
+  // The note's text is its attribute: changed, the note is written with its indented lines as they were.
+  doc.editor.run(setNodeAttribute(7, "text", text.replace("literal", "new")));
   expect(doc.snapshot()).toBe(source.replace("literal", "new"));
-  expect(createDocument(doc.snapshot()).editor.doc.content?.[1].content?.[0].text).toBe(first.replace("literal", "new"));
+  expect(createDocument(doc.snapshot()).editor.doc.content?.[1].attrs?.text).toBe(text.replace("literal", "new"));
   doc.editor.run(undo());
   expect(doc.snapshot()).toBe(source);
 });
 
-test("inline TeX is one formula through rich edits and reload, and footnotes stay ordinary text", () => {
+test("inline TeX is one formula through rich edits and reload, and footnote references are atoms", () => {
   const tex = "x_1^2 * x_2^2 + \\sqrt{a_b} \\, \\$5 + **x** + H~2~O + ==x==";
   const source = `A $${tex}$ [^Foo_a*b*] $$ [^Foo]`;
   const doc = createDocument(source);
   expect(doc.editor.doc.content?.[0].content).toEqual([{ type: "text", text: "A " },
-    { type: "mathInline", attrs: { tex } }, { type: "text", text: " [^Foo_a*b*] $$ [^Foo]" }]);
+    { type: "mathInline", attrs: { tex } }, { type: "text", text: " " }, { type: "footnoteRef", attrs: { label: "Foo_a*b*" } },
+    { type: "text", text: " $$ " }, { type: "footnoteRef", attrs: { label: "Foo" } }]);
   doc.editor.run(setTextSelection(1, 2));
   doc.editor.run(command("toggleBold"));
   expect(doc.snapshot()).toBe("**A**" + source.slice(1));
@@ -253,7 +254,11 @@ test("new inline draft delimiters, footnote labels and TOC are never backslash e
     const doc = createDocument("");
     doc.editor.run(insertText(raw));
     expect(doc.snapshot()).toBe(raw);
-    expect(createDocument(doc.snapshot()).editor.doc.content?.[0].content).toEqual([{ type: "text", text: raw }]);
+    // A reference read from the file is an atom of its line, written back as it was typed.
+    const back = createDocument(doc.snapshot());
+    expect(back.editor.doc.content?.[0].content).toEqual(raw === "[^Foo]" ?
+      [{ type: "footnoteRef", attrs: { label: "Foo" } }] : [{ type: "text", text: raw }]);
+    expect(back.snapshot()).toBe(raw);
   }
   const source = "Text\n[TOC]\n# Title\n\n[toc]: /file";
   const doc = createDocument(source);
@@ -306,10 +311,8 @@ test("metadata preserves multiline YAML, an indented rule and the document termi
   const header = "---\n\ntitle: Lake\nsummary: |\n  ---\n  first\n...";
   const source = "\ufeff" + (header + "\n# Title").replace(/\n/g, "\r\n");
   const doc = createDocument(source);
-  expect(doc.editor.doc.content?.[0]).toMatchObject({ type: "codeBlock", attrs: { language: "yaml" }, content: [{ text: header }] });
-  const pos = header.indexOf("Lake") + 1;
-  doc.editor.run(setTextSelection(pos, pos + 4));
-  doc.editor.run(insertText("Valley"));
+  expect(doc.editor.doc.content?.[0]).toMatchObject({ type: "frontmatter", attrs: { format: "yaml", source: header } });
+  doc.editor.run(setNodeAttribute(0, "source", header.replace("Lake", "Valley")));
   expect(doc.snapshot()).toBe(source.replace("Lake", "Valley"));
   expect(createDocument(doc.snapshot()).editor.doc.content?.[1].type).toBe("heading");
 });
@@ -330,7 +333,7 @@ test("new literal blocks, original formulae and actual code fences coexist", () 
   expect(doc.snapshot()).toBe(saved);
   const back = createDocument(saved);
   // Both `$$` blocks read as formulas now, and the fenced block stays the code it is.
-  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["yaml", "paragraph", "markdown", "mathBlock", "mathBlock", "latex"]);
+  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["frontmatter", "paragraph", "footnoteDef", "mathBlock", "mathBlock", "latex"]);
   doc.editor.run(undo());
   expect(doc.snapshot()).toBe(raw);
 });
@@ -357,7 +360,7 @@ test("pasting extended Markdown into the native editor round trips through sourc
   await app.keyboard.press("mod+/");
   expect(app.value("id:source")).toBe(raw.trimEnd());
   const back = createDocument(app.value("id:source")!);
-  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["yaml", "paragraph", "paragraph", "markdown", "mathBlock"]);
+  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["frontmatter", "paragraph", "paragraph", "footnoteDef", "mathBlock"]);
   expect(back.editor.getText()).toContain("H~2~O x^2^ note ");
   expect(back.editor.doc.content?.[2].content?.filter(n => n.type === "mathInline")).toEqual([{ type: "mathInline", attrs: { tex: "a_1 * b_2 \\pi" } }]);
   expect(back.snapshot()).toBe(raw.trimEnd());
@@ -423,7 +426,7 @@ test("fenced Markdown examples are distinct from footnote definitions", () => {
   const value = "[^id]: note";
   const raw = "```markdown\n" + value + "\n```\n\n" + value;
   const doc = createDocument(raw);
-  expect(doc.editor.doc.content?.map(node => node.attrs?.fenced)).toEqual([true, null]);
+  expect(doc.editor.doc.content?.map(node => node.attrs?.fenced ?? node.type)).toEqual([true, "footnoteDef"]);
   expect(doc.editor.getHTML()).not.toContain("fenced");
   doc.editor.run(insertText("A "));
   expect(doc.snapshot()).toBe(raw.replace(value, "A " + value));
