@@ -16,6 +16,14 @@ async function source(app: App) {
   await app.waitFor('id:source')
   return app.value('id:source')
 }
+// Undo from the menu TypeDown draws: it acts on the document itself, wherever the keyboard focus is. A Mac test
+// app runs in the background, where Cmd+Z reaches the system menu's Undo only through the window's focus.
+async function undo(app: App) {
+  await app.press('id:menu')
+  await app.press('id:menu-tab-edit')
+  await app.press('id:menu-undo')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+}
 const box = (app: App, id: string) => app.layout('id:' + id)!
 // A folder of documents for one test, beside the project and removed when the test ends.
 async function inFolder(body: (root: string) => Promise<void>) {
@@ -250,7 +258,8 @@ test('a typed formula stands on its line, and typewriter scrolling and reading l
   await app.keyboard.press('f9')
   expect(await source(app)).toBe('Area $r^2$')
   await app.keyboard.press('mod+/')
-  await app.keyboard.press('mod+z')
+  await app.waitFor('id:rich')
+  await undo(app)
   expect((await source(app))?.includes('r^2')).toBe(false)
 }, 20000)
 
@@ -295,7 +304,7 @@ test('a diagram edited in its card goes into the document as one change, and the
   expect(await source(app)).toBe('Intro\n\n```mermaid\nflowchart LR\n  A --> B\n  B --> C\n```\n\nEnd')
   await app.keyboard.press('mod+/')
   await app.waitFor('id:rich')
-  await app.keyboard.press('mod+z')
+  await undo(app)
   expect(await source(app)).toBe(`Intro\n\n${figure}\n\nEnd`)
   // What is typed in an open card is never lost to a switch of view: the source takes it in first.
   await app.keyboard.press('mod+/')
@@ -335,16 +344,17 @@ test('pressing a formula edits its TeX in a popover beside it, as one change', a
   await app.press('id:math-inline')
   await app.waitFor('id:math-inline-input')
   expect(app.value('id:math-inline-input')).toBe('r^2')
-  await app.type('id:math-inline-input', '\\frac{')
+  // A formula left open says what is wrong, until it is closed. Return in the field puts it in.
+  await app.type('id:math-inline-input', ' + \\frac{')
   await app.waitFor('id:math-inline-problem')
-  for (let i = 0; i < 6; i++) await app.keyboard.press('backspace')
-  await app.type('id:math-inline-input', ' + \\pi')
-  await app.keyboard.press('enter')
+  await app.type('id:math-inline-input', '\\pi}{2}')
+  await app.waitFor('id:math-inline-problem', { state: 'gone' })
+  await app.submit('id:math-inline-input')
   await app.waitFor('id:math-inline-input', { state: 'gone' })
-  expect(await source(app)).toBe('Area $r^2 + \\pi$ end\n\n$$\nE = mc^2\n$$')
+  expect(await source(app)).toBe('Area $r^2 + \\frac{\\pi}{2}$ end\n\n$$\nE = mc^2\n$$')
   await app.keyboard.press('mod+/')
   await app.waitFor('id:rich')
-  await app.keyboard.press('mod+z')
+  await undo(app)
   expect(await source(app)).toBe('Area $r^2$ end\n\n$$\nE = mc^2\n$$')
   // A display formula opens in its card, and Escape puts what was typed in.
   await app.keyboard.press('mod+/')

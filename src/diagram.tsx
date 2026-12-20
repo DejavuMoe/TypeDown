@@ -2,15 +2,17 @@ import { Image, OffscreenCanvas, Text, View, cleanup, colorScheme, computed, eff
   type CanvasRenderingContext2D as Context, type JSX } from 'nsh'
 import { Input, Popover, type RichEditorSession as Editor, type RichNodeViewProps } from 'nsh/base'
 import { mono, prefs, t } from './commands'; import { icons, type IconName } from './icons'
-import { renderMathSvg } from './math'; import { PeleError, render, type TextMeasurer } from './vendor/pele.js'
+import { cjkFaces, renderMathSvg } from './math'
+import { PeleError, render, type TextMeasurer } from './vendor/pele.js'
 // Mermaid diagrams are drawn by pele as SVG and made concrete here: every CSS variable becomes the paper's own
 // color, and nothing that could load, link or run stays in the picture. The editor, the reader and the exports
 // all show the same picture of the same source.
 export type Drawn = { ok: true; svg: string; width: number; height: number; kind: string } |
   { ok: false; error: string }
 export const DIAGRAM_SOURCE_LIMIT = 32 << 10, DIAGRAM_SIZE_LIMIT = 4096, DIAGRAMS_PER_DOCUMENT = 32
-const os = platform.os, svgFamily = os === 'windows' ? 'Microsoft YaHei UI, Segoe UI, sans-serif' :
-  os === 'macos' ? 'PingFang SC, Helvetica Neue, sans-serif' : 'Noto Sans CJK SC, Noto Sans SC, DejaVu Sans, sans-serif'
+// Labels are set in a face with Chinese and Latin alike, the system's own first; one without any draws in its sans.
+const os = platform.os, svgFamily = [...cjkFaces, os === 'windows' ? 'Segoe UI' : os === 'macos' ? 'Helvetica Neue' :
+  'DejaVu Sans', 'sans-serif'].join(', ')
 const svgMono = os === 'windows' ? 'Consolas, Microsoft YaHei UI, monospace' : os === 'macos' ?
   'Menlo, PingFang SC, monospace' : 'DejaVu Sans Mono, Noto Sans CJK SC, monospace'
 const weights = { '--pele-title-weight': '600', '--pele-heading-weight': '600', '--pele-bold-weight': '700',
