@@ -14,7 +14,7 @@ The development script checks the SHA-256 of the downloaded archives against [th
 
 Copyright (c) 2026 Kubai087 and the Kubai Icons contributors
 
-The interface uses 33 [Kubai Line icons](https://icons.kubai.design/docs/static/) under the [MIT License](resources/kubai/LICENSE). The SVGs in [resources/kubai](resources/kubai/) were extracted from the icon data in [@iconify-json/kubai-line 1.2.3](https://www.npmjs.com/package/@iconify-json/kubai-line/v/1.2.3). TypeDown loads these files locally and applies interface colors at render time. The application icon is the project's own asset.
+The interface uses 58 [Kubai Line icons](https://icons.kubai.design/docs/static/) under the [MIT License](resources/kubai/LICENSE). The SVGs in [resources/kubai](resources/kubai/) were extracted from the icon data in [@iconify-json/kubai-line 1.2.3](https://www.npmjs.com/package/@iconify-json/kubai-line/v/1.2.3). TypeDown loads these files locally and applies interface colors at render time. The application icon is the project's own asset.
 
 ## pele 1.13.0
 

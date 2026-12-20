@@ -16,8 +16,22 @@ export const A4: Sheet = { width: 595, height: 842, top: 62, right: 64, bottom: 
 export const LONG: Sheet = { width: 780, height: 8192, top: 54, right: 58, bottom: 54, left: 58, size: 14.5,
   paper: '#FAF9F5' }
 export const PAGE_LIMIT = 60, IMAGE_LIMIT = 16 << 20, IMAGES_LIMIT = 64 << 20, IMAGES_PER_DOCUMENT = 32
-const ink = '#25282D', muted = '#676C75', quiet = '#565B63', soft = '#F1EFE9', chip = '#ECE9E1', border = '#DDD9CF'
-const rule = '#D6D2C7', link = '#3B62A3', marker = '#F3E4A4', warning = '#B86E12', box = '#A3A7AD'
+// The inks of warm paper, and of the night page a long picture may follow the editor onto. The page being laid
+// out and painted takes one set; nothing waits between its layout and its painting.
+const day = { ink: '#25282D', muted: '#676C75', quiet: '#565B63', soft: '#F1EFE9', chip: '#ECE9E1',
+  border: '#DDD9CF', rule: '#D6D2C7', link: '#3B62A3', marker: '#F3E4A4', warning: '#B86E12', box: '#A3A7AD',
+  code: '#3A3F47', text: '#33383F', check: '#4A6FA5', tick: '#FFFFFF', bar: 'rgba(74, 111, 165, 0.5)',
+  paper: '#FAF9F5' }
+export const night: typeof day = { ink: '#E3E5E8', muted: '#9AA1AB', quiet: '#B9BEC6', soft: '#1F2227',
+  chip: '#282C33', border: '#2F333B', rule: '#343943', link: '#7AA2F7', marker: '#5A4A20', warning: '#F0B45A',
+  box: '#6B717A', code: '#D5D9DF', text: '#D0D4DA', check: '#7AA2F7', tick: '#16181C',
+  bar: 'rgba(122, 162, 247, 0.5)', paper: '#16181C' }
+let { ink, muted, quiet, soft, chip, border, rule, link, marker, warning, box } = day, dark = false
+function inks(next: boolean) { dark = next; ({ ink, muted, quiet, soft, chip, border, rule, link, marker, warning,
+  box } = next ? night : day) }
+const inkset = () => dark ? night : day
+// Lays out and paints in the inks of the night page while `dim`, and gives the paper its own back after.
+export function inInks<T>(dim: boolean, work: () => T) { inks(dim); try { return work() } finally { inks(false) } }
 const os = platform.os
 const sans = os === 'windows' ? '"Segoe UI", "Microsoft YaHei UI", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif' :
   os === 'macos' ? '"PingFang SC", "Helvetica Neue", "Apple Color Emoji", sans-serif' :
@@ -94,7 +108,7 @@ export function localPictures(nodes: Node[]) { const found = new Set<string>()
 }
 // What the pages draw besides text: each diagram as a picture file, and the local pictures when they are to
 // be carried. Files written here go when the export is done (`releaseAssets`).
-export async function prepareAssets(nodes: Node[], embed: boolean, files = true): Promise<Assets> {
+export async function prepareAssets(nodes: Node[], embed: boolean, files = true, dim = false): Promise<Assets> {
   const assets: Assets = { diagrams: new Map(), images: new Map(), files: [], skipped: 0 }
   const base = process.cacheDir ?? process.dataDir, dir = files && base ? join(base, 'export') : '', run = uniqueId()
   if (dir) await mkdir(dir, { recursive: true }).catch(() => {}); let n = 0
@@ -103,7 +117,7 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true)
   const sources: string[] = []; walk(nodes, node => { const s = String(node.attrs?.source ?? '')
     if (node.type === 'diagram' && !sources.includes(s)) sources.push(s) })
   for (const [i, source] of sources.entries()) { const drawn = i < DIAGRAMS_PER_DOCUMENT ?
-      renderMermaidSvg(source, false, 'pele') : { ok: false as const, error: t('超出每篇 32 张图表的上限',
+      renderMermaidSvg(source, dim, 'pele') : { ok: false as const, error: t('超出每篇 32 张图表的上限',
         'Over the 32 diagrams a document may draw') }
     if (!drawn.ok) { assets.diagrams.set(source, drawn.error); continue }
     const path = await keep(drawn.svg, 'svg').catch(() => '')
@@ -134,7 +148,7 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) {
     const key = `${face.size}/${face.weight}/${color}/` + (marks ?? []).map(m => m.type).sort().join()
     let style = styles.get(key); if (style) return style
     style = { face: { size: code ? face.size * 0.88 : face.size, weight: on('bold') ? 700 : face.weight,
-      italic: on('italic') || face.italic, mono: code }, color: on('link') ? link : code ? '#3A3F47' : color,
+      italic: on('italic') || face.italic, mono: code }, color: on('link') ? link : code ? inkset().code : color,
       back: code ? chip : on('highlight') ? marker : undefined, under: on('underline') || on('link'),
       strike: on('strike') }; styles.set(key, style); return style
   }
@@ -248,7 +262,8 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) {
         starts: head ? [frame.id] : [], ends: foot ? [frame.id] : [], paint(ctx, x, y) {
           const base = y + (head ? top : 0) + lh / 2 + face.size * 0.34; if (head && mark) mark(ctx, x, base)
           for (const seg of row) { const kind = kinds[seg.tone - 1]
-            ctx.font = kind === 'comment' ? slant : plain; ctx.fillStyle = kind ? codeColors[kind][0] : '#33383F'
+            ctx.font = kind === 'comment' ? slant : plain
+            ctx.fillStyle = kind ? codeColors[kind][+dark] : inkset().text
             ctx.fillText(seg.text, x + env.left + padX + seg.x, base) } } }, head ? S * 0.45 : 0)
       if (rows.length >= 2 && (head || i === rows.length - 2)) slab.keep = true })
     if (note) { const style = styleOf([], { size: S * 0.82 }, warning), row = lines(atoms([{ type: 'text',
@@ -278,7 +293,8 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) {
   function checkbox(ctx: Context, x: number, base: number, on: boolean) {
     const s = S * 0.9, top = base - S * 0.8; ctx.beginPath(); ctx.roundRect(x, top, s, s, 2.2)
     if (!on) { ctx.strokeStyle = box; ctx.lineWidth = 0.9; ctx.stroke(); return }
-    ctx.fillStyle = '#4A6FA5'; ctx.fill(); ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = S * 0.12; ctx.lineCap = 'round'
+    const { check, tick } = inkset(); ctx.fillStyle = check; ctx.fill(); ctx.strokeStyle = tick
+    ctx.lineWidth = S * 0.12; ctx.lineCap = 'round'
     ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(x + s * 0.24, top + s * 0.53)
     ctx.lineTo(x + s * 0.43, top + s * 0.71); ctx.lineTo(x + s * 0.77, top + s * 0.31); ctx.stroke()
   }
@@ -407,7 +423,7 @@ function frame(ctx: Context, placed: Placed[], sheet: Sheet) {
     s.end ||= !!slab.ends?.includes(f.id); spans.set(f.id, s) })
   for (const s of [...spans.values()].sort((a, b) => a.depth - b.depth)) {
     const x = sheet.left + s.frame.left, w = s.frame.width
-    if (s.frame.kind === 'quote') { ctx.fillStyle = 'rgba(74, 111, 165, 0.5)'
+    if (s.frame.kind === 'quote') { ctx.fillStyle = inkset().bar
       ctx.fillRect(x, s.top, 2.6, s.bottom - s.top); continue }
     const top = s.start ? s.top : s.top - 5, bottom = s.end ? s.bottom : s.bottom + 5, r = 6
     ctx.beginPath(); ctx.roundRect(x, top, w, bottom - top, [s.start ? r : 0, s.start ? r : 0, s.end ? r : 0,
@@ -443,11 +459,15 @@ export async function drawPages(nodes: Node[], assets: Assets, alive = () => tru
       sheet.width, sheet.height, 2)))) }
   return { pictures, truncated, omitted, pages: total }
 }
-// The document as one picture on warm paper, cut with a note when it is longer than a picture may be.
-export async function drawLong(nodes: Node[], assets: Assets, sheet = LONG) {
+// The document as one picture on warm paper, or on the night page with `dim`, cut with a note when it is longer
+// than a picture may be. It is laid out and painted before anything is awaited, in the inks of its page.
+export async function drawLong(nodes: Node[], assets: Assets, sheet = LONG, dim = false) {
+  const { drawing, truncated, omitted, height } = sketch(nodes, assets, sheet, dim)
+  return { bytes: await drawing, truncated, omitted, width: sheet.width * 2, height: height * 2 }
+} const sketch = (nodes: Node[], assets: Assets, sheet: Sheet, dim: boolean) => inInks(dim, () => {
   const { slabs, omitted } = layout(nodes, sheet, assets), { placed, height, truncated } = column(slabs, sheet)
-  const note = truncated ? { text: t('⋯ 内容过长，长图在此截断', '⋯ Too long for one picture: cut here'), warn: true } :
-    undefined
-  const bytes = await render(ctx => paint(ctx, placed, sheet, note), sheet.width, height, 2)
-  return { bytes, truncated, omitted, width: sheet.width * 2, height: height * 2 }
-}
+  const note = truncated ? { text: t('⋯ 内容过长，长图在此截断', '⋯ Too long for one picture: cut here'),
+    warn: true } : undefined, page = dim ? { ...sheet, paper: night.paper } : sheet
+  const drawing = render(ctx => paint(ctx, placed, page, note), sheet.width, height, 2)
+  return { drawing, truncated, omitted, height }
+})

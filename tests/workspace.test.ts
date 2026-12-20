@@ -366,9 +366,6 @@ test('pictures are imported beside the saved document and linked from assets, on
   // A file that only claims to be a picture is refused, and nothing is linked.
   await writeFile(join(root, 'fake.png'), '<svg/>')
   await expect(w.drop([pathToFileURL(join(root, 'fake.png')).href])).rejects.toMatchObject({ code: 'EINVAL' })
-  w.read()
-  await w.image([{ name: 'late.png', data: png(4) }])
-  w.read()
   tab.composing = true
   await w.image([{ name: 'late.png', data: png(4) }])
   tab.composing = false
@@ -397,9 +394,12 @@ test('spacing acts on the selection or the whole document and says what it did',
   w.spacing()
   expect(w.toast()).toMatchObject({ warning: false })
   expect(w.toast()?.text).not.toMatch(/\d/)
-  w.read()
+  // The source is plain text the writer types as it stands, so spacing waits for the live view.
+  w.toggleSource()
+  w.toast.set(undefined)
   w.spacing()
-  expect(tab.snapshot()).toBe('中文 English，第 2 章 Draft')
+  expect([tab.snapshot(), w.toast()]).toEqual(['中文 English，第 2 章 Draft', undefined])
+  w.toggleSource()
 })
 
 test('a session forgets files that are gone, and keeps the unsaved draft of one as an untitled document', async () => {
@@ -516,7 +516,7 @@ test('questions are asked on a card of TypeDown’s own, one at a time, and each
   configure({ language: 'zh' }, false)
   const closing = w.close()
   await until(() => w.confirmDialog())
-  expect(w.confirmDialog()).toEqual({ title: '保存对「山湖.md」的修改？', description: '不保存将丢弃这个标签页中未保存的编辑。',
+  expect(w.confirmDialog()).toEqual({ title: '保存对「山湖.md」的修改？', description: '不保存将丢弃这个文稿中未保存的编辑。',
     primary: '保存', discard: '不保存' })
   // The card is up: asking to close again is not a second card, and a menu cannot stay open under it.
   await w.close()
@@ -727,14 +727,13 @@ test('AI context is one offline bundle of the selection, the document, a file or
   expect(copied.at(-1)).toBe('# Context Bundle\n\n## File: Untitled.md\n```markdown\n# Plan\n\nAlpha beta\n```\n')
   expect(w.toast()).toEqual({ text: said(1), warning: false })
   expect(said(1)).toBe('Copied AI context: 1 file, ~22 tokens')
-  // A selection goes alone, under a name that says so. Reading has no selection to give.
+  // A selection goes alone, under a name that says so. A bare caret gives the whole document.
   tab.editor()!.run(setTextSelection(7, 12))
   await w.copyAiContext()
   expect(copied.at(-1)).toBe('# Context Bundle\n\n## File: Untitled.md (selection)\n```markdown\nAlpha\n```\n')
-  w.read()
+  tab.editor()!.run(setTextSelection(7))
   await w.copyAiContext()
   expect(copied.at(-1)).toContain('## File: Untitled.md\n```markdown\n# Plan')
-  w.read()
   // A file of the tree is read from the disk, unless it is open with edits: then they stand in for it.
   const sub = join(root, 'sub'), other = join(sub, '其它.md')
   await mkdir(join(sub, 'node_modules'), { recursive: true })
@@ -794,14 +793,38 @@ test('the edits of the drawn menu act on the document, and reveal asks the syste
   expect(calls).toEqual([])
   await until(() => calls.length === 3)
   expect(calls).toEqual(['perform cut', 'perform copy', 'perform paste'])
-  // Reading changes nothing, and the source view has its own commands, so the system is not asked for it.
-  w.read()
-  for (const role of ['undo', 'cut', 'paste'] as const) w.perform(role)
-  w.read()
+  // The source view has its own commands, so the system is not asked for it.
   w.toggleSource()
   for (const role of ['undo', 'copy', 'selectAll'] as const) w.perform(role)
   await pause(120)
   expect([calls.length, tab.snapshot()]).toEqual([3, 'Blue Lake'])
   await w.revealInFolder(file)
   expect(calls.at(-1)).toBe('reveal ' + file)
+})
+
+test('Preferences cover the document without touching it, open where they were left, and close back to it', () => {
+  w.openCopy('# 湖\n\n正文')
+  const tab = w.active(), editor = tab.editor()!
+  editor.run(setTextSelection(5))
+  editor.insertContent('新')
+  w.changed(tab)
+  const before = [tab.snapshot(), editor.undoDepth, tab.dirty(), editor.selection.head]
+  w.finder.open()
+  w.showPanel('stats')
+  w.showSettings()
+  // The first time they open at the general page, and the panel and the find bar make way.
+  expect([w.settings(), w.panel(), w.finder.visible(), w.held()]).toEqual(['general', null, false, true])
+  w.showSettings('shortcuts')
+  w.showSettings(null)
+  expect([w.settings(), w.held()]).toEqual([null, false])
+  expect([tab.snapshot(), editor.undoDepth, tab.dirty(), editor.selection.head]).toEqual(before)
+  // Opened again, they are where they were left. The command that opens them closes them as well.
+  w.showSettings()
+  expect(w.settings()).toBe('shortcuts')
+  w.showSettings()
+  expect(w.settings()).toBeNull()
+  // A panel asked for over them takes their place.
+  w.showSettings('about')
+  w.showPanel('versions')
+  expect([w.settings(), w.panel()]).toEqual([null, 'versions'])
 })

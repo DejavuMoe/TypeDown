@@ -4,14 +4,15 @@ import { basename, exportStamp, pickSave, saveFile } from './disk'
 import { BLOCK_LIMIT, codeColors, languageLabel, tokenize } from './highlight'
 import { createDocument } from './markdown'; import { renderMathSvg } from './math'
 import { buildPdf } from './pdf'
-import { A4, Cancelled, drawLong, drawPages, localPictures, prepareAssets, releaseAssets, type Assets } from './pages'
+import { A4, Cancelled, LONG, drawLong, drawPages, localPictures, prepareAssets, releaseAssets,
+  type Assets } from './pages'
 import type { Tab } from './workspace'
 // Exports are made from a snapshot of the document, in a copy of their own: what is edited meanwhile stays out,
 // and the open document keeps its caret, its selection and its history. Nothing is fetched while exporting:
 // local pictures are read only when the person chose to carry them.
 export type Format = 'pdf' | 'png' | 'html' | 'txt'
 export type Asking = { overwrite: (path: string) => Promise<boolean>
-  embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string) => void }
+  embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string) => void; dark?: boolean }
 const paperCss = ':root{color-scheme:light}body{margin:0 auto;max-width:46em;padding:3em 1.5em;' +
   'background:#FAF9F5;color:#25282D;font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",' +
   '"Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere}h1,h2{border-bottom:1px solid #E4E1D8;' +
@@ -125,7 +126,7 @@ export function renderText(nodes: Node[]) { const lines: string[] = []
   for (const n of nodes) block(n); return lines.join('\n')
 }
 // The nodes of a snapshot, read in a copy of their own that is let go at once.
-export function snapshotNodes(source: string, path = '') {
+export function snapshotNodes(source: string, path = ''): Node[] {
   const copy = createDocument(source, path, true)
   try { return copy.editor.doc.content ?? [] } finally { copy.dispose() }
 }
@@ -144,9 +145,9 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
   const notes: string[] = []; let warn = false, data: Uint8Array
   if (format === 'txt') data = new TextEncoder().encode(renderText(nodes))
   else { asking.busy?.(t(`正在导出${labels[format][0]}…`, `Exporting ${labels[format][1]}…`))
-    const assets = await prepareAssets(nodes, embed, format !== 'html')
+    const dark = format === 'png' && !!asking.dark, assets = await prepareAssets(nodes, embed, format !== 'html', dark)
     try { if (format === 'html') data = new TextEncoder().encode(renderHtml(nodes, title, assets.images))
-      else if (format === 'png') { const drawn = await drawLong(nodes, assets); data = drawn.bytes
+      else if (format === 'png') { const drawn = await drawLong(nodes, assets, LONG, dark); data = drawn.bytes
         if (drawn.truncated) { warn = true; notes.push(t('内容过长，长图已截断', 'too long: the picture is cut')) }
         if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`))
       } else { const drawn = await drawPages(nodes, assets, alive)

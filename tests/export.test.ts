@@ -4,8 +4,8 @@ import { basename, dirname, join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } from '../src/export'
 import { codeColors } from '../src/highlight'
-import { A4, LONG, PAGE_LIMIT, column, layout, localPictures, paginate, paint, prepareAssets, releaseAssets,
-  type Assets } from '../src/pages'
+import { A4, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
+  releaseAssets, type Assets } from '../src/pages'
 import { buildPdf, readPng } from '../src/pdf'
 import { createTab } from '../src/workspace'
 
@@ -181,6 +181,23 @@ test('a page paints its paper, the frames under its text, colored code, checkbox
   expect(texts.filter(s => /^[，。、；：！？）」』》】]|[（「『《【]$/.test(s))).toEqual([])
   for (const color of [codeColors.keyword[0], codeColors.comment[0], '#4A6FA5', 'rgba(74, 111, 165, 0.5)', '#F3E4A4',
     '#3B62A3', '#FFFFFF']) expect(fills).toContain(color)
+})
+
+test('a long picture follows a dark editor onto the night page, and leaves the paper’s inks as they were', () => {
+  const nodes = snapshotNodes('# 夜\n\n> 引用\n\n- [x] 完成\n\n```ts\nconst a = 1\n```')
+  const draw = (dim: boolean) => { const { ctx, of } = recorder(LONG.width, 600)
+    const work = () => paint(ctx, column(layout(nodes, LONG, none()).slabs, LONG).placed,
+      dim ? { ...LONG, paper: night.paper } : LONG)
+    if (dim) inInks(true, work); else work()
+    return of('fillStyle').map(call => call[0]) }
+  const dark = draw(true), light = draw(false)
+  expect([dark[0], light[0]]).toEqual([night.paper, LONG.paper])
+  expect([dark.includes(night.ink), dark.includes(codeColors.keyword[1]), dark.includes(codeColors.keyword[0])])
+    .toEqual([true, true, false])
+  // What is drawn next is on paper again, in its own inks, even after a page that failed.
+  expect([light.includes(night.ink), light.includes(codeColors.keyword[0])]).toEqual([false, true])
+  expect(() => inInks(true, () => { throw Error('lost') })).toThrow('lost')
+  expect(draw(false)).toEqual(light)
 })
 
 test('local pictures are carried only when asked, within their limits, and temporary files go when done', async () => {

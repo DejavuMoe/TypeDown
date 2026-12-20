@@ -83,13 +83,13 @@ test('nothing in a drawing loads, links or runs, and every color is a concrete o
   expect(concreteSvg('<p>not a picture</p>', false)).toBeUndefined()
 })
 
-test('Mermaid fences are diagrams in writing and in reading, and an untouched one is written back byte for byte', () => {
+test('Mermaid fences are diagrams in a document and its export copy, and an untouched one is written back as it was', () => {
   const fences = ['```mermaid\nflowchart LR\n  A --> B\n```', '~~~ mermaid\nsequenceDiagram\n  A->>B: hi\n~~~',
     '````Mermaid\npie\n  "a" : 1\n````']
   for (const eol of ['\n', '\r\n']) {
     const source = ('\ufeff# 图\n\n' + fences.join('\n\n') + '\n\n```js\nlet a\n```\n').replace(/\n/g, eol)
-    for (const reading of [false, true]) {
-      const d = createDocument(source, '', reading), nodes = d.editor.doc.content!
+    for (const readOnly of [false, true]) {
+      const d = createDocument(source, '', readOnly), nodes = d.editor.doc.content!
       expect(nodes.filter(n => n.type === 'diagram').map(n => n.attrs!.source)).toEqual(['flowchart LR\n  A --> B',
         'sequenceDiagram\n  A->>B: hi', 'pie\n  "a" : 1'])
       expect(nodes.filter(n => n.type === 'codeBlock').map(n => n.attrs!.language)).toEqual(['js'])
@@ -120,8 +120,8 @@ test('a diagram edited in its card is one change, written with the fence it was 
 test(`a document draws up to ${DIAGRAMS_PER_DOCUMENT} diagrams and keeps the rest as code`, () => {
   const source = Array.from({ length: DIAGRAMS_PER_DOCUMENT + 2 }, (_, i) =>
     '```mermaid\nflowchart LR\n  A' + i + ' --> B\n```').join('\n\n')
-  for (const reading of [false, true]) {
-    const d = createDocument(source, '', reading), nodes = d.editor.doc.content!
+  for (const readOnly of [false, true]) {
+    const d = createDocument(source, '', readOnly), nodes = d.editor.doc.content!
     expect(nodes.filter(n => n.type === 'diagram').length).toBe(DIAGRAMS_PER_DOCUMENT)
     expect(nodes.filter(n => n.type === 'codeBlock' && n.attrs!.language === 'mermaid').length).toBe(2)
     expect(d.snapshot()).toBe(source)

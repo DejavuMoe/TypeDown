@@ -1,9 +1,9 @@
 import { Image, List, Overlay, Scroll, Text, View, batch, cleanup, computed, keymap, signal, windowSize,
   type ViewRef } from 'nsh'
 import { Dialog, Input } from 'nsh/base'
-import { fileMenu, friendlyError, menuGroups, mono, paperMenu, t, type Item } from './commands'
+import { fileMenu, friendlyError, menuGroups, mono, paperMenu, t, tableMenu, type Item } from './commands'
 import { createEntry, listFolder, listPlaces, nameOf, parentPath, type Entry, type Place } from './disk'
-import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, ring } from './panels'
+import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, ring, tip } from './panels'
 import { home, w } from './workspace'
 // What TypeDown asks and offers is drawn on its own paper: no dialog or menu of the system's comes up.
 const keys = { scope: 'app', when: 'always', overFocused: true } as const
@@ -45,17 +45,20 @@ export function Confirm() {
         onPress={() => answer('primary')} />
     </View>
   </Dialog>
-} // The menu behind the ⋯ button, a table's handle and a row of the files. The main one keeps the group it
-// was last on. The arrows walk its rows, Return chooses, Escape and a press beside it close it.
+} // The menu behind the ≡ button, a table's handle and a row of the files. The main one keeps the group it
+// was last on. The arrows walk its rows, Return chooses, Escape and a press beside it close it. A table's
+// handle starts with how its column lines up, three icons side by side.
 let lastGroup = 'file'
 export function PaperMenu() {
   const state = w.menuState()!, main = state.kind === 'main', groups = menuGroups()
   const group = signal(main ? lastGroup : state.kind), at = signal(-1), refs: (ViewRef | undefined)[] = []
   let box: ViewRef | undefined, chosen = false
-  const rows = computed(() => state.kind === 'file' ? fileMenu(w, state.target!) : paperMenu(w, group()))
+  const rows = computed(() => state.kind === 'file' ? fileMenu(w, state.target!) : state.kind === 'table' ?
+    tableMenu(w) : paperMenu(w, group()))
   const live = () => rows().flatMap((row, i) => row && !row.disabled ? [i] : [])
-  const lead = () => rows().some(row => row && (row.icon || row.checked != null))
-  const tall = () => rows().reduce((sum, row) => sum + (row ? 28 : 9), 12)
+  const sides = () => rows().flatMap((row, i) => row?.segment ? [{ row, i }] : [])
+  const lead = () => rows().some(row => row && !row.segment && (row.icon || row.checked != null))
+  const tall = () => rows().reduce((sum, row) => sum + (row?.segment ? 0 : row ? 28 : 9), 12)
   const room = () => Math.max(96, windowSize().height - (main ? 104 : 24)), close = () => w.showMenu()
   function show(i: number) { at.set(i)
     refs[i]?.reveal({ vertical: 'nearest', horizontal: 'nearest', animated: false })
@@ -69,7 +72,8 @@ export function PaperMenu() {
     chosen = true; close(); w.invoke(() => row.run()) }
   keymap.bind({ up: () => move(-1), down: () => move(1), tab: () => move(1), 'shift+tab': () => move(-1),
     home: () => show(live()[0] ?? -1), end: () => show(live().at(-1) ?? -1),
-    ...(main ? { left: () => beside(-1), right: () => beside(1) } : {}) }, { ...keys, repeat: true })
+    ...(main ? { left: () => beside(-1), right: () => beside(1) } : state.kind === 'table' ?
+      { left: () => move(-1), right: () => move(1) } : {}) }, { ...keys, repeat: true })
   // Return and Space choose the row wherever the keyboard is: in the menu, which takes it as it opens, in a
   // list that had it before, or on the button a press opened the menu with.
   const choose = { enter: () => pick(rows()[at()]), space: () => pick(rows()[at()]) }
@@ -91,12 +95,29 @@ export function PaperMenu() {
         {keymap.label(row.keys ?? '')}</Text>
     </If>
   </View>
+  const side = (row: NonNullable<Item>, i: number) => <View testID={'menu-' + row.id}
+    ref={node => { refs[i] = node }} role="radio" accessibilityLabel={row.label}
+    accessibilityState={{ checked: !!row.checked }} focusable={false} tooltip={tip(row.label)}
+    onPress={() => pick(row)} onMouseEnter={() => at.set(i)}
+    class={`h-7 flex-1 cursor-pointer items-center justify-center rounded-md transition duration-[130ms]
+      ${row.checked ? 'bg-background shadow-sm' : 'hover:bg-accent'} ${at() === i ? 'ring-2 ring-primary/45' : ''}`}>
+    <Image src={icons[row.icon ?? 'check']} class={`size-4 ${row.checked ? 'tint-foreground' :
+      'tint-muted-foreground'}`} />
+  </View>
   return [<View testID="menu-backdrop" class="absolute inset-0 z-40" focusable={false}
     accessibilityElementsHidden onPress={close} onContextMenu={close} />,
-  <Overlay anchor={state.at} placement="bottom" align={main ? 'end' : 'start'} offset={main ? 6 : 4} margin={8}
+  <Overlay anchor={state.at} placement="bottom" align="start" offset={main ? 6 : 4} margin={8}
     onCancel={close} onPressOutside={close}>
-    <Rise id="paper-menu" class={card + ' overflow-hidden ' + (main ? 'w-[324px]' : 'w-[264px]')}>
+    <Rise id="paper-menu" class={card + ' overflow-hidden ' + (main ? 'w-[324px]' : 'w-[232px]')}>
       <View focusable ref={node => { box = node }} onLayout={() => box?.focus()} />
+      <If when={sides().length}>
+        <View class="border-b border-border p-1.5">
+          <View testID="menu-align" role="radiogroup" accessibilityLabel={t('对齐方式', 'Alignment')}
+            class="flex-row gap-0.5 rounded-lg bg-secondary p-0.5">
+            <Each of={sides()}>{s => side(s().row, s().i)}</Each>
+          </View>
+        </View>
+      </If>
       <If when={main}>
         <View role="tablist" class="flex-row gap-0.5 border-b border-border p-1.5">
           {groups.map(g => <View testID={'menu-tab-' + g.id} role="tab" accessibilityLabel={g.label}
@@ -109,7 +130,8 @@ export function PaperMenu() {
         </View>
       </If>
       <Scroll testID="menu-rows" role="menu" style={{ height: Math.min(tall(), room()) }} contentClass="p-1.5">
-        <Each of={rows()}>{(row, i) => row() ? line(row()!, i) : <View class="mx-2 my-1 h-px bg-border" />}</Each>
+        <Each of={rows()}>{(row, i) => row()?.segment ? null : row() ? line(row()!, i) :
+          <View class="mx-2 my-1 h-px bg-border" />}</Each>
       </Scroll>
     </Rise>
   </Overlay>]

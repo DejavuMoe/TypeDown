@@ -32,7 +32,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     expect(bars.length > 0).toBe(apple)
     if (apple) expect((bars.at(-1) as { label: string }[]).map(menu => menu.label)).toEqual(
       ['TypeDown', 'File', 'Edit', 'Paragraph', 'Format', 'Table', 'View'])
-    // The ⋯ menu names the keys of the platform beside its rows.
+    // The ≡ menu names the keys of the platform beside its rows.
     await app.press('id:menu')
     await app.waitFor('id:menu-save')
     for (const key of apple ? ['⌘S', '⇧⌘S', '⌥⌘P'] : ['Ctrl+S', 'Ctrl+Shift+S', 'Ctrl+Alt+P']) expect(app.texts()).toContain(key)
@@ -83,7 +83,9 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await app.keyboard.press('enter')
     await app.waitFor(`text:Moved “note.md” to the ${bin}`)
     expect([trashed, app.shows('id:file-note.md'), app.shows('id:conflict')]).toEqual([[file], false, false])
-    expect([app.accessibility('id:tab-0')?.label, app.shows('id:dirty'), app.texts().includes('More Note')]).toEqual(['Untitled', true, true])
+    expect([app.accessibility('id:doc-title')?.label, app.shows('id:dirty'), app.texts().includes('More Note')]).toEqual(['Untitled', true, true])
+    // The draft is no longer in the folder, so it is listed with the open documents above the tree.
+    expect([app.accessibility('id:doc-0')?.label, app.shows('id:doc-dirty-0'), app.shows('id:doc-1')]).toEqual(['Untitled', true, false])
     // Nothing was asked of the system: no dialog, no menu popped up.
     expect([app.dialogs().length, app.menu(), popups.length]).toEqual([0, null, 0])
   }), 30000)
@@ -110,7 +112,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     expect(app.value('id:source')).toBe('Tea\n\nTea Tea')
   })
 
-  test(`${platform} command palette, word count and offline reading`, async () => {
+  test(`${platform} command palette, word count, a second document and offline pictures`, async () => {
     const app = await open('../App.tsx', { platform, width: 680, height: 460, locale: 'en-US' })
     await app.paste('id:rich', { text: 'A **real** word' })
     await app.keyboard.press('mod+shift+p')
@@ -118,20 +120,22 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await app.keyboard.press('enter')
     await app.waitFor('id:word-count')
     await app.keyboard.press('escape')
+    expect(app.texts()).toContain('3 words · 1 min')
     await app.keyboard.press(apple ? 'mod+t' : 'mod+n')
-    expect(app.shows('id:tab-1')).toBe(true)
+    await app.press('id:side-files')
+    expect([app.shows('id:doc-1'), app.accessibility('id:doc-1')?.selected]).toEqual([true, true])
     await app.keyboard.press('mod+/')
     await app.paste('id:source', { text: '# Offline\n\n![no](https://example.net/a.png)\n\n$x^2$' })
-    await app.keyboard.press('mod+shift+r')
-    await app.waitFor('id:reader')
+    await app.keyboard.press('mod+/')
+    await app.waitFor('text:Offline')
     expect(app.requests().length).toBe(0)
-    await app.keyboard.press('escape')
+    await app.keyboard.press('mod+/')
     expect(app.value('id:source')?.includes('https://example.net/a.png')).toBe(true)
   })
 
   test(`${platform} narrow window, IME, table keys, Markdown and offline images`, async () => {
     const app = await open('../App.tsx', { platform, width: 680, height: 460, locale: 'zh-CN', reducedMotion: true })
-    for (const id of ['side', 'rich', 'do-new', 'menu', 'status']) {
+    for (const id of ['side', 'rich', 'menu', 'doc-title', 'do-find', 'do-source', 'do-settings', 'status']) {
       const box = app.layout('id:' + id)!
       expect(box.x >= 0 && box.x + box.width <= 680 && box.y >= 0 && box.y + box.height <= 460).toBe(true)
     }
@@ -163,8 +167,9 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await app.keyboard.press('escape')
     await app.press('id:do-settings')
     await app.press('id:lang-en')
-    expect(app.shows('text:Settings')).toBe(true)
-    await app.press('id:panel-close')
+    expect([app.shows('text:Back to Writing'), app.shows('text:General')]).toEqual([true, true])
+    await app.press('id:prefs-back')
+    await app.waitFor('id:preferences', { state: 'gone' })
     await app.press('id:do-sidebar')
     expect(app.shows('id:side-files')).toBe(false)
     await app.keyboard.press('mod+n')
@@ -236,7 +241,8 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     expect(page.startsWith('<!doctype html>') && page.includes('<h1>New Launch</h1><p>text</p>')).toBe(true)
     await writeFile(file, '# Launch\n\nchanged elsewhere')
     await app.keyboard.press('mod+n')
-    await app.press('id:tab-0')
+    await app.press('id:side-files')
+    await app.press('id:doc-0')
     await app.waitFor('id:conflict')
     await app.press('id:compare-disk')
     await app.waitFor('id:compare')
@@ -247,7 +253,7 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     await app.press('id:reload')
     await app.waitFor('text:changed elsewhere')
     expect(app.shows('id:conflict')).toBe(false)
-    // Local versions are a row of the ⋯ menu.
+    // Local versions are a row of the ≡ menu.
     await app.press('id:menu')
     await app.waitFor('id:menu-versions')
     await app.press('id:menu-versions')
@@ -256,6 +262,6 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     await app.waitFor('id:compare')
     await app.press('id:compare-copy')
     await app.waitFor('text:New Launch')
-    expect(app.shows('id:tab-2')).toBe(true)
+    expect(app.shows('id:doc-2')).toBe(true)
     expect(await readFile(file, 'utf8')).toBe('# Launch\n\nchanged elsewhere')
   }), 20000)

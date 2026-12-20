@@ -1,6 +1,6 @@
 import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'; import { fileURLToPath } from 'url'
-import { Clipboard, Picker, Storage, batch, signal, type Bounds, type Point, type ViewRef } from 'nsh'
+import { Clipboard, Picker, Storage, batch, colorScheme, signal, type Bounds, type Point, type ViewRef } from 'nsh'
 import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink, setNodeAttribute,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
   type RichNodeJSON, type TreeItem } from 'nsh/base'
@@ -19,8 +19,11 @@ type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?:
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
   text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string }
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
-type Panel = 'open' | 'folder' | 'commands' | 'search' | 'settings' | 'versions' | 'compare' | 'link' | 'stats' |
-  null
+type Panel = 'open' | 'folder' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'stats' | null
+// The pages of Preferences, which take the window's place while they are open.
+export type Section = 'general' | 'appearance' | 'writing' | 'shortcuts' | 'export' | 'about'
+// A `/` typed at the start of a line, with what follows it: the blocks it offers are being chosen from.
+export type Slash = { query: string; from: number; to: number }
 // A question TypeDown asks in a card of its own. With `input` it asks for a name, and `act` runs on the
 // answer while the card stays open, so a refused name can be corrected in place.
 export type Ask = { title: string; description?: string; primary: string; discard?: string; input?: string
@@ -47,8 +50,6 @@ function release(view?: Mode) {
   const saving = signal(false), index = signal<DocumentIndex>(), outlineRow = signal(-1), gone = signal(false)
   const state = { id, serial: 0, offset: 0, position: 0, composing: false, closed: false, stamp,
     reveal: undefined as number[] | undefined, saved: pending ?? null,
-    // The reading view of this document, while it is shown: it scrolls its own copy to a row of the outline.
-    reader: undefined as ((row: number) => void) | undefined,
     saveTask: undefined as Promise<boolean> | undefined,
     autoTimer: undefined as Timer | undefined, recoveryTimer: undefined as Timer | undefined }
   let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true
@@ -115,15 +116,16 @@ const paths = (value: unknown): string[] =>
 const parse = (json: string | null) => { try { return JSON.parse(json || '{}') ?? {} } catch { return {} } }
 // Whether a path is the entry itself or lies inside it. Only Windows reads a backslash as a separator.
 const slash = process.platform === 'windows' ? /^[\\/]/ : /^\//
-function under(path: string, entry: string) { const base = entry.replace(/[\\/]$/, '')
+export function under(path: string, entry: string) { const base = entry.replace(/[\\/]$/, '')
   return path === entry || path.startsWith(base) && slash.test(path.slice(base.length)) }
 const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
   reveal: revealPath as (path: string) => Promise<unknown>, perform: (role: EditRole) => Menu.perform(role),
   copy: (text: string): Promise<string> => Clipboard.writeText(text) }
 export function createWorkspace(system = desktop) {
   const first = createTab(), active = signal(first), tabs = signal([first]), typewriter = signal(false)
-  const side = signal<'outline' | 'files'>('outline'), focus = signal(false), reading = signal(false)
+  const side = signal<'outline' | 'files'>('outline'), focus = signal(false), settings = signal<Section | null>(null)
   const editing = signal(false), panel = signal<Panel>(null), recent = signal<string[]>([]), ready = signal(false)
+  const slash = signal<Slash>(); let section: Section = 'general'
   const toast = signal<{ text: string; warning: boolean }>(), versions = signal<Version[]>([])
   const closed = signal<string[]>([]); const folder = signal(''), folders = signal(new Map<string, Entry[]>())
   const recentFolders = signal<string[]>([]), chosen = signal<string | null>(null), revealed = signal('')
@@ -160,8 +162,17 @@ export function createWorkspace(system = desktop) {
     if (by && 'blur' in by) by.blur()
     if (next) ref?.blur(); else if (menuState() && !panel() && !confirmDialog()) ref?.focus()
     menuState.set(next)
-  } // Whether a menu, a card, a panel or a field of the find bar has the keyboard. The document leaves it there.
-  const held = () => !!(menuState() || confirmDialog() || panel() || finder.typing)
+  } // Whether a menu, a card, a panel, Preferences or a field of the find bar has the keyboard. The document
+  // leaves it there.
+  const held = () => !!(menuState() || confirmDialog() || panel() || settings() || finder.typing)
+  // Preferences cover the window and keep the document under them as it was: its caret, its scrolling and its
+  // history. Closing them gives it the keyboard back. They open at the page they were left on.
+  function showSettings(next: Section | null = settings() ? null : section) {
+    if (next === settings()) return; if (next) section = next
+    if (next && !settings()) { finder.close(false); active().view().ref?.blur() }
+    batch(() => { menuState.set(undefined); panel.set(null); settings.set(next) })
+    if (!next) active().view().ref?.focus()
+  }
   // Paths that are gone are dropped. One the system cannot answer for is kept: its disk may only be away.
   const present = async (list: string[]) => (await Promise.all(list.map(async path =>
     await exists(path).catch(() => true) ? [path] : []))).flat()
@@ -215,8 +226,8 @@ export function createWorkspace(system = desktop) {
       .catch(e => { const lost = isMissing(e) && !tab.closed; if (lost) discard(tab)
         if (lost || latest() && !tab.closed) fail(e) })
     finder.close(false); compareRequest++
-    batch(() => { panel.set(null); menuState.set(undefined); comparison.set(undefined); reading.set(false)
-      active.set(tab) }); tab.refresh()
+    batch(() => { panel.set(null); menuState.set(undefined); comparison.set(undefined); active.set(tab) })
+    tab.refresh()
     tab.view().ref?.focus(); remember(); if (tab !== current && ready()) invoke(() => checkDisk(tab))
   } const cycle = (by: number) => activate(tabs()[(tabs().indexOf(active()) + by + tabs().length) % tabs().length])
   // A file opens in a tab and a folder becomes the one browsed. Neither follows the other on its own.
@@ -244,10 +255,11 @@ export function createWorkspace(system = desktop) {
     batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list))
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
     remember() }; function showPanel(next: Panel) {
-    const tab = active(), path = tab.path(); if (next === 'link' && (!tab.editor() || reading())) return
+    const tab = active(), path = tab.path(); if (next === 'link' && !tab.editor()) return
     if (next === 'search' && !folder()) { next = 'folder'; notify(t('请先打开一个文件夹', 'Open a folder first')) }
     finder.close(false); compareRequest++; if (next !== 'compare') comparison.set(undefined)
-    batch(() => { menuState.set(undefined); panel.set(next) }); if (next === 'open') invoke(() => browse())
+    batch(() => { menuState.set(undefined); panel.set(next); if (next) settings.set(null) })
+    if (next === 'open') invoke(() => browse())
     if (next === 'versions') invoke(async () => {
       versions.set([]); const list = path ? await listVersions(path) : []
       if (active() === tab && tab.path() === path) versions.set(list) }); if (!next) tab.view().ref?.focus()
@@ -256,8 +268,7 @@ export function createWorkspace(system = desktop) {
     focus.set(false); configure({ showSide: !!next || !prefs().showSide }); if (next) side.set(next)
     if (prefs().showSide && side() === 'files' && root) invoke(() => browse(root, root !== folder()))
   }; function chooseFolder(path: string) { showPanel(null); showSide('files', path)
-  }; function turn(source: boolean) { finder.close(false); cancelReach()
-    reading.set(!source && !reading()); if (source) active().changeMode()
+  }; function toggleSource() { finder.close(false); cancelReach(); slash.set(undefined); active().changeMode()
   }; function changed(tab: Tab, from?: Mode) {
     if (tab.closed || from && from !== tab.view()) return; tab.changed(); if (active() === tab) finder.edited()
     clearTimeout(tab.recoveryTimer)
@@ -287,7 +298,8 @@ export function createWorkspace(system = desktop) {
     const path = original && !as ? original : await pickSave(original ? basename(original) : `${tab.title()}.md`)
     if (!path || tab.closed) return false
     if (!isMarkdownFile(path)) throw Error(t('请使用 Markdown 文件扩展名', 'Use a Markdown extension'))
-    if (byPath(path) && byPath(path) !== tab) throw Error(t('文件已在另一个标签页打开', 'File is already open in another tab'))
+    if (byPath(path) && byPath(path) !== tab) throw Error(t('这个文件已作为另一份文稿打开',
+      'The file is already open as another document'))
     const expected = path === original ? tab.stamp : await documentStamp(path)
     if (expected && path !== original && !await overwrite(path)) return false
     if (tab.closed || tab.composing || tabs().some(other => other !== tab && other.path() === path)) return false
@@ -306,24 +318,26 @@ export function createWorkspace(system = desktop) {
     if (request !== compareRequest || tab !== active() || !current()) return; if (copy) return openCopy(before)
     const label = version ? new Date(version.updatedAt).toLocaleString() : t('磁盘文件', 'On disk')
     comparison.set({ before, after: tab.snapshot(), label }); showPanel('compare')
-  } // Local pictures go into an export only when asked for here, once per export.
-  async function embed(count: number) { const { choice } = await ask({
+  } // Local pictures go into an export only when asked for here, once per export, or as Preferences say.
+  async function embed(count: number) { const always = prefs().embedImages
+    if (always !== 'ask') return always === 'always'; const { choice } = await ask({
       title: t('嵌入本地图片？', 'Embed local pictures?'),
       description: t(`文档引用了 ${count} 张本地图片。嵌入会读取这些图片并放进导出的文件；不嵌入则以图片说明代替。`,
         `The document shows ${count} local ${count === 1 ? 'picture' : 'pictures'}. Embedding reads them into the ` +
         'exported file. Otherwise their descriptions stand in for them.'),
       primary: t('嵌入图片', 'Embed'), discard: t('不嵌入', 'Don’t Embed') })
     return choice === 'cancel' ? undefined : choice === 'primary'
-  } async function exportFile(format: Format) {
-    const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text) })
+  } // A long picture follows the editor onto its dark page, unless Preferences keep it on light paper.
+  async function exportFile(format: Format) { const dark = prefs().imageTheme === 'editor' && colorScheme() === 'dark'
+    const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text), dark })
     if (done) notify(done.text, done.warn)
   } async function close(tab = active()) { if (tab.closed || tab.composing || confirming || quitting) return
     confirming = true
     try { await tab.saveTask
       const serial = tab.serial, name = tab.title(), action = !tab.dirty() ? 'discard' : (await ask({
         title: t(`保存对「${name}」的修改？`, `Save changes to “${name}”?`),
-        description: t('不保存将丢弃这个标签页中未保存的编辑。',
-          'Closing without saving discards the unsaved edits of this tab.'),
+        description: t('不保存将丢弃这个文稿中未保存的编辑。',
+          'Closing without saving discards the unsaved edits of this document.'),
         primary: t('保存', 'Save'), discard: t('不保存', 'Don’t Save') })).choice
       const saved = action === 'primary' && await save(tab) && !tab.dirty()
       if (!saved && (action !== 'discard' || tab.serial !== serial) || tab.composing || tab.saving()) return
@@ -347,7 +361,7 @@ export function createWorkspace(system = desktop) {
         throw Error(t('文档仍在修改，请稍后再退出。', 'A document changed during quit. Try again.')); Application.quit()
     } catch (e) { fail(e); Application.cancelQuitRequest()
     } finally { quitting = false } }; function edit(command: RichCommand) { const editor = active().editor()
-    if (editor && !reading() && !active().composing && editor.run(command)) editor.focus()
+    if (editor && !active().composing && editor.run(command)) editor.focus()
   }; function paragraph() { const editor = active().editor(), found = editor?.findParentNode('paragraph') as {
       pos: number; depth: number; node: RichNodeJSON } | null
     if (!editor || !found || found.depth !== 1) return; const blocks = editor.doc.content ?? []
@@ -380,9 +394,9 @@ export function createWorkspace(system = desktop) {
   }; function range() { const { anchor = 0, head = 0 } = active().editor()?.selection ?? {}
     return { from: Math.min(anchor, head), to: Math.max(anchor, head) } } async function copy(text: string) {
     if (await system.copy(text) === 'failed') throw Error(t('无法写入剪贴板', 'Clipboard unavailable'))
-  } // The Markdown of the selection, empty without one and while reading.
+  } // The Markdown of the selection, empty without one.
   async function selected() { const v = active().view(), { from, to } = range()
-    return reading() ? '' : v.kind === 'source' ? await v.ref?.selectedText() ?? '' : v.doc.slice(from, to)
+    return v.kind === 'source' ? await v.ref?.selectedText() ?? '' : v.doc.slice(from, to)
   } async function copyMarkdown() { const tab = active()
     await copy(await selected() || tab.snapshot()); notify(t('已复制为 Markdown', 'Copied as Markdown'))
   } // Documents as one block for an assistant: the selection or the document, a file, or the Markdown of a
@@ -403,16 +417,16 @@ export function createWorkspace(system = desktop) {
       `Copied AI context: ${files.length} ${files.length > 1 ? 'files' : 'file'}, ~${tokens} tokens${cut}`))
   } // The system's own edits from the menu TypeDown draws, in the document, which takes the focus back first.
   function perform(role: EditRole) { const v = active().view(), own = { undo, redo, selectAll }[role as 'undo']
-    if (reading()) return; v.ref?.focus(); if (v.kind === 'source') return v.ref?.run(role)
+    v.ref?.focus(); if (v.kind === 'source') return v.ref?.run(role)
     if (own) v.doc.editor.run(own()); else setTimeout(() => system.perform(role), 40)
   } async function pastePlain() {
     const tab = active(), v = tab.view(), text = (await Clipboard.readText()).replace(/\r\n?/g, '\n')
-    const flat = text.trim(); if (!flat || reading() || tab.closed || tab.composing || v !== tab.view()) return
+    const flat = text.trim(); if (!flat || tab.closed || tab.composing || v !== tab.view()) return
     if (v.kind === 'source') return v.ref?.insert(text)
     const editor = v.doc.editor, code = editor.isActive('codeBlock'), cell = editor.isActive('table')
     editor.insertContent(code ? text : flat.replace(cell ? /\s*\n\s*/g : /\n{2,}/g, cell ? ' ' : '\n'))
   }; function spacing() { const tab = active(), editor = tab.editor(), { from, to } = range()
-    if (!editor || reading() || tab.composing) return
+    if (!editor || tab.composing) return
     const count = spaceCjk(editor, from === to ? undefined : { from, to })
     notify(count ? t(`已添加 ${count} 处间距`, `Spaces added: ${count}`) : t('没有需要添加的间距', 'No spacing needed'))
   } async function reveal(hit: Hit, query: string) { const shown = active(); await open(hit.path)
@@ -425,7 +439,7 @@ export function createWorkspace(system = desktop) {
     const { from, to } = v.kind === 'source' ? { from: at, to: at + query.length } :
       findMatches(tab.refresh(), query).find(r => r.to > pos) ?? { from: pos, to: pos }
     tab.jump(from, to); if (tab !== shown) tab.reveal = [from, to] } async function image(list?: Picture[]) {
-    const tab = active(), stop = () => tab.closed || tab.composing || active() !== tab || reading()
+    const tab = active(), stop = () => tab.closed || tab.composing || active() !== tab
     list ??= await Promise.all((await Picker.pickFiles({ multiple: true, limit: 16, maxSize: 8 << 20,
       filters: [{ name: t('图片', 'Images'), extensions: ['png', 'jpg', 'jpeg'] }] }))
       .map(async f => ({ name: f.name, data: new Uint8Array(await f.file?.arrayBuffer() ?? []) })))
@@ -440,7 +454,7 @@ export function createWorkspace(system = desktop) {
     const paths = uris.map(uri => fileURLToPath(uri)); await receive(paths)
     await image([...files, ...paths.filter(p => /\.(?:png|jpe?g)$/i.test(p)).map(data => ({ name: '', data }))])
   }; function footnote() { const tab = active(), editor = tab.editor(), head = editor?.selection.head ?? 0
-    if (!editor || reading() || tab.composing) return
+    if (!editor || tab.composing) return
     const { runs, flat } = tab.refresh(), at = resolve(editor, head)
     const own = at.parent === 'codeBlock' && /^\[\^[^\]\n]+\]/.exec(editor.textBetween(at.start, at.end))?.[0]
     const back = own && runs.find(run => !run.code && run.text.includes(own))
@@ -458,6 +472,9 @@ export function createWorkspace(system = desktop) {
       let at = row + 1
       for (let i = resolve(editor, cell.pos).index; i > 0; i--) at = resolve(editor, at + 1).end + 1
       cells.push(at + 1) }; edit(chain(cells.map(pos => setNodeAttribute(pos, 'textAlign', value))))
+  } // How the text of the caret's column lines up, as its cell says.
+  function alignment() { const { textAlign } = (active().editor()?.getAttributes('paragraph') ?? {}) as {
+    textAlign?: string }; return textAlign === 'center' || textAlign === 'right' ? textAlign : 'left'
   } // What the tree's menu does. A name is asked for in a card that stays open until the disk takes the name.
   async function createIn(dir: string, directory = false) { let made = ''
     const { choice } = await ask({ title: directory ? t('新建文件夹', 'New Folder') : t('新建文稿', 'New Note'),
@@ -508,12 +525,12 @@ export function createWorkspace(system = desktop) {
     batch(() => { tab.path.set(''); tab.conflict.set(false); tab.gone.set(false); tab.dirty.set(true) })
     invoke(() => tab.checkpoint()); remember()
   } async function copyPath(path: string) { await copy(path); notify(t('已复制路径', 'Path copied'))
-  }; return { active, tabs, side, focus, typewriter, reading, editing, panel, toast, recent, folder, folders, tree,
-    recentFolders, chosen, revealed, confirmDialog, problem, menuState, versions, comparison, ready, finder,
+  }; return { active, tabs, side, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
+    tree, recentFolders, chosen, revealed, confirmDialog, problem, menuState, versions, comparison, ready, finder,
     notify, fail, invoke, start, newTab: () => add(createTab(), false), activate, cycle, open, reopen, receive,
-    browse, showPanel, openFolder, closeFolder, chooseFolder, showSide, showMenu, held, answer, changed,
-    toggleSource: () => turn(true), read: () => turn(false), checkDisk, reload, save, openCopy, compare,
-    exportFile, close, quit, edit, link, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext, copyPath,
-    perform, pastePlain, spacing, reveal, image, drop, footnote, align, moveParagraph, duplicateParagraph,
-    createIn, rename, trash, detach, revealInFolder: (path: string) => system.reveal(path) }
+    browse, showPanel, showSettings, openFolder, closeFolder, chooseFolder, showSide, showMenu, held, answer,
+    changed, toggleSource, checkDisk, reload, save, openCopy, compare, exportFile, close, quit, edit, link, zoomIn,
+    zoomOut, zoomReset, copy, copyMarkdown, copyAiContext, copyPath, perform, pastePlain, spacing, reveal, image,
+    drop, footnote, align, alignment, moveParagraph, duplicateParagraph, createIn, rename, trash, detach,
+    revealInFolder: (path: string) => system.reveal(path) }
 }; export const w = createWorkspace()
