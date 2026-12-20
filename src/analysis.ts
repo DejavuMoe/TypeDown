@@ -1,4 +1,4 @@
-import { signal, type InputRef } from 'nsh'
+import { reduceMotion, signal, type InputRef } from 'nsh'
 import type { EditorRef, EditorSearchResult, RichEditorRef, RichEditorSession as Editor, RichNodeJSON as Node,
   RichRange as Range, RichStepJSON } from 'nsh/base'; import { codec, richTree, sizeOf } from './markdown'
 import type { Tab } from './workspace'
@@ -8,7 +8,7 @@ type Run = { pos: number; text: string; nodes?: Node[]; code?: boolean }
 type FindOptions = { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; scope?: Range }
 export type DocumentIndex = { flat: string; lower?: string; offsets: number[]; runs: Run[]
   headings: Heading[]; words: number; characters: number; lines: number; lineStarts?: number[] }
-export type Extent = { content: number; height: number }
+export type Extent = { content: number; height: number; top: number }
 const pairs = (text: string) => text.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length ?? 0
 export function count(text: string) {
   codec().setContent(text ? [{ type: 'codeBlock', content: [{ type: 'text', text }] }] : [])
@@ -75,30 +75,59 @@ function fold(s: string) { const lower = s.toLowerCase()
   const paint = (r: Range, i: number) => ({ ...r, kind: 'inline' as const,
     attrs: { class: i + start === current ? 'bg-amber-400/70' : 'bg-amber-400/30' } })
   try { editor.setDecorations('typedown-find', hits.slice(start, start + 500).map(paint)) } catch { /* Gone. */ }
-}; let seeking = 0; export const cancelReach = () => { seeking++ }
-function reach(editor: Editor, ref: RichEditorRef, pos: number, extent?: () => Extent | undefined) {
-  const id = ++seeking, total = (editor.resolve(0) as { end: number }).end
-  let low = [0, 0], high = [total, 0], left = Infinity, tries = 12
-  async function step() { try { if (id !== seeking || editor.selection.anchor !== pos) return
-      const top = (await ref.scrollOffset()).y, size = extent?.()
-      const at = editor.coordsAtPos(pos) as { y: number } | null
-      if (!size) return; if (at && Math.abs(at.y - top - size.height / 2) < size.height / 4) return
-      const seen = [0.5, 0.25, 0.75].map(part => editor.posAtCoords({ x: 0, y: top + size.height * part }))
-        .find(p => p != null), y = seen == null ? null : (editor.coordsAtPos(seen) as { y: number } | null)?.y
-      if (y != null) seen! < pos ? low = [seen!, y] : high = [seen!, y]
-      const end = high[0] === total ? size.content : high[1], gap = high[0] - low[0], even = gap > left / 2
-      const guess = even ? (low[1] + end) / 2 : low[1] + (pos - low[0]) * (end - low[1]) / Math.max(1, gap)
-      left = even ? Infinity : gap
-      if (at) tries = Math.min(tries, 3), ref.scrollToPosition(pos, { block: 'center', animated: false })
-      else if (y != null) ref.setScrollOffset({ x: 0, y: Math.max(0, guess - size.height / 2) })
-      if (--tries > 0) setTimeout(step, 50) } catch { /* The view is gone. */ } } setTimeout(step, 50)
+}; let seeking = 0, glide = 0, watch: ReturnType<typeof setTimeout> | undefined
+// Ends a jump that is on its way, and lets go of its view: a view that is still held cannot leave.
+export const cancelReach = () => { seeking++; glide = 0; clearTimeout(watch); watch = undefined }
+// While a jump glides, nothing else may scroll the view under it: typewriter centering waits for it to land.
+export const gliding = () => Date.now() < glide
+type Seek = { id: number; editor: Editor; ref: RichEditorRef; pos: number; extent?: () => Extent | undefined
+  block: 'start' | 'center'; smooth: boolean; total: number; low: number[]; high: number[]; left: number
+  tries: number; wait: number }
+const rests = (s: Seek, y: number, top: number, tall: number) => s.block === 'start' ?
+  y > top - 4 && y < top + tall / 2 : Math.abs(y - top - tall / 2) < tall / 4
+// Where the view would scroll to, and whether it can: a place already there, or one the ends of the document
+// keep it from, is left alone.
+function held(s: Seek, y: number, top: number, size: Extent) {
+  const max = size.content - size.height, want = s.block === 'start' ? y : y - size.height / 2
+  return max <= 0 || Math.abs(top - want) < 2 || (want <= 0 ? top <= 0 : want >= max && top >= max - 1)
+}; function land(s: Seek) { if (s.smooth) glide = Date.now() + 700, s.wait = 520
+  s.ref.scrollToPosition(s.pos, { block: s.block, animated: s.smooth })
+} // The steps of a jump share its state and nothing else, so the last of them leaves nothing that holds the view.
+async function step(s: Seek) { const { editor, ref, pos, total } = s; watch = undefined
+  try { if (s.id !== seeking || editor.selection.anchor !== pos) return
+    const top = (await ref.scrollOffset()).y, size = s.extent?.(); if (s.id !== seeking || !size) return
+    const at = editor.coordsAtPos(pos) as { y: number } | null
+    if (at && (rests(s, at.y, top, size.height) || held(s, at.y, top, size))) return
+    const seen = [0.5, 0.25, 0.75].map(part => editor.posAtCoords({ x: 0, y: top + size.height * part }))
+      .find(p => p != null), y = seen == null ? null : (editor.coordsAtPos(seen) as { y: number } | null)?.y
+    if (y != null) seen! < pos ? s.low = [seen!, y] : s.high = [seen!, y]
+    const { low, high } = s, end = high[0] === total ? size.content : high[1], gap = high[0] - low[0]
+    const even = gap > s.left / 2
+    const guess = even ? (low[1] + end) / 2 : low[1] + (pos - low[0]) * (end - low[1]) / Math.max(1, gap)
+    s.left = even ? Infinity : gap
+    if (at) s.tries = Math.min(s.tries, s.smooth ? 3 : 6), land(s)
+    else if (y != null) ref.setScrollOffset({ x: 0, y: Math.max(0, guess - size.height / 2) })
+    if (--s.tries > 0) watch = setTimeout(() => step(s), s.wait) } catch { /* The view is gone. */ }
+}; function reach(editor: Editor, ref: RichEditorRef, pos: number, extent?: () => Extent | undefined,
+  block: 'start' | 'center' = 'center', smooth = false) {
+  const known = editor.coordsAtPos(pos) as { y: number } | null, now = extent?.()
+  const total = (editor.resolve(0) as { end: number }).end
+  // A place the view has laid out is glided to in one motion, and the glide is left the time to land before
+  // it is checked. A place yet to be measured is closed in on first and reached without motion: the heights
+  // the view guesses on the way change under a glide, and it would overshoot.
+  const s: Seek = { id: ++seeking, editor, ref, pos, extent, block, smooth: smooth && !!known, total,
+    low: [0, 0], high: [total, 0], left: Infinity, tries: 12, wait: 50 }
+  // Nothing moves, and nothing is watched, when there is nowhere to go. A match that is found is in view
+  // where it rests, while a heading of the outline is brought to its place whenever it can be.
+  if (known && now && (held(s, known.y, now.top, now) || !smooth && rests(s, known.y, now.top, now.height))) return
+  if (s.smooth) land(s); watch = setTimeout(() => step(s), s.wait)
 }; export function jumpTo(input: Editor | DocumentIndex, from: number, to = from, ref?: RichEditorRef | EditorRef,
-  extent?: () => Extent | undefined) {
+  extent?: () => Extent | undefined, block?: 'start' | 'center') {
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < 0) return
-  seeking++
+  cancelReach()
   try { if ('dispatch' in input) { input.dispatch({ steps: [], selection: { type: 'text', anchor: from, head: to },
         meta: { addToHistory: false } })
-      if (ref && 'scrollToPosition' in ref && !('node' in ref)) reach(input, ref, from, extent)
+      if (ref && 'scrollToPosition' in ref) reach(input, ref, from, extent, block, !!block && !reduceMotion())
     } else if (ref && 'setSelections' in ref && Math.max(from, to) <= input.flat.length) {
       const starts = input.lineStarts!, line = (pos: number) => bound(starts.length, i => starts[i] <= pos) - 1
       const at = (pos: number) => ({ line: line(pos), column: pos - starts[line(pos)] })
@@ -188,9 +217,10 @@ export function spaceCjk(editor: Editor, scope?: Range) {
     if (timer != null || target.serial !== serial) run()
     const result = replaceMatches(editor, hits, value, all ? undefined : current())
     if (result.count) changed(target); if (result.count) run(result.pos) }
+  // `typing` names the field of the bar that has the keyboard, so nothing takes it away while it is typed in.
   const finder = { visible, replacing, query, replacement, caseSensitive, wholeWord, regex, inSelection,
-    selectionAvailable, total, current,
-    open, close, schedule, move, replace, search, field: undefined as InputRef | undefined, edited: () => {
+    selectionAvailable, total, current, open, close, schedule, move, replace, search, typing: '',
+    field: undefined as InputRef | undefined, edited: () => {
       if (inSelection()) { inSelection.set(false); selectionAvailable.set(false); scope = undefined }
       if (tab().serial !== serial) schedule(220)
     }, report: (r: EditorSearchResult) => { total.set(r.count); current.set(r.current ?? -1) } }; return finder

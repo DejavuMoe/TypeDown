@@ -1,8 +1,13 @@
+import { readFile, readdir } from 'fs/promises'
+import { join, resolve } from 'path'
+import process from 'process'
 import { keymap } from 'nsh'
 import { command, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
-import { commands, configure, keysOf, loadPreferences, menu, menus, palette, prefs, rowOf, run, t } from '../src/commands'
+import { commands, configure, fileMenu, friendlyError, keysOf, loadPreferences, mac, menu, menuGroups, menus, palette,
+  paperMenu, prefs, rowOf, run, t, windows, type Item } from '../src/commands'
 import { removeRecovery } from '../src/disk'
+import { icons } from '../src/icons'
 import { createDocument } from '../src/markdown'
 import { createWorkspace, type Workspace } from '../src/workspace'
 
@@ -81,10 +86,11 @@ test('menus and the palette read one table, and formatting keys wait for the edi
   expect(entries(w, 'table').map(item => item.label).slice(-3)).toEqual(['Align Left', 'Align Center', 'Align Right'])
   // A plain paste acts on the document, so its key is left to the other inputs until the editor has the focus.
   expect(entries(w, 'edit').map(item => [item.label, item.shortcut])).toEqual([['Copy as Markdown', 'mod+shift+c'],
-    ['Paste as Plain Text', undefined], ['Find', 'mod+f'], ['Find and Replace', key('replace')],
-    ['Find Next', key('findNext')], ['Find Previous', key('findPrevious')], ['Find in Folder…', 'mod+shift+f']])
+    ['Copy for AI Context', undefined], ['Paste as Plain Text', undefined], ['Find', 'mod+f'],
+    ['Find and Replace', key('replace')], ['Find Next', key('findNext')], ['Find Previous', key('findPrevious')],
+    ['Find in Folder…', 'mod+shift+f']])
   w.editing.set(true)
-  expect(entries(w, 'edit')[1].shortcut).toBe('mod+shift+v')
+  expect(entries(w, 'edit')[2].shortcut).toBe('mod+shift+v')
   expect(entries(w, 'format').map(item => item.shortcut)).toEqual(['mod+b', 'mod+i', 'mod+u', key('strike'),
     'mod+shift+h', 'mod+shift+`', key('math'), 'mod+k', key('image'), 'mod+\\', 'mod+alt+s'])
   expect(entries(w, 'view').find(item => item.label === 'Focus Mode')!.checked).toBe(false)
@@ -292,4 +298,148 @@ test('settings are validated the same way from storage and from the panel', () =
     loadPreferences(damaged)
     expect(prefs()).toMatchObject({ fontSize: 17, width: 668, sideWidth: 244, autoSave: false, restore: true })
   }
+})
+
+const own = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']
+test('the menu TypeDown draws shows every command with its key, and dims what cannot act where the caret is', () => {
+  const { w, editor } = editing('文档\n\n' + table, 2)
+  configure({ language: 'en' }, false)
+  expect(menuGroups().map(g => [g.id, g.label])).toEqual([['file', 'File'], ['edit', 'Edit'],
+    ['paragraph', 'Paragraph'], ['format', 'Format'], ['table', 'Table'], ['view', 'View']])
+  const rows = (group: string) => paperMenu(w, group).filter(Boolean) as NonNullable<Item>[]
+  const row = (group: string, id: string) => rows(group).find(item => item.id === id)!
+  const off = (group: string) => rows(group).filter(item => item.disabled).map(item => item.id)
+  // Every command is drawn once, in its group, with the first key of this platform beside it.
+  expect(menuGroups().flatMap(g => rows(g.id).map(item => item.id)).filter(id => !own.includes(id)))
+    .toEqual(commands.map(c => c[1]))
+  for (const c of commands) expect([row(c[0], c[1]).label, row(c[0], c[1]).keys]).toEqual([c[3], keysOf(c)[0]])
+  // The system's own edits lead the edit group, and a gap parts them from the commands.
+  const edit = paperMenu(w, 'edit')
+  expect(edit.slice(0, 7).map(item => item?.id ?? null)).toEqual([...own, null])
+  expect(edit.slice(0, 6).map(item => [item!.label, item!.keys])).toEqual([['Undo', 'mod+z'],
+    ['Redo', mac ? 'mod+shift+z' : 'mod+y'], ['Cut', 'mod+x'], ['Copy', 'mod+c'], ['Paste', 'mod+v'],
+    ['Select All', 'mod+a']])
+  expect(menuGroups().filter(g => g.id !== 'edit').every(g => !paperMenu(w, g.id).includes(null))).toBe(true)
+  // An untitled document has no versions and no disk to compare with, and no folder is open to leave.
+  expect(off('file')).toEqual(['closeFolder', 'versions', 'compare', 'reload'])
+  w.folder.set(resolve('.'))
+  w.active().path.set(join(resolve('.'), 'nowhere.md'))
+  expect(off('file')).toEqual([])
+  expect([off('edit'), off('paragraph'), off('format')]).toEqual([[], [], []])
+  expect(off('table')).toEqual(commands.filter(c => c[0] === 'table').map(c => c[1]))
+  // Only what is on or off carries a mark.
+  expect(menuGroups().flatMap(g => rows(g.id)).filter(item => item.checked != null).map(item => [item.id,
+    item.checked])).toEqual([['source', false], ['read', false], ['focus', false], ['typewriter', false]])
+  row('view', 'typewriter').run()
+  expect(row('view', 'typewriter').checked).toBe(true)
+  // In a table the paragraph commands are out of reach and the table's own come alive.
+  editor.run(setTextSelection(8))
+  expect(editor.isActive('table')).toBe(true)
+  expect(off('paragraph')).toEqual(commands.filter(c => c[0] === 'paragraph').map(c => c[1]))
+  expect([off('table'), off('format')]).toEqual([[], []])
+  // Reading changes nothing, so every edit is dimmed. The source is plain text: only a plain paste goes in.
+  w.read()
+  expect(off('edit')).toEqual([...own, 'pastePlain'])
+  for (const group of ['paragraph', 'format', 'table']) expect(off(group).length).toBe(rows(group).length)
+  expect(row('view', 'read').checked).toBe(true)
+  w.read()
+  w.toggleSource()
+  expect(row('view', 'source').checked).toBe(true)
+  expect(off('edit')).toEqual([])
+  for (const group of ['paragraph', 'format', 'table']) expect(off(group).length).toBe(rows(group).length)
+})
+
+test('a row of the files can make, rename, bin, copy and reveal, and the folder that is open keeps its name', async () => {
+  const calls: string[] = []
+  w = createWorkspace({ trash: async path => { calls.push('trash ' + path) },
+    reveal: async path => { calls.push('reveal ' + path) }, perform: role => { calls.push('perform ' + role) },
+    copy: async text => { calls.push('copy ' + text); return 'copied' } })
+  const shown = w
+  configure({ language: 'en' }, false)
+  const dir = join(resolve('.'), 'notes'), note = { path: join(dir, 'a.md'), directory: false }
+  const ids = (list: Item[]) => list.map(item => item?.id ?? null)
+  expect(ids(fileMenu(shown, note))).toEqual(['newNote', 'newFolder', null, 'rename', 'trash', null, 'copyPath',
+    'copyAiContext', 'reveal'])
+  expect(ids(fileMenu(shown, { path: dir, directory: true, root: true }))).toEqual(['newNote', 'newFolder', null,
+    'copyPath', 'copyAiContext', 'reveal'])
+  const items = fileMenu(shown, note).filter(Boolean) as NonNullable<Item>[]
+  expect(items.map(item => item.label)).toEqual(['New Note…', 'New Folder…', 'Rename…',
+    windows ? 'Move to Recycle Bin' : 'Move to Trash', 'Copy Path', 'Copy for AI Context',
+    mac ? 'Reveal in Finder' : windows ? 'Reveal in Explorer' : 'Reveal in File Manager'])
+  expect(items.every(item => item.icon! in icons && !item.disabled && item.keys == null)).toBe(true)
+  const pick = (id: string, target = note) => fileMenu(shown, target).find(item => item?.id === id)!.run()
+  await pick('reveal')
+  await pick('copyPath')
+  expect(calls).toEqual(['reveal ' + note.path, 'copy ' + note.path])
+  expect(shown.toast()).toEqual({ text: 'Path copied', warning: false })
+  // A new note or folder goes beside a file and into a folder. Its name is asked for in TypeDown's own card.
+  pick('newNote')
+  expect(shown.confirmDialog()).toMatchObject({ title: 'New Note', description: dir, primary: 'Create', input: '' })
+  pick('newFolder', { path: dir, directory: true })
+  expect(shown.confirmDialog()).toMatchObject({ title: 'New Folder', description: dir, input: '' })
+  pick('rename')
+  expect(shown.confirmDialog()).toMatchObject({ title: 'Rename “a.md”', primary: 'Rename', input: 'a.md', stem: 1 })
+  pick('trash')
+  expect(shown.confirmDialog()!.title).toBe(windows ? 'Move “a.md” to the Recycle Bin?' : 'Move “a.md” to the Trash?')
+  await shown.answer('cancel')
+  expect(shown.confirmDialog()).toBeUndefined()
+  expect(calls.some(call => call.startsWith('trash'))).toBe(false)
+})
+
+test('errors of the system are said in the reader’s words, with none of its numbers or sentences', () => {
+  const win = process.platform === 'windows'
+  const coded = (code: string, message = code) => Object.assign(Error(message), { code })
+  const stat = win ? 'cannot stat C:\\Notes\\周报.md: The system cannot find the file specified. (os error 2)' :
+    'cannot stat /notes/周报.md: No such file or directory (os error 2)'
+  const lost: [string, string] = ['找不到该文件，可能已被移动或删除', 'File not found; it may have been moved or deleted']
+  const denied: [string, string] = ['没有权限访问这个位置', 'No permission to use this location']
+  const taken: [string, string] = ['同名文件或文件夹已存在', 'A file or folder with that name already exists']
+  const vague: [string, string] = ['操作未能完成', 'The operation could not be completed']
+  const cases: [unknown, string, string][] = [
+    [Error(stat), ...lost], [stat, ...lost], [coded('ENOTDIR'), ...lost],
+    [coded('ENOENT', "ENOENT: no such file or directory, lstat 'a.md'"), ...lost],
+    [Error(`failed to read (os error ${win ? 3 : 20})`), ...lost],
+    [Error(`rename failed (os error ${win ? 5 : 13})`), ...denied],
+    [coded('EACCES', 'EACCES: permission denied'), ...denied], [coded('EPERM'), ...denied],
+    [Error(`mkdir failed (os error ${win ? 183 : 17})`), ...taken], [coded('EEXIST', 'The name is taken.'), ...taken],
+    [coded('EISDIR'), '这是一个文件夹，不是文稿', 'That is a folder, not a document'],
+    [coded('ERR_NAME', 'Invalid name.'), '名称不可用：不能为空或以点开头，也不能包含 \\ / : * ? " < > |',
+      'That name cannot be used: no \\ / : * ? " < > | and no leading dot'],
+    [coded('ERR_CONFLICT', 'The file changed on disk.'), '磁盘上的文件已更改，未覆盖',
+      'The file changed on disk. Nothing was overwritten'],
+    [coded('EILSEQ', 'Expected UTF-8 text.'), '这不是 UTF-8 纯文本文件', 'This is not a UTF-8 text file'],
+    [coded('ERR_OUT_OF_RANGE', 'File exceeds 8 MiB.'), '文件超过 8 MiB，无法处理', 'The file is larger than 8 MiB'],
+    [coded('ENOSPC'), '磁盘空间不足', 'The disk is full'],
+    [coded('EBUSY'), '文件正被其他程序占用，请稍后再试', 'The file is in use by another program. Try again shortly'],
+    // What the table does not know is still said calmly. A code of the system's stays as a short label.
+    [coded('EXDEV', 'cross-device link (os error 18)'), '操作未能完成（EXDEV）',
+      'The operation could not be completed (EXDEV)'],
+    [Error('device failed (os error 9999)'), ...vague], [new TypeError('x is not a function'), ...vague],
+    [null, ...vague], [undefined, ...vague],
+    // What TypeDown says itself is written for the reader already.
+    [Error('请选择 Markdown 文件'), '请选择 Markdown 文件', '请选择 Markdown 文件'],
+  ]
+  for (const [error, zh, en] of cases) {
+    configure({ language: 'zh' }, false)
+    expect(friendlyError(error)).toBe(zh)
+    configure({ language: 'en' }, false)
+    expect(friendlyError(error)).toBe(en)
+    expect(friendlyError(error)).not.toMatch(/os error|cannot stat|No such file|lstat|is not a function/)
+  }
+})
+
+test('every Kubai icon in the resources is imported once, and every imported icon is drawn somewhere', async () => {
+  const read = (path: string) => readFile(resolve(path), 'utf8')
+  const files = (await readdir(resolve('resources/kubai'))).filter(name => name.endsWith('.svg')).sort()
+  const imported = [...(await read('src/icons.ts')).matchAll(/from '\.\.\/resources\/kubai\/([^']+)'/g)]
+    .map(match => match[1]).sort()
+  expect(imported).toEqual(files)
+  expect(Object.keys(icons).length).toBe(files.length)
+  expect(await readdir(resolve('resources/kubai'))).toContain('LICENSE')
+  // An icon is drawn by a view that names it, or by a row of the files' menu.
+  const views = (await Promise.all(['diagram', 'panels', 'paper', 'shell'].map(name => read(`src/${name}.tsx`))))
+    .join('\n'), model = await read('src/commands.ts')
+  const drawn = (name: string) => new RegExp(`icons\\.${name}\\b|['"]${name}['"]`).test(views) ||
+    model.includes(`icon: '${name}'`)
+  expect(Object.keys(icons).filter(name => !drawn(name))).toEqual([])
 })

@@ -1,11 +1,14 @@
 import { Buffer } from 'buffer'
-import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'fs/promises'
+import { lstat, mkdir, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize } from 'path'; import process from 'process'
 import { Storage } from 'nsh'; import { pickSavePath } from 'nsh/desktop'
-export { basename, dirname as parentPath }; export type Stamp = { size: number; mtimeMs: number; digest: string }
+export { basename, dirname as parentPath }
+// What a folder is called: its last segment, or all of a root, which has none.
+export const nameOf = (path: string) => dirname(path) === path ? path : basename(path)
+export type Stamp = { size: number; mtimeMs: number; digest: string }
 export type Version = { id: string; updatedAt: number }
 export type Entry = { path: string; name: string; directory: boolean }
-export type Hit = { path: string; line: number; text: string }
+export type Hit = { path: string; line: number; text: string }; export type Place = { id: string; path: string }
 type Draft = { id: string; path: string; source: string; stamp?: Stamp }; type Coded = { code?: string }
 const utf8 = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), max = 8 << 20
 const primes: number[] = []; for (let p = 2; primes.length < 64; p++) if (primes.every(n => p % n)) primes.push(p)
@@ -38,8 +41,12 @@ function decode(bytes: Uint8Array) {
 }; const kinds = ['md', 'markdown', 'mdown', 'mkd'], hiddenFolders = new Set([
   'appdata', 'saved games', 'searches', 'contacts', 'links', 'favorites', '$recycle.bin',
   'system volume information', 'node_modules', ])
+const noise = new Set(['target', 'dist', 'build', 'vendor', 'venv', '__pycache__'])
 export const isMarkdownFile = (s: string) => kinds.includes(extname(s).toLowerCase().slice(1))
 export const isFolder = async (s: string) => (await lstat(check(s))).isDirectory()
+export const isMissing = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as Coded)?.code ?? '')
+// Whether something is at the path. Only a path the system reports as absent counts as missing.
+export const exists = async (s: string) => !!await lstat(check(s)).catch(e => { if (!isMissing(e)) throw e })
 export async function pickSave(fileName: string, extensions = kinds) {
   const file = await pickSavePath({ fileName, filters: [{ name: extensions[0].toUpperCase(), extensions }] })
   return file && !extname(file) ? `${file}.${extensions[0]}` : file
@@ -115,6 +122,12 @@ export async function listVersions(path: string, base = process.dataDir): Promis
 }; export async function readVersion(path: string, id: string, base = process.dataDir) {
   const match = version.exec(id) ?? fail('EINVAL'), text = await history(path, base).get(id) ?? fail('ENOENT')
   return digest(text) === match[2] ? text : fail('EIO')
+} // A renamed file takes its saved versions along, so its history stays under the name it has now.
+export async function moveVersions(from: string, to: string, base = process.dataDir) {
+  const a = history(from, base), b = history(to, base), taken = new Set(await b.names())
+  for (const name of (await a.names()).filter(n => version.test(n))) {
+    const text = await a.get(name); if (text != null && !taken.has(name)) await b.set(name, text)
+    await a.set(name) }; if (base) await rmdir(a.key).catch(() => {})
 }; export async function listFolder(dir: string, limit = 1000): Promise<Entry[]> {
   const listed = (await readdir(check(dir), { withFileTypes: true })).filter(e => !e.name.startsWith('.') &&
     (!e.isDirectory() || !hiddenFolders.has(e.name.toLowerCase())) &&
@@ -123,6 +136,50 @@ export async function listVersions(path: string, base = process.dataDir): Promis
     const path = join(dir, name), info = await lstat(path).catch(() => null), directory = !!info?.isDirectory()
     return { path, name, directory, key: +!directory + name.toLowerCase(), real: directory || info?.isFile() }
   })); return entries.filter(e => e.real).sort((a, b) => a.key < b.key ? -1 : 1).slice(0, limit) }
+// The folders a person starts from, each only when it is there: Documents, Desktop, Downloads, home, and the
+// drives on Windows.
+export async function listPlaces(home: string): Promise<Place[]> {
+  const named = (id: string, ...names: string[]) => names.map(name => ({ id, path: join(home, name) }))
+  const drives = process.platform === 'windows' ? [...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map(d => d + ':\\') : []
+  const all = [...named('documents', 'Documents', '文档'), ...named('desktop', 'Desktop', '桌面'),
+    ...named('downloads', 'Downloads', '下载'), { id: 'home', path: home },
+    ...drives.map(path => ({ id: 'drive', path }))]
+  const found = (await Promise.all(all.map(async place =>
+    await stat(place.path).then(info => info.isDirectory(), () => false) ? [place] : []))).flat()
+  return found.filter((place, i) => place.id === 'drive' || found.findIndex(p => p.id === place.id) === i)
+} // A name typed for a note or a folder: one visible path segment that every desktop file system takes.
+export function entryName(input: string) { const name = input.trim()
+  const bad = !name || name.length > 200 || /[\\/:*?"<>|\0-\x1f]|^\.|[. ]$/.test(name) ||
+    /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name); return bad ? fail('ERR_NAME', 'Invalid name.') : name
+}; export async function createEntry(dir: string, input: string, directory = false) {
+  const name = entryName(input), path = join(check(dir), directory || isMarkdownFile(name) ? name : name + '.md')
+  return serial(path, async () => { if (await lstat(path).catch(missing)) fail('EEXIST', 'The name is taken.')
+    await (directory ? mkdir(path) : writeFile(path, '')); return path })
+} // Renames in place and never onto another entry. A note stays a note: its extension comes back when left out.
+export async function renameEntry(from: string, input: string) {
+  const typed = entryName(input), dir = dirname(check(from)), info = await lstat(from)
+  const name = info.isDirectory() || !isMarkdownFile(from) || isMarkdownFile(typed) ? typed : typed + extname(from)
+  const to = join(dir, name), same = to.toLowerCase() === from.toLowerCase(); if (to === from) return to
+  return serial(from, async () => {
+    const taken = (await readdir(dir)).includes(name) || !same && await lstat(to).catch(missing)
+    if (taken) fail('EEXIST', 'The name is taken.'); await rename(from, to); return to })
+} // Markdown under a folder for one clipboard bundle, nearest files first. Hidden, linked and dependency
+// folders stay out, and so does whatever passes the file count or the byte budget.
+export async function collectMarkdown(root: string, open = new Map<string, string>(), limit = 32,
+  budget = 512 << 10) {
+  const found: { path: string; text: string }[] & { partial?: boolean } = [], queue = [check(root)]
+  for (let folders = 0; queue.length && folders < 256; folders++)
+    for (const { path, name, directory } of await listFolder(queue.shift()!).catch((): Entry[] => [])) {
+      if (directory) { if (!noise.has(name.toLowerCase())) queue.push(path); continue }
+      if (found.length >= limit) return Object.assign(found, { partial: true })
+      const size = open.has(path) ? 0 : (await lstat(path).catch(() => null))?.size ?? Infinity
+      const read = () => readFile(path).then(decode).catch(() => null)
+      const text = size > budget ? undefined : open.get(path) ?? await read()
+      if (text === null || text?.trim() === '') continue
+      const bytes = text === undefined ? Infinity : utf8.encode(text).length
+      if (bytes > budget) found.partial = true; else { budget -= bytes; found.push({ path, text: text! }) }
+    }; return Object.assign(found, { partial: found.partial || queue.length > 0 })
+}
 export async function searchFolder(root: string, query: string, alive = () => true,
   open = new Map<string, string>()) {
   const hits: Hit[] & { partial?: boolean } = [], queue: [string, number][] = [[check(root), 0]]

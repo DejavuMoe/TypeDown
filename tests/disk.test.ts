@@ -2,10 +2,12 @@ import { createHash, randomUUID } from "crypto";
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from "fs/promises";
 import { afterEach, beforeEach, expect, test } from "nsh/test";
 import { join, resolve } from "path";
+import process from "process";
 import {
   digest, basename, documentStamp, isConflict, isFolder, isMarkdownFile,
   listRecoveries, listVersions, parentPath, readDocument, readVersion, recordVersion,
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
+  collectMarkdown, createEntry, entryName, exists, isMissing, listPlaces, moveVersions, nameOf, renameEntry,
 } from "../src/disk";
 
 let root: string;
@@ -325,6 +327,146 @@ test("an edit during export rejects the pending rename and cleans the temporary"
     .rejects.toMatchObject({ code: "ESTALE" });
   expect(await readFile(output, "utf8")).toBe("first");
   expect(await readdir(root)).toEqual(["user.txt"]);
+});
+
+test("a typed name is one visible path segment that every desktop file system takes", () => {
+  for (const good of ["周报", "notes 2026", "a.b.md", "con1", "nul0", "x".repeat(200)]) expect(entryName(`  ${good} `)).toBe(good);
+  for (const bad of ["", "   ", ".hidden", "..", "a/b", "a\\b", "a:b", "a*b", "what?", "\"q\"", "<a>", "a|b", "tab\tname", "dot.",
+    "con", "NUL", "com1.md", "LPT9", "aux.txt", "x".repeat(201)]) {
+    let code = "";
+    try { entryName(bad); } catch (e) { code = (e as { code: string }).code; }
+    expect([bad, code]).toEqual([bad, "ERR_NAME"]);
+  }
+});
+
+test("a note or a folder is created under a free name, and never over what is there", async () => {
+  const note = await createEntry(root, " 周报 ");
+  expect(note).toBe(join(root, "周报.md"));
+  expect(await readFile(note, "utf8")).toBe("");
+  expect(await createEntry(root, "draft.markdown")).toBe(join(root, "draft.markdown"));
+  const folder = await createEntry(root, "v1.2", true);
+  expect([folder, await isFolder(folder)]).toEqual([join(root, "v1.2"), true]);
+  await writeFile(note, "kept");
+  for (const [name, directory] of [["周报", false], ["周报.md", false], ["v1.2", true], ["draft.markdown", true]] as const)
+    await expect(createEntry(root, name, directory)).rejects.toMatchObject({ code: "EEXIST" });
+  expect(await readFile(note, "utf8")).toBe("kept");
+  await expect(createEntry(root, "a/b")).rejects.toMatchObject({ code: "ERR_NAME" });
+  await expect(createEntry(join(root, "missing"), "a")).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(createEntry("relative", "a")).rejects.toMatchObject({ code: "EINVAL" });
+  // Two requests for one name make it once.
+  const racing = await Promise.allSettled([createEntry(root, "race"), createEntry(root, "race")]);
+  expect(racing.map(result => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+  expect((await readdir(root)).sort()).toEqual(["draft.markdown", "race.md", "v1.2", "周报.md"]);
+});
+
+test("a rename stays in its folder, keeps a note a note and never lands on another entry", async () => {
+  const note = join(root, "草稿.md"), other = join(root, "other.md"), sub = join(root, "sub");
+  await writeFile(note, "text");
+  await writeFile(other, "other");
+  await mkdir(sub);
+  await writeFile(join(sub, "inner.md"), "inner");
+  // The extension comes back when it is left out, and changes only to another one of Markdown's.
+  const renamed = await renameEntry(note, " 周报 ");
+  expect(renamed).toBe(join(root, "周报.md"));
+  expect(await readFile(renamed, "utf8")).toBe("text");
+  const long = await renameEntry(renamed, "周报.markdown");
+  expect(long).toBe(join(root, "周报.markdown"));
+  expect(await renameEntry(long, "周报.txt")).toBe(join(root, "周报.txt.markdown"));
+  const now = join(root, "周报.txt.markdown");
+  expect(await renameEntry(now, "周报.txt.markdown")).toBe(now);
+  await expect(renameEntry(now, "other.md")).rejects.toMatchObject({ code: "EEXIST" });
+  await expect(renameEntry(sub, "other.md")).rejects.toMatchObject({ code: "EEXIST" });
+  for (const bad of ["", "a/b", ".hidden", "nul"]) await expect(renameEntry(now, bad)).rejects.toMatchObject({ code: "ERR_NAME" });
+  await expect(renameEntry(join(root, "missing.md"), "x")).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(renameEntry("relative.md", "x")).rejects.toMatchObject({ code: "EINVAL" });
+  expect([await readFile(now, "utf8"), await readFile(other, "utf8")]).toEqual(["text", "other"]);
+  // Only the case may change in place. A folder takes its files along.
+  expect(await renameEntry(other, "Other.md")).toBe(join(root, "Other.md"));
+  expect(await renameEntry(sub, "书稿")).toBe(join(root, "书稿"));
+  expect(await readFile(join(root, "书稿", "inner.md"), "utf8")).toBe("inner");
+  expect((await readdir(root)).sort()).toEqual(["Other.md", "书稿", "周报.txt.markdown"]);
+});
+
+test("Markdown is gathered for one bundle nearest first, within 32 files and 512 KiB, past hidden and dependency folders", async () => {
+  const names = (found: { path: string }[], base = root) => found.map(file => file.path.slice(base.length + 1).replace(/\\/g, "/"));
+  await mkdir(join(root, "sub", "deep"), { recursive: true });
+  for (const skipped of [".git", "node_modules", "target", "Dist", "vendor"]) {
+    await mkdir(join(root, skipped));
+    await writeFile(join(root, skipped, "x.md"), "skipped");
+  }
+  await writeFile(join(root, "b.md"), "# B");
+  await writeFile(join(root, "a.md"), "\ufeff# A\r\n");
+  await writeFile(join(root, "empty.md"), "  \n");
+  await writeFile(join(root, "notes.txt"), "text");
+  await writeFile(join(root, ".hidden.md"), "hidden");
+  await writeFile(join(root, "binary.md"), new Uint8Array([0x6e, 0xff, 0xfe]));
+  await writeFile(join(root, "sub", "c.markdown"), "C");
+  await writeFile(join(root, "sub", "deep", "d.md"), "D");
+  const all = await collectMarkdown(root);
+  expect(names(all)).toEqual(["a.md", "b.md", "sub/c.markdown", "sub/deep/d.md"]);
+  expect([all.partial, all[0].text]).toEqual([false, "\ufeff# A\r\n"]);
+  // The text of a file that is being edited stands in for what the disk still holds.
+  const edited = new Map([[join(root, "b.md"), "# B, unsaved"], [join(root, "empty.md"), "now written"]]);
+  expect((await collectMarkdown(root, edited)).map(file => file.text).slice(0, 3)).toEqual(["\ufeff# A\r\n", "# B, unsaved", "now written"]);
+  // What passes the count or the bytes stays out, and the result admits it.
+  const crowd = join(root, "crowd"), heavy = join(root, "heavy"), edge = join(root, "edge");
+  for (const dir of [crowd, heavy, edge]) await mkdir(dir);
+  await Promise.all(Array.from({ length: 40 }, (_, i) => writeFile(join(crowd, `f${String(i).padStart(2, "0")}.md`), "x" + i)));
+  const most = await collectMarkdown(crowd), every = await collectMarkdown(crowd, undefined, 40);
+  expect([most.length, most.partial, most.at(-1)!.text, every.length, every.partial]).toEqual([32, true, "x31", 40, false]);
+  await writeFile(join(heavy, "a.md"), "a".repeat(300));
+  await writeFile(join(heavy, "b.md"), "长".repeat(100));
+  await writeFile(join(heavy, "c.md"), "c".repeat(100));
+  const fitting = await collectMarkdown(heavy, undefined, 32, 450);
+  expect([names(fitting, heavy), fitting.partial]).toEqual([["a.md", "c.md"], true]);
+  const unsaved = await collectMarkdown(heavy, new Map([[join(heavy, "c.md"), "x".repeat(1000)]]), 32, 450);
+  expect([names(unsaved, heavy), unsaved.partial]).toEqual([["a.md"], true]);
+  await writeFile(join(edge, "big.md"), "x".repeat(512 << 10));
+  const whole = await collectMarkdown(edge);
+  expect([whole.length, whole.partial]).toEqual([1, false]);
+  await writeFile(join(edge, "big.md"), "x".repeat((512 << 10) + 1));
+  const over = await collectMarkdown(edge);
+  expect([over.length, over.partial]).toEqual([0, true]);
+  await expect(collectMarkdown("relative")).rejects.toMatchObject({ code: "EINVAL" });
+  expect(await collectMarkdown(join(root, "missing"))).toHaveLength(0);
+});
+
+test("the versions of a renamed file move with it, beside what its new name already has", async () => {
+  const to = join(root, "新名.md");
+  for (const base of [root, null]) {
+    await recordVersion(path, "one", base);
+    await recordVersion(path, "two", base);
+    await recordVersion(to, "its own", base);
+    await moveVersions(path, to, base);
+    expect(await listVersions(path, base)).toEqual([]);
+    const moved = await listVersions(to, base);
+    expect((await Promise.all(moved.map(version => readVersion(to, version.id, base)))).sort()).toEqual(["its own", "one", "two"]);
+    // Moving again finds nothing left to move and loses nothing.
+    await moveVersions(path, to, base);
+    expect(await listVersions(to, base)).toHaveLength(3);
+    await moveVersions(to, path, base);
+    expect([(await listVersions(path, base)).length, (await listVersions(to, base)).length]).toEqual([3, 0]);
+    await moveVersions(path, to, base);
+  }
+  expect(await readdir(join(root, "versions"))).toHaveLength(1);
+});
+
+test("the places a person starts from are listed only where they are, and a root keeps its whole name", async () => {
+  for (const name of ["Documents", "Desktop", "文档"]) await mkdir(join(root, name));
+  await writeFile(join(root, "Downloads"), "a file, not a folder");
+  const places = await listPlaces(root), drives = places.filter(place => place.id === "drive").map(place => place.path);
+  expect(places.filter(place => place.id !== "drive")).toEqual([{ id: "documents", path: join(root, "Documents") },
+    { id: "desktop", path: join(root, "Desktop") }, { id: "home", path: root }]);
+  const top = process.platform === "windows" ? root.slice(0, 3).toUpperCase() : "/";
+  if (process.platform === "windows") expect(drives).toContain(top);
+  else expect(drives).toEqual([]);
+  expect((await listPlaces(join(root, "missing"))).filter(place => place.id !== "drive")).toEqual([]);
+  expect([nameOf(top), nameOf(join(root, "Documents")), nameOf(root)]).toEqual([top, "Documents", basename(root)]);
+  // Only what the system reports as absent counts as missing.
+  expect([await exists(root), await exists(join(root, "Downloads")), await exists(join(root, "missing.md")),
+    await exists(join(root, "Downloads", "inside.md"))]).toEqual([true, true, false, false]);
+  await expect(exists("relative.md")).rejects.toMatchObject({ code: "EINVAL" });
+  expect([{ code: "ENOENT" }, { code: "ENOTDIR" }, { code: "EACCES" }, null].map(isMissing)).toEqual([true, true, false, false]);
 });
 
 test('SHA-256 matches the standard for empty, UTF-8, padding boundaries and multiple blocks', () => {

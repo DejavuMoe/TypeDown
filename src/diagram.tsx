@@ -112,5 +112,5 @@ function stroke(ctx: Context, points: Point[], dash: number[] = []) {
         style={{ height: Math.min(s.height, p.maxHeight ?? 360) }}>
         <Scroll horizontal style={{ height: s.height }}>
           <Canvas accessible role="image" accessibilityLabel={s.names.join(', ')} testID="diagram-canvas"
-            style={{ width: s.width, height: s.height }} draw={paint} /> </Scroll> </Scroll>
-    }} </If> }
+            style={{ width: s.width, height: s.height }} draw={paint} /></Scroll></Scroll>
+    }}</If> }

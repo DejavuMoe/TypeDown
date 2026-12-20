@@ -29,6 +29,20 @@ test('the reading copy is read-only, and jumps in it leave the document, its sel
   d.dispose()
 })
 
+test('a diagram stands where its code was, so the reading copy finds a heading by its own index', () => {
+  const source = `# 湖\n\n${figure}\n\n## 岸\n\n文`
+  const d = createDocument(source), copy = createDocument(d.snapshot(), '', true)
+  const [written, read] = [d, copy].map(doc => buildIndex(doc.editor).headings)
+  // The outline lists the same headings for both, and the one after the diagram is at another place in each.
+  expect(read.map(h => [h.level, h.title])).toEqual(written.map(h => [h.level, h.title]))
+  expect([read[0].pos, read[1].pos < written[1].pos]).toEqual([written[0].pos, true])
+  jumpTo(copy.editor, read[1].pos)
+  expect(copy.editor.selection.head).toBe(read[1].pos)
+  expect(copy.editor.getText().slice(-3)).toBe(d.editor.getText().slice(-3))
+  copy.dispose()
+  d.dispose()
+})
+
 test('reading draws up to 16 diagrams, and no view ever gets a remote image to load', () => {
   const images = '![remote](https://example.com/r.png)\n\n![good](pic.png)\n\n> ![share](//server/x.jpg)\n\n' +
     '| A |\n| --- |\n| ![host](file://server/r.png) |\n\n![data](data:image/png;base64,AAAA) ![ftp](ftp://example.com/a.png)'

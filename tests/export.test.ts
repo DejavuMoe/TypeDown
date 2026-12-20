@@ -1,5 +1,5 @@
 import { expect, test } from 'nsh/test'
-import { exportDocument, renderExport } from '../src/export'
+import { contextBundle, exportDocument, renderExport } from '../src/export'
 import { createTab } from '../src/workspace'
 
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
@@ -41,6 +41,16 @@ test('Mermaid drawings are drawn once, bounded in number and size, and otherwise
     async code => new Uint8Array(code.includes('LR') ? 3 << 20 : (1 << 20) + 1))
   expect(large.kept).toBe(1)
   expect(large.text).toContain('<pre><code class="language-mermaid">graph TD')
+})
+test('a context bundle names each file over its Markdown, in a fence that its own backticks cannot close', () => {
+  expect(contextBundle([{ name: '周报.md', text: '# 周报\n\n本周完成。\n' }])).toBe(
+    '# Context Bundle\n\n## File: 周报.md\n```markdown\n# 周报\n\n本周完成。\n```\n')
+  // A BOM, Windows line endings and trailing space go, so the bundle reads the same from any disk.
+  expect(contextBundle([{ name: 'a.md', text: '\ufeffone\r\ntwo  \r\n\r\n' }, { name: 'sub/b.md', text: 'B' }])).toBe(
+    '# Context Bundle\n\n## File: a.md\n```markdown\none\ntwo\n```\n\n## File: sub/b.md\n```markdown\nB\n```\n')
+  expect(contextBundle([{ name: 'code.md', text: '```js\nlet a\n```\n\n`````\nfive\n`````' }])).toBe(
+    '# Context Bundle\n\n## File: code.md\n``````markdown\n```js\nlet a\n```\n\n`````\nfive\n`````\n``````\n')
+  expect(contextBundle([])).toBe('# Context Bundle\n\n')
 })
 test('a closed or composing tab is not exported and asks for no path', async () => {
   const tab = createTab('text')

@@ -4,7 +4,8 @@ import { basename, dirname, join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import { command, undo } from 'nsh/base'
 import { buildIndex, findMatches, jumpTo, replaceMatches, spaceCjk } from '../src/analysis'
-import { searchFolder } from '../src/disk'
+import { collectMarkdown, searchFolder } from '../src/disk'
+import { contextBundle } from '../src/export'
 import { createDocument } from '../src/markdown'
 
 test('100k words, 10k paragraphs, 250 headings, table and code', () => {
@@ -92,6 +93,11 @@ test('24k CJK seams, 4k styled runs and a folder of 400 documents', async () => 
     const hits = await measure('searchFolder400', () => searchFolder(root, 'NEEDLE'))
     expect([hits.length, hits.partial]).toEqual([200, true])
     expect((await measure('searchFolderMiss', () => searchFolder(root, 'absent'))).length).toBe(0)
+    // A bundle for an assistant stops at 32 notes, however many the folder holds, and says that it is partial.
+    const found = await measure('contextFolder400', () => collectMarkdown(root))
+    expect([found.length, found.partial]).toEqual([32, true])
+    const bundle = await measure('contextBundle32', () => contextBundle(found.map(file => ({ name: basename(file.path), text: file.text }))))
+    expect([bundle.split('## File: note-').length - 1, bundle.length < 512 << 10]).toEqual([32, true])
   } finally {
     if (dirname(root) !== resolve('.') || !basename(root).startsWith('.typedown-bench-')) throw Error('Bad bench directory')
     for (const name of await readdir(root)) await unlink(join(root, name))
