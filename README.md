@@ -1,194 +1,121 @@
-# TypeDown 0.1.10
+<div align="center">
 
-TypeDown 0.1.10（build 11）是一款本地 Markdown 编辑器，面向 macOS、Windows 和 Linux。打开 `.md` 就能直接排版、勾选任务、编辑表格，Mermaid 与 Pele 图表、TeX 公式和代码着色都在本机完成。正文里的网络图片默认直接显示，按住 `⌘` 或 `Ctrl` 点按链接会交给系统浏览器，两者都能在偏好设置里关闭。按 `⌘/` 或 `Ctrl+/` 查看原文，再按一次回到正文。保存的仍是普通 UTF-8 文本，其他编辑器也能接着写。
+<img src="resources/icon.png" width="120" alt="TypeDown icon">
 
-![暖纸浅色主题：文件侧栏、大纲栏、表格、着色代码和公式](docs/typedown.png)
+# TypeDown
 
-![炭墨深色主题](docs/dark.png)
+**A native, zero-WebView cross-platform Markdown editor built for calm writing.**
 
-![和纸・印刷主题：衬线标题、墨蓝引用竖线、暖色表头和纸色代码块](docs/kami.png)
+English | [简体中文](README_CN.md)
 
-![「偏好设置 → 外观与排版」的主题画廊：暖纸浅色、炭墨深色、和纸・印刷、跟随系统](docs/themes.png)
+[![Release](https://img.shields.io/github/v/release/DejavuMoe/TypeDown?label=release&color=2B4C7E)](https://github.com/DejavuMoe/TypeDown/releases/latest)
+[![CI](https://github.com/DejavuMoe/TypeDown/actions/workflows/ci.yml/badge.svg)](https://github.com/DejavuMoe/TypeDown/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2B4C7E)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555)
+![Zero WebView](https://img.shields.io/badge/WebView-zero-2B4C7E)
 
-![导出前的「导出模板」卡片：纸墨长文、技术文档、分享长图、极简打印](docs/export-sheet.png)
+<img src="docs/hero-en.png" width="860" alt="TypeDown editing a note with a formula, highlighted code and a flowchart">
 
-![纸墨长文 PDF 的一页](docs/export-editorial.png)
+</div>
 
-![分享长图 PNG：纹理外框、圆角卡片和底部落款](docs/export-social.png)
+## Why TypeDown
 
-*Windows 11 上 0.1.10 打包应用的截图和导出结果，内容来自隔离的示例文稿。*
+- **Pure native.** Windows, macOS and Linux draw the editor with system controls. No WebView, no DOM, no browser engine, no local server.
+- **Small.** The Windows `TypeDown.exe` is 18.1 MB (17.3 MiB); the portable ZIP is 8.9 MB.
+- **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.171 ms at P50 and 0.319 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
+- **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. `Ctrl+/` (`⌘/`) shows the source and back.
+- **Lossless Markdown.** What you did not edit is written back byte for byte: BOM, line endings, trailing whitespace, fences, lists, tables. Syntax it cannot parse losslessly stays as editable source.
+- **Private by default.** No account, telemetry, cloud sync, online fonts or auto-update. The network is used for two things, both switchable in *Preferences → Writing & Privacy*: loading `http(s)` pictures and handing a link you Ctrl/⌘-click to your browser. Switch both off for a strictly offline editor.
 
-## 0.1.10 的变化
+## Key features
 
-- **和纸・印刷主题**　第三套内置主题：米白纸 `#FBF8F1`、墨色 `#1F2430`、墨蓝强调 `#2B4C7E`、沙色分隔线 `#E5DEC9`。标题用宋体系衬线，一二级标题下有淡墨蓝细线，引用块左侧是墨蓝竖线，表头带暖色底。Pele 图表、公式、代码着色、表格、脚注和菜单卡片都跟着这套纸色取色。
-- **主题画廊**　「偏好设置 → 外观与排版」里四张主题卡：暖纸浅色、炭墨深色、和纸・印刷、跟随系统，点按即换。跟随系统时，可以选浅色一侧用暖纸还是和纸，深色一侧仍是炭墨。
-- **四套导出模板**　导出 PDF、长图 PNG 和可打印 HTML 前，弹出的「导出模板」卡片里一键切换：**纸墨长文**（默认，米白纸、衬线标题、墨蓝细线和引用竖线，PDF 从第二页起有页眉，页脚 `1 / N`）、**技术文档**（紧凑、药丸形语言标签、表格占满宽度）、**分享长图**（暖色纹理外框、卡片投影，底部落款标题和字数）、**极简打印**（纯白底、黑灰墨，没有任何底色）。上次的选择会记住，「偏好设置 → 导出」里可以改默认模板，也可以关掉每次询问。
-- **测试**　新增主题和模板两个测试文件，界面测试覆盖主题画廊和导出卡片，原生画布测试对四种模板各生成一份 PDF 和 PNG。
-
-## 0.1.9 的变化
-
-- **脚注**　正文里的 `[^1]` 显示成一枚上浮的小标签，指针停上去浮出脚注内容，点按就平滑滚到脚注，脚注亮起片刻。`[^1]: …` 是一行小字：编号、可以点开的链接、粗斜体和行内代码，右边的 `↩` 回到引用处。点按脚注文字就地展开 Markdown 修改，缩进的续行照样保留。导出的 HTML、PDF 和长图都带着脚注，HTML 里的引用和 `↩` 可以互相跳转。
-- **代码块**　平时只在右上角留一枚淡淡的复制按钮，代码上方空出一行，按钮不会盖住代码。光标进入代码块时，右下角出现语言输入框，键入或从候选里挑一种语言，一次撤销就能退回，代码立刻按新语言着色。
-- **图表与公式随写随存**　点按图表、公式块或行内公式就显示源码和实时预览，键入后约 150 毫秒写回正文，不再有「完成」按钮。点按别处、按 Esc 或 `⌘↩`（`Ctrl+Enter`）收起；从上一段按 `↓`、从下一段按 `↑` 也能进出卡片。平时卡片没有边框。
-- **表格工具条**　表格四周不再有拖动把手。光标在表格里时，上方浮出一条安静的工具条：加一行、加一列、左中右对齐、删除表格；右键单元格弹出完整的表格菜单。
-- **链接提示**　指针停在链接上，下方浮出地址和「⌘+点击打开」（Windows、Linux 为「Ctrl+点击打开」），相对路径显示解析出的目标文件。`文稿.md#标题` 打开后滚到那个标题，其他本地文件在系统文件管理器中显示。关掉「允许点击打开外部链接」时，按住修饰键点按改为复制地址并提示。
-- **文稿元数据卡片**　开头的 YAML（`---`）或 TOML（`+++`）元数据折叠成一张卡片，标题行列出 title、date 和 tags。点开直接改源码，点按别处自动写回，没改过时按原字节保存。
-- **更稳的测试**　代码着色缓存的测试改为数扫描次数，不再依赖 120 毫秒的墙钟；界面测试的撤销步骤等菜单面板出现后再点。切换文稿时，右侧大纲的书签直接标在新文稿的阅读位置。
-
-![在段落开头输入 / 弹出的块列表](docs/slash.png)
-
-![「偏好设置 → 写作与隐私」：远程图片和外部链接各有一个开关，默认打开](docs/settings.png)
-
-## 界面与结构
-
-Rich 和 Source 两种视图共享 668pt 光学居中的正文画布，左边的文件侧栏和右边的大纲栏各自开合，正文不会偏到一边。顶栏左侧是应用菜单 `≡`，中间是文稿名，右侧是「查找」和「源码」两枚图标。右下角浮动的字数胶囊显示字数和预计阅读时间，点击后通过原生 `<Popover>` 查看统计，并切换专注和打字机模式。`<Command>` 命令面板集中搜索操作，`<DiffView>` 用于磁盘冲突和历史版本比较，并支持「统一」与「并排」切换，看大图用原生 `Dialog`。确认卡片、菜单、斜杠命令列表、链接卡片和文件夹浏览器都由 TypeDown 自己绘制，三个平台外观一致，不弹出系统对话框和右键菜单。界面使用 60 个 Kubai Line 图标，全部是本地 SVG。
-
-![≡ 菜单的「视图」页：文件侧栏和大纲各有开关和快捷键，没有快捷键的命令另起一节](docs/menu.png)
-
-![在文件树里新建文稿：输入框预填「未命名.md」并选中「未命名」](docs/files.png)
-
-![关闭有未保存编辑的文稿时出现的确认卡片](docs/confirm.png)
-
-源码分成 19 个职责清晰的模块，另有一份未改动的 pele 发行文件。
-
-| 模块 | 作用 |
+| | |
 | --- | --- |
-| `App.tsx` | 原生窗口与工作区装配 |
-| `workspace.ts` | 文稿、编辑会话与休眠、恢复、冲突、文件树里的就地新建和重命名、链接跟随、偏好设置页的开合和写作命令 |
-| `markdown.ts` | Markdown 往返、RichEditor 扩展、图片节点、斜杠触发，以及公式和图表的输入转换 |
-| `picture.tsx` | 本地与网络图片、载入前的占位、关闭或读不到时的标签，以及看大图 |
-| `analysis.ts` | 索引、大纲、统计、查找、替换、跳转和中西文间距 |
-| `disk.ts` | 文件、PNG/JPEG/GIF/WebP 图片导入、过滤构建目录的文件夹列表、带上下文的文件夹搜索与收集、新建和重命名、恢复和历史 |
-| `export.ts` | 导出流程、HTML5、纯文本和 AI 上下文整理 |
-| `pages.ts` | PDF 分页和长图的版面与画布绘制，四套导出模板的皮肤（`Skin`）和纸面（`Sheet`） |
-| `themes.ts` | 三套调色板、主题与外观的取值、纸样数据和四套导出模板的名称与说明 |
-| `templates.tsx` | 主题纸样的缩略图和导出模板卡片 |
-| `pdf.ts` | 把 PNG 页面写成 PDF 1.4 |
-| `notes.tsx` | 脚注引用与脚注定义、文稿元数据卡片，以及导出时脚注和元数据的写法 |
-| `diagram.tsx` | 按需载入 pele 绘制 Mermaid 与 Pele，有上限的图表和公式缓存，以及图表和公式卡片 |
-| `math.ts` | TeX 公式的解析、排版和 SVG 输出 |
-| `highlight.ts` | 代码分词、配色和视口内着色 |
-| `commands.ts` | 命令、菜单内容、快捷键与自定义按键、斜杠命令、命令面板和错误文案 |
-| `shell.tsx` | 视图画布、正文排版、代码的复制按钮与语言输入框、表格工具条、链接提示、顶栏、两条侧栏、阅读位置、斜杠列表、按住 ⌘ 或 Ctrl 点按链接和字数胶囊 |
-| `panels.tsx` | 大纲栏、已打开文稿与文件树、查找、快速打开、文件夹搜索、统计、差异面板、链接卡片和地址卡片 |
-| `preferences.tsx` | 偏好设置页的六个分类和快捷键录制 |
-| `paper.tsx` | 确认卡片、纸色菜单和文件夹浏览器 |
-| `icons.ts` | Kubai Line 本地图标映射 |
-| `vendor/pele.js` | pele 1.13.0 的 MIT 发行文件，`pele.d.ts` 声明用到的接口 |
+| **Two sidebars** | Files on the left, outline on the right, each opens and closes on its own. The text column stays centred either way. |
+| **Diagrams** | Mermaid and Pele diagrams drawn in place by the bundled [pele](https://github.com/obsidianmd/pele) engine, which loads only when the first diagram appears. Click a diagram to edit its source with a live preview. |
+| **Math** | TeX formulas typeset offline, inline and as blocks, with matrices, cases and aligned environments. |
+| **Footnotes and metadata** | Real footnotes (hover to preview, click to jump, `↩` to return). YAML or TOML front matter folds into a card. |
+| **Code** | Local syntax colours for 24 languages, a one-click copy button and a language picker that appears when the caret is in the block. |
+| **Themes** | Warm Paper, Charcoal Ink and Kami Editorial, or follow the system. |
+| **Export** | Four templates (Editorial, Technical, Share, Minimal) for PDF, 2× long-image PNG, printable A4 HTML, plus plain text. |
+| **Keyboard first** | `/` slash commands, a command palette, folder-wide search, find and replace with regex, and every shortcut remappable. |
+| **Copy for AI** | Gather a selection, a document or a folder into one clean context bundle on the clipboard. |
+| **Safe saving** | Atomic writes, conflict detection against outside edits, recovery drafts and local version history. |
 
-## 写作与整理
+<table>
+<tr>
+<td width="50%"><img src="docs/showcase-kami-en.png" alt="Kami Editorial theme"><br><sub><b>Kami Editorial</b>, serif headings on warm paper</sub></td>
+<td width="50%"><img src="docs/showcase-dark-en.png" alt="Charcoal Ink dark theme"><br><sub><b>Charcoal Ink</b>, the dark theme</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/showcase-rich-en.png" alt="Editing a Mermaid diagram in place"><br><sub><b>In-place diagrams</b>, source above, live preview below, saved as you type</sub></td>
+<td width="50%"><img src="docs/themes.png" alt="Theme gallery in Preferences"><br><sub><b>Theme gallery</b> in Preferences (Chinese interface)</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/export-sheet.png" alt="Export template sheet"><br><sub><b>Export templates</b>, picked before every export (Chinese interface)</sub></td>
+<td width="50%"><img src="docs/export-editorial.png" alt="A page of the Editorial PDF"><br><sub><b>Editorial PDF</b>, A4 with running header and page numbers</sub></td>
+</tr>
+</table>
 
-- **直接编辑**　输入 `#` 和空格创建标题，输入 `- [ ]` 或 `- [x]` 再按空格创建任务，输入 `==文字==` 得到高亮，在段落开头输入 `/` 选择要插入的块。选中文字会浮出格式工具：粗体、斜体、下划线、删除线、高亮、行内代码和链接。按住 `⌘` 或 `Ctrl` 点按链接即可跟随。「编辑 → 复制为 Markdown」复制选区的 Markdown，没有选区时复制全文。「粘贴为纯文本」把剪贴板文字原样放入，不按 Markdown 解析。「格式 → 清除格式」去掉选区的行内样式。
-- **中西文间距**　「格式 → 添加中西文间距」在汉字、假名与西文字母或数字相接处补一个空格，有选区时只整理选区，否则整理全文。行内代码和行内公式当作一个西文字母，空格只加在它们旁边。代码、链接和网址内部不改动。整次改动可以一次撤销。
-- **找回上下文**　左边的文件侧栏是多层文件树，右边的大纲栏标出正在读的章节，可以折叠。文件树隐藏以 `.` 开头的项目、Windows 配置目录和常见的构建目录。在文件或文件夹上点右键或行尾的 `⋯`，可以新建、重命名、移到回收站和复制路径，新建的名字直接在树里填写。「打开文件夹…」进入图形化的文件夹浏览器，「退出文件夹」回到没有文件夹的状态。快速打开先列出已打开的文稿，再列最近文稿和当前目录的文稿，可输入绝对路径或 `~/` 路径，也可把 Markdown 文件拖进窗口。支持 `.md`、`.markdown`、`.mdown` 和 `.mkd`。
-- **在文件夹中查找**　按 `⇧⌘F` 或 `Ctrl+Shift+F`，输入关键词，停顿后按文稿分组列出当前文件夹及子目录里的命中行，带行号，查询词高亮。匹配按字面进行，不区分大小写，跳过隐藏项和构建目录。尚未保存的编辑按当前内容搜索。选中一行会打开那份文稿（已打开就切换过去），把命中处滚到中间、选中并短暂亮起。
-- **整理表格**　表格占满正文宽度。按 Tab 或 Enter 到下一个单元格，在最后一格会新增一行。光标在表格里时，表格上方浮出工具条，可以加行、加列、设置光标所在列的对齐或删除整表；右键单元格打开完整的表格菜单：插入、删除行列或删除整表，顶部的三枚图标设置对齐。首行按 Markdown 表头处理，单元格保持单行。
-- **整理段落**　光标位于顶层段落时，按 `Alt+Up`、`Alt+Down` 移动段落，按 `Alt+Shift+Down` 复制段落。列表、引用和表格内部不会被拆开，每次移动或复制都可用一次撤销完整恢复。
-- **查找替换**　查找条是一行：查询框右侧依次是区分大小写、全字匹配和正则表达式开关，然后是计数与上一处、下一处。点左侧的箭头展开第二行的替换。先选中文字再打开查找，会多出「选区内查找」开关，点亮后才限制范围。正文中查找可见文本，查标记请切到源码。替换内容按字面插入，全部替换可一次撤销。
-- **图片随文稿走**　用「格式 → 插入图片…」选择本地 PNG、JPEG、GIF 或 WebP，或把它们拖入、粘贴进正文。未命名的文稿会先请你保存。图片复制到文稿旁的 `assets/` 目录，正文写入 `![](assets/…)` 相对链接。同名且内容相同的图片只存一份，同名而内容不同的会加编号。单张上限 8 MiB。移动文稿时记得带上图片目录。网络图片保留原地址，默认直接显示，不会存进 `assets/`。点按图片看大图。
-- **调整写作环境**　偏好设置里可切换中英文、明暗外观、字号、正文宽度和行高，快捷键也能放大、缩小或重置字号。专注模式收起两条侧栏和字数胶囊，并调淡光标所在段落以外的文字。打字机模式让光标所在的行留在窗口中部。点击右下角的字数可查看全文和选区的统计。
+The screenshots come from the packaged Windows app, rendered from an isolated sample note ([English](docs/sample.en.md), [中文](docs/sample.md)).
 
-## 图表、公式与代码
+## Download and install
 
-在正文里输入 `$A=\pi r^2$` 得到行内公式。在空行输入 `$$`、```` ```mermaid ```` 或 ```` ```pele ```` 后回车，会打开一张空的公式块或图表卡片，接着写源码即可，键入的内容随即写回正文；也可以输入 `/公式`、`/mermaid` 或 `/pele` 后回车。文件里用两行 `$$` 包住的公式和 `mermaid`、`pele` 围栏，打开时就显示成公式和图表。「格式 → 行内公式」把选区变成公式，没有选区时插入一个空公式并打开它的输入框。「段落 → 公式块」和「段落 → 插入图表 (Mermaid / Pele)」各插入一张卡片，每次插入单独占一步撤销。pele 在第一次显示图表时才载入，载入期间卡片写「正在准备图表…」。公式源码不超过 8 KiB，图表源码不超过 32 KiB、画面不超过 4096 × 4096，一篇文稿最多绘制 32 张图表。超出上限或写错的内容保留源码，并说明原因。
+Get the latest build from [GitHub Releases](https://github.com/DejavuMoe/TypeDown/releases/latest).
 
-![点按流程图后，源码和实时预览上下排列，右上角写着「自动保存 · 点按别处或 Esc 收起」](docs/rich-blocks.png)
-
-围栏代码在本机着色，支持 JavaScript、TypeScript、Rust、Go、C、C++、C#、Java、Kotlin、Swift、Python、Shell、PowerShell、JSON、YAML、TOML、HTML、XML、SVG、CSS、SCSS、SQL、Markdown 和 Diff，围栏名的常见写法如 `ts`、`py3`、`zsh`、`c#`、`yml` 都能识别。代码块右上角是一枚复制按钮，光标在块内时右下角可以改语言。
-
-「段落 → 插入脚注」取第一个未用的编号，在光标处写入标记并跳到文末新建的定义。在定义里再执行一次，回到正文里的引用处。引用是上浮的小标签，悬停预览、点按跳到脚注，脚注右边的 `↩` 跳回引用。「段落」菜单还可以插入文稿元数据和独占一段的 `[TOC]` 标记，当前版本不展开 `[TOC]`，按原文保留。用 TypeDown 打开[示例文稿《雨后的湖面》](docs/sample.md)，可以看到公式、着色代码、三种图表、脚注和对齐的表格。
-
-## 导出与打印
-
-「文件」菜单可以导出 PDF、长图 PNG、可打印 HTML（`⌥⌘P` 或 `Ctrl+Alt+P`）和纯文本，偏好设置的「导出」分类也列出这四种格式。导出前在「导出模板」卡片里选择纸墨长文、技术文档、分享长图或极简打印，三种格式共用同一张卡片和同一个选择。PDF 和长图由系统画布按两倍分辨率绘制：PDF 每页是一张 A4 页面图，页脚是页码，最多 60 页；长图宽 780 点（技术文档 860 点），最高 16384 像素。超出时只导出前面的部分，并在页脚或截断处注明。图表和公式与编辑区画法相同，代码保留着色和语言标签。长图默认跟随编辑器：深色主题下导出深色长图，也可以在偏好设置里固定为浅色纸张。文稿引用了本地 PNG、JPEG、GIF 或 WebP 图片时，默认在导出前询问是否嵌入，也可以在偏好设置里改成总是嵌入或从不嵌入。同意后才读取图片，单张不超过 16 MiB，合计不超过 64 MiB，最多 32 张；不嵌入时写替代文字。导出从不读取网络图片，网络图片写成它的说明文字。
-
-HTML 是自包含的离线页面，采用 A4 纸、18 毫米页边距和 `@media print` 样式。图表和公式是内嵌的 SVG，代码带着色，内容安全策略为 `default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`，禁止脚本、外部资源和表单提交。脚注引用是可以点按跳转的上标，脚注带着回到引用的 `↩`。PDF 和长图把引用写成 `[1]`，脚注写成以编号开头的一段。纯文本保留正文、表格行、代码、公式、图表、脚注和元数据的源码。
-
-导出使用独立快照，不改动正文、选区和撤销记录。目标已存在时先用确认卡片询问，写入前再复核目标文件，导出期间关闭文稿就不写入。用系统浏览器打开导出的 HTML 即可打印，实际分页由打印程序决定。
-
-## 0.1.10 指标
-
-- Windows 发布产物的 `TypeDown.exe` 为 18,122,240 字节，与 0.1.9 相同：运行器的特性没有变，仍然保留 `net` 和 `webp`，去掉 `highlight` 与 `math`。`TypeDown.zip` 为 8,924,422 字节，`bundle.nshc` 为 1,445,892 字节，比 0.1.9 多 25,128 字节，其中 pele 仍是 729,332 字节。`App.tsx + src/` 除 `vendor/` 外共 21 个文件、6,631 行和 531,391 字节，比 0.1.9 多 490 行。所有源文件行长均不超过 120 个字符。
-- `check` 和 `test tests --release` 均通过 274 项测试，`native` 通过 41 项原生 UI 测试，`test bench --release` 连跑三次，每次通过 3 项基准。
-- 三次发布模式基准的中位数为：解析 127.22 毫秒，索引 23.05 毫秒，查找 32.47 毫秒，跳转 1.87 毫秒，250 处替换 55.76 毫秒，输入 P50 0.171 毫秒，P95 0.319 毫秒，快照 12.30 毫秒，重建索引 17.03 毫秒，源码索引 17.79 毫秒；24,000 处中西文接缝补空格 300.13 毫秒，再次执行 153.75 毫秒，带空格快照 258.44 毫秒，撤销 23.11 毫秒，解析带格式文本 302.62 毫秒，写入带格式文本 250.81 毫秒，400 份文稿搜索 274.77 毫秒，未命中搜索 312.47 毫秒，从 400 份文稿的文件夹收集 AI 上下文 86.06 毫秒，整理 32 份文稿的上下文包 2.35 毫秒。
-- 这些数字和 0.1.9 发布时的数字不在同一时段测得，不宜直接相减。主题和导出模板只在换主题和导出时工作，不进入普通输入的路径。细节见[设计与性能](docs/design.md#性能与可复现基准)。
-- 300 个代码块的样本中，按视口给 600 个记号着色 2.26 毫秒，命中缓存时 0.46 毫秒，交给原生编辑器 2.85 毫秒，在已着色的代码块里输入 P50 0.264 毫秒、P95 0.387 毫秒，输入后重新着色 1.44 毫秒，不设上限的整篇着色 206.12 毫秒。
-- `resources/kubai/` 的 60 个 SVG 均已由 `src/icons.ts` 导入并在界面中渲染。代码里没有调用 `AlertDialog` 或 `Menu.popup`。打包检查确认 `capabilities.json` 的网络授权只有对 `http`、`https` 地址的 `GET`（`hosts` 为空），`openUrl` 只放行 `http`、`https` 和 `mailto`，不能执行外部程序。Windows 包另外检查 `TypeDown.exe` 不含 syntect，带有读网络图片的 HTTP 客户端和 WebP 解码器，支持每显示器 DPI，版本号为 0.1.10。
-- 打包应用在 Windows 上实测：用 Cua Driver 驱动 `dist\windows\TypeDown\TypeDown.exe`，应用数据放在隔离目录里，实测前后用户自己的应用数据目录校验和一致。在「偏好设置 → 外观与排版」看到四张主题卡，点「和纸・印刷」后整个窗口换成米白纸和墨色：标题是衬线字体，引用块带墨蓝竖线和淡底，表头是暖色底，代码、公式和流程图的颜色随之换成这套纸色；再换回暖纸浅色，截图均正常。从 `≡` 菜单的「导出 PDF…」和「导出长图 PNG…」都先弹出「导出模板」卡片，点按另一张卡片就能切换，选中的卡片带可见的边框和说明。纸墨长文 PDF（A4，1 页）是白底、衬线标题和墨蓝 H1 细线，引用竖线、表头、代码底色、公式和 Pele 流程图都在，页脚写着 `1 / 1`；分享长图 PNG 为 1560 × 2102 像素，带纹理的暖色外框、圆角卡片和投影，卡片底部落款「湖水 · 154 字」。两份文件都用肉眼逐项核对过。看到的现象：脚注行里的 `↩` 在 Windows 上被系统字体画成一枚带底色的彩色图标，不影响内容，0.1.9 就是这样，留到下一版处理。详细经过见[功能清单](docs/roadmap.md#0110-指标)。
-- `docs/` 里的 `typedown.png`、`dark.png`、`kami.png`、`themes.png`、`export-sheet.png`、`export-editorial.png`（导出的 PDF 页面）和 `export-social.png`（导出的长图）来自 Windows 上的 0.1.10 打包应用；斜杠命令、偏好设置的「写作与隐私」、`≡` 菜单的「视图」页、点开图表编辑、文件树里的就地命名和未保存确认卡片这几张来自 0.1.8 或 0.1.9，这些界面在 0.1.10 没有变化。内容均来自隔离的示例文稿。
-- GitHub Actions 在 `macos-15`、`windows-2025` 和 `ubuntu-24.04` 上把每个系统拆成检查、原生 UI、基准和打包四条并行通道，只有打包通道需要 Rust 和 Cargo 缓存。发布工作流为 `v*` 标签生成三平台归档、可选的 Windows Setup 安装程序和 SHA-256 校验文件。
-
-## 常用快捷键
-
-常用组合参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。段落、格式和表格命令只在富文本编辑区有焦点时生效。更多命令可从左上角的 `≡` 菜单或命令面板查看，所有组合都可以在「偏好设置 → 快捷键」里修改。
-
-| 操作 | macOS | Windows / Linux |
-| --- | --- | --- |
-| 新建 | `⌘N`、`⌘T` | `Ctrl+N` |
-| 快速打开、切换文稿 | `⌘P`、`⌘O` | `Ctrl+P`、`Ctrl+O` |
-| 保存、另存为、关闭文稿 | `⌘S`、`⇧⌘S`、`⌘W` | `Ctrl+S`、`Ctrl+Shift+S`、`Ctrl+W` |
-| 重新打开已关闭文稿 | `⇧⌘T` | `Ctrl+Shift+T` |
-| 导出 PDF、可打印 HTML | `⌥⌘E`、`⌥⌘P` | 「文件」菜单、`Ctrl+Alt+P` |
-| 下一个、上一个文稿 | `⌃Tab`、`⌃⇧Tab` | `Ctrl+Tab`、`Ctrl+Shift+Tab` |
-| 命令面板、在文件夹中查找 | `⇧⌘P`、`⇧⌘F` | `Ctrl+Shift+P`、`Ctrl+Shift+F` |
-| 偏好设置、文件侧栏、大纲 | `⌘,`、`⇧⌘L`、`⇧⌘O` | `Ctrl+,`、`Ctrl+Shift+L`、`Ctrl+Shift+O` |
-| 放大、缩小、重置字号 | `⇧⌘=`、`⇧⌘-`、`⇧⌘0` | `Ctrl+Shift+=`、`Ctrl+Shift+-`、`Ctrl+Shift+0` |
-| 源码模式、专注模式、打字机模式 | `⌘/`、`F8`、`F9` | `Ctrl+/`、`F8`、`F9` |
-| 复制为 Markdown、粘贴为纯文本 | `⇧⌘C`、`⇧⌘V` | `Ctrl+Shift+C`、`Ctrl+Shift+V` |
-| 查找、查找和替换 | `⌘F`、`⌥⌘F` | `Ctrl+F`、`Ctrl+H` |
-| 查找下一个、上一个 | `⌘G`、`⇧⌘G` | `F3`、`Shift+F3` |
-| 正文、标题 1 至 6 | `⌘0`、`⌘1` 至 `⌘6` | `Ctrl+0`、`Ctrl+1` 至 `Ctrl+6` |
-| 上移、下移、复制段落 | `⌘⌥↑`、`⌘⌥↓`、`⌘⌥⇧↓` | `Alt+Up`、`Alt+Down`、`Alt+Shift+Down` |
-| 引用、代码块、公式块 | `⌥⌘Q`、`⌥⌘C`、`⌥⌘B` | `Ctrl+Shift+Q`、`Ctrl+Shift+K`、`Ctrl+Shift+M` |
-| 有序、无序、任务列表 | `⌥⌘O`、`⌥⌘U`、`⇧⌘X` | `Ctrl+Shift+[`、`Ctrl+Shift+]`、`Ctrl+Shift+X` |
-| 插入表格、插入脚注 | `⌥⌘T`、`⌥⌘N` | `Ctrl+T`、`Ctrl+Alt+N` |
-| 粗体、斜体、下划线 | `⌘B`、`⌘I`、`⌘U` | `Ctrl+B`、`Ctrl+I`、`Ctrl+U` |
-| 删除线、高亮、行内代码 | `` ⌃⇧` ``、`⇧⌘H`、`` ⇧⌘` `` | `Alt+Shift+5`、`Ctrl+Shift+H`、`` Ctrl+Shift+` `` |
-| 行内公式、链接、插入图片 | `⌃M`、`⌘K`、`⌃⌘I` | `Ctrl+Alt+M`、`Ctrl+K`、`Ctrl+Shift+I` |
-| 跟随链接 | 按住 `⌘` 点按 | 按住 `Ctrl` 点按 |
-| 清除格式、添加中西文间距 | `⌘\`、`⌥⌘S` | `Ctrl+\`、`Ctrl+Alt+S` |
-| 表格内下方插入行、删除行 | `⌘Enter`、`⇧⌘Backspace` | `Ctrl+Enter`、`Ctrl+Shift+Backspace` |
-
-## 保存、恢复与隐私
-
-文稿名后的圆点表示尚未保存。默认手动保存，打开自动保存后，已命名且无冲突的文稿在停笔约 2.2 秒后写回。切换文稿或返回应用时，未改动的文稿先比较文件大小和修改时间。写回前会再核对原文件内容，以识别大小和时间都相同的外部修改。出现冲突时，可以先比较磁盘文件与当前稿，或把原文作为副本打开。确认差异后再另存自己的修改，或重新载入磁盘版本。
-
-停笔约 1.1 秒后会写本地草稿。正常退出时会等待保存并补写草稿，下次启动恢复未保存的编辑。关闭单篇文稿并选择「不保存」会删除该稿的恢复副本。关闭「恢复上次会话」只影响已保存文稿的重开。通过「文件 → 本地版本…」或偏好设置的「通用」分类可把历史内容与当前稿比较，或作为新文稿打开。
-
-应用没有账号、遥测、云同步、内置网页或在线字体，不执行文稿里的脚本，也没有自动更新：新版本请到 GitHub Releases 下载，可选的自动更新见[功能清单](docs/roadmap.md)。网络只用于两件事，都在「偏好设置 → 写作与隐私」里，默认打开：
-
-- **允许加载远程图片**　显示正文里的 `http`、`https` 图片时，用 `GET` 向图片所在的网站请求这张图片，网站会看到这次请求和你的 IP 地址，和浏览器加载图片一样。关掉后不再发出请求，只显示一枚可复制地址的标签。
-- **允许点击打开外部链接**　按住 `⌘` 或 `Ctrl` 点按链接、或在链接卡片里选择「在浏览器中打开」时，把 `http`、`https` 或 `mailto` 地址交给系统浏览器或邮件程序。关掉后只显示地址。
-
-导出、搜索、AI 上下文和后台都不读取网络内容。NSH 清单只放行上面两种用途，为直接编辑本地文件，还允许读写系统权限范围内的本地磁盘，另授予主目录、剪贴板、文件选择器和桌面窗口等权限。最近路径、设置、自定义快捷键、草稿和版本保存在本机，**没有额外加密**。系统备份或同步工具仍可能复制这些文件。
-
-| 平台 | 打包应用的数据目录 |
+| Platform | File |
 | --- | --- |
-| macOS | `~/Library/Application Support/com.packr2.typedown/` |
-| Windows | `%APPDATA%\com.packr2.typedown\` |
-| Linux | `$XDG_DATA_HOME/com.packr2.typedown/`，默认 `~/.local/share/com.packr2.typedown/` |
+| macOS (Apple Silicon) | `TypeDown-<version>-macos-arm64.zip`, unzip and open `TypeDown.app` (locally ad-hoc signed, not notarized) |
+| Windows (x64) | `TypeDown-<version>-windows-x64-setup.exe` installer, or `TypeDown-<version>-windows-x64.zip` portable (keep the whole unpacked folder) |
+| Linux (x64, GTK 4) | `TypeDown-<version>-linux-x64.tar.gz`, unpack and launch the app from the unpacked folder (keep the whole folder) |
 
-当前版本按 UTF-8 读取，单个文件的读取和写入上限都是 8 MiB，草稿还需预留元数据空间。含有 NUL 等控制字符的文件会被当作二进制拒绝。复杂 Markdown、未支持语法和各平台的验证范围见[功能清单](docs/roadmap.md)。
+Each release lists `SHA256SUMS.txt`. Check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux), `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS) or `Get-FileHash` (Windows). TypeDown does not check for updates; download new versions from the same page.
 
-## 从源码运行
+macOS and Linux builds come from CI. The Windows build is the one tested by hand on a real machine for every release; see the [checklist](docs/roadmap.md) for what is still unverified on macOS and Linux.
 
-UI 使用 [NSH](https://nsh.dev/) 0.10.1 的原生组件与 TypeScript，图标来自 [Kubai Line](https://icons.kubai.design/docs/static/)。应用运行时无需 Node、浏览器、WebView 或本地服务器。开发机通过 [mise](https://mise.jdx.dev/) 准备 Node 24.22.1，首次安装工具和类型检查需要联网。项目脚本对照固定的 SHA-256 校验 NSH 官方发行包。
+## Architecture and performance snapshot
+
+Numbers are for `v0.1.10`, release-mode benchmarks on a Windows 11 workstation, median of three runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
+
+| Measure | Result |
+| --- | --- |
+| `TypeDown.exe` (Windows) | 18,122,240 bytes; `TypeDown.zip` 8,924,422 bytes |
+| Typing in a 100k-word document | P50 0.171 ms, P95 0.319 ms |
+| Parse that document | 127 ms |
+| Rebuild index, find, jump | 17 ms, 32 ms, 1.9 ms |
+| Search a folder of 400 notes | 275 ms |
+| Typing inside a highlighted code block | P50 0.264 ms, P95 0.387 ms |
+| Tests | 274 headless, 41 native UI, 3 benchmarks |
+
+How it stays small and quiet:
+
+- Layers are separate: `App.tsx` only assembles the native window; `src/` splits editor session, disk, Markdown round-trip, index, shortcuts and presentation.
+- The native RichEditor owns caret, IME composition, undo and tables. Stats and outline share one index, rebuilt about 340 ms after you stop typing.
+- Clean documents other than the current and previous one hibernate to text, caret and scroll position, and release their editor session. Documents with unsaved edits, conflicts, saves in flight or active composition never hibernate. (The memory this saves has not been measured yet; it is on the [roadmap](docs/roadmap.md).)
+- Diagram and formula caches are capped by count and bytes; pele loads only on the first diagram.
+
+More: [docs/design.md](docs/design.md) (Chinese) covers every module, the Markdown round-trip, saving and recovery, export and benchmarks. [docs/manual.md](docs/manual.md) is the user manual with the full shortcut table.
+
+## Local development and verification
+
+TypeDown is NSH, TypeScript and TSX. Node is only the build-time bootstrap for the checksum-verified [NSH](https://nsh.dev/) CLI; the app needs neither Node nor a browser.
 
 ```sh
-mise install
-mise run setup
-mise run dev
+mise install        # Node 24.22.1
+mise run setup      # download and verify the pinned NSH tools
+mise run dev        # run the app
+mise run check      # type check + headless tests
+mise run native     # native UI tests on the current platform
+mise run bench      # release-mode 100k-word and writing benchmarks
+mise run build      # package this platform and verify the final permissions
 ```
 
-| 命令 | 作用 |
-| --- | --- |
-| `mise run check` | TypeScript 检查及无界面回归测试 |
-| `mise run native` | 当前平台原生宿主的离屏交互测试 |
-| `mise run bench` | 发布模式下的十万词编辑基准和写作命令基准 |
-| `mise run build` | 打包当前桌面平台并检查最终权限 |
+Build on the target system. The CI workflow runs `check`, `native`, `bench` and `package` in parallel on `macos-15`, `windows-2025` and `ubuntu-24.04`; pushing a `v*` tag publishes the archives and checksums. Project rules live in [AGENTS.md](AGENTS.md) (Chinese).
 
-建议在目标系统上构建。macOS 需要命令行开发工具，默认生成本地临时签名的 `dist/macos/TypeDown.app`。在 Windows 上用本机 Rust、MSVC 及 Windows SDK 构建：脚本让 NSH 经 `scripts/cargo.mjs` 调用 Cargo，只为运行器去掉语法着色（syntect）与数学排版两个模块，代码着色和公式排版由 TypeDown 自己的 TypeScript 完成；读网络图片的 `net` 和解码 WebP 的 `webp` 照常保留。打包后检查 `TypeDown.exe` 不含 syntect、能读网络图片、能解码 WebP。因为去掉了语法着色模块，Windows 上的源码视图按纯文本显示 Markdown，第一次切到源码时日志里会记一条 `nsh_base::syntax` 警告。Windows 的便携包在 `dist/windows/TypeDown.zip`，安装 Inno Setup 6 后可额外生成安装程序。Linux 使用 GTK 4，产物在 `dist/linux/TypeDown.tar.gz`。Windows 和 Linux 需保留解压后的完整目录。
+## Roadmap and credits
 
-也提供 `build-macos`、`build-windows` 和 `build-linux` 任务。macOS 包只能在 macOS 上构建。跨系统打包 Windows 或 Linux 时，脚本下载 x86-64 运行时，链接器可用环境变量 `NSH_LLD` 指定。Linux 还需要目标 GTK 及其依赖库。交叉打包无法验证原生窗口、输入法和文件关联。
+`v0.1.0` to `v0.1.10` are shipped. `v0.2.0` aims at Typora-style inline syntax reveal at the caret, an optional signed auto-update from GitHub Releases that stays off unless you ask, and a Rust native module only if profiling demands it. Details are in [docs/roadmap.md](docs/roadmap.md).
 
-[设计与性能](docs/design.md) · [功能与验证](docs/roadmap.md) · [开发约束](AGENTS.md) · [MIT 许可](LICENSE) · [第三方许可](THIRD_PARTY_NOTICES.md)
+Built on [NSH](https://nsh.dev/) (Apache-2.0), [pele](https://github.com/obsidianmd/pele) (MIT) for diagrams and [Kubai Line](https://icons.kubai.design/docs/static/) icons (MIT). The Kami Editorial theme and export templates take their cue from printed editorial layouts; they copy no one's assets. Shortcuts follow common Markdown-editor conventions. Full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+TypeDown is released under the [MIT License](LICENSE).

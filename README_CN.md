@@ -1,0 +1,121 @@
+<div align="center">
+
+<img src="resources/icon.png" width="120" alt="TypeDown 图标">
+
+# TypeDown
+
+**原生、零 WebView 的跨平台 Markdown 写作编辑器，为安静写作而生。**
+
+[English](README.md) | 简体中文
+
+[![Release](https://img.shields.io/github/v/release/DejavuMoe/TypeDown?label=release&color=2B4C7E)](https://github.com/DejavuMoe/TypeDown/releases/latest)
+[![CI](https://github.com/DejavuMoe/TypeDown/actions/workflows/ci.yml/badge.svg)](https://github.com/DejavuMoe/TypeDown/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2B4C7E)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555)
+![Zero WebView](https://img.shields.io/badge/WebView-zero-2B4C7E)
+
+<img src="docs/hero-zh.png" width="860" alt="TypeDown 编辑一篇带公式、着色代码和流程图的文稿">
+
+</div>
+
+## 为什么是 TypeDown
+
+- **纯原生**　三个系统都用系统控件绘制编辑器。没有 WebView、DOM、浏览器内核，也没有本地服务器。
+- **体积小**　Windows 的 `TypeDown.exe` 为 18.1 MB（17.3 MiB），便携 ZIP 为 8.9 MB。
+- **输入够快**　在十万词的文稿（554,111 个 UTF-16 单位）里打字，P50 为 0.171 毫秒，P95 为 0.319 毫秒。普通输入不重建会话，不往返全篇 Markdown，也不写盘。
+- **真正的所见即所得**　标题、列表、表格、任务、公式、图表和脚注边写边排版。`Ctrl+/`（`⌘/`）查看源码，再按一次回来。
+- **无损的 Markdown**　没改过的内容逐字写回：BOM、换行、尾部空白、围栏、列表、表格都不变。不能无损解析的语法保留为可编辑源码。
+- **默认私密**　没有账号、遥测、云同步、在线字体，也不自动更新。网络只用于两件事，都能在「偏好设置 → 写作与隐私」里关闭：加载 `http(s)` 图片，以及把你按住 `⌘` 或 `Ctrl` 点按的链接交给系统浏览器。两个都关掉，就是一个严格离线的编辑器。
+
+## 主要功能
+
+| | |
+| --- | --- |
+| **左右两条侧栏** | 左边文件、右边大纲，各自开合，正文始终居中。 |
+| **图表** | 内置 [pele](https://github.com/obsidianmd/pele) 就地绘制 Mermaid 与 Pele 图表，第一次出现图表时才载入。点一下图表，源码和实时预览就展开。 |
+| **公式** | TeX 公式离线排版，行内和块级都有，支持矩阵、`cases` 和 `aligned` 等环境。 |
+| **脚注与元数据** | 真正的脚注：悬停预览，点按跳转，`↩` 返回。YAML、TOML 元数据折叠成一张卡片。 |
+| **代码** | 本机着色，支持 24 种语言，一键复制，光标在块内时出现语言输入框。 |
+| **主题** | 暖纸浅色、炭墨深色、和纸・印刷，或跟随系统。 |
+| **导出** | 四套模板（纸墨长文、技术文档、分享长图、极简打印），可导出 PDF、两倍分辨率长图 PNG、可打印的 A4 HTML 和纯文本。 |
+| **键盘优先** | `/` 斜杠命令、命令面板、在文件夹中查找、支持正则的查找替换，所有快捷键都能改。 |
+| **复制为 AI 上下文** | 把选区、文稿或整个文件夹整理成一份干净的上下文，放进剪贴板。 |
+| **稳妥保存** | 先写临时文件再改名，识别外部改动造成的冲突，有恢复草稿和本地历史版本。 |
+
+<table>
+<tr>
+<td width="50%"><img src="docs/showcase-kami-zh.png" alt="和纸・印刷主题"><br><sub><b>和纸・印刷</b>，暖纸上的衬线标题</sub></td>
+<td width="50%"><img src="docs/showcase-dark-zh.png" alt="炭墨深色主题"><br><sub><b>炭墨</b>，深色主题</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/showcase-rich-zh.png" alt="就地编辑 Mermaid 图表"><br><sub><b>就地编辑图表</b>，上方源码、下方实时预览，随写随存</sub></td>
+<td width="50%"><img src="docs/themes.png" alt="偏好设置里的主题画廊"><br><sub><b>主题画廊</b>，在「偏好设置 → 外观与排版」</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/export-sheet.png" alt="导出模板卡片"><br><sub><b>导出模板</b>，每次导出前选择</sub></td>
+<td width="50%"><img src="docs/export-editorial.png" alt="纸墨长文 PDF 的一页"><br><sub><b>纸墨长文 PDF</b>，A4，带页眉和页码</sub></td>
+</tr>
+</table>
+
+截图来自 Windows 打包应用，内容是隔离的示例文稿（[中文](docs/sample.md)、[English](docs/sample.en.md)）。
+
+## 下载与安装
+
+到 [GitHub Releases](https://github.com/DejavuMoe/TypeDown/releases/latest) 下载最新版本。
+
+| 平台 | 文件 |
+| --- | --- |
+| macOS（Apple Silicon） | `TypeDown-<版本>-macos-arm64.zip`，解压后打开 `TypeDown.app`（本机临时签名，未公证） |
+| Windows（x64） | `TypeDown-<版本>-windows-x64-setup.exe` 安装程序，或 `TypeDown-<版本>-windows-x64.zip` 便携包（保留解压后的完整目录） |
+| Linux（x64，GTK 4） | `TypeDown-<版本>-linux-x64.tar.gz`，解压后从目录里启动（保留完整目录） |
+
+每个版本都附 `SHA256SUMS.txt`。用 `sha256sum -c SHA256SUMS.txt --ignore-missing`（Linux）、`shasum -a 256 -c SHA256SUMS.txt --ignore-missing`（macOS）或 `Get-FileHash`（Windows）校验下载。TypeDown 不检查更新，新版本请回到同一页面下载。
+
+macOS 和 Linux 的包由 CI 构建。每个版本都在真机上手工验证 Windows 包；macOS 与 Linux 还没验证的部分见[功能清单](docs/roadmap.md)。
+
+## 架构与性能速览
+
+数字为 `v0.1.10`，在一台 Windows 11 工作站上跑发布模式基准，取三次中位数。每次运行都会起伏，请当作量级看待。方法和完整数字见[设计与性能](docs/design.md#性能与可复现基准)。
+
+| 指标 | 结果 |
+| --- | --- |
+| `TypeDown.exe`（Windows） | 18,122,240 字节；`TypeDown.zip` 8,924,422 字节 |
+| 十万词文稿里打字 | P50 0.171 毫秒，P95 0.319 毫秒 |
+| 解析这篇文稿 | 127 毫秒 |
+| 重建索引、查找、跳转 | 17 毫秒、32 毫秒、1.9 毫秒 |
+| 在 400 份文稿的文件夹里搜索 | 275 毫秒 |
+| 在已着色的代码块里打字 | P50 0.264 毫秒，P95 0.387 毫秒 |
+| 测试 | 274 项无界面、41 项原生界面、3 项基准 |
+
+它为什么小而安静：
+
+- 分层清楚：`App.tsx` 只装配原生窗口，`src/` 把编辑器会话、磁盘、Markdown 往返、索引、快捷键和表现层分开。
+- 原生 RichEditor 保管光标、组合输入、撤销和表格。统计与大纲共用一份索引，停笔约 340 毫秒后重建。
+- 除当前和上一份外，不在眼前的干净文稿休眠：只留文本、光标和滚动位置，释放编辑会话。有未保存编辑、冲突、正在保存或组字的文稿不休眠。（省下多少内存还没测，列在[功能清单](docs/roadmap.md)里。）
+- 图表和公式的缓存按条数和字节双重限额，pele 在第一次需要图表时才载入。
+
+更多：[设计与性能](docs/design.md)讲清每个模块、Markdown 往返、保存与恢复、导出和基准，[用户手册](docs/manual.md)有完整的快捷键表。
+
+## 本地开发与验证
+
+TypeDown 用 NSH、TypeScript 和 TSX 写成。Node 只用来启动校验过的 [NSH](https://nsh.dev/) 工具，应用本身不需要 Node 或浏览器。
+
+```sh
+mise install        # Node 24.22.1
+mise run setup      # 下载并校验固定版本的 NSH 工具
+mise run dev        # 运行应用
+mise run check      # 类型检查和无界面测试
+mise run native     # 当前平台的原生界面测试
+mise run bench      # 发布模式下的十万词编辑与写作基准
+mise run build      # 打包当前平台并检查最终权限
+```
+
+请在目标系统上构建。CI 在 `macos-15`、`windows-2025` 和 `ubuntu-24.04` 上并行跑 `check`、`native`、`bench` 和 `package` 四条通道，推送 `v*` 标签后发布归档和校验和。项目约束见 [AGENTS.md](AGENTS.md)。
+
+## 路线图与致谢
+
+`v0.1.0` 至 `v0.1.10` 已发布。`v0.2.0` 的方向：光标处展开行内语法（Typora 一级的体验）、可选的带签名的 GitHub Releases 自动更新（默认关闭，你不开就不联网），以及只在测量证明有瓶颈时才写的 Rust 原生模块。详见[功能清单](docs/roadmap.md)。
+
+基于 [NSH](https://nsh.dev/)（Apache-2.0）、绘制图表的 [pele](https://github.com/obsidianmd/pele)（MIT）和 [Kubai Line](https://icons.kubai.design/docs/static/) 图标（MIT）。和纸・印刷主题与导出模板参考印刷出版物的编辑版面，不使用任何人的素材。快捷键沿用常见 Markdown 编辑器的习惯。完整声明见[第三方许可](THIRD_PARTY_NOTICES.md)。
+
+TypeDown 以 [MIT 许可](LICENSE)发布。
