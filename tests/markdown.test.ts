@@ -358,6 +358,8 @@ test("pasting extended Markdown into the native editor round trips through sourc
   // Source view keeps the BOM separately from its editable text.
   await app.paste("id:rich", { text: "\ufeff" + raw });
   await app.keyboard.press("mod+/");
+  // A slow runner may still be building the source view when the key returns.
+  await app.waitFor("id:source");
   expect(app.value("id:source")).toBe(raw.trimEnd());
   const back = createDocument(app.value("id:source")!);
   expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["frontmatter", "paragraph", "paragraph", "footnoteDef", "mathBlock"]);
@@ -417,6 +419,7 @@ test("typing literal math and footnotes preserves asterisks alongside native Mar
   await app.waitFor("id:math-inline");
   expect(app.count("id:math-inline")).toBe(1);
   await app.keyboard.press("mod+/");
+  await app.waitFor("id:source");
   expect(app.value("id:source")).toBe(raw);
   const doc = createDocument(raw);
   expect(doc.editor.getText()).toBe("A $x_1 * y * z^2 + \\pi + \\$5 + **b**$ [^A_b*c*] bold H~2~O x^2^ old yes");
@@ -439,6 +442,7 @@ test("prices allow ordinary emphasis while spaced math keeps its delimiters", as
   const raw = "Only $5 **or** $10. $ x *v* + y $";
   await app.type("id:rich", raw);
   await app.keyboard.press("mod+/");
+  await app.waitFor("id:source");
   expect(app.value("id:source")).toBe(raw);
   const doc = createDocument(raw);
   expect(doc.editor.getText()).toBe("Only $5 or $10. $ x *v* + y $");
@@ -449,6 +453,7 @@ test("prices allow ordinary emphasis while spaced math keeps its delimiters", as
   await app.waitFor("id:math-inline");
   expect(app.count("id:math-inline")).toBe(1);
   await app.keyboard.press("mod+/");
+  await app.waitFor("id:source");
   expect(app.value("id:source")).toBe(more);
   // A digit right after the closing dollar makes a range of prices, which stays text.
   await app.keyboard.press("mod+n");
@@ -456,6 +461,7 @@ test("prices allow ordinary emphasis while spaced math keeps its delimiters", as
   await app.wait(80);
   expect(app.count("id:math-inline")).toBe(0);
   await app.keyboard.press("mod+/");
+  await app.waitFor("id:source");
   expect(app.value("id:source")).toBe("From $5-$10 a day");
 });
 
@@ -465,6 +471,7 @@ test("pasting plain paragraphs retains blank lines and the final caret", async (
   await app.paste("id:rich", { text: raw });
   await app.type("id:rich", "!");
   await app.keyboard.press("mod+/");
+  await app.waitFor("id:source");
   expect(app.value("id:source")).toBe(raw + "!");
 });
 
