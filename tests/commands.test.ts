@@ -53,8 +53,9 @@ test('commands have unique ids, unique bindable shortcuts on every platform and 
     expect(key('replace')).toEqual([apple ? 'mod+alt+f' : 'mod+h'])
     expect(key('reopen')).toEqual(['mod+shift+t'])
     expect([key('settings'), key('close'), key('nextTab')]).toEqual([['mod+,'], ['mod+w'], ['ctrl+tab']])
-    expect(key('outline')).toEqual([apple ? 'mod+ctrl+1' : 'mod+shift+1'])
-    expect(key('files')).toEqual([apple ? 'mod+ctrl+2' : 'mod+shift+2'])
+    // The files at the left and the outline at the right fold on their own.
+    expect([key('sidebar'), key('outline')]).toEqual([['mod+shift+l'], ['mod+shift+o']])
+    expect(commands.some(row => row[1] === 'files')).toBe(false)
     expect(key('zoomIn')).toEqual(['mod+shift+='])
     expect(key('zoomOut')).toEqual(['mod+shift+-'])
     expect(key('zoomReset')).toEqual(['mod+shift+0'])
@@ -306,9 +307,17 @@ test('settings are validated the same way from storage and from the panel', () =
   loadPreferences('{"fontSize":99,"width":100,"sideWidth":"wide","appearance":"neon","language":"en","autoSave":true,' +
     '"lineHeight":3,"embedImages":"maybe","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
     '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"}}')
-  expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244, showSide: true,
-    autoSave: true, restore: true, lineHeight: 2.2, embedImages: 'ask', imageTheme: 'paper',
+  expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244,
+    showFiles: true, showOutline: true, autoSave: true, restore: true, lineHeight: 2.2, embedImages: 'ask',
+    imageTheme: 'paper', remoteImages: true, openLinks: true, showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' } })
+  // The one sidebar of 0.1.7 becomes the files', and a switch that is not a boolean keeps its default.
+  loadPreferences('{"showSide":false,"remoteImages":"no","openLinks":false,"showHidden":1}')
+  expect([prefs().showFiles, prefs().showOutline, prefs().remoteImages, prefs().openLinks, prefs().showHidden])
+    .toEqual([false, true, true, false, false])
+  expect('showSide' in prefs()).toBe(false)
+  loadPreferences('{"showSide":false,"showFiles":true}')
+  expect(prefs().showFiles).toBe(true)
   configure({ sideWidth: 9999, fontSize: 1, width: 5000, language: 'tlh' as 'en', lineHeight: 1.234,
     imageTheme: 'sepia' as 'paper', keymap: [] as unknown as Record<string, string> }, false)
   expect(prefs()).toMatchObject({ sideWidth: 390, fontSize: 13, width: 1040, language: 'system', lineHeight: 1.4,
@@ -407,7 +416,8 @@ test('the menu TypeDown draws shows every command with its key, and dims what ca
   expect(off('table')).toEqual(drawn('table'))
   // Only what is on or off carries a mark.
   expect(menuGroups().flatMap(g => rows(g.id)).filter(item => item.checked != null).map(item => [item.id,
-    item.checked])).toEqual([['source', false], ['focus', false], ['typewriter', false]])
+    item.checked])).toEqual([['sidebar', true], ['outline', false], ['source', false], ['focus', false],
+    ['typewriter', false]])
   row('view', 'typewriter').run()
   expect(row('view', 'typewriter').checked).toBe(true)
   // In a table the paragraph commands are out of reach and the table's own come alive.
@@ -496,7 +506,8 @@ test('a row of the files can make, rename, bin, copy and reveal, and the folder 
   const calls: string[] = []
   w = createWorkspace({ trash: async path => { calls.push('trash ' + path) },
     reveal: async path => { calls.push('reveal ' + path) }, perform: role => { calls.push('perform ' + role) },
-    copy: async text => { calls.push('copy ' + text); return 'copied' } })
+    copy: async text => { calls.push('copy ' + text); return 'copied' },
+    browse: async url => { calls.push('browse ' + url); return { opened: true } } })
   const shown = w
   configure({ language: 'en' }, false)
   const dir = join(resolve('.'), 'notes'), note = { path: join(dir, 'a.md'), directory: false }
@@ -509,7 +520,7 @@ test('a row of the files can make, rename, bin, copy and reveal, and the folder 
   const top = resolve('/')
   expect(ids(fileMenu(shown, { path: top, directory: true, root: true }))).not.toContain('parent')
   const items = fileMenu(shown, note).filter(Boolean) as NonNullable<Item>[]
-  expect(items.map(item => item.label)).toEqual(['New Note…', 'New Folder…', 'Rename…',
+  expect(items.map(item => item.label)).toEqual(['New Note', 'New Folder', 'Rename…',
     windows ? 'Move to Recycle Bin' : 'Move to Trash', 'Copy Path', 'Copy for AI Context',
     mac ? 'Reveal in Finder' : windows ? 'Reveal in Explorer' : 'Reveal in File Manager'])
   expect(items.every(item => item.icon! in icons && !item.disabled && item.keys == null)).toBe(true)
@@ -583,7 +594,7 @@ test('every Kubai icon in the resources is imported once, and every imported ico
   expect(Object.keys(icons).length).toBe(files.length)
   expect(await readdir(resolve('resources/kubai'))).toContain('LICENSE')
   // An icon is drawn by a view that names it, or by a row of the files' menu.
-  const views = (await Promise.all(['diagram', 'panels', 'paper', 'preferences', 'shell']
+  const views = (await Promise.all(['diagram', 'panels', 'paper', 'picture', 'preferences', 'shell']
     .map(name => read(`src/${name}.tsx`)))).join('\n'), model = await read('src/commands.ts')
   const drawn = (name: string) => new RegExp(`icons\\.${name}\\b|['"]${name}['"]`).test(views) ||
     model.includes(`icon: '${name}'`)

@@ -9,7 +9,7 @@ type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
 // returns to the document as it was left.
 const sections: [Section, IconName, string, string][] = [['general', 'sliders', '通用', 'General'],
-  ['appearance', 'palette', '外观与排版', 'Appearance'], ['writing', 'pencil', '写作与编辑', 'Writing'],
+  ['appearance', 'palette', '外观与排版', 'Appearance'], ['writing', 'pencil', '写作与隐私', 'Writing & Privacy'],
   ['shortcuts', 'keyboard', '快捷键', 'Shortcuts'], ['export', 'download', '导出', 'Export'],
   ['about', 'info', '关于', 'About']]
 const hint = 'text-xs leading-[18px] text-muted-foreground'
@@ -55,6 +55,14 @@ function General() { const versions = signal<number>(), path = w.active().path()
       'Reopen the last documents and folder at launch.')}>
       <Toggle id="restore" label={t('恢复上次会话', 'Restore Session')} on={prefs().restore}
         change={() => configure({ restore: !prefs().restore })} />
+    </Line>
+  </Group>, <Group title={t('文件夹', 'Folders')}>
+    <Line first label={t('显示隐藏与构建目录', 'Show Hidden and Build Folders')} note={t('默认隐藏以点开头的项目，以及 ' +
+      '.git、node_modules、target、dist、build 等目录。只影响文件侧栏，不会改动任何文件。', 'By default the sidebar ' +
+      'leaves out names starting with a dot and folders such as .git, node_modules, target, dist and build. ' +
+      'No file changes.')}>
+      <Toggle id="show-hidden" label={t('显示隐藏与构建目录', 'Show Hidden and Build Folders')} on={prefs().showHidden}
+        change={() => { configure({ showHidden: !prefs().showHidden }); w.invoke(() => w.rescan()) }} />
     </Line>
   </Group>, <Group id="history" title={t('本地历史', 'Local History')}>
     <Prose>{t('每次保存都会在本机为文稿留一个版本，最多 100 个；超过 10 个后，90 天前的版本会被清理。未保存的编辑约每秒' +
@@ -139,17 +147,31 @@ function Paper(p: { tone: 'light' | 'dark' }) { const [paper, ink, rule] = sheet
     {tips.map(([zh, en, about, note, id], i) => <Line first={!i} label={t(zh, en)} note={t(about, note)}>
       <If when={keysOf(rowOf(id))[0]}><Keys keys={keysOf(rowOf(id))[0]} /></If>
     </Line>)}
-    <Line label={t('斜杠命令', 'Slash Commands')} note={t('在空行开头输入 /，插入标题、列表、引用、代码块、公式、Mermaid 图表、' +
-      '表格或分隔线；可用中文或英文筛选，例如 /表格、/table。', 'Type / at the start of a line for headings, lists, ' +
-      'quotes, code, math, Mermaid diagrams, tables or dividers. Filter in either language: /table, /表格.')}>
+    <Line label={t('斜杠命令', 'Slash Commands')} note={t('在空行开头输入 /，插入标题、列表、引用、代码块、公式、图表' +
+      '（Mermaid / Pele）、表格或分隔线；可用中文或英文筛选，例如 /表格、/table。', 'Type / at the start of a line for ' +
+      'headings, lists, quotes, code, math, diagrams (Mermaid / Pele), tables or dividers. Filter in either ' +
+      'language: /table, /表格.')}>
       <View class="h-6 justify-center rounded-md border border-border bg-background px-2">
         <Text class="text-[11px] text-muted-foreground" style={{ fontFamily: mono }}>/</Text></View>
     </Line>
+  </Group>, <Group id="privacy" title={t('隐私', 'Privacy')}>
+    <Line first label={t('允许加载远程图片', 'Load Pictures from the Web')} note={t('显示文稿引用的 http(s) 图片时，' +
+      '会向图片所在的网站发出请求。关闭后只显示一个标记，可一键复制地址。', 'Showing an http(s) picture a document ' +
+      'refers to asks the site it is on for it. When off, a small badge stands in, with its address to copy.')}>
+      <Toggle id="remote-images" label={t('允许加载远程图片', 'Load Pictures from the Web')} on={prefs().remoteImages}
+        change={() => configure({ remoteImages: !prefs().remoteImages })} />
+    </Line>
+    <Line label={t('允许点击打开外部链接', 'Open Links in the Browser')} note={t(`${mac ? '⌘' : 'Ctrl'}+点按链接时，` +
+      '交给系统浏览器打开网页或邮件地址。关闭后只显示地址，可复制。', `${mac ? '⌘' : 'Ctrl'}-pressing a link hands a ` +
+      'web or mail address to the system browser. When off, the address is shown to copy.')}>
+      <Toggle id="open-links" label={t('允许点击打开外部链接', 'Open Links in the Browser')} on={prefs().openLinks}
+        change={() => configure({ openLinks: !prefs().openLinks })} />
+    </Line>
   </Group>, <Group title={t('图片', 'Pictures')}>
-    <Prose>{t('粘贴或拖入的 PNG、JPEG 图片会复制到文稿旁的 assets/ 文件夹，并以相对路径写进 Markdown，文稿连同文件夹' +
-      '一起移动也不会断链。未保存的文稿会先请你保存。', 'Pasted or dropped PNG and JPEG pictures are copied into ' +
-      'assets/ beside the document and linked by a relative path, so they move with it. An unsaved document is ' +
-      'saved first.')}</Prose>
+    <Prose>{t('粘贴或拖入的 PNG、JPEG、GIF、WebP 图片会复制到文稿旁的 assets/ 文件夹，并以相对路径写进 Markdown，文稿' +
+      '连同文件夹一起移动也不会断链。未保存的文稿会先请你保存。点按图片可放大查看。', 'Pasted or dropped PNG, JPEG, ' +
+      'GIF and WebP pictures are copied into assets/ beside the document and linked by a relative path, so they ' +
+      'move with it. An unsaved document is saved first. Press a picture to see it larger.')}</Prose>
   </Group>, <Group title={t('无损往返', 'Lossless Round Trip')}>
     <Prose>{t('TypeDown 只改写你编辑过的块。未编辑的段落连同 BOM、换行符、尾部空白、代码围栏和尚不支持的语法按原样写回；' +
       '无法无损解析的内容保留为可编辑的源码。', 'TypeDown rewrites only the blocks you edit. The rest goes back ' +
@@ -293,16 +315,19 @@ function Shortcuts() {
     <Text testID="about-version" class="text-xs tabular-nums text-muted-foreground">
       {t(`版本 ${version}`, `Version ${version}`) + (info.build ? ` (${info.build})` : '')} · NSH {NSH_VERSION}</Text>
   </View>, <Group title={t('隐私', 'Privacy')}>
-    <Prose>{t('TypeDown 完全离线工作：没有账号、遥测、云同步或在线字体，也不会发出任何网络请求。文稿、本地版本和恢复草稿' +
-      '只保存在这台电脑上。', 'TypeDown works entirely offline: no account, telemetry, cloud sync or web fonts, and ' +
-      'no network requests at all. Documents, versions and recovery drafts stay on this computer.')}</Prose>
+    <Prose>{t('TypeDown 没有账号、遥测、云同步或在线字体，不执行文稿里的脚本，也不在后台联网。只有两件事会用到网络：' +
+      '显示文稿引用的网络图片，以及把你点开的外部链接交给系统浏览器；两者都可在“写作与隐私”中关闭。文稿、本地版本和' +
+      '恢复草稿只保存在这台电脑上。', 'TypeDown has no account, telemetry, cloud sync or web fonts, runs no script ' +
+      'from a document and goes online on nothing of its own. Only two things use the network: showing pictures ' +
+      'a document links from the web, and handing a link you open to the system browser. Both can be turned off ' +
+      'in Writing & Privacy. Documents, versions and recovery drafts stay on this computer.')}</Prose>
   </Group>, <Group title={t('更新', 'Updates')}>
     <Prose>{t('可选的 GitHub Releases 自动更新已列入路线图：基于 NSH 原生 nsh/updater，默认仅手动检查。' +
-      `${version} 不包含任何联网代码，请在 GitHub Releases 页面下载新版本。`, 'Optional updates from GitHub Releases ' +
-      `are on the roadmap, built on NSH’s native nsh/updater and checked only by hand by default. ${version} has ` +
-      'no network code; download new versions from GitHub Releases.')}</Prose>
+      `${version} 不会自行检查更新，请在 GitHub Releases 页面下载新版本。`, 'Optional updates from GitHub Releases ' +
+      `are on the roadmap, built on NSH’s native nsh/updater and checked only by hand by default. ${version} ` +
+      'never checks by itself; download new versions from GitHub Releases.')}</Prose>
   </Group>, <Group title={t('许可与致谢', 'License and Credits')}>
-    <Prose>{t('TypeDown 以 MIT 许可证发布。界面图标来自 Kubai Icons · Line（MIT），Mermaid 图表由 pele（MIT）绘制，' +
+    <Prose>{t('TypeDown 以 MIT 许可证发布。界面图标来自 Kubai Icons · Line（MIT），Mermaid / Pele 图表由 pele（MIT）绘制，' +
       '运行时与组件来自 NSH（Apache-2.0）。各许可证全文随安装包一同分发。', 'TypeDown is released under the MIT ' +
       'License. Icons are Kubai Icons · Line (MIT), diagrams are drawn by pele (MIT), and the runtime and ' +
       'components are NSH (Apache-2.0). Their license texts ship with the app.')}</Prose>

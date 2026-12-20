@@ -9,7 +9,7 @@ import { A4, Cancelled, LONG, drawLong, drawPages, localPictures, prepareAssets,
 import type { Tab } from './workspace'
 // Exports are made from a snapshot of the document, in a copy of their own: what is edited meanwhile stays out,
 // and the open document keeps its caret, its selection and its history. Nothing is fetched while exporting:
-// local pictures are read only when the person chose to carry them.
+// local pictures are read only when the person chose to carry them, and a picture on the web stays its words.
 export type Format = 'pdf' | 'png' | 'html' | 'txt'
 export type Asking = { overwrite: (path: string) => Promise<boolean>
   embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string) => void; dark?: boolean }
@@ -95,7 +95,8 @@ function html(nodes: Node[], assets: HtmlAssets): string {
       case 'mathBlock': return formula(String(n.attrs?.tex ?? ''), true)
       case 'diagram': { const source = String(n.attrs?.source ?? ''), id = assets.diagrams++
         const drawn = id < DIAGRAMS_PER_DOCUMENT ? renderMermaidSvg(source, false, `d${id}-`) : undefined
-        return drawn?.ok ? `<figure class="diagram">${drawn.svg}</figure>` : code(source, 'mermaid') }
+        return drawn?.ok ? `<figure class="diagram">${drawn.svg}</figure>` :
+          code(source, n.attrs?.language || 'mermaid') }
       case 'image': return `<p>${picture(n)}</p>`
       default: return n.content ? inner() : n.text != null ? escape(n.text) : '' }
   } return nodes.map(block).join('')

@@ -8,7 +8,7 @@ import {
   listRecoveries, listVersions, parentPath, readDocument, readVersion, recordVersion,
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
   collectMarkdown, createEntry, entryName, exists, isMissing, listPlaces, moveVersions, nameOf, renameEntry,
-  EXPORT_LIMIT, exportStamp,
+  EXPORT_LIMIT, exportStamp, pictureKind,
 } from "../src/disk";
 
 let root: string;
@@ -51,6 +51,25 @@ test("folder lists visible directories first, then Markdown files without traver
   expect(isMarkdownFile("note.md.exe")).toBe(false);
   for (const bad of [".", "//server/share", root + "/../outside"]) await expect(listFolder(bad)).rejects.toMatchObject({ code: "EINVAL" });
   await expect(listFolder(join(root, "missing"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("build output, dependencies and hidden names join the folder list only when asked for", async () => {
+  for (const name of [".git", ".next", ".nsh", ".tools", "__pycache__", "build", "Dist", "node_modules", "target",
+    "src", "AppData"]) await mkdir(join(root, name));
+  for (const name of [".draft.md", "a.md"]) await writeFile(join(root, name), "");
+  expect((await listFolder(root)).map(e => e.name)).toEqual(["src", "a.md"]);
+  // The system's own folders stay out either way. A hidden note is a note; a name that is only an extension is not.
+  expect((await listFolder(root, 1000, true)).map(e => e.name)).toEqual([".git", ".next", ".nsh", ".tools",
+    "__pycache__", "build", "Dist", "node_modules", "src", "target", ".draft.md", "a.md"]);
+  expect(["notes/.md", "a.b\\c", "C:\\x\\.Draft.MD"].map(isMarkdownFile)).toEqual([false, false, true]);
+});
+
+test("a picture is known by its first bytes: PNG, JPEG, GIF and WebP, and nothing else", () => {
+  const bytes = (...parts: (string | number[])[]) => Uint8Array.from(parts.flatMap(part =>
+    typeof part === "string" ? [...part].map(c => c.charCodeAt(0)) : part));
+  expect([bytes([0x89], "PNG", [13, 10, 26, 10]), bytes([0xff, 0xd8, 0xff, 0xe0]), bytes("GIF87a"),
+    bytes("RIFF", [0, 0, 0, 0], "WEBPVP8 "), bytes("RIFF", [0, 0, 0, 0], "WAVEfmt "), bytes("<svg")]
+    .map(pictureKind)).toEqual([".png", ".jpg", ".gif", ".webp", undefined, undefined]);
 });
 
 test("folder search reads nested Markdown files only, and finds lines whatever their case", async () => {

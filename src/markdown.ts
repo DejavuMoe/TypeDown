@@ -1,10 +1,10 @@
-import { dirname, join } from 'path'; import { Image, signal, Text } from 'nsh'
+import { dirname, join } from 'path'; import { signal } from 'nsh'
 import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteRange, first, goToNextCell,
   insertContentAt, liftListItem, markdown, markRule, RichEditorPlugin, RichImage, StarterKit, suggestion, TableKit,
   textRule, updateAttributes, type RichEditorSession as Editor, type RichNodeJSON as Node, type RichSliceJSON,
   type RichTransactionJSON } from 'nsh/base'
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
-  openNext } from './diagram'
+  openNext } from './diagram'; import { PictureView } from './picture'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
   last?: { nodes: Node[]; value: string } }
@@ -38,9 +38,11 @@ const origin = defineExtension({ name: 'markdownSource', addGlobalAttributes: ()
 // and an untouched one is written back as the bytes it was read from. Each document's copy of them carries
 // the document's key to its cards.
 const keyed = () => ({ doc: '' })
+// A diagram keeps the word its fence was opened with (`mermaid`, `Mermaid`, `pele`), and writes it back.
+export const diagramFence = /^(?:mermaid|pele)$/i
 const figure = defineExtension({ name: 'diagram', node: { group: 'block', atom: true, attrs: { source: { default: '' },
-  sourceIndex: hidden, fence: { default: '```', rendered: false } }, renderText: '```mermaid\n{source}\n```' },
-  addOptions: keyed, addNodeView: () => DiagramCard })
+  sourceIndex: hidden, fence: { default: '```', rendered: false }, language: { default: 'mermaid', rendered: false } },
+  renderText: '```{language}\n{source}\n```' }, addOptions: keyed, addNodeView: () => DiagramCard })
 const displayMath = defineExtension({ name: 'mathBlock', node: { group: 'block', atom: true,
   attrs: { tex: { default: '' }, sourceIndex: hidden }, renderText: '$$\n{tex}\n$$' }, addOptions: keyed,
   addNodeView: () => MathCard })
@@ -184,12 +186,19 @@ function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) 
   }; result += source.slice(pos); if (result !== source && sameTree(parse(result), nodes)) return result
 }; const settings = { typography: false, trailingNode: false, codeBlockHighlight: false, subscript: false,
   superscript: false, textStyle: false, codeBlock: { enableTabIndentation: true } }
+// A table spans the text's width, its columns sharing the room. Markdown keeps no column widths, so none are dragged.
+const tables = TableKit.configure({ table: { fullWidth: true, resizable: false } })
 export const sizeOf = (n: Node): number => n.text?.length ?? (n.content ?
   n.content.reduce((sum, c) => sum + sizeOf(c), 2) :
     /^(?:image|hardBreak|horizontalRule|diagram|mathBlock|mathInline)$/.test(n.type) ? 1 : 2)
-let shared: Editor | undefined
-export const codec = () => shared ??= createRichEditor({
-  extensions: [StarterKit.configure({ ...settings, history: false }), TableKit, origin], plugins: [] })
+// One editor without a view reads and writes Markdown for every document. Left idle for half a minute, it is let
+// go, and made again when next needed.
+let shared: Editor | undefined, idle: ReturnType<typeof setTimeout> | undefined
+export const CODEC_IDLE = 30_000
+export function codec() { clearTimeout(idle); idle = setTimeout(releaseCodec, CODEC_IDLE)
+  return shared ??= createRichEditor({
+    extensions: [StarterKit.configure({ ...settings, history: false }), tables, origin], plugins: [] }) }
+export function releaseCodec() { clearTimeout(idle); idle = undefined; shared?.dispose(); shared = undefined }
 function encodeMarkdown(nodes: Node[]) { codec().setContent(nodes); return codec().getMarkdown().replace(/\n$/, '')
 }; function sameTree(a: any, b: any): boolean {
   if (a === b || !a || !b || typeof a !== 'object' || typeof b !== 'object') return a === b
@@ -206,26 +215,24 @@ function plainLine(raw: string, sourceIndex: number): Node | undefined {
 }; const decode = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
 const cells = (line: string) => line.trim().replace(/\\./g, '.').replace(/^\||\|$/g, '').split('|').length
 // A diagram's fence outlasts every run of its characters that opens a line of the source.
-function fenced(source: string, mark = '```') { const char = mark[0] === '~' ? '~' : '`'
+function fenced(source: string, mark = '```', language = 'mermaid') { const char = mark[0] === '~' ? '~' : '`'
   const runs = source.match(char === '~' ? /^ {0,3}~{3,}/gm : /^ {0,3}`{3,}/gm) ?? []
   const fence = char.repeat(Math.max(3, mark.length, ...runs.map(run => run.trim().length + 1)))
-  return `${fence}mermaid\n${source}\n${fence}` }
+  return `${fence}${diagramFence.test(language) ? language : 'mermaid'}\n${source}\n${fence}` }
 export function createDocument(source: string, path = '', readOnly = false) {
   const bom = source.startsWith('\ufeff') ? '\ufeff' : '', eol = /\r\n?|\n/.exec(source)?.[0] ?? '\n'
   const { blocks, tail } = splitSource(source.slice(bom.length)), location = signal(path); let figures = 0
+  // Where a picture is: a local path beside the document, a data URL, or a web address the page may load.
+  // Shared drives, other schemes and protocol-relative addresses are none.
   function imageAttrs(src: string) { const url = src.trim(), base = location().replace(/\\/g, '/')
+    if (/^https?:\/\/[^/\\\s]/i.test(url)) return { src: url, markdownSrc: src }
     if (/^(?:[\\/]{2}|file:\/\/[^/])/i.test(url) || /^[a-z][\w+.-]*:/i.test(url) &&
         !/^(?:file:|data:image\/|[a-z]:[\\/])/i.test(url)) return { src: '', markdownSrc: src }
     if (!base || !src || /^(?:[a-z][\w+.-]*:|[\\/#?])/i.test(src)) return { src }
     const local = join(dirname(base), decode(src).replace(/\\/g, '/')).replace(/\\/g, '/')
     return { src: /^[a-z]:\//i.test(base) ? local.replace(/\//g, '\\') : local, markdownSrc: src }
-  }; const localImage = RichImage.extend({ addNodeView: () => props => { const failed = signal(''); return () => {
-      const { src, markdownSrc, alt, width, height } = props.node.attrs
-      const local = imageAttrs(String(markdownSrc ?? src ?? '')).src, label = `▧ ${alt || 'Image'}`
-      if (!local || local === failed()) return Text({ children: label, class: 'text-muted-foreground' })
-      return Image({ src: local, accessibilityLabel: alt, onError: () => failed.set(local),
-        style: { width: width ?? undefined, height: height ?? undefined, maxWidth: 640, objectFit: 'contain' } })
-    } } }); function parse(raw: string): Node[] {
+  }; const localImage = RichImage.extend({ addNodeView: () => props => PictureView(props, raw => imageAttrs(raw).src) })
+  function parse(raw: string): Node[] {
     const code = fence.test(raw) || indented.test(raw), { mask, restore, saved } = tokens()
     codec().setContent(code ? raw : shield(raw, mask), 'markdown'); let nodes = codec().doc.content!
     if (!code && /==|<u>/.test(raw)) {
@@ -245,12 +252,15 @@ export function createDocument(source: string, path = '', readOnly = false) {
     const wide = (n: Node) => n.type === 'table' &&
       raw.split('\n').some(s => cells(s) > n.content![0].content!.length)
     const one = nodes.length === 1 ? nodes[0] : undefined, mark = fence.exec(raw)?.[1]
-    // A `$$` block is a formula, and a fenced Mermaid block a diagram, up to the diagrams a document may draw.
+    const info = mark ? raw.split('\n', 1)[0].trim().slice(mark.length).trim() : ''
+    // A `$$` block is a formula, and a block fenced as `mermaid` or `pele` and nothing more a diagram, up to the
+    // diagrams a document may draw.
     if (block.literal === 'latex')
       nodes = [{ type: 'mathBlock', attrs: { tex: raw.split('\n').slice(1, -1).join('\n') } }]
-    else if (one?.type === 'codeBlock' && mark && /^mermaid$/i.test(String(one.attrs?.language)) &&
-        figures < DIAGRAMS_PER_DOCUMENT) {
-      figures++; nodes = [{ type: 'diagram', attrs: { source: one.content?.[0]?.text ?? '', fence: mark } }] }
+    else if (one?.type === 'codeBlock' && mark && diagramFence.test(info) &&
+        diagramFence.test(String(one.attrs?.language)) && figures < DIAGRAMS_PER_DOCUMENT) { figures++
+      nodes = [{ type: 'diagram', attrs: { source: one.content?.[0]?.text ?? '', fence: mark,
+        language: String(one.attrs?.language) } }] }
     if (!nodes.length || raw && nodes.length === 1 && nodes[0].type === 'paragraph' && !nodes[0].content ||
         raw.includes('|') && nodes.some(wide)) {
       block.literal ||= 'markdown'; const text = [{ type: 'text', text: raw }]
@@ -259,7 +269,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
   }; function write(nodes: Node[], block?: Block): string { if (nodes.some(n => literalCode(n, block)))
       return nodes.map(n => literalCode(n, block) ? n.content?.[0]?.text ?? '' : write([n], block)).join('\n\n')
     if (nodes.some(n => n.type === 'diagram' || n.type === 'mathBlock')) return nodes.map(n => n.type === 'diagram' ?
-      fenced(String(n.attrs?.source ?? '').replace(/\s+$/, ''), String(n.attrs?.fence || '```')) :
+      fenced(String(n.attrs?.source ?? '').replace(/\s+$/, ''), String(n.attrs?.fence || '```'),
+        String(n.attrs?.language || 'mermaid')) :
       n.type === 'mathBlock' ? `$$\n${String(n.attrs?.tex ?? '').replace(/\s+$/, '')}\n$$` : write([n], block))
       .join('\n\n')
     const { mask, restore } = tokens(); function encode(n: Node, table = false): Node {
@@ -270,7 +281,9 @@ export function createDocument(source: string, path = '', readOnly = false) {
         .replace(/\s*\n\s*/g, ' ')}$`), ...(n.marks?.length ? { marks: n.marks } : {}) }
       // Inside a list or a quote a diagram or a formula is written as the code it is made of.
       if (n.type === 'diagram' || n.type === 'mathBlock') { const value = String(n.attrs?.source ?? n.attrs?.tex ?? '')
-        return { type: 'codeBlock', attrs: { language: n.type === 'diagram' ? 'mermaid' : 'latex' },
+        const own = String(n.attrs?.language ?? ''), language = n.type === 'mathBlock' ? 'latex' :
+          diagramFence.test(own) ? own : 'mermaid'
+        return { type: 'codeBlock', attrs: { language },
           ...(value ? { content: [{ type: 'text', text: value }] } : {}) } }
       if (n.type === 'hardBreak' && table) return { type: 'text', text: mask('<br>') }
       if (/^table(?:Cell|Header)$/.test(n.type) && (n.content!.length > 1 || n.content![0].type !== 'paragraph')) {
@@ -297,10 +310,10 @@ export function createDocument(source: string, path = '', readOnly = false) {
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
   const key = documentKey(), cards = [figure, displayMath, inlineMath].map(card => card.configure({ doc: key }))
   const editor: Editor = createRichEditor({ doc: tree, editable: !readOnly,
-    extensions: [typing, slash, kit, localImage, TableKit, origin, ...cards],
+    extensions: [typing, slash, kit, localImage, tables, origin, ...cards],
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
       new RichEditorPlugin('typedown-find').filterTransaction(tr => observe(editor, tr)),
-      new RichEditorPlugin('code-highlight')] })
+      new RichEditorPlugin('code-highlight'), new RichEditorPlugin('typedown-reveal')] })
   bindDocument(editor, key); cacheTree(editor, tree)
   let pendingTask: { run: () => void; timer?: ReturnType<typeof setTimeout> } | undefined
   let applyingTask = false; const flushTask = () => {
@@ -356,11 +369,12 @@ export function createDocument(source: string, path = '', readOnly = false) {
     })
   } function figureAt(at: Position) { if (at.depth !== 1 || at.start !== at.end) return
     const { language } = editor.getAttributes('codeBlock') as { language?: string }
-    if (!/^mermaid$/i.test(language ?? '') || figures >= DIAGRAMS_PER_DOCUMENT) return
+    if (!diagramFence.test(language ?? '') || figures >= DIAGRAMS_PER_DOCUMENT) return
     later(() => { const now = resolve(editor, editor.selection.head ?? 0)
       if (!live || now.start !== at.start || now.end !== at.end || now.parent !== 'codeBlock') return
       figures++; openNext(editor, 'diagram', '')
-      editor.run(insertContentAt({ from: at.start - 1, to: at.end + 1 }, { type: 'diagram', attrs: { source: '' } }))
+      editor.run(insertContentAt({ from: at.start - 1, to: at.end + 1 }, { type: 'diagram',
+        attrs: { source: '', language } }))
     })
   } function serialize(content: Node[], whole = true) {
     const added = content[0]?.attrs?.sourceIndex == null && content[0]?.attrs?.language === 'yaml'

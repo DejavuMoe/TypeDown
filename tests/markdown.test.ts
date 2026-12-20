@@ -116,7 +116,16 @@ test("resolve local images at the document and keep relative URLs on disk", () =
   const doc = createDocument(source, "/docs/folder/a.md");
   const children = doc.editor.doc.content?.[0].content;
   expect(children?.[0].attrs?.src).toBe("/docs/assets/a b.png");
-  expect(children?.[2].attrs?.src).toBe("");
+  // A picture on the web keeps its address: whether it loads is for Preferences to say.
+  expect(children?.[2].attrs?.src).toBe("https://example.org/r.png");
+  // Other schemes, shared drives and protocol-relative addresses are still none.
+  // In Markdown a backslash is escaped by another, so `\\\\server` names the share `\\server`.
+  const strange = String.raw`![a](ftp://x/a.png) ![b](//host/b.png) ![c](\\\\server\\c.png) ![d](javascript:x)`;
+  const odd = createDocument(strange, "/docs/a.md");
+  expect(odd.editor.doc.content![0].content!.filter(n => n.type === "image").map(n => n.attrs?.src))
+    .toEqual(["", "", "", ""]);
+  expect(odd.snapshot()).toBe(strange);
+  odd.dispose();
   doc.editor.insertContent({ type: "image", attrs: { src: "assets/new%20image.png", alt: "New" } });
   expect(doc.snapshot()).toBe("![New](assets/new%20image.png)" + source);
   const win = createDocument("![](assets/file.png)", "C:\\notes\\paper.md");
@@ -383,7 +392,7 @@ test("table formatting preserves local and blocked Markdown images without emitt
   const back = createDocument(doc.snapshot(), "/home/notes/doc.md");
   const cells = back.editor.doc.content![0].content![1].content!;
   expect(cells[0].content![0].content![0].attrs?.src).toBe("/home/notes/x.png");
-  expect(cells[1].content![0].content![0].attrs?.src).toBe("");
+  expect(cells[1].content![0].content![0].attrs?.src).toBe("https://example.invalid/x.png");
 });
 
 test("literal private-use text cannot collide with extension placeholders", () => {

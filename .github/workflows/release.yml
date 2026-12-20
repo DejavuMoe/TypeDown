@@ -11,13 +11,15 @@ permissions:
   contents: read
 
 jobs:
+  # The lanes of CI, side by side on each host. The package lane alone uploads; the release waits for every lane.
   build:
-    name: Build ${{ matrix.host }}
+    name: ${{ matrix.lane }} (${{ matrix.host }})
     runs-on: ${{ matrix.host }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        lane: [check, native, bench, package]
         host: [macos-15, windows-2025, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
@@ -25,7 +27,9 @@ jobs:
         with:
           node-version: '24.22.1'
       - uses: dtolnay/rust-toolchain@stable
+        if: matrix.lane == 'package'
       - name: Cache Cargo dependencies and targets
+        if: matrix.lane == 'package'
         uses: actions/cache@v6
         with:
           path: |
@@ -48,17 +52,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-4-1 libvulkan1 xvfb xauth fonts-noto-cjk lld
       - name: Check source
+        if: matrix.lane == 'check'
         run: node scripts/nsh.mjs check
       - name: Native UI tests on Linux
-        if: runner.os == 'Linux'
+        if: matrix.lane == 'native' && runner.os == 'Linux'
         run: xvfb-run -a node scripts/nsh.mjs native
       - name: Native UI tests
-        if: runner.os != 'Linux'
+        if: matrix.lane == 'native' && runner.os != 'Linux'
         run: node scripts/nsh.mjs native
+      - name: Release tests
+        if: matrix.lane == 'bench'
+        run: node scripts/nsh.mjs test tests --release
+      - name: Release benchmark
+        if: matrix.lane == 'bench'
+        run: node scripts/nsh.mjs test bench --release
       - name: Package desktop app
+        if: matrix.lane == 'package'
         run: node scripts/nsh.mjs package
       - name: Prepare Windows archives
-        if: runner.os == 'Windows'
+        if: matrix.lane == 'package' && runner.os == 'Windows'
         shell: pwsh
         run: |
           Copy-Item dist/windows/TypeDown.zip "TypeDown-${{ github.ref_name }}-windows-x64.zip"
@@ -71,13 +83,14 @@ jobs:
             Copy-Item $installer.FullName "TypeDown-${{ github.ref_name }}-windows-x64-setup.exe"
           }
       - name: Prepare macOS archive
-        if: runner.os == 'macOS'
+        if: matrix.lane == 'package' && runner.os == 'macOS'
         shell: bash
         run: ditto -c -k --sequesterRsrc --keepParent dist/macos/TypeDown.app "TypeDown-${{ github.ref_name }}-macos-arm64.zip"
       - name: Prepare Linux archive
-        if: runner.os == 'Linux'
+        if: matrix.lane == 'package' && runner.os == 'Linux'
         run: cp dist/linux/TypeDown.tar.gz "TypeDown-${{ github.ref_name }}-linux-x64.tar.gz"
       - uses: actions/upload-artifact@v7
+        if: matrix.lane == 'package'
         with:
           name: ${{ matrix.host }}
           path: TypeDown-*

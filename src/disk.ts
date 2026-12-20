@@ -1,6 +1,6 @@
 import { Buffer } from 'buffer'
 import { lstat, mkdir, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from 'fs/promises'
-import { basename, dirname, extname, isAbsolute, join, normalize } from 'path'; import process from 'process'
+import { basename, dirname, isAbsolute, join, normalize } from 'path'; import process from 'process'
 import { Storage } from 'nsh'; import { pickSavePath } from 'nsh/desktop'
 export { basename, dirname as parentPath }
 // What a folder is called: its last segment, or all of a root, which has none.
@@ -9,7 +9,8 @@ export type Stamp = { size: number; mtimeMs: number; digest: string }
 export type Version = { id: string; updatedAt: number }
 export type Entry = { path: string; name: string; directory: boolean }
 export type Hit = { path: string; line: number; text: string }; export type Place = { id: string; path: string }
-type Draft = { id: string; path: string; source: string; stamp?: Stamp }; type Coded = { code?: string }
+// A draft that was never saved may carry the name its writer gave it, offered when it is first saved.
+type Draft = { id: string; path: string; source: string; stamp?: Stamp; name?: string }; type Coded = { code?: string }
 const utf8 = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), max = 8 << 20
 const primes: number[] = []; for (let p = 2; primes.length < 64; p++) if (primes.every(n => p % n)) primes.push(p)
 const K = Uint32Array.from(primes, p => Math.cbrt(p) * 2 ** 32)
@@ -40,16 +41,25 @@ function decode(bytes: Uint8Array) {
   try { return valid(decoder.decode(bytes)) } catch { return fail('EILSEQ', 'Expected UTF-8 text.') }
 }; const kinds = ['md', 'markdown', 'mdown', 'mkd'], hiddenFolders = new Set([
   'appdata', 'saved games', 'searches', 'contacts', 'links', 'favorites', '$recycle.bin',
-  'system volume information', 'node_modules', ])
-const noise = new Set(['target', 'dist', 'build', 'vendor', 'venv', '__pycache__'])
-export const isMarkdownFile = (s: string) => kinds.includes(extname(s).toLowerCase().slice(1))
+  'system volume information', ])
+// Version control, dependencies, build output and tool caches: out of the tree until Preferences show them.
+export const buildFolders = ['.git', 'node_modules', 'target', 'dist', '.tools', '.nsh', '.next', 'build',
+  '__pycache__']
+const built = new Set(buildFolders), noise = new Set([...buildFolders, 'vendor', 'venv'])
+// The pictures TypeDown takes into a document and shows on its page.
+export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp']
+// A name's extension with its dot, as Node gives it, also for a hidden note (`.draft.md`): a leading dot alone
+// starts none.
+export const extensionOf = (s: string) => { const name = s.replace(/^.*[\\/]/, ''), at = name.lastIndexOf('.')
+  return at > 0 ? name.slice(at) : '' }
+export const isMarkdownFile = (s: string) => kinds.includes(extensionOf(s).toLowerCase().slice(1))
 export const isFolder = async (s: string) => (await lstat(check(s))).isDirectory()
 export const isMissing = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as Coded)?.code ?? '')
 // Whether something is at the path. Only a path the system reports as absent counts as missing.
 export const exists = async (s: string) => !!await lstat(check(s)).catch(e => { if (!isMissing(e)) throw e })
 export async function pickSave(fileName: string, extensions = kinds) {
   const file = await pickSavePath({ fileName, filters: [{ name: extensions[0].toUpperCase(), extensions }] })
-  return file && !extname(file) ? `${file}.${extensions[0]}` : file
+  return file && !extensionOf(file) ? `${file}.${extensions[0]}` : file
 }
 const sameMeta = (a: Pick<Stamp, 'size' | 'mtimeMs'>, b: typeof a) => a.size === b.size && a.mtimeMs === b.mtimeMs
 export const sameStamp = (a?: Stamp, b?: Stamp) => a === b || !!a && !!b && sameMeta(a, b) && a.digest === b.digest
@@ -113,9 +123,9 @@ export async function saveFile(path: string, data: string | Uint8Array, expected
 export async function listRecoveries(base = process.dataDir) {
   const s = store(base, 'recovery'), result: (Draft & Version)[] = []; for (const name of await s.names()) try {
     const raw = await s.get(name) ?? '', end = raw.indexOf('\n'), source = raw.slice(end + 1)
-    const { id, path, stamp, updatedAt, digest: hash } = JSON.parse(raw.slice(0, end))
+    const { id, path, stamp, updatedAt, digest: hash, name: own } = JSON.parse(raw.slice(0, end))
     if (digest(String(id)) + '.draft' === name && (!path || local(path)) && digest(source) === hash)
-      result.push({ id, path, stamp, updatedAt, source })
+      result.push({ id, path, stamp, updatedAt, source, ...typeof own === 'string' && own ? { name: own } : {} })
   } catch { /* A damaged draft is skipped. It never hides the healthy ones beside it. */ }
   return result.sort((a, b) => b.updatedAt - a.updatedAt)
 }; const version = /^(\d{13})-([a-f0-9]{64})\.md$/; const history = (path: string, base: string | null) =>
@@ -138,10 +148,14 @@ export async function moveVersions(from: string, to: string, base = process.data
   for (const name of (await a.names()).filter(n => version.test(n))) {
     const text = await a.get(name); if (text != null && !taken.has(name)) await b.set(name, text)
     await a.set(name) }; if (base) await rmdir(a.key).catch(() => {})
-}; export async function listFolder(dir: string, limit = 1000): Promise<Entry[]> {
-  const listed = (await readdir(check(dir), { withFileTypes: true })).filter(e => !e.name.startsWith('.') &&
-    (!e.isDirectory() || !hiddenFolders.has(e.name.toLowerCase())) &&
-    (e.isDirectory() || isMarkdownFile(e.name))).slice(0, 4096)
+}; // The folders and Markdown files of a folder, folders first. Hidden entries and build folders show only with
+// `all`; the system's own folders never do.
+export async function listFolder(dir: string, limit = 1000, all = false): Promise<Entry[]> {
+  const shown = (name: string, directory: boolean) => (all || !name.startsWith('.')) &&
+    (directory ? !hiddenFolders.has(name.toLowerCase()) && (all || !built.has(name.toLowerCase())) :
+      isMarkdownFile(name))
+  const listed = (await readdir(check(dir), { withFileTypes: true })).filter(e => shown(e.name, e.isDirectory()))
+    .slice(0, 4096)
   const entries = await Promise.all(listed.map(async ({ name }) => {
     const path = join(dir, name), info = await lstat(path).catch(() => null), directory = !!info?.isDirectory()
     return { path, name, directory, key: +!directory + name.toLowerCase(), real: directory || info?.isFile() }
@@ -168,7 +182,7 @@ export function entryName(input: string) { const name = input.trim()
 } // Renames in place and never onto another entry. A note stays a note: its extension comes back when left out.
 export async function renameEntry(from: string, input: string) {
   const typed = entryName(input), dir = dirname(check(from)), info = await lstat(from)
-  const name = info.isDirectory() || !isMarkdownFile(from) || isMarkdownFile(typed) ? typed : typed + extname(from)
+  const name = info.isDirectory() || !isMarkdownFile(from) || isMarkdownFile(typed) ? typed : typed + extensionOf(from)
   const to = join(dir, name), same = to.toLowerCase() === from.toLowerCase(); if (to === from) return to
   return serial(from, async () => {
     const taken = (await readdir(dir)).includes(name) || !same && await lstat(to).catch(missing)
@@ -208,12 +222,18 @@ export async function searchFolder(root: string, query: string, alive = () => tr
         if (at >= 0 && hits.length < 200)
           hits.push({ path, line: i, text: (from ? '…' : '') + line.slice(from, from + 160).trim() }) })
     } }; return Object.assign(hits, { partial: hits.partial || queue.length > 0 || hits.length >= 200 })
-}; export async function importImage(document: string, source: Uint8Array | string, name = '') {
+}; const ascii = (bytes: Uint8Array, at: number, text: string) =>
+  [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0))
+// What a picture's first bytes say it is, as the extension it is stored under.
+export const pictureKind = (b: Uint8Array) => b[0] === 0x89 && ascii(b, 1, 'PNG') ? '.png' :
+  b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? '.jpg' : ascii(b, 0, 'GIF8') ? '.gif' :
+  ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP') ? '.webp' : undefined
+export async function importImage(document: string, source: Uint8Array | string, name = '') {
   const from = typeof source === 'string' ? source : ''
   const bytes = from ? (await stable(from)).bytes : source as Uint8Array
-  const kind = bytes[0] === 0x89 && bytes[1] === 0x50 ? '.png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? '.jpg' :
-    fail('EINVAL', 'Expected a PNG or JPEG image.'); const stem = basename(from || name).replace(/\.[^.]*$/, '')
-    .replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 48) || 'image'
+  const kind = pictureKind(bytes) ?? fail('EINVAL', 'Expected a PNG, JPEG, GIF or WebP image.')
+  const stem = basename(from || name).replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 48) ||
+    'image'
   const dir = join(dirname(check(document)), 'assets')
   const same = (other: Uint8Array) => Buffer.from(other).toString('base64') ===
     Buffer.from(bytes).toString('base64')

@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto'
 import { lstat, mkdir, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
+import { loadPele } from '../src/diagram'
 import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } from '../src/export'
 import { codeColors } from '../src/highlight'
 import { A4, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
@@ -62,10 +63,14 @@ test('print HTML is offline, escaped and made for A4 paper', () => {
     expect(text.includes(part)).toBe(false)
 })
 
-test('HTML carries each diagram and formula as SVG in the page, and colors code with the editor\'s scanner', () => {
+test('HTML carries each diagram and formula as SVG in the page, and colors code with the editor\'s scanner', async () => {
+  await loadPele()
   const page = renderHtml(snapshotNodes(['Area $A = \\pi r^2$ m²', figure('flowchart LR\n  A --> B'),
     figure('sequenceDiagram\n  A->>B: hi'), figure('not a diagram <b>'), '$$\n\\sqrt{x}\n$$', '$$\n\\frac{a\n$$',
-    '```ts\nconst a = 1\n```', '[site](https://example.org) [bad](javascript:alert(1))'].join('\n\n')), 'T')
+    '```ts\nconst a = 1\n```', '[site](https://example.org) [bad](javascript:alert(1))',
+    '```pele\nnot one either\n```'].join('\n\n')), 'T')
+  // A diagram that cannot be drawn is its source, under the word its fence was opened with.
+  expect(page).toContain('<code class="language-pele">not one either</code>')
   expect(page).toContain('<p>Area <span class="math"><svg style="vertical-align:-')
   expect(page).toContain('<div class="math-display"><svg style="vertical-align:middle" ')
   expect(page.split('<figure class="diagram"><svg ').length - 1).toBe(2)
@@ -222,6 +227,24 @@ test('local pictures are carried only when asked, within their limits, and tempo
     await Promise.all([releaseAssets(plain), releaseAssets(carried)])
     for (const path of [...plain.files, ...carried.files]) expect(await gone(path)).toBe(true)
     expect((await readdir(root)).sort()).toEqual(['a.png', 'b.jpg', 'c.png'])
+  })
+})
+
+test('GIF and WebP pictures are carried with the kind and size their headers give', async () => {
+  await inFolder(async root => {
+    const bytes = (...parts: (string | number[])[]) => Uint8Array.from([...parts.flatMap(part =>
+      typeof part === 'string' ? [...part].map(c => c.charCodeAt(0)) : part), ...Array(12).fill(0)])
+    const webp = (chunk: string, ...rest: number[]) => bytes('RIFF', [0, 0, 0, 0], 'WEBP' + chunk, rest)
+    await writeFile(join(root, 'a.gif'), bytes('GIF89a', [0x2c, 0x01, 0xc8, 0x00, 0, 0, 0, 0, 0, 0]))
+    await writeFile(join(root, 'b.webp'), webp('VP8 ', 0, 0, 0, 0, 0, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0xe0, 0x01))
+    await writeFile(join(root, 'c.webp'), webp('VP8L', 0, 0, 0, 0, 0x2f, 0x63, 0x40, 0x0c, 0x00))
+    await writeFile(join(root, 'd.webp'), webp('VP8X', 0, 0, 0, 0, 0, 0, 0, 0, 0x7f, 0x07, 0, 0x37, 0x04, 0))
+    const nodes = snapshotNodes('![A](a.gif) ![B](b.webp) ![C](c.webp) ![D](d.webp)', join(root, 'doc.md'))
+    const carried = await prepareAssets(nodes, true)
+    expect([...carried.images.values()].map(p => [p.mime, p.width, p.height])).toEqual([['image/gif', 300, 200],
+      ['image/webp', 640, 480], ['image/webp', 100, 50], ['image/webp', 1920, 1080]])
+    expect(renderHtml(nodes, 'T', carried.images).split('src="data:image/webp;base64,').length).toBe(4)
+    await releaseAssets(carried)
   })
 })
 

@@ -1,34 +1,41 @@
-import { Image, Scroll, Text, View, cleanup, computed, effect, signal, token, untracked, type ViewRef } from 'nsh'
-import { Editor, Popover, RichEditor, Tab, Tabs, TitleBar, setSuggestionOpen, type RichDecoration,
+import { extname } from 'path'
+import { Image, Scroll, Text, View, cleanup, computed, effect, signal, token, untracked, type Point,
+  type ViewRef } from 'nsh'
+import { Editor, Input, Popover, RichEditor, TitleBar, setSuggestionOpen, type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
 import { titleBar } from 'nsh/desktop'; import { gliding, type Run } from './analysis'
-import { configure, insertBlock, keysOf, mono, prefs, rowOf, slashMatches, t } from './commands'
+import { configure, insertBlock, keysOf, mac, mono, prefs, rowOf, run, slashMatches, t } from './commands'
 import { createHighlighter, languageLabel, type Part } from './highlight'
-import { icons, type IconName } from './icons'
-import { Action, Do, Dot, FindBar, LinkCard, Panels, Rise, Sidebar, Stats, Tool, bar, card, figure, minutesOf, ring,
-  tip } from './panels'
-import { Confirm, FolderDialog, PaperMenu } from './paper'; import { Preferences } from './preferences'
-import { w, type Mode, type Tab as Doc } from './workspace'
+import { icons } from './icons'
+import { Action, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, Rise, Sidebar, Stats, Tool, bar, card, figure,
+  minutesOf, ring, tip } from './panels'
+import { Confirm, FolderDialog, PaperMenu } from './paper'; import { Lightbox, lightbox } from './picture'
+import { Preferences } from './preferences'; import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
+// The outline rail at the right, as wide as a column of headings needs.
+export const RAIL = 232
 const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary checked:bg-primary',
-  taskCheckmark: 'text-primary-foreground' }; function insets(pane: number) {
-  const edge = pane < 500 ? 24 : 72, inset = Math.max(edge, Math.round((pane - prefs().width) / 2))
-  const side = prefs().showSide && !w.focus() ? prefs().sideWidth : 0
-  const bias = Math.max(0, Math.min(38, Math.round(side * 0.22), inset - edge))
-  return { paddingLeft: inset + bias, paddingRight: inset - bias }
-}; function pageStyles(pane: Size): RichEditorStyles {
+  taskCheckmark: 'text-primary-foreground' }
+// The text stands in the middle of the pane, as wide as Preferences say, with margins that narrow with the pane.
+export function insets(pane: number) {
+  const edge = pane < 500 ? 24 : pane < 700 ? 48 : 72, inset = Math.max(edge, Math.round((pane - prefs().width) / 2))
+  return { paddingLeft: inset, paddingRight: inset }
+} // The page ends a little below its last line. Typewriter Mode gives it half a pane above and below, so the
+// line being written can stay in the middle from the first line to the last.
+function pageStyles(pane: Size): RichEditorStyles {
   const f = prefs().fontSize, ink = token('foreground'), quiet = token('muted-foreground'), rule = token('border')
   const accent = token('primary'), soft = token('muted'), lead = prefs().lineHeight
   const base = { fontSize: f, lineHeight: Math.round(f * lead) }
-  const dim = w.focus(), middle = w.typewriter() ? Math.round(pane.height / 2) : 0
+  const dim = w.focus(), middle = Math.round(pane.height / 2)
   const fixed = { fontFamily: mono, fontSize: f - 2, lineHeight: Math.round(f * 1.5) }
   const cell = { paddingHorizontal: 14, paddingVertical: 9, borderColor: rule }
   const heading = (scale: number, ruled = false) => ({ fontSize: Math.round(f * scale), fontWeight: '700' as const,
     lineHeight: Math.round(f * scale * 1.35), marginTop: 21, marginBottom: 12,
     ...(ruled ? { borderBottomWidth: 1, borderColor: rule, paddingBottom: 7 } : {}) }); return {
     root: { ...base, color: dim ? ink.slice(0, 7) + '61' : ink, backgroundColor: token('background') },
-    content: { ...insets(pane.width), paddingTop: Math.max(22, middle - f), paddingBottom: middle || 210 },
+    content: { ...insets(pane.width), ...w.typewriter() ? { paddingTop: Math.max(22, middle - f),
+      paddingBottom: middle } : { paddingTop: 22, paddingBottom: 64 } },
     caret: { backgroundColor: accent, width: 2 }, placeholder: { ...base, color: quiet },
     selection: { backgroundColor: accent.slice(0, 7) + '40' }, focusedNode: dim ? { color: ink } : {},
     bulletMarker: { color: quiet }, orderedMarker: { color: quiet },
@@ -51,7 +58,9 @@ const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary
     }, marks: { bold: { fontWeight: '700' }, italic: { fontStyle: 'italic' },
       strike: { textDecorationLine: 'line-through' }, underline: { textDecorationLine: 'underline' },
       highlight: { backgroundColor: token('warning').slice(0, 7) + '59', borderRadius: 3 },
-      code: { ...fixed, backgroundColor: soft, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1.5 },
+      // Inline code is set a little smaller than the text around it, so it scales with a heading as with a line.
+      code: { fontFamily: mono, fontSize: '0.88em', backgroundColor: soft, borderRadius: 4, paddingHorizontal: 5,
+        paddingVertical: 1.5 },
       link: { color: accent, textDecorationLine: 'underline' } }, }
 }; type Box = { x: number; y: number; width: number; height?: number }
 type Badge = Box & { pos: number; label: string }
@@ -161,28 +170,64 @@ function useSlash(tab: Doc, view: Mode & { kind: 'rich' }) {
       </View>}</Each>
     </Scroll>
   </View>; return { menu, shown: () => !!w.slash() && list().length > 0 }
+} // The link under a press, if any: its mark at the place pressed, or just after it.
+function hrefAt(editor: Session, page: Point) { const pos = editor.posAtPageCoords(page); if (pos == null) return
+  for (const at of [pos, pos + 1]) try {
+    const { marks } = editor.resolve(at) as { marks?: { type: string; attrs?: { href?: unknown } }[] }
+    const href = marks?.find(mark => mark.type === 'link')?.attrs?.href
+    if (typeof href === 'string' && href.trim()) return href
+  } catch { /* Past the end of the document. */ }
 } function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const { tab, view } = p, f = w.finder, on = signal<string[]>([])
-  const selected = signal(false); let frame = 0, restore = tab.offset, positioned = false
-  function scrolled(y: number) { const [from, to] = tab.reveal ?? []; tab.reveal = undefined
-    if (from != null && view.ref) tab.jump(from, to, false)
-    else if (restore && view.ref) view.ref.setScrollOffset({ x: 0, y: restore }); else tab.offset = y
+  const selected = signal(false); let frame = 0, probe = 0, restore = tab.offset, positioned = false, moved = 0
+  let wait: ReturnType<typeof setTimeout> | undefined
+  // The first scroll a view reports puts it where it opens: at the match it was opened for, on the text the other
+  // view showed in its middle, or where it was left, never past the end of the text.
+  function scrolled(y: number, content: number, height: number) {
+    const [from, to] = tab.reveal ?? [], anchor = view.kind === 'rich' ? tab.anchor : undefined
+    tab.reveal = undefined; if (view.kind === 'rich') tab.anchor = undefined
+    if (from != null && view.ref) tab.jump(from, to, false, 'center')
+    else if (anchor != null && view.kind === 'rich' && view.ref)
+      view.ref.scrollToPosition(anchor, { block: 'center', animated: false })
+    else if (restore && view.ref)
+      view.ref.setScrollOffset({ x: 0, y: Math.min(restore, Math.max(0, content - height)) })
+    else tab.offset = y
     restore = 0
-  } cleanup(() => { cancelAnimationFrame(frame); view.ref = undefined })
-  if (view.kind === 'source') return <View class="-ml-1 flex-1 bg-background" style={insets(p.pane().width)}>
-    <Editor testID="source" accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
-       language="markdown" lineNumbers={false} folding={false} softWrap autoClose={false} tabSize={2}
-      fontFamily={mono} fontSize={prefs().fontSize - 2} lineHeight={Math.round(prefs().fontSize * 1.5)}
-      search={f.visible() ? f.search() : undefined} onSearchChange={e => f.report(e.result)}
-       class="flex-1" onScroll={e => scrolled(e.offset.y)} ref={ref => {
-        view.ref = ref; if (view.selections?.length) ref.setSelections(view.selections) }} onLayout={() => {
-        if (!positioned && !view.selections?.length) positioned = true, tab.jump(tab.position, tab.position, false)
-      }} onChange={({ value }) => { if (view.text === value) return; view.text = value; w.changed(tab, view)
-      }} onSelectionChange={({ selections }) => {
-        const head = selections.at(-1)?.head; if (tab.closed || view !== tab.view()) return
-        view.selections = selections
-        if (head) tab.select((tab.index()?.lineStarts?.[head.line] ?? 0) + head.column) }} />
-  </View>; const editor = view.doc.editor; const inspect = () => { frame ||= requestAnimationFrame(() => {
+  } cleanup(() => {
+    cancelAnimationFrame(frame); cancelAnimationFrame(probe); clearTimeout(wait); view.ref = undefined })
+  // The outline follows what is read: the section at the top of the view, or near its foot once the text ends
+  // there. A scroll the caret made, by typing or moving it, leaves the outline on the caret's section.
+  const reading = (pos: number | null | undefined) => { if (pos != null && Date.now() - moved > 400) tab.follow(pos) }
+  if (view.kind === 'source') {
+    // Where the text in the middle of the source view starts, for the page to open on, and the section read.
+    const middle = async () => { const range = await view.ref?.visibleRange(), starts = tab.index()?.lineStarts
+      if (!range || !starts || tab.closed || view !== tab.view()) return
+      const first = range.start.line, last = range.end.line, end = last >= starts.length - 1
+      view.middle = starts[(first + last) >> 1] ?? 0
+      reading(starts[end ? first + Math.floor((last - first) * 0.85) : Math.min(last, first + 2)]) }
+    return <View class="flex-1 bg-background">
+      <Editor testID="source" accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
+        language="markdown" lineNumbers={false} folding={false} softWrap autoClose={false} tabSize={2}
+        fontFamily={mono} fontSize={prefs().fontSize - 2} lineHeight={Math.round(prefs().fontSize * 1.5)}
+        styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 64 } }}
+        scrollBeyondLastLine={false} search={f.visible() ? f.search() : undefined}
+        onSearchChange={e => f.report(e.result)} class="flex-1" onScroll={e => {
+          scrolled(e.offset.y, e.contentSize.height, e.size.height); clearTimeout(wait)
+          wait = setTimeout(() => w.invoke(middle), 90) }} ref={ref => {
+          view.ref = ref; if (view.selections?.length) ref.setSelections(view.selections) }} onLayout={() => {
+          if (positioned) return; positioned = true
+          if (!view.selections?.length) tab.jump(tab.position, tab.position, false)
+          const at = tab.anchor, starts = tab.index()?.lineStarts; tab.anchor = undefined
+          if (at == null || !starts || !view.ref) return; const next = starts.findIndex(s => s > at)
+          const line = (next < 0 ? starts.length : next) - 1
+          view.ref.revealPosition({ line, column: at - starts[line] }, true)
+        }} onChange={({ value }) => { if (view.text === value) return; view.text = value; w.changed(tab, view)
+        }} onSelectionChange={({ selections }) => {
+          const head = selections.at(-1)?.head; if (tab.closed || view !== tab.view()) return
+          view.selections = selections; moved = Date.now()
+          if (head) tab.select((tab.index()?.lineStarts?.[head.line] ?? 0) + head.column) }} />
+    </View>
+  }; const editor = view.doc.editor; const inspect = () => { frame ||= requestAnimationFrame(() => {
       const { head, anchor } = editor.selection
       frame = 0; if (tab.composing || tab.closed || view !== tab.view() || w.active() !== tab) return
       on.set(head === anchor ? [] : marks.filter(mark => editor.isActive(mark)))
@@ -209,88 +254,105 @@ function useSlash(tab: Doc, view: Mode & { kind: 'rich' }) {
       </If>} onLayout={() => { if (!w.held()) view.ref?.focus() }}
       onFocus={() => { w.editing.set(true); inspect() }} onBlur={() => w.editing.set(false)}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
-        selected.set(selection.kind === 'text' && !selection.empty); tab.select(selection.head); inspect()
+        moved = Date.now(); selected.set(selection.kind === 'text' && !selection.empty); tab.select(selection.head)
+        inspect()
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
-        view.extent = { content: e.contentSize.height, height: e.size.height, top: e.offset.y }
-        scrolled(e.offset.y); code.scrolled(e.offset.y, e.size.height)
+        const top = e.offset.y, content = e.contentSize.height, height = e.size.height
+        view.extent = { content, height, top }; scrolled(top, content, height); code.scrolled(top, height)
+        probe ||= requestAnimationFrame(() => { probe = 0; const end = top >= content - height - 2 && content > height
+          if (!tab.closed && view === tab.view()) reading(editor.posAtCoords({ x: 0,
+            y: top + (end ? height * 0.85 : Math.min(120, height * 0.3)) })) })
+      }} onMouseUp={e => {
+        // ⌘-click on the Mac, Ctrl-click elsewhere, follows the link under the pointer.
+        const held = mac ? e.modifiers.platform : e.modifiers.control, href = held && e.button === 'left' &&
+          !e.modifiers.shift && !e.modifiers.alt ? hrefAt(editor, e.pagePosition) : undefined
+        if (href) w.invoke(() => w.openLink(href, e.pagePosition))
       }} onTableMenu={({ bounds }) => w.showMenu({ kind: 'table', at: bounds })} />
   </View>
-} // The bar over the page. At the left the sidebar's switch, while the sidebar is away, and the menu; in the
-// middle the document's name, a press on which switches documents; at the right finding and the source.
-// The name is centered on the page, not on what the system's window buttons leave of the bar: the space
-// beside the name on their side is that much narrower, and gives way first when the bar is short.
+} // The document's name in the title bar, typed over in place: Return renames the file on disk, or names the
+// draft for its first save; Escape leaves it as it was, and so does a name that did not change.
+function TitleInput() { const doc = w.active(), own = doc.title(), value = signal(own); let done = false
+  const stem = doc.path() ? own.length - extname(own).length : own.length
+  const commit = () => { if (done || !w.renaming()) return; done = true
+    w.invoke(async () => { try { await w.renameActive(value()) } finally { done = false } }) }
+  return <Input testID="doc-title-input" autoFocus autoCorrect={false} autoCapitalize="none" value={value()}
+    accessibilityLabel={t('文稿名称', 'Document name')} ref={ref => ref.setSelection(0, stem)}
+    onChange={e => value.set(e.value)} onSubmit={commit} onBlur={commit}
+    class="h-7 w-[300px] max-w-[58%] shrink rounded-lg border border-input bg-card px-2.5 text-center text-[13px]
+      font-medium text-foreground" />
+} // The bar over the page. At the left the files' switch while they are away, and the menu; in the middle the
+// document's name, which a press lets be typed over; at the right finding, the source and the outline's switch
+// while it is away. The name is centered on the page, not on what the system's window buttons leave of the bar:
+// the space beside the name on their side is that much narrower, and gives way first when the bar is short.
 function Header() { let menu: ViewRef | undefined; const doc = () => w.active()
-  const bare = () => !prefs().showSide || w.focus(), where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
-  const lean = () => titleBar().right - (bare() ? titleBar().left : 0)
+  const where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
+  const lean = () => (w.outlineShown() ? 0 : titleBar().right) - (w.filesShown() ? 0 : titleBar().left)
   const space = (by: () => number) => <View style={{ flexGrow: 1, flexShrink: 1000, flexBasis: Math.max(0, by()),
     minWidth: 6 }} />
   return <TitleBar class={bar}>
     <View class="flex-1 flex-row items-center px-2">
-      <View class="w-[60px] flex-row items-center gap-1">
-        <If when={bare()}><Do id="sidebar" icon="sidebar" /></If>
+      <View class="w-[92px] flex-row items-center gap-1">
+        <If when={!w.filesShown()}><Do id="sidebar" icon="sidebar" /></If>
         <Tool icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
           view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
       </View>
       {space(lean)}
-      <View testID="doc-title" role="button" accessibilityLabel={doc().title()}
-        accessibilityHint={t('切换文稿', 'Switch documents')} tooltip={tip(where(), keysOf(rowOf('open'))[0])}
-        onPress={() => w.showPanel('open')} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
+      <If when={w.renaming()} else={<View testID="doc-title" role="button" accessibilityLabel={doc().title()}
+        accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
+        onPress={() => w.renaming.set(true)} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
           at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
-        class={`h-7 min-w-0 max-w-[58%] shrink cursor-pointer flex-row items-center justify-center gap-2 rounded-lg
+        class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row items-center justify-center gap-2 rounded-lg
           px-3 transition duration-[130ms] hover:bg-accent/70 ${ring}`}>
         <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
           {doc().title()}</Text>
         <Dot doc={doc()} id="dirty" />
-      </View>
+      </View>}><TitleInput /></If>
       {space(() => -lean())}
-      <View class="w-[60px] flex-row items-center justify-end gap-1">
+      <View class="w-[92px] flex-row items-center justify-end gap-1">
         <Do id="find" icon="search" on={w.finder.visible()} />
         <Do id="source" icon="code" on={!doc().editor()} />
+        <If when={!w.outlineShown()}><Do id="outline" icon="panelRight" /></If>
       </View>
     </View>
   </TitleBar>
-} // The only thing in the corner: the count, which opens the numbers and the ways to see the page.
+} // The only thing in the corner: the count, which opens the numbers and the ways to see the page. While the
+// typewriter keeps the line in the middle it says so, and a press on its name turns it off.
 function Status() {
   const words = () => w.active().index()?.words ?? 0
   return <View testID="status" style={{ backdropFilter: 'blur(18px)' }} class={`absolute right-[18px] bottom-3
-    rounded-full border border-border bg-popover/85 shadow-sm transition duration-150 hover:opacity-100
-    ${w.focus() ? 'opacity-0' : 'opacity-[0.68]'}`}>
+    flex-row items-center rounded-full border border-border bg-popover/85 shadow-sm transition duration-150
+    hover:opacity-100 ${w.focus() ? 'opacity-0' : w.typewriter() ? 'opacity-90' : 'opacity-[0.68]'}`}>
+    <If when={w.typewriter()}>
+      <View testID="typewriter-badge" role="button" accessibilityLabel={t('关闭打字机模式', 'Turn Off Typewriter Mode')}
+        tooltip={tip(t('关闭打字机模式', 'Turn Off Typewriter Mode'), keysOf(rowOf('typewriter'))[0])}
+        onPress={() => run(w, 'typewriter')} class={`group h-7 cursor-pointer flex-row items-center gap-1.5
+          rounded-full pl-3 pr-0.5 ${ring}`}>
+        <View class="size-1.5 rounded-full bg-primary" />
+        <Text class="text-[11px] font-medium text-foreground group-hover:text-primary">{t('打字机', 'Typewriter')}</Text>
+        <Text class="text-[11px] text-muted-foreground">·</Text>
+      </View>
+    </If>
     <Popover open={w.panel() === 'stats'} onOpenChange={e => w.showPanel(e.open ? 'stats' : null)} placement="top"
       align="end" offset={10} popupClass={card + ' w-64 p-3 transition duration-150'}
       popupStartingClass="translate-y-1 opacity-0"
       trigger={<View testID="stats" role="button" accessibilityLabel={t('字数统计', 'Word Count')}
-        class={`h-7 cursor-pointer justify-center rounded-full px-3 ${ring}`}>
+        class={`h-7 cursor-pointer justify-center rounded-full pr-3 ${w.typewriter() ? 'pl-1' : 'pl-3'} ${ring}`}>
         <Text class="text-[11px] tabular-nums text-muted-foreground">{words() ?
           t(`${figure(words())} 字 · ${minutesOf(words())} 分钟`, `${figure(words())} words · ${minutesOf(words())} min`) :
           t('0 字', '0 words')}</Text>
       </View>}><Stats /></Popover>
   </View>
-} // Outline and Files, as two icons; the indicator slides between them.
-function Switcher() {
-  const options: ['outline' | 'files', IconName, string, string][] = [['outline', 'outline', t('大纲', 'Outline'),
-    'outline'], ['files', 'files', t('文件', 'Files'), 'files']]
-  return <Tabs class="flex-row rounded-lg bg-secondary p-0.5" accessibilityLabel={t('侧栏', 'Sidebar')}
-    indicatorClass="inset-y-0.5 rounded-md bg-background shadow-sm">
-    {options.map(([value, icon, name, id]) => <Tab testID={'side-' + value} selected={w.side() === value}
-      accessibilityLabel={name} tooltip={tip(name, keysOf(rowOf(id))[0])} onPress={() => w.showSide(value)}
-      class={`group h-6 w-9 cursor-pointer items-center justify-center rounded-md ${ring}`}>
-      <Image src={icons[icon]} class="size-[15px] tint-muted-foreground group-selected:tint-foreground" />
-    </Tab>)}
-  </Tabs>
 }; export function Shell() {
-  const pane = signal<Size>({ width: 850, height: 550 }), side = computed(() => prefs().showSide && !w.focus())
-  const shown = computed(() => w.active().view())
+  const pane = signal<Size>({ width: 850, height: 550 }), shown = computed(() => w.active().view())
   const dialog = computed(() => ['link', 'stats', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
   const nudge = (by: number) => configure({ sideWidth: prefs().sideWidth + by })
   return <View testID="shell" class="flex-1 flex-row bg-background">
-    <If when={side()}>
+    <If when={w.filesShown()}>
       <View testID="side" class="bg-sidebar/90" style={{ width: prefs().sideWidth }}>
         <TitleBar class={bar}>
-          <View class="flex-1 flex-row items-center gap-1.5 px-2.5">
-            <Switcher />
-            <View class="flex-1" />
+          <View class="flex-1 flex-row items-center px-2">
             <Do id="sidebar" icon="sidebar" on />
           </View>
         </TitleBar>
@@ -329,9 +391,21 @@ function Switcher() {
         <Status />
       </View>
     </View>
+    <If when={w.outlineShown()}>
+      <View testID="outline-rail" class="border-l border-border/60 bg-background" style={{ width: RAIL }}>
+        <TitleBar class={bar}>
+          <View class="flex-1 flex-row items-center pl-5 pr-2">
+            <Text class="flex-1 text-[11px] font-medium text-muted-foreground">{t('大纲', 'Outline')}</Text>
+            <Do id="outline" icon="panelRight" on />
+          </View>
+        </TitleBar>
+        <Outline />
+      </View>
+    </If>
     <If when={w.settings()}><Preferences /></If>
-    <If when={w.toast()}>{toast => <View class="absolute right-0 bottom-14 items-center" style={{
-      left: side() && !w.settings() ? prefs().sideWidth : 0, pointerEvents: 'box-none' }}>
+    <If when={w.toast()}>{toast => <View class="absolute bottom-14 items-center" style={{
+      left: w.filesShown() && !w.settings() ? prefs().sideWidth : 0,
+      right: w.outlineShown() && !w.settings() ? RAIL : 0, pointerEvents: 'box-none' }}>
       <Rise id="toast" class="flex-row items-center gap-2 rounded-lg border border-border bg-popover px-3.5 py-2
         shadow-md">
         <If when={!toast().warning}><Image src={icons.check} class="size-4 tint-muted-foreground" /></If>
@@ -339,7 +413,9 @@ function Switcher() {
           ${toast().warning ? 'text-destructive' : 'text-foreground'}`}>{toast().text}</Text>
       </Rise>
     </View>}</If>
+    <If when={w.linkPeek()}><LinkPeek /></If>
     <Each of={dialog()}>{kind => kind() === 'folder' ? <FolderDialog /> : <Panels />}</Each>
     <Each of={asked()}>{() => <Confirm />}</Each>
     <Each of={menu()}>{() => <PaperMenu />}</Each>
+    <If when={lightbox()}><Lightbox /></If>
   </View> }

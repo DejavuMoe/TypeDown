@@ -25,6 +25,9 @@ async function undo(app: App) {
   await app.waitFor('id:paper-menu', { state: 'gone' })
 }
 const box = (app: App, id: string) => app.layout('id:' + id)!
+// A step a native host does not take yet resolves false, so what needs it is left to the headless run.
+const taken = (step: Promise<void>) => step.then(() => true, (e: { code?: string }) => {
+  if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED') return false; throw e })
 // A folder of documents for one test, beside the project and removed when the test ends.
 async function inFolder(body: (root: string) => Promise<void>) {
   const root = resolve(`.typedown-ui-${randomUUID()}`)
@@ -65,7 +68,6 @@ test('editing shortcuts produce Markdown and survive switching documents', async
   await app.type('id:rich', 'Second')
   // There is no strip of tabs: the open documents are listed above the files, the active one marked.
   expect(app.shows('id:tab-strip')).toBe(false)
-  await app.press('id:side-files')
   await app.waitFor('id:doc-1')
   expect([app.accessibility('id:doc-1')?.selected, app.count('id:doc-mark'), app.shows('id:doc-close-1')])
     .toEqual([true, 1, true])
@@ -183,13 +185,16 @@ test('source edits, focus mode, Preferences and quick open use native controls',
   // The pointer rests on the status pill after pressing its button. Hovering shows the pill, so it moves away first.
   await app.hover('id:rich')
   await app.keyboard.press('f8')
-  expect(app.shows('id:side')).toBe(false)
+  expect([app.shows('id:side'), app.shows('id:outline-rail')]).toEqual([false, false])
   await app.waitUntil(() => app.viewStyle('id:status')?.opacity === 0)
   await app.keyboard.press('escape')
-  expect(app.shows('id:do-settings')).toBe(true)
+  expect([app.shows('id:do-settings'), app.shows('id:outline-rail')]).toEqual([true, true])
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
-  for (const id of ['autosave', 'restore', 'lang-system', 'history']) expect(app.shows('id:' + id)).toBe(true)
+  for (const id of ['autosave', 'restore', 'lang-system', 'show-hidden', 'history']) {
+    expect(app.shows('id:' + id)).toBe(true)
+  }
+  expect(app.accessibility('id:show-hidden')?.checked).toBe('false')
   expect(app.accessibility('id:autosave')?.checked).toBe('false')
   await app.press('id:autosave')
   expect(app.accessibility('id:autosave')?.checked).toBe('true')
@@ -516,14 +521,13 @@ test('replacing one match at a time follows the caret, and the source editor rep
   expect(app.value('id:source')).toBe('海岸 🌊海岸海岸')
 }, 20000)
 
-test('documents close from their list after asking on a card of TypeDown’s own, and the title opens Quick Open',
+test('documents close from their list after asking on a card of TypeDown’s own, and the title is typed over in place',
   async () => {
   const app = await launch()
   await app.type('id:rich', 'one')
   expect(app.shows('id:dirty')).toBe(true)
   await app.keyboard.press('mod+n')
   await app.type('id:rich', 'two')
-  await app.press('id:side-files')
   await app.waitFor('id:doc-1')
   // The edited documents wear the amber dot in the list and beside the title.
   expect(['doc-dirty-0', 'doc-dirty-1', 'dirty'].map(id => app.shows('id:' + id))).toEqual([true, true, true])
@@ -568,12 +572,22 @@ test('documents close from their list after asking on a card of TypeDown’s own
   expect(app.texts().includes('one')).toBe(true)
   // Not one dialog or menu of the system's came up.
   expect([app.dialogs().length, app.menu()]).toEqual([0, null])
-  // The title in the bar switches documents in Quick Open, the open ones first.
+  // The title in the bar is typed over in place. Escape leaves it as it was; Return names the draft, which its
+  // first save then offers.
   expect(app.accessibility('id:doc-title')?.label).toBe('未命名')
   await app.press('id:doc-title')
-  await app.waitFor('id:chooser')
-  expect(app.texts()).toContain('已打开文稿')
+  await app.waitFor('id:doc-title-input')
+  expect(app.value('id:doc-title-input')).toBe('未命名')
   await app.keyboard.press('escape')
+  await app.waitFor('id:doc-title-input', { state: 'gone' })
+  expect(app.accessibility('id:doc-title')?.label).toBe('未命名')
+  await app.press('id:doc-title')
+  await app.waitFor('id:doc-title-input')
+  await app.clear('id:doc-title-input')
+  await app.type('id:doc-title-input', '周记')
+  await app.submit('id:doc-title-input')
+  await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周记')
+  expect([app.accessibility('id:doc-0')?.label, app.shows('id:doc-title-input')]).toEqual(['周记', false])
   await app.waitFor('id:files-empty')
   // The sidebar folds away from its own header and comes back from the top left of the page.
   await app.press('id:do-sidebar')
@@ -614,11 +628,14 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
   await app.keyboard.press('left')
   expect(app.accessibility('id:menu-tab-view')?.selected).toBe(true)
   expect(app.accessibility('id:menu-typewriter')).toMatchObject({ role: 'menuitemcheckbox', checked: 'false' })
-  for (const id of ['palette', 'sidebar', 'outline', 'files', 'source', 'focus', 'stats']) expect(app.shows('id:menu-' + id)).toBe(true)
+  for (const id of ['palette', 'sidebar', 'outline', 'source', 'focus', 'stats']) {
+    expect(app.shows('id:menu-' + id)).toBe(true)
+  }
+  expect(app.shows('id:menu-files')).toBe(false)
   expect(app.shows('id:menu-read')).toBe(false)
   await app.keyboard.press('end')
   await app.keyboard.press('home')
-  for (let i = 0; i < 6; i++) await app.keyboard.press('down')
+  for (let i = 0; i < 5; i++) await app.keyboard.press('down')
   // The menu has the keyboard: a letter typed meanwhile goes nowhere, and the document does not take the keys
   // back when the window changes size under the menu.
   await app.keyboard.press('q')
@@ -656,35 +673,48 @@ test('the corners are quiet: the menu and the title above, two tools at the righ
   // The window opens within the screen, so a small one makes it smaller than it asked for: it is measured.
   const { width, height } = box(app, 'shell')
   // Top left of the page: the menu. In the middle the title, with nothing else beside it. Top right: find and
-  // the source switch, which end the title bar. Only the buttons the system draws for the window may follow.
+  // the source switch, which end the page's title bar; the outline's rail follows.
   const page = box(app, 'rich'), menu = box(app, 'menu'), title = box(app, 'doc-title')
-  const find = box(app, 'do-find'), source = box(app, 'do-source')
+  const find = box(app, 'do-find'), source = box(app, 'do-source'), rail = box(app, 'outline-rail')
   expect(menu.x - page.x).toBeLessThan(16)
   expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
   expect([title.x > menu.x + menu.width, title.x + title.width < find.x]).toEqual([true, true])
   expect(source.x - (find.x + find.width)).toBeGreaterThan(-0.5)
   expect(source.x - (find.x + find.width)).toBeLessThan(8)
   expect([find.y, source.y].every(y => Math.abs(y - menu.y) < 0.5)).toBe(true)
-  expect(width - (source.x + source.width)).toBeLessThan(200)
+  expect(rail.x - (source.x + source.width)).toBeLessThan(24)
+  expect([rail.width, Math.abs(rail.x + rail.width - width) < 0.5, page.x + page.width < rail.x + 0.5]).toEqual([232,
+    true, true])
   expect(['tab-strip', 'do-new', 'do-more', 'do-sidebar'].map(id => app.shows('id:' + id)))
     .toEqual([false, false, false, true])
   expect([app.accessibility('id:doc-title')?.label, app.accessibility('id:do-find')?.label]).toEqual(['未命名', '查找'])
-  // The sidebar's header holds the two views as icons and the switch that folds it, on the line of the page's.
-  const outline = box(app, 'side-outline'), files = box(app, 'side-files'), fold = box(app, 'do-sidebar')
-  expect([app.accessibility('id:side-outline')?.label, app.accessibility('id:side-files')?.label]).toEqual(['大纲', '文件'])
-  expect(app.accessibility('id:side-outline')?.selected).toBe(true)
-  expect(Math.abs(outline.y + outline.height / 2 - (menu.y + menu.height / 2))).toBeLessThan(1)
-  expect([files.x > outline.x + outline.width - 0.5, fold.x > files.x + files.width]).toEqual([true, true])
-  expect(fold.x + fold.width).toBeLessThan(box(app, 'side').x + box(app, 'side').width)
-  // Bottom right: the count's capsule and nothing beside it. It alone stays a pill.
+  // The files' header holds only the switch that folds them, and the rail's its name and its own switch, both on
+  // the line of the page's. The rail is the page's paper behind a hairline.
+  const fold = box(app, 'do-sidebar'), shut = box(app, 'do-outline'), side = box(app, 'side')
+  const middle = (b: { y: number; height: number }) => b.y + b.height / 2
+  for (const tool of [fold, shut]) expect(Math.abs(middle(tool) - middle(menu))).toBeLessThan(1)
+  expect([fold.x + fold.width < side.x + side.width, shut.x > rail.x, shut.x + shut.width < rail.x + rail.width + 0.5])
+    .toEqual([true, true, true])
+  expect([app.accessibility('id:do-sidebar')?.label, app.accessibility('id:do-outline')?.label]).toEqual(['文件侧栏',
+    '大纲'])
+  expect(app.texts()).toContain('大纲')
+  expect(app.viewStyle('id:outline-rail')?.borderWidths).toEqual([0, 0, 0, 1])
+  expect(app.viewStyle('id:outline-rail')?.backgroundColor).toBe(app.viewStyle('id:shell')?.backgroundColor)
+  // Bottom right of the page: the count's capsule and nothing beside it. It alone stays a pill.
   const status = box(app, 'status'), stats = box(app, 'stats')
   expect(app.texts().some(text => /^\d+ 字 · \d+ 分钟$/.test(text))).toBe(true)
   expect(status.width - stats.width).toBeLessThan(3)
   expect(app.viewStyle('id:status')?.cornerRadii?.[0]).toBeGreaterThan(13)
-  expect([width - (status.x + status.width), height - (status.y + status.height)].every(gap => gap > 8 && gap < 24))
+  expect([rail.x - (status.x + status.width), height - (status.y + status.height)].every(gap => gap > 8 && gap < 24))
     .toBe(true)
+  // Typewriter Mode says so in the capsule, and a press on its name turns it off.
+  await app.keyboard.press('f9')
+  await app.waitFor('id:typewriter-badge')
+  expect(app.texts()).toContain('打字机')
+  await app.press('id:typewriter-badge')
+  await app.waitFor('id:typewriter-badge', { state: 'gone' })
   // Bottom left: one settings icon. Versions and the palette are in the menu, the ways of writing in the popover.
-  const settings = box(app, 'do-settings'), side = box(app, 'side')
+  const settings = box(app, 'do-settings')
   expect(settings.x).toBeGreaterThan(side.x)
   expect(settings.y + settings.height).toBeGreaterThan(height - 16)
   expect(app.accessibility('id:do-settings')?.label).toBe('设置')
@@ -731,7 +761,6 @@ test('long titles stay on one line in the bar and in the list of open documents,
     expect(app.count('id:outline-mark')).toBe(1)
     await app.type('id:rich', 'x')
     await app.waitFor('id:dirty')
-    await app.press('id:side-files')
     await app.waitFor('id:doc-4')
     const check = (width: number, live: number) => {
       const side = box(app, 'side'), rows = names.map((_, i) => box(app, `doc-${i}`))
@@ -773,7 +802,6 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     await writeFile(join(root, '山湖.md'), '# 山湖\n\nLake')
     const app = await launch()
     // No folder is open at first: the pane says so, and offers to open one.
-    await app.press('id:side-files')
     await app.waitFor('id:files-empty')
     expect([app.shows('id:tree'), app.shows('id:close-folder')]).toEqual([false, false])
     expect(app.texts()).toContain('还没有打开文件夹')
@@ -795,7 +823,7 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     expect(app.texts()).toContain(basename(root))
     const ids = ['new-note', 'new-folder', 'open-folder', 'close-folder'], tools = ids.map(id => box(app, id))
     tools.forEach((tool, i) => { if (i) expect(tool.x).toBeGreaterThan(tools[i - 1].x + tools[i - 1].width - 0.5) })
-    expect(ids.map(id => app.accessibility('id:' + id)?.label)).toEqual(['新建文稿…', '新建文件夹…', '切换文件夹…',
+    expect(ids.map(id => app.accessibility('id:' + id)?.label)).toEqual(['新建文稿', '新建文件夹', '切换文件夹…',
       '退出文件夹'])
     // The untitled document is not in the folder, so it is listed above it with the open documents.
     expect([app.accessibility('id:doc-0')?.label, app.shows('id:open-new')]).toEqual(['未命名', true])
@@ -823,20 +851,31 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     expect(app.accessibility('id:menu-parent')?.label).toBe('打开上级文件夹')
     await app.press('id:menu-parent')
     await app.waitFor('id:file-山湖.md')
-    // A note is named on a card. A taken name is refused there, and the card stays for another.
+    // A note is named in a row of its own in the tree, the name chosen up to its extension, so a key typed takes
+    // its place. A taken name is refused under the folder's name, and the row stays for another.
     await app.press('id:new-note')
-    await app.waitFor('id:confirm-input')
-    expect(app.texts()).toContain('新建文稿')
-    await app.type('id:confirm-input', '山湖')
-    await app.press('id:confirm-primary')
-    await app.waitFor('id:confirm-problem')
+    await app.waitFor('id:naming-input')
+    expect([app.value('id:naming-input'), app.shows('id:confirm-input')]).toEqual(['未命名.md', false])
+    await app.keyboard.press('x')
+    await app.waitUntil(() => app.value('id:naming-input') === 'x.md')
+    await app.clear('id:naming-input')
+    await app.type('id:naming-input', '山湖')
+    await app.submit('id:naming-input')
+    await app.waitFor('id:naming-problem')
     expect(app.texts()).toContain('同名文件或文件夹已存在')
-    await app.clear('id:confirm-input')
-    await app.type('id:confirm-input', '周报')
-    await app.submit('id:confirm-input')
+    await app.clear('id:naming-input')
+    await app.type('id:naming-input', '周报')
+    await app.submit('id:naming-input')
     await app.waitFor('id:file-周报.md')
     await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周报.md')
-    expect(app.shows('id:confirm-input')).toBe(false)
+    expect([app.shows('id:naming-input'), app.shows('id:naming-problem')]).toEqual([false, false])
+    // A folder is named the same way, and Escape leaves nothing made.
+    await app.press('id:new-folder')
+    await app.waitFor('id:naming-input')
+    expect(app.value('id:naming-input')).toBe('新建文件夹')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:naming-input', { state: 'gone' })
+    expect((await readdir(root)).sort()).toEqual(['山湖.md', '归档', '周报.md', '草稿'].sort())
     // The note that is open wears the mark of the tree's active row.
     expect([app.count('id:file-mark'), app.accessibility('id:file-周报.md')?.selected]).toEqual([1, true])
     // The menu of a row is TypeDown's too, from the right button and from the row's ⋯.
@@ -873,6 +912,12 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     await app.keyboard.press('enter')
     await app.waitFor('id:dirty', { state: 'gone' })
     expect([app.texts().includes('unsaved'), await readFile(join(root, '月报.md'), 'utf8')]).toEqual([false, ''])
+    // One press on a note opens it; one on a folder opens or closes it.
+    await app.press('id:file-山湖.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '山湖.md')
+    expect(app.accessibility('id:file-山湖.md')?.selected).toBe(true)
+    await app.press('id:file-月报.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '月报.md')
     // Leaving the folder is one press. Nothing holds TypeDown in it, and the session remembers none.
     await app.press('id:close-folder')
     await app.waitFor('id:files-empty')
@@ -924,8 +969,8 @@ test('Quick Open narrows to the notes that hold the query, and Return on a typed
     // Opening the folder opened no other note: the one in it is marked in the tree, and no other is open.
     expect([app.accessibility('id:doc-title')?.label, app.count('id:file-mark'), app.shows('id:open-docs')]).toEqual([
       '山湖.md', 1, false])
-    // With the tree out of sight, these two names are on screen only as rows of Quick Open.
-    await app.press('id:side-outline')
+    // With the files folded away, these two names are on screen only as rows of Quick Open.
+    await app.press('id:do-sidebar')
     await app.waitFor('id:tree', { state: 'gone' })
     const rows = () => ['周报.md', '月报.md'].filter(name => app.texts().includes(name)).join()
     expect(rows()).toBe('')
@@ -947,6 +992,191 @@ test('Quick Open narrows to the notes that hold the query, and Return on a typed
     await app.keyboard.press('escape')
   }), 30000)
 
+test('the files and the outline fold on their own, and a narrow window or Focus Mode puts the outline away',
+  async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '# 雪山\n\ntext\n\n## 山脚\n\nLake' })
+  await app.waitFor('id:heading-1')
+  // The page stands between the two, and the source's scroll bar runs down the page's right edge.
+  const side = box(app, 'side'), rail = box(app, 'outline-rail'), page = box(app, 'rich')
+  expect([page.x > side.x + side.width - 3, page.x + page.width < rail.x + 0.5]).toEqual([true, true])
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:source')
+  const source = box(app, 'source')
+  expect([Math.abs(source.x - page.x) < 0.5, Math.abs(source.x + source.width - rail.x) < 0.5]).toEqual([true, true])
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  // Each folds with its key or its switch, and the other stays.
+  await app.keyboard.press('mod+shift+o')
+  await app.waitFor('id:outline-rail', { state: 'gone' })
+  expect([app.shows('id:side'), app.shows('id:do-outline')]).toEqual([true, true])
+  await app.press('id:do-outline')
+  await app.waitFor('id:outline-rail')
+  await app.keyboard.press('mod+shift+l')
+  await app.waitFor('id:side', { state: 'gone' })
+  expect(app.shows('id:outline-rail')).toBe(true)
+  await app.press('id:do-sidebar')
+  await app.waitFor('id:side')
+  await app.waitUntil(() => /"showFiles":true/.test(app.storage().preferences ?? '') &&
+    /"showOutline":true/.test(app.storage().preferences ?? ''))
+  // A window narrower than 980 points leaves the rail out; its switch shows it for a while, and that is not kept.
+  await app.setViewport(900, 700)
+  await app.waitFor('id:outline-rail', { state: 'gone' })
+  await app.press('id:do-outline')
+  await app.waitFor('id:outline-rail')
+  await app.press('id:do-outline')
+  await app.waitFor('id:outline-rail', { state: 'gone' })
+  await app.setViewport(1090, 750)
+  await app.waitFor('id:outline-rail')
+  // Focus Mode puts both away, and brings them back as they were.
+  await app.keyboard.press('f8')
+  await app.waitFor('id:outline-rail', { state: 'gone' })
+  expect(app.shows('id:side')).toBe(false)
+  await app.keyboard.press('f8')
+  await app.waitFor('id:outline-rail')
+  expect(app.shows('id:side')).toBe(true)
+}, 30000)
+
+test('a heading with headings under it folds them in the outline, and the mark follows the page as it is read',
+  async () => {
+  const app = await launch()
+  const filler = (name: string) => Array.from({ length: 30 }, (_, i) => `${name} 的第 ${i + 1} 段。`).join('\n\n')
+  await app.paste('id:rich', { text: ['# 甲', filler('甲'), '## 甲一', filler('甲一'), '## 甲二', filler('甲二'), '# 乙',
+    filler('乙')].join('\n\n') })
+  await app.waitFor('id:heading-3')
+  // The chevron of a parent folds what is under it, and the rows that stay keep their places in the document.
+  expect(app.accessibility('id:heading-0')?.expanded).toBe(true)
+  await app.press('id:heading-fold-0')
+  await app.waitFor('id:heading-1', { state: 'gone' })
+  expect([app.shows('id:heading-2'), app.shows('id:heading-3'), app.accessibility('id:heading-0')?.expanded])
+    .toEqual([false, true, false])
+  await app.press('id:heading-fold-0')
+  await app.waitFor('id:heading-2')
+  // Pressing a row takes the page there; reading on moves the mark with the page, the caret left behind.
+  await app.press('id:heading-0')
+  await app.waitUntil(() => app.accessibility('id:heading-0')?.selected === true)
+  // The jump lands in a few steps, and reading starts once it has. A wheel scrolls without moving the caret.
+  await app.wait(1600)
+  if (!await taken(app.wheel('id:rich', { x: 0, y: 2400 }))) return
+  await app.waitUntil(() => [1, 2].some(i => app.accessibility('id:heading-' + i)?.selected === true),
+    { timeout: 4000 })
+  expect(app.count('id:outline-mark')).toBe(1)
+}, 30000)
+
+test('a picture from the web loads only while Preferences allow it, and a blocked one is a badge with its address',
+  async () => {
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
+    storage: { preferences: JSON.stringify({ remoteImages: false }) } })
+  const url = 'https://example.invalid/hill.webp'
+  // Headless, the picture fails as a device would report it; a native host asks the web, which never answers.
+  const stubbed = await taken(app.failImages('https://example.invalid/*'))
+  await app.paste('id:rich', { text: `前文\n\n![山](${url})\n\n后文` })
+  await app.waitFor('id:picture-badge')
+  // Views inside the document are read out as its text, so the badge is checked by what it shows.
+  expect(app.texts()).toContain('山 · 远程图片已在设置中关闭')
+  if (stubbed) expect(app.requests().some(request => request.url.includes('example.invalid'))).toBe(false)
+  await app.press('id:picture-copy')
+  await app.waitUntil(() => app.clipboard() === url)
+  // Allowed, it is asked for, and one that does not come is the same badge saying so. The Markdown stays.
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-writing')
+  await app.waitFor('id:remote-images')
+  expect([app.accessibility('id:remote-images')?.checked, app.accessibility('id:open-links')?.checked]).toEqual([
+    'false', 'true'])
+  await app.press('id:remote-images')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  if (stubbed) await app.waitUntil(() => app.texts().includes('山 · 图片无法加载'))
+  expect(await source(app)).toBe(`前文\n\n![山](${url})\n\n后文`)
+}, 30000)
+
+test('a link opens in the browser from its card while Preferences allow it, and offers its address to copy when not',
+  async () => {
+  const app = await launch(), url = 'https://example.org/lake'
+  await app.paste('id:rich', { text: `前文 [山湖的网站](${url})` })
+  expect(app.openedUrls()).toEqual([])
+  // With the caret in the link, its card has the browser beside the address.
+  await app.keyboard.press('left')
+  await app.keyboard.press('mod+k')
+  await app.waitFor('id:link-card')
+  expect(app.value('id:url')).toBe(url)
+  await app.press('id:link-open')
+  await app.waitUntil(() => app.openedUrls().includes(url))
+  await app.press('label:关闭')
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-writing')
+  await app.press('id:open-links')
+  expect(app.accessibility('id:open-links')?.checked).toBe('false')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  // Turned off, nothing leaves the window: the address is there to copy.
+  await app.keyboard.press('mod+k')
+  await app.waitFor('id:link-card')
+  expect([app.shows('id:link-open'), app.shows('id:link-copy'), app.openedUrls().length]).toEqual([false, true, 1])
+  await app.press('id:link-copy')
+  await app.waitUntil(() => app.clipboard() === url)
+  await app.press('label:关闭')
+  await app.waitFor('id:link-card', { state: 'gone' })
+  expect(await source(app)).toBe(`前文 [山湖的网站](${url})`)
+}, 30000)
+
+test('the title in the bar renames a saved note on disk, and the tree and the list follow', () =>
+  inFolder(async root => {
+    await writeFile(join(root, '旧名.md'), '# 旧名\n\nText')
+    const app = await launch()
+    await openPath(app, root)
+    await app.waitFor('id:file-旧名.md')
+    await app.press('id:file-旧名.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '旧名.md')
+    await app.press('id:doc-title')
+    await app.waitFor('id:doc-title-input')
+    // The name is chosen up to its extension.
+    expect(app.value('id:doc-title-input')).toBe('旧名.md')
+    await app.keyboard.press('x')
+    await app.waitUntil(() => app.value('id:doc-title-input') === 'x.md')
+    await app.clear('id:doc-title-input')
+    await app.type('id:doc-title-input', '新名')
+    await app.submit('id:doc-title-input')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '新名.md')
+    await app.waitFor('id:file-新名.md')
+    expect([await readdir(root), app.shows('id:file-旧名.md'), await readFile(join(root, '新名.md'), 'utf8')])
+      .toEqual([['新名.md'], false, '# 旧名\n\nText'])
+    // A taken name is said, and the file stays as it was.
+    await writeFile(join(root, '别的.md'), '')
+    await app.press('id:doc-title')
+    await app.waitFor('id:doc-title-input')
+    await app.clear('id:doc-title-input')
+    await app.type('id:doc-title-input', '别的')
+    await app.submit('id:doc-title-input')
+    await app.waitFor('id:toast')
+    expect((await readdir(root)).sort()).toEqual(['别的.md', '新名.md'])
+    expect(app.accessibility('id:doc-title')?.label).toBe('新名.md')
+  }), 30000)
+
+test('finding in the folder lists each line with the words found marked, and a press opens the note there', () =>
+  inFolder(async root => {
+    const lines = Array.from({ length: 60 }, (_, i) => `第 ${i + 1} 段。`).join('\n\n')
+    await writeFile(join(root, '湖.md'), `# 湖\n\n${lines}\n\n湖面上有雾 Mist on the lake\n\n${lines}`)
+    await writeFile(join(root, '山.md'), '# 山\n\nNo fog here')
+    const app = await launch()
+    await openPath(app, root)
+    await app.waitFor('id:file-湖.md')
+    await app.keyboard.press('mod+shift+f')
+    await app.waitFor('id:chooser')
+    await app.type('label:在文件夹的 Markdown 文稿中查找', 'mist')
+    await app.waitFor('id:hit-0')
+    expect([app.shows('id:hit-1'), app.texts().includes('123')]).toEqual([false, true])
+    expect(app.texts().some(text => text.includes('Mist') && text.includes('湖面上有雾'))).toBe(true)
+    await app.keyboard.press('enter')
+    await app.waitFor('id:panel', { state: 'gone' })
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '湖.md')
+    // The words found are selected where they stand, far down the note: a key typed takes their place.
+    await app.wait(300)
+    await app.keyboard.press('x')
+    expect((await source(app))?.includes('湖面上有雾 x on the lake')).toBe(true)
+  }), 30000)
 
 test('a slash at the start of a line offers blocks in either language, and Return puts the chosen one in', async () => {
   const app = await launch()
@@ -1014,7 +1244,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+,')
   await app.waitFor('id:preferences')
   const pages = ['general', 'appearance', 'writing', 'shortcuts', 'export', 'about']
-  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.label)).toEqual(['通用', '外观与排版', '写作与编辑', '快捷键',
+  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.label)).toEqual(['通用', '外观与排版', '写作与隐私', '快捷键',
     '导出', '关于'])
   expect(pages.map(id => app.accessibility('id:prefs-' + id)?.selected)).toEqual([true, false, false, false, false, false])
   // They cover the whole window, the sidebar too, and the way back is at the top left.
@@ -1026,7 +1256,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.7 \(8\) · NSH \d+\.\d+\.\d+$/)
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.8 \(9\) · NSH \d+\.\d+\.\d+$/)
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
   // Keys are named as the platform names them.

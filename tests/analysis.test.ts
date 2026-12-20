@@ -27,6 +27,19 @@ test('source outline reads ATX and setext headings outside fences with UTF-16 of
   expect(buildIndex('#NoSpace\n#\n####### too many\nText\n\n===').headings).toEqual([])
 })
 
+test('front matter at the head of a file, YAML or TOML, holds no heading in either outline', () => {
+  const yaml = '---\ntitle: 湖\ntags: [a]\n---\n\n# 正文\n\nText\n---\n'
+  const titles = (source: string) => buildIndex(source).headings.map(h => [h.level, h.title])
+  expect(buildIndex(yaml).headings).toEqual([{ level: 1, title: '正文', pos: yaml.indexOf('# 正文') },
+    { level: 2, title: 'Text', pos: yaml.indexOf('Text') }])
+  expect(buildIndex(createDocument(yaml).editor).headings.map(h => [h.level, h.title])).toEqual([[1, '正文'],
+    [2, 'Text']])
+  expect([titles('+++\ntitle = "湖"\n+++\n## 二\n'), titles('---\na: 1\n...\n# 一'), titles('Intro\n---\n')])
+    .toEqual([[[2, '二']], [[1, '一']], [[2, 'Intro']]])
+  // Rules around a heading after a blank line are rules, not front matter.
+  expect(titles('---\n\n# 一\n\n---\n')).toEqual([[1, '一']])
+})
+
 test('words and code points are counted alike in source and rich text, apart from UTF-16 match ranges', () => {
   const text = 'abc_123中文😀あア한𠀀 café e\u0301'
   const editor = editorFor({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })

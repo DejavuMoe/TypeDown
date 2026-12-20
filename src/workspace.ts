@@ -1,23 +1,26 @@
 import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'; import { fileURLToPath } from 'url'
-import { Clipboard, Picker, Storage, batch, colorScheme, signal, type Bounds, type Point, type ViewRef } from 'nsh'
+import { Clipboard, Picker, Storage, batch, colorScheme, openUrl, signal, windowSize, type Bounds, type Point,
+  type ViewRef } from 'nsh'
 import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink, setNodeAttribute,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
   type RichNodeJSON, type TreeItem } from 'nsh/base'
 import { Application, Menu, moveToTrash, revealPath } from 'nsh/desktop'
-import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, jumpTo, spaceCjk,
+import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, gliding, jumpTo, spaceCjk,
   type DocumentIndex, type Extent } from './analysis'
 import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
   type Target } from './commands'
-import { basename, collectMarkdown, createEntry, documentStamp, exists, importImage, isConflict, isFolder,
-  isMarkdownFile, isMissing, listFolder, listRecoveries, listVersions, moveVersions, parentPath, pickSave,
-  readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameStamp, saveFile, uniqueId,
+import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, importImage, isConflict,
+  isFolder, isMarkdownFile, isMissing, listFolder, listRecoveries, listVersions, moveVersions, parentPath, pickSave,
+  pictureKinds, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameStamp, saveFile, uniqueId,
   writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
 import { contextBundle, exportDocument, type Format } from './export'
 import { createDocument, resolve, sizeOf, type MarkdownDocument } from './markdown'
+import { lightbox } from './picture'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
+// `middle` is where the text in the middle of the source view starts, once it was scrolled.
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
-  text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string }
+  text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string; middle?: number }
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
 type Panel = 'open' | 'folder' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'stats' | null
 // The pages of Preferences, which take the window's place while they are open.
@@ -28,7 +31,11 @@ export type Slash = { query: string; from: number; to: number }
 // answer while the card stays open, so a refused name can be corrected in place.
 export type Ask = { title: string; description?: string; primary: string; discard?: string; input?: string
   placeholder?: string; stem?: number; act?: (value: string) => unknown }
-export type MenuState = { kind: 'main' | 'table' | 'file'; at: ViewRef | Point | Bounds; target?: Target }
+export type MenuState = { kind: 'main' | 'table' | 'file' | 'recent'; at: ViewRef | Point | Bounds; target?: Target }
+// A note or a folder being named in its row of the tree, before it exists, with the name it is offered.
+export type Naming = { dir: string; directory: boolean; name: string }
+// A link shown under the pointer, to be copied or opened, when it is not followed at once.
+export type Peek = { href: string; at?: Point }
 export type EditRole = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
 type Picture = { name: string; data: Uint8Array | string }; export type Mode = Rich | Source
 export type Tab = ReturnType<typeof createTab>; export type Workspace = ReturnType<typeof createWorkspace>
@@ -48,43 +55,51 @@ function release(view?: Mode) {
 }; export function createTab(pending: string | null | undefined = '', file = '', stamp?: Stamp, id = uniqueId()) {
   const path = signal(file), mode = signal<Mode>(), dirty = signal(false), conflict = signal(false)
   const saving = signal(false), index = signal<DocumentIndex>(), outlineRow = signal(-1), gone = signal(false)
-  const state = { id, serial: 0, offset: 0, position: 0, composing: false, closed: false, stamp,
-    reveal: undefined as number[] | undefined, saved: pending ?? null,
+  // The name a draft was given in the title bar, before it has a file.
+  const draftName = signal('')
+  // `anchor` is the place a view that was just switched to opens on, in the middle of the page.
+  const state = { id, serial: 0, offset: 0, position: 0, composing: false, closed: false, stamp, jumped: 0,
+    reveal: undefined as number[] | undefined, anchor: undefined as number | undefined, saved: pending ?? null,
     saveTask: undefined as Promise<boolean> | undefined,
     autoTimer: undefined as Timer | undefined, recoveryTimer: undefined as Timer | undefined }
-  let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true
+  let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true, asleep = false
   const deferred = () => pending === null
   async function load() { const current = guard(), data = await readDocument(path())
     if (current() && deferred()) [pending, state.saved, state.stamp] = [data.source, data.source, data.stamp]
   }; function guard() {
     const at = path(), { serial, stamp } = state, same = () => serial === state.serial && stamp === state.stamp
     return () => !state.closed && !state.composing && at === path() && same()
-  }; const title = () => path() ? basename(path()) : t('未命名', 'Untitled'); function view() {
+  }; const title = () => path() ? basename(path()) : draftName() || t('未命名', 'Untitled'); function view() {
     if (pending === null) throw Error('Document has not loaded.')
-    // A document opens with its caret in the first block, so the outline marks that section from the start.
-    if (!mode()) { const first = rich(pending ?? '', path()); state.position = first.doc.editor.selection.head ?? 0
-      mode.set(first) } pending = undefined; return mode()!
+    // A document opens with its caret in the first block, so the outline marks that section from the start. One
+    // woken from its rest gets back the caret it had.
+    if (!mode()) { const first = rich(pending ?? '', path())
+      if (asleep) jumpTo(first.doc.editor, state.position); else state.position = first.doc.editor.selection.head ?? 0
+      asleep = false; mode.set(first) } pending = undefined; return mode()!
   }; const editor = (v = view()) => v.kind === 'rich' ? v.doc.editor : null; function snapshot(): string {
     if (pending != null) return pending; const v = view(); if (v.kind === 'rich') return v.doc.snapshot()
     return v.initial === v.text ? v.original : v.bom + v.text.replace(/\n/g, v.eol)
-  }; function switchView(v: Mode, offset = 0) {
+  }; function switchView(v: Mode, offset = 0, anchor?: number) {
     cancelReach(); stale = true; state.position = v.kind === 'rich' ? v.doc.editor.selection.head ?? 0 : v.start
-    state.offset = offset; batch(() => { mode.set(v); refresh() })
-  }; function changeMode() { const v = view(); if (state.composing) return; if (v.kind === 'rich') {
-      const original = snapshot(), bom = original.startsWith('\uFEFF') ? '\uFEFF' : ''
+    Object.assign(state, { offset, anchor }); batch(() => { mode.set(v); refresh() })
+  } // The other view opens on what this one showed: the text in the middle of the page stays in its middle.
+  function changeMode() { const v = view(); if (state.composing) return; if (v.kind === 'rich') {
+      const original = snapshot(), bom = original.startsWith('\uFEFF') ? '\uFEFF' : '', index = refresh()
       const text = original.slice(bom.length).replace(/\r\n?/g, '\n'), eol = /\r\n?|\n/.exec(original)?.[0] ?? '\n'
-      const start = mapCaret(refresh(), text, v.doc.editor.selection.head ?? 0, true)
+      const start = mapCaret(index, text, v.doc.editor.selection.head ?? 0, true), seen = v.extent
+      const middle = v.ref && seen ? v.doc.editor.posAtCoords({ x: 0, y: seen.top + seen.height / 2 }) : null
       return switchView({ kind: 'source', original, bom, text, eol, initial: text, start, previous: v,
-        previousOffset: state.offset })
+        previousOffset: state.offset }, 0, middle == null ? undefined : mapCaret(index, text, middle, true))
     }; const previous = v.text === v.initial ? v.previous : undefined, next = previous ?? rich(snapshot(), path())
     const head = v.selections?.at(-1)?.head
     const pos = head ? (refresh().lineStarts?.[head.line] ?? 0) + head.column : state.position
-    const same = previous && pos === v.start
-    if (!same) jumpTo(next.doc.editor, mapCaret(buildIndex(next.doc.editor), v.text, pos, false))
-    switchView(next, same ? v.previousOffset : 0); if (!previous) release(v)
+    const same = previous && pos === v.start, index = same && v.middle == null ? undefined : buildIndex(next.doc.editor)
+    if (!same) jumpTo(next.doc.editor, mapCaret(index!, v.text, pos, false))
+    const anchor = v.middle == null ? undefined : mapCaret(index!, v.text, v.middle, false)
+    switchView(next, same && anchor == null ? v.previousOffset : 0, anchor); if (!previous) release(v)
   }; function reload(source: string, next: Stamp) {
     const old = mode(); Object.assign(state, { serial: state.serial + 1, saved: source, stamp: next })
-    pending = undefined; batch(() => { dirty.set(false); conflict.set(false); gone.set(false) })
+    pending = undefined; asleep = false; batch(() => { dirty.set(false); conflict.set(false); gone.set(false) })
     switchView(rich(source, path())); release(old)
   }; function changed() { const v = mode(); if (v?.kind === 'source' && v.previous && v.text !== v.initial) {
        release(v); v.previous = undefined
@@ -94,36 +109,53 @@ function release(view?: Mode) {
     if (stale) select(state.position); stale = false; return index()!
   }; function select(pos: number) {
     state.position = pos; outlineRow.set(activeHeading(index()?.headings ?? [], pos))
+  } // The section being read, where the view is scrolled to: the outline marks it, and the caret stays put. A
+  // jump on its way is not followed.
+  function follow(pos: number) {
+    if (!gliding() && Date.now() - state.jumped > 400) outlineRow.set(activeHeading(index()?.headings ?? [], pos))
   } // With `glide` the view scrolls there in one smooth motion and rests with the place at that part of it.
   function jump(from: number, to = from, focus = true, glide?: 'start' | 'center') {
     const v = view(); if (state.composing) return; if (focus) v.ref?.focus()
     jumpTo(editor() ?? refresh(), from, to, v.ref, () => v.kind === 'rich' ? v.extent : undefined, glide)
-    select(to)
+    state.jumped = Date.now(); select(to)
   }; function checkpoint(clear = false) {
     clearTimeout(state.recoveryTimer); return recovery = recovery.catch(() => {}).then(async () => {
-      const source = clear || state.closed || !dirty() ? undefined : snapshot()
+      const source = clear || state.closed || !dirty() ? undefined : snapshot(), name = draftName()
       if (source != null && (conflict() || source !== state.saved))
-        return writeRecovery({ id, path: path(), source, stamp: state.stamp })
-      if (source != null) dirty.set(false); return removeRecovery(id) }) }; function dispose() {
+        return writeRecovery({ id, path: path(), source, stamp: state.stamp, ...name && !path() ? { name } : {} })
+      if (source != null) dirty.set(false); return removeRecovery(id) }) }
+  // A clean document out of sight gives its editor back. Its text, caret, scrolling and outline stay, and the
+  // editor is made again from the text when the document is shown; its history of edits goes with it.
+  function hibernate() { const v = mode()
+    if (v?.kind !== 'rich' || v.ref || state.closed || state.composing || dirty() || conflict() || saving() ||
+      state.saveTask) return false
+    pending = v.doc.snapshot(); asleep = true; stale = true; mode.set(undefined); release(v); return true
+  }; function dispose() {
     state.closed = true; for (const timer of [indexing, state.autoTimer, state.recoveryTimer]) clearTimeout(timer)
     release(mode())
-  }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, deferred, load,
-    guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, jump, checkpoint,
-    dispose })
+  }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName,
+    deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump,
+    checkpoint, hibernate, asleep: () => asleep, dispose })
 }; export const home = () => { try { return homedir() || '/' } catch { return '/' } }
 const paths = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter(v => typeof v === 'string' && isAbsolute(v)).slice(0, 32) : []
 const parse = (json: string | null) => { try { return JSON.parse(json || '{}') ?? {} } catch { return {} } }
+const unescape = (text: string) => { try { return decodeURIComponent(text) } catch { return text } }
 // Whether a path is the entry itself or lies inside it. Only Windows reads a backslash as a separator.
 const slash = process.platform === 'windows' ? /^[\\/]/ : /^\//
 export function under(path: string, entry: string) { const base = entry.replace(/[\\/]$/, '')
   return path === entry || path.startsWith(base) && slash.test(path.slice(base.length)) }
 const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
   reveal: revealPath as (path: string) => Promise<unknown>, perform: (role: EditRole) => Menu.perform(role),
-  copy: (text: string): Promise<string> => Clipboard.writeText(text) }
+  copy: (text: string): Promise<string> => Clipboard.writeText(text),
+  browse: (url: string): Promise<{ opened: boolean }> => openUrl(url) }
+// How many documents keep a live editor: the one shown and the one before it. The others rest while clean.
+export const LIVE_TABS = 2
+// Below this width the outline gives the page its room, and comes back only when asked for.
+export const NARROW = 980
 export function createWorkspace(system = desktop) {
   const first = createTab(), active = signal(first), tabs = signal([first]), typewriter = signal(false)
-  const side = signal<'outline' | 'files'>('outline'), focus = signal(false), settings = signal<Section | null>(null)
+  const focus = signal(false), settings = signal<Section | null>(null), peek = signal(false)
   const editing = signal(false), panel = signal<Panel>(null), recent = signal<string[]>([]), ready = signal(false)
   const slash = signal<Slash>(); let section: Section = 'general'
   const toast = signal<{ text: string; warning: boolean }>(), versions = signal<Version[]>([])
@@ -131,10 +163,12 @@ export function createWorkspace(system = desktop) {
   const recentFolders = signal<string[]>([]), chosen = signal<string | null>(null), revealed = signal('')
   const comparison = signal<{ before: string; after: string; label: string }>()
   const confirmDialog = signal<Ask>(), problem = signal(''), menuState = signal<MenuState>()
+  // Why the disk refused the name typed in the tree, shown under the folder's name until it is typed again.
+  const naming = signal<Naming>(), namingProblem = signal(''), renaming = signal(false), linkPeek = signal<Peek>()
   const finder = createFinder(active, tab => changed(tab))
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
   let rootRequest = 0, switchRequest = 0, compareRequest = 0, quitting = false, confirming = false
-  let settle: ((choice: Choice, value: string) => void) | undefined, answering = false
+  let settle: ((choice: Choice, value: string) => void) | undefined, answering = false, used: Tab[] = []
   function notify(text: string, warning = false) { clearTimeout(toastTimer); toast.set({ text, warning })
     toastTimer = setTimeout(() => toast.set(undefined), warning ? 6000 : 2400)
   }; const fail = (error: unknown) => notify(friendlyError(error), true)
@@ -162,9 +196,10 @@ export function createWorkspace(system = desktop) {
     if (by && 'blur' in by) by.blur()
     if (next) ref?.blur(); else if (menuState() && !panel() && !confirmDialog()) ref?.focus()
     menuState.set(next)
-  } // Whether a menu, a card, a panel, Preferences or a field of the find bar has the keyboard. The document
-  // leaves it there.
-  const held = () => !!(menuState() || confirmDialog() || panel() || settings() || finder.typing)
+  } // Whether a menu, a card, a panel, Preferences, a picture shown whole or a field (the find bar's, a name being
+  // typed in the tree or the title bar) has the keyboard. The document leaves it there.
+  const held = () => !!(menuState() || confirmDialog() || panel() || settings() || finder.typing || naming() ||
+    renaming() || linkPeek() || lightbox())
   // Preferences cover the window and keep the document under them as it was: its caret, its scrolling and its
   // history. Closing them gives it the keyboard back. They open at the page they were left on.
   function showSettings(next: Section | null = settings() ? null : section) {
@@ -187,11 +222,13 @@ export function createWorkspace(system = desktop) {
         present(paths(session.folders)), present(paths(session.folders ? [session.folder] : [])),
         present(prefs().restore ? paths(session.paths) : [])])
       batch(() => { recent.set(files); recentFolders.set(places) }); let orphans = 0
-      if (root[0] && await isFolder(root[0]).catch(() => false)) folder.set(root[0])
+      // The folder comes back listed, as it was when chosen, while the documents open.
+      if (root[0] && await isFolder(root[0]).catch(() => false)) { folder.set(root[0]); invoke(() => browse(root[0])) }
       for (const d of [...drafts].reverse()) {
         // A draft whose file is gone stays as an untitled one. No conflict is claimed with a file that is gone.
         const lost = !!d.path && !(await present([d.path])).length, named = !lost && !byPath(d.path)
         const tab = createTab(d.source, named ? d.path : '', lost ? undefined : d.stamp, d.id); tab.saved = null
+        if (!tab.path() && d.name) tab.draftName.set(d.name)
         tab.dirty.set(true); tabs.update(list => [...list, tab]); if (tab.path()) await checkDisk(tab).catch(fail)
         if (lost) { orphans++; await tab.checkpoint().catch(fail) }
       }; const rest = kept.filter(p => !byPath(p) && isMarkdownFile(p)).map(p => createTab(null, p))
@@ -226,14 +263,19 @@ export function createWorkspace(system = desktop) {
       .catch(e => { const lost = isMissing(e) && !tab.closed; if (lost) discard(tab)
         if (lost || latest() && !tab.closed) fail(e) })
     finder.close(false); compareRequest++
-    batch(() => { panel.set(null); menuState.set(undefined); comparison.set(undefined); active.set(tab) })
+    batch(() => { panel.set(null); menuState.set(undefined); comparison.set(undefined); linkPeek.set(undefined)
+      renaming.set(false); active.set(tab) })
     tab.refresh()
     tab.view().ref?.focus(); remember(); if (tab !== current && ready()) invoke(() => checkDisk(tab))
+    used = [tab, ...used.filter(other => other !== tab)]; setTimeout(rest, 0)
+  } // The documents shown longest ago rest once their editors are out of sight.
+  function rest() { used = used.filter(tab => !tab.closed && tabs().includes(tab))
+    for (const tab of used.slice(LIVE_TABS)) if (tab !== active()) tab.hibernate()
   } const cycle = (by: number) => activate(tabs()[(tabs().indexOf(active()) + by + tabs().length) % tabs().length])
   // A file opens in a tab and a folder becomes the one browsed. Neither follows the other on its own.
   async function open(input: string) {
     const path = normalize(input); if (!input) return; if (byPath(path)) return activate(byPath(path)!)
-    try { if (await isFolder(path)) return showSide('files', path)
+    try { if (await isFolder(path)) return showFolder(path)
       if (!isMarkdownFile(path)) throw Error(t('请选择 Markdown 文件', 'Choose a Markdown file'))
       const { source, stamp } = await readDocument(path), existing = byPath(path)
       if (existing) return activate(existing); add(createTab(source, path, stamp)); record(path)
@@ -245,16 +287,25 @@ export function createWorkspace(system = desktop) {
     const list = folders().get(dir) ?? [], more = t('仅显示前 1000 项', 'First 1,000 items only')
     const rows: TreeItem[] = list.map(e => ({ id: e.path, label: e.name, expandable: e.directory,
       children: e.directory ? items(e.path) : undefined }))
-    return list.length < 1000 ? rows : [...rows, { id: dir + '\0', label: more, disabled: true }]
+    // A name being typed for a new note or folder takes the first row of its folder.
+    const typing = naming()?.dir === dir ? [{ id: dir + '\0naming', label: '' }] : []
+    return [...typing, ...rows, ...list.length < 1000 ? [] : [{ id: dir + '\0', label: more, disabled: true }]]
   }; const tree = () => folder() ? items(folder()) : []; function closeFolder() { rootRequest++
-    batch(() => { folder.set(''); folders.set(new Map()); chosen.set(null) }); remember()
+    batch(() => { folder.set(''); folders.set(new Map()); chosen.set(null); naming.set(undefined)
+      namingProblem.set('') }); remember()
   } async function browse(dir = folder(), root = false) { if (!dir) return
-    const request = root ? ++rootRequest : rootRequest, list = await listFolder(dir).catch(e => {
-      if (isMissing(e)) forget(dir); if (isMissing(e) && dir === folder()) closeFolder(); throw e })
+    const request = root ? ++rootRequest : rootRequest, list = await listFolder(dir, 1000, prefs().showHidden)
+      .catch(e => { if (isMissing(e)) forget(dir); if (isMissing(e) && dir === folder()) closeFolder(); throw e })
     if (request !== rootRequest) return
     batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list))
+      if (root) naming.set(undefined)
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
-    remember() }; function showPanel(next: Panel) {
+    remember() } // The tree lists again what it shows, once Preferences changed which folders it keeps out.
+  function rescan() { for (const dir of folders().keys()) invoke(() => browse(dir)) }
+  // A folder opened before leaves the list, or every one but the folder open now does. No folder is touched.
+  function forgetFolder(path: string) { recentFolders.update(all => all.filter(p => p !== path)); remember() }
+  function clearRecentFolders() { recentFolders.set(folder() ? [folder()] : []); remember() }
+  function showPanel(next: Panel) {
     const tab = active(), path = tab.path(); if (next === 'link' && !tab.editor()) return
     if (next === 'search' && !folder()) { next = 'folder'; notify(t('请先打开一个文件夹', 'Open a folder first')) }
     finder.close(false); compareRequest++; if (next !== 'compare') comparison.set(undefined)
@@ -264,11 +315,19 @@ export function createWorkspace(system = desktop) {
       versions.set([]); const list = path ? await listVersions(path) : []
       if (active() === tab && tab.path() === path) versions.set(list) }); if (!next) tab.view().ref?.focus()
   }; const openFolder = () => showPanel('folder')
-  function showSide(next?: 'outline' | 'files', root = folder()) {
-    focus.set(false); configure({ showSide: !!next || !prefs().showSide }); if (next) side.set(next)
-    if (prefs().showSide && side() === 'files' && root) invoke(() => browse(root, root !== folder()))
-  }; function chooseFolder(path: string) { showPanel(null); showSide('files', path)
-  }; function toggleSource() { finder.close(false); cancelReach(); slash.set(undefined); active().changeMode()
+  // The files at the left and the outline at the right open and close on their own. Focus Mode puts both away;
+  // a narrow window keeps the outline away until it is asked for, for as long as the window stays narrow.
+  const narrow = () => windowSize().width < NARROW, filesShown = () => prefs().showFiles && !focus()
+  const outlineShown = () => !focus() && (narrow() ? peek() : prefs().showOutline)
+  function toggleFiles() { const on = !filesShown(); focus.set(false); configure({ showFiles: on })
+    if (on && folder()) invoke(() => browse())
+  } function toggleOutline() { const on = !outlineShown(); focus.set(false)
+    if (narrow()) peek.set(on); else batch(() => { peek.set(false); configure({ showOutline: on }) })
+  } function showFolder(root: string) { focus.set(false); configure({ showFiles: true })
+    if (root) invoke(() => browse(root, root !== folder()))
+  } function chooseFolder(path: string) { showPanel(null); showFolder(path)
+  } // A source switch keeps the place being read: the view opens where the other one stood.
+  function toggleSource() { finder.close(false); cancelReach(); slash.set(undefined); active().changeMode()
   }; function changed(tab: Tab, from?: Mode) {
     if (tab.closed || from && from !== tab.view()) return; tab.changed(); if (active() === tab) finder.edited()
     clearTimeout(tab.recoveryTimer)
@@ -294,8 +353,15 @@ export function createWorkspace(system = desktop) {
     }).finally(() => { tab.saving.set(false); tab.saveTask = undefined }) }
   const overwrite = (path: string) =>
     confirm(t(`替换「${basename(path)}」？`, `Replace “${basename(path)}”?`), path, t('替换', 'Replace'))
-  async function write(tab: Tab, as: boolean) { const original = tab.path()
-    const path = original && !as ? original : await pickSave(original ? basename(original) : `${tab.title()}.md`)
+  // The name a draft is first offered to be saved as: the one given in the title bar, else its first heading of
+  // the first level, made a name every desktop takes.
+  function saveName(tab: Tab) { const own = tab.draftName(); if (own) return isMarkdownFile(own) ? own : own + '.md'
+    const heading = tab.deferred() ? '' : tab.refresh().headings.find(h => h.level === 1)?.title ?? ''
+    const name = heading.replace(/[\\/:*?"<>|\0-\x1f]+/g, ' ').replace(/\s+/g, ' ').slice(0, 80)
+      .replace(/^[.\s]+|[.\s]+$/g, '')
+    try { return entryName(name || tab.title()) + '.md' } catch { return tab.title() + '.md' }
+  } async function write(tab: Tab, as: boolean) { const original = tab.path()
+    const path = original && !as ? original : await pickSave(original ? basename(original) : saveName(tab))
     if (!path || tab.closed) return false
     if (!isMarkdownFile(path)) throw Error(t('请使用 Markdown 文件扩展名', 'Use a Markdown extension'))
     if (byPath(path) && byPath(path) !== tab) throw Error(t('这个文件已作为另一份文稿打开',
@@ -305,7 +371,8 @@ export function createWorkspace(system = desktop) {
     if (tab.closed || tab.composing || tabs().some(other => other !== tab && other.path() === path)) return false
     const serial = tab.serial, source = tab.snapshot(), stamp = await saveFile(path, source, expected)
     Object.assign(tab, { stamp, saved: source }); batch(() => { tab.conflict.set(false); tab.gone.set(false) })
-    owner(tab.mode())?.doc.setPath(path); batch(() => { tab.path.set(path); tab.dirty.set(tab.serial !== serial) })
+    owner(tab.mode())?.doc.setPath(path); batch(() => { tab.path.set(path); tab.dirty.set(tab.serial !== serial)
+      tab.draftName.set('') })
     record(path); if (folders().has(parentPath(path))) invoke(() => browse(parentPath(path)))
     await Promise.all([recordVersion(path, source, undefined, stamp).catch(fail),
       tab.checkpoint(!tab.dirty()).catch(fail)]); return true
@@ -429,7 +496,9 @@ export function createWorkspace(system = desktop) {
     if (!editor || tab.composing) return
     const count = spaceCjk(editor, from === to ? undefined : { from, to })
     notify(count ? t(`已添加 ${count} 处间距`, `Spaces added: ${count}`) : t('没有需要添加的间距', 'No spacing needed'))
-  } async function reveal(hit: Hit, query: string) { const shown = active(); await open(hit.path)
+  } // A match found in the folder: its document opens, glides to it with the match selected, and the line it is
+  // in glows for a moment.
+  async function reveal(hit: Hit, query: string) { const shown = active(); await open(hit.path)
     const tab = active(), v = tab.view(), text = tab.snapshot().replace(/^\ufeff/, '').replace(/\r\n?/g, '\n')
     const fold = text.toLowerCase(), needle = query.toLowerCase()
     const found = fold.indexOf(needle, text.split('\n').slice(0, hit.line).join('\n').length)
@@ -438,10 +507,17 @@ export function createWorkspace(system = desktop) {
     const pos = v.kind === 'source' ? at : mapCaret(tab.refresh(), text, at, false)
     const { from, to } = v.kind === 'source' ? { from: at, to: at + query.length } :
       findMatches(tab.refresh(), query).find(r => r.to > pos) ?? { from: pos, to: pos }
-    tab.jump(from, to); if (tab !== shown) tab.reveal = [from, to] } async function image(list?: Picture[]) {
+    tab.jump(from, to, true, 'center'); if (tab !== shown) tab.reveal = [from, to]; glow(tab, from)
+  } function glow(tab: Tab, pos: number) { const editor = tab.editor(); if (!editor) return
+    try { const at = resolve(editor, pos), attrs = { class: 'bg-amber-400/25' }
+      editor.setDecorations('typedown-reveal', [{ from: at.start, to: at.end, kind: 'inline', attrs }])
+    } catch { return }; setTimeout(() => { const v = tab.mode()
+      // The glow fades from the editor it was put on, if the document is still open, awake and in that view.
+      if (!tab.closed && v?.kind === 'rich' && v.doc.editor === editor) editor.setDecorations('typedown-reveal', [])
+    }, 1800) } async function image(list?: Picture[]) {
     const tab = active(), stop = () => tab.closed || tab.composing || active() !== tab
     list ??= await Promise.all((await Picker.pickFiles({ multiple: true, limit: 16, maxSize: 8 << 20,
-      filters: [{ name: t('图片', 'Images'), extensions: ['png', 'jpg', 'jpeg'] }] }))
+      filters: [{ name: t('图片', 'Images'), extensions: pictureKinds }] }))
       .map(async f => ({ name: f.name, data: new Uint8Array(await f.file?.arrayBuffer() ?? []) })))
     if (!list.length || stop()) return
     if (!tab.path()) notify(t('请先保存文稿，图片将存入它旁边的 assets 文件夹',
@@ -451,8 +527,9 @@ export function createWorkspace(system = desktop) {
       if (v.kind === 'source') v.ref?.insert(`![](${src})`)
       else v.doc.editor.insertContent({ type: 'image', attrs: { src } })
     } } async function drop(uris: string[], files: Picture[] = []) {
-    const paths = uris.map(uri => fileURLToPath(uri)); await receive(paths)
-    await image([...files, ...paths.filter(p => /\.(?:png|jpe?g)$/i.test(p)).map(data => ({ name: '', data }))])
+    const paths = uris.map(uri => fileURLToPath(uri)), pictures = paths.filter(p =>
+      pictureKinds.includes(extname(p).toLowerCase().slice(1))); await receive(paths)
+    await image([...files, ...pictures.map(data => ({ name: '', data }))])
   }; function footnote() { const tab = active(), editor = tab.editor(), head = editor?.selection.head ?? 0
     if (!editor || tab.composing) return
     const { runs, flat } = tab.refresh(), at = resolve(editor, head)
@@ -483,20 +560,60 @@ export function createWorkspace(system = desktop) {
       act: async name => { made = await createEntry(dir, name, directory) } })
     if (choice !== 'primary' || !made) return
     await browse(dir); batch(() => { chosen.set(made); revealed.set(made) }); if (!directory) await open(made)
+  } // A new note or folder inside the open folder is named in a row of its own in the tree, the part before the
+  // extension chosen. Return makes it and opens a note, Escape leaves it unmade. Elsewhere a card asks.
+  async function startNaming(dir: string, directory = false) { const root = folder()
+    if (!root || !under(dir, root)) return createIn(dir, directory)
+    focus.set(false); if (!prefs().showFiles) configure({ showFiles: true }); await browse(dir)
+    const taken = new Set((folders().get(dir) ?? []).map(e => e.name.toLowerCase()))
+    const base = directory ? t('新建文件夹', 'New Folder') : t('未命名', 'Untitled'), ext = directory ? '' : '.md'
+    let name = base + ext; for (let n = 2; taken.has(name.toLowerCase()) && n < 100; n++) name = `${base} ${n}${ext}`
+    batch(() => { namingProblem.set(''); naming.set({ dir, directory, name }); revealed.set(dir + '\0naming') })
+  } function cancelNaming() { if (!naming()) return; batch(() => { naming.set(undefined); namingProblem.set('') })
+    if (!held()) active().view().ref?.focus()
+  } async function finishNaming(input: string) { const at = naming(); if (!at) return; let made = ''
+    try { made = await createEntry(at.dir, input, at.directory) } catch (e) {
+      if (naming() === at) namingProblem.set(friendlyError(e)); return }
+    if (naming() === at) batch(() => { naming.set(undefined); namingProblem.set('') })
+    await browse(at.dir); batch(() => { chosen.set(made); revealed.set(made) }); if (!at.directory) await open(made)
   } // Whatever is open from a renamed entry follows it: tabs, drafts, the lists of the session and its versions.
   async function rename(target: Target) { const from = target.path, old = basename(from); let to = ''
     const within = () => tabs().filter(tab => under(tab.path(), from))
     const { choice } = await ask({ title: t(`重命名「${old}」`, `Rename “${old}”`), primary: t('重命名', 'Rename'),
       input: old, stem: target.directory ? old.length : old.length - extname(old).length, act: async name => {
         await Promise.all(within().map(tab => tab.saveTask)); to = await renameEntry(from, name) } })
-    if (choice !== 'primary' || !to || to === from) return
+    if (choice !== 'primary' || !to || to === from) return; await moved(from, to, target.directory)
+  } // The name in the title bar: a saved document's file is renamed on disk, a draft keeps the name for its
+  // first save. A name that cannot be taken is said, and the title shows the name the document still has.
+  async function renameActive(input: string) { const tab = active(), name = input.trim(); try {
+      if (!name || name === tab.title()) return
+      if (!tab.path()) { tab.draftName.set(entryName(name)); if (tab.dirty()) invoke(() => tab.checkpoint()); return }
+      const from = tab.path(); await tab.saveTask; if (tab.closed || tab.path() !== from) return
+      const to = await renameEntry(from, name); renaming.set(false); if (to !== from) await moved(from, to, false)
+    } finally { renaming.set(false) }
+  } async function moved(from: string, to: string, directory: boolean) {
     const swap = (path: string) => under(path, from) ? to + path.slice(from.length) : path
-    for (const tab of within()) { const next = swap(tab.path())
+    for (const tab of tabs().filter(tab => under(tab.path(), from))) { const next = swap(tab.path())
       owner(tab.mode())?.doc.setPath(next); tab.path.set(next); if (tab.dirty()) invoke(() => tab.checkpoint()) }
     batch(() => { for (const list of [recent, closed, recentFolders]) list.update(all => all.map(swap))
       folders.set(new Map([...folders()].filter(([dir]) => !under(dir, from)))) })
-    invoke(() => carry(from, to, target.directory)); await browse(parentPath(to))
+    invoke(() => carry(from, to, directory))
+    if (folders().has(parentPath(to)) || folder() && under(parentPath(to), folder())) await browse(parentPath(to))
     batch(() => { chosen.set(to); revealed.set(to) }); remember()
+  } // A link followed from the page: a web or mail address opens in the system's browser while Preferences allow
+  // it, a Markdown file beside the document opens here and a heading of the page is glided to. Anything else is
+  // shown under the pointer, to be copied.
+  async function openLink(href: string, at?: Point) { const url = href.trim(), tab = active(); if (!url) return
+    if (url.startsWith('#')) { const slug = (s: string) => s.trim().toLowerCase().replace(/\s+/g, '-')
+        .replace(/[^\p{L}\p{N}_-]/gu, ''), want = slug(unescape(url.slice(1)))
+      const found = tab.refresh().headings.find(h => slug(h.title) === want)
+      return found ? tab.jump(found.pos, found.pos, true, 'start') : linkPeek.set({ href: url, at }) }
+    if (/^(?:https?|mailto):/i.test(url)) { if (!prefs().openLinks) return linkPeek.set({ href: url, at })
+      const { opened } = await system.browse(url)
+      return opened ? undefined : notify(t('系统没有打开这个链接', 'The system did not open the link'), true) }
+    const file = unescape(url.split(/[?#]/)[0]), local = !/^[a-z][\w+.-]*:/i.test(url) && !!tab.path() && !!file
+    const path = local ? join(parentPath(tab.path()), file) : ''
+    if (path && isMarkdownFile(path)) return open(path); linkPeek.set({ href: url, at })
   } // The saved versions of a file are kept under its path, so they move with it. Those of the files in a
   // renamed folder are looked for one by one, within bounds.
   async function carry(from: string, to: string, directory: boolean) {
@@ -525,12 +642,15 @@ export function createWorkspace(system = desktop) {
     batch(() => { tab.path.set(''); tab.conflict.set(false); tab.gone.set(false); tab.dirty.set(true) })
     invoke(() => tab.checkpoint()); remember()
   } async function copyPath(path: string) { await copy(path); notify(t('已复制路径', 'Path copied'))
-  }; return { active, tabs, side, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
+  }; return { active, tabs, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
     tree, recentFolders, chosen, revealed, confirmDialog, problem, menuState, versions, comparison, ready, finder,
-    notify, fail, invoke, start, newTab: () => add(createTab(), false), activate, cycle, open, reopen, receive,
-    browse, showPanel, showSettings, openFolder, closeFolder, chooseFolder, showSide, showMenu, held, answer,
-    changed, toggleSource, checkDisk, reload, save, openCopy, compare, exportFile, close, quit, edit, link, zoomIn,
-    zoomOut, zoomReset, copy, copyMarkdown, copyAiContext, copyPath, perform, pastePlain, spacing, reveal, image,
-    drop, footnote, align, alignment, moveParagraph, duplicateParagraph, createIn, rename, trash, detach,
+    naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start, newTab: () => add(createTab(), false),
+    activate, cycle,
+    open, reopen, receive, browse, rescan, showPanel, showSettings, openFolder, closeFolder, chooseFolder,
+    showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, forgetFolder, clearRecentFolders, showMenu,
+    held, answer, changed, toggleSource, checkDisk, reload, save, saveName, openCopy, compare, exportFile, close,
+    quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext, copyPath, perform,
+    pastePlain, spacing, reveal, image, drop, footnote, align, alignment, moveParagraph, duplicateParagraph,
+    createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, trash, detach,
     revealInFolder: (path: string) => system.reveal(path) }
 }; export const w = createWorkspace()

@@ -51,12 +51,13 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
       await app.rightClick('id:file-note.md')
       await app.waitFor('id:menu-' + row)
     }
-    await app.press('id:side-files')
     await app.press('id:open-beside')
     await app.waitFor('id:file-note.md')
     await fileMenu('reveal')
-    expect(['newNote', 'newFolder', 'rename', 'trash', 'copyPath', 'copyAiContext', 'reveal'].map(id => app.accessibility('id:menu-' + id)?.label)).toEqual(
-      ['New Note…', 'New Folder…', 'Rename…', `Move to ${bin}`, 'Copy Path', 'Copy for AI Context', `Reveal in ${files}`])
+    // A note and a folder are named in a row of the tree, so neither opens a card.
+    expect(['newNote', 'newFolder', 'rename', 'trash', 'copyPath', 'copyAiContext', 'reveal']
+      .map(id => app.accessibility('id:menu-' + id)?.label)).toEqual(
+      ['New Note', 'New Folder', 'Rename…', `Move to ${bin}`, 'Copy Path', 'Copy for AI Context', `Reveal in ${files}`])
     await app.press('id:menu-reveal')
     await app.waitUntil(() => revealed.length === 1)
     await fileMenu('copyPath')
@@ -112,7 +113,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     expect(app.value('id:source')).toBe('Tea\n\nTea Tea')
   })
 
-  test(`${platform} command palette, word count, a second document and offline pictures`, async () => {
+  test(`${platform} command palette, word count, a second document and a web picture asked for by GET alone`, async () => {
     const app = await open('../App.tsx', { platform, width: 680, height: 460, locale: 'en-US' })
     await app.paste('id:rich', { text: 'A **real** word' })
     await app.keyboard.press('mod+shift+p')
@@ -122,13 +123,13 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await app.keyboard.press('escape')
     expect(app.texts()).toContain('3 words · 1 min')
     await app.keyboard.press(apple ? 'mod+t' : 'mod+n')
-    await app.press('id:side-files')
     expect([app.shows('id:doc-1'), app.accessibility('id:doc-1')?.selected]).toEqual([true, true])
     await app.keyboard.press('mod+/')
-    await app.paste('id:source', { text: '# Offline\n\n![no](https://example.net/a.png)\n\n$x^2$' })
+    await app.paste('id:source', { text: '# Web\n\n![no](https://example.net/a.png)\n\n$x^2$' })
     await app.keyboard.press('mod+/')
-    await app.waitFor('text:Offline')
-    expect(app.requests().length).toBe(0)
+    await app.waitFor('text:Web')
+    // Nothing but the picture itself is asked of the web, and only to read it.
+    expect(app.requests().filter(r => r.method !== 'GET' || r.url !== 'https://example.net/a.png')).toEqual([])
     await app.keyboard.press('mod+/')
     expect(app.value('id:source')?.includes('https://example.net/a.png')).toBe(true)
   })
@@ -171,7 +172,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await app.press('id:prefs-back')
     await app.waitFor('id:preferences', { state: 'gone' })
     await app.press('id:do-sidebar')
-    expect(app.shows('id:side-files')).toBe(false)
+    expect(app.shows('id:side')).toBe(false)
     await app.keyboard.press('mod+n')
     await app.keyboard.press(apple ? 'mod+alt+b' : 'mod+shift+m')
     await app.keyboard.press('mod+/')
@@ -241,7 +242,6 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     expect(page.startsWith('<!doctype html>') && page.includes('<h1>New Launch</h1><p>text</p>')).toBe(true)
     await writeFile(file, '# Launch\n\nchanged elsewhere')
     await app.keyboard.press('mod+n')
-    await app.press('id:side-files')
     await app.press('id:doc-0')
     await app.waitFor('id:conflict')
     await app.press('id:compare-disk')
