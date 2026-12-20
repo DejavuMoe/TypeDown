@@ -39,18 +39,21 @@ const own: Record<Face, string[]> = os === 'windows' ? { it: ['Cambria'], rm: ['
   bi: ['Cambria'], sym: ['Cambria Math', 'Segoe UI Symbol'], sf: ['Segoe UI'], tt: ['Consolas'],
   cjk: ['Microsoft YaHei UI'] } : os === 'macos' ? { it: ['Times New Roman', 'STIX Two Text'],
   rm: ['Times New Roman'], bf: ['Times New Roman'], bi: ['Times New Roman'], sym: ['STIX Two Math', 'Apple Symbols'],
-  sf: ['Helvetica Neue'], tt: ['Menlo'], cjk: ['PingFang SC'] } : { it: ['DejaVu Serif', 'Liberation Serif'],
-  rm: ['DejaVu Serif', 'Liberation Serif'], bf: ['DejaVu Serif'], bi: ['DejaVu Serif'],
-  sym: ['STIX Two Math', 'DejaVu Sans'], sf: ['DejaVu Sans'], tt: ['DejaVu Sans Mono'],
+  sf: ['Helvetica Neue'], tt: ['Menlo'], cjk: ['PingFang SC', 'Hiragino Sans GB'] } : {
+  it: ['DejaVu Serif', 'Liberation Serif'], rm: ['DejaVu Serif', 'Liberation Serif'], bf: ['DejaVu Serif'],
+  bi: ['DejaVu Serif'], sym: ['STIX Two Math', 'DejaVu Sans'], sf: ['DejaVu Sans'], tt: ['DejaVu Sans Mono'],
   cjk: ['Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei'] }
 const serif = ['Cambria', 'Times New Roman', 'STIX Two Text', 'DejaVu Serif', 'Liberation Serif', 'serif']
 const shared: Record<Face, string[]> = { it: serif, rm: serif, bf: serif, bi: serif,
   sym: ['Cambria Math', 'STIX Two Math', 'Segoe UI Symbol', 'Apple Symbols', 'DejaVu Sans', 'Noto Sans Math', 'serif'],
   sf: ['Segoe UI', 'Helvetica Neue', 'DejaVu Sans', 'sans-serif'],
-  tt: ['Consolas', 'Menlo', 'DejaVu Sans Mono', 'monospace'],
-  cjk: ['Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei', 'sans-serif'] }
+  tt: ['Consolas', 'Menlo', 'DejaVu Sans Mono', 'monospace'], cjk: ['Microsoft YaHei UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei', 'Arial Unicode MS', 'sans-serif'] }
 const families = Object.fromEntries((Object.keys(shared) as Face[]).map(face =>
   [face, [...new Set([...own[face], ...shared[face]])]])) as Record<Face, string[]>
+// The faces with Chinese in them have Latin too. Text set in the first of them that is there keeps that face
+// throughout, so the SVG renderer never falls back to another face, which it reports glyph run by glyph run.
+export const cjkFaces = families.cjk.filter(name => name !== 'sans-serif')
 const italic = (f: Face) => f === 'it' || f === 'bi', bold = (f: Face) => f === 'bf' || f === 'bi'
 // What a canvas is told to draw a face in: `italic 700 17px Cambria, "Times New Roman", serif`.
 export const canvasFont = (face: Face, z: number) => `${italic(face) ? 'italic ' : ''}${bold(face) ? '700 ' : ''}` +
