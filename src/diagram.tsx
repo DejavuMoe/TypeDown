@@ -3,13 +3,37 @@ import { Image, OffscreenCanvas, Text, View, cleanup, colorScheme, computed, eff
 import { Input, Popover, type RichEditorSession as Editor, type RichNodeViewProps } from 'nsh/base'
 import { mono, prefs, t } from './commands'; import { icons, type IconName } from './icons'
 import { cjkFaces, renderMathSvg } from './math'
-import { PeleError, render, type TextMeasurer } from './vendor/pele.js'
-// Mermaid diagrams are drawn by pele as SVG and made concrete here: every CSS variable becomes the paper's own
-// color, and nothing that could load, link or run stays in the picture. The editor and the exports show the
-// same picture of the same source.
+import type { TextMeasurer } from './vendor/pele.js'
+// Diagrams fenced as `mermaid` or `pele` are drawn by pele as SVG and made concrete here: every CSS variable
+// becomes the paper's own color, and nothing that could load, link or run stays in the picture. The editor and
+// the exports show the same picture of the same source.
 export type Drawn = { ok: true; svg: string; width: number; height: number; kind: string } |
-  { ok: false; error: string }
+  { ok: false; error: string; waiting?: boolean }
 export const DIAGRAM_SOURCE_LIMIT = 32 << 10, DIAGRAM_SIZE_LIMIT = 4096, DIAGRAMS_PER_DOCUMENT = 32
+// Recent drawings, the one used longest ago let go first, within a count and a budget of bytes.
+export class Recent<V> {
+  private map = new Map<string, [V, number]>(); private used = 0
+  constructor(readonly count: number, readonly budget: number, private weigh: (value: V) => number) {}
+  get(key: string) { const hit = this.map.get(key); if (!hit) return
+    this.map.delete(key); this.map.set(key, hit); return hit[0] }
+  set(key: string, value: V) { const cost = this.weigh(value); this.drop(key); if (cost > this.budget) return value
+    this.map.set(key, [value, cost]); this.used += cost
+    for (const [old] of this.map) if (this.map.size > this.count || this.used > this.budget) this.drop(old); else break
+    return value }
+  private drop(key: string) { const hit = this.map.get(key); if (hit) { this.used -= hit[1]; this.map.delete(key) } }
+  get size() { return this.map.size } get bytes() { return this.used }
+  clear() { this.map.clear(); this.used = 0 }
+}
+// Strings are weighed at two bytes a character, as the engine may keep them.
+const weight = (d: { ok: boolean; svg?: string }) => 64 + (d.ok ? d.svg!.length * 2 : 0)
+// pele is some 700 KB of script, read the first time a diagram is drawn and not at launch. A drawing asked for
+// before it is ready waits for it, and its card draws again once it is.
+type Pele = typeof import('./vendor/pele.js')
+let pele: Pele | undefined, loading: Promise<Pele> | undefined; const arrived = signal(0)
+export function loadPele() {
+  return loading ??= import('./vendor/pele.js').then(module => { pele = module; arrived.set(1); return module },
+    e => { loading = undefined; arrived.set(-1); throw e })
+}
 // Labels are set in a face with Chinese and Latin alike, the system's own first; one without any draws in its sans.
 // The list is made when it is first needed: the formulas' module, which names those faces, may still be loading.
 const os = platform.os; let faces: string | undefined
@@ -109,7 +133,7 @@ export function concreteSvg(svg: string, dark: boolean, size?: { width: number; 
 }
 // Why a source was not drawn, in a line: the parser's own report names the line and what it met there.
 function problem(e: unknown) {
-  if (!(e instanceof PeleError)) return t('图表无法绘制', 'The diagram cannot be drawn')
+  if (!pele || !(e instanceof pele.PeleError)) return t('图表无法绘制', 'The diagram cannot be drawn')
   if (e.code === 'unsupported-diagram') return t('不支持的图表类型', 'Unsupported diagram type')
   if (e.code === 'limit') return t('图表超过了绘制上限', 'The diagram is over the drawing limits')
   const first = e.message.split('\n')[0].trim(), got = /got '([^']+)'/.exec(e.message)?.[1] ?? ''
@@ -119,20 +143,23 @@ function problem(e: unknown) {
     /^Parse error/i.test(first) ? t('语法错误', 'Syntax error') + near : first
   return e.line > 0 ? t(`第 ${e.line} 行：${what}`, `Line ${e.line}: ${what}`) : what
 }
-const drawn = new Map<string, Drawn>()
-// The diagram of a Mermaid source for the light or dark paper, or why there is none. Recent ones are kept.
+export const DIAGRAM_CACHE = 12, DIAGRAM_CACHE_BYTES = 8 << 20
+export const drawings = new Recent<Drawn>(DIAGRAM_CACHE, DIAGRAM_CACHE_BYTES, weight)
+// The diagram of a source for the light or dark paper, or why there is none. Recent ones are kept.
 export function renderMermaidSvg(source: string, dark = false, idPrefix = 'pele'): Drawn {
-  const key = `${+dark}${idPrefix}\n${source}`, known = drawn.get(key)
-  if (known) { drawn.delete(key); drawn.set(key, known); return known }
-  const result = drawDiagram(source, dark, idPrefix); drawn.set(key, result)
-  if (drawn.size > 64) drawn.delete(drawn.keys().next().value!); return result
+  const key = `${+dark}${idPrefix}\n${source}`, known = drawings.get(key); if (known) return known
+  const result = drawDiagram(source, dark, idPrefix); return result.ok === false && result.waiting ? result :
+    drawings.set(key, result)
 }
 function drawDiagram(source: string, dark: boolean, idPrefix: string): Drawn {
   if (!source.trim()) return { ok: false, error: t('图表是空的', 'The diagram is empty') }
   if (bytes(source) > DIAGRAM_SOURCE_LIMIT)
     return { ok: false, error: t('图表源码超过 32 KiB', 'The diagram source is over 32 KiB') }
-  try { const out = render(source, { measurer: measurer(), fontFamily: svgFamily(), fontFamilyMono: svgMono, idPrefix,
-      images: false, links: false, responsive: false, limit: DIAGRAM_SOURCE_LIMIT, outputLimit: 4 << 20 })
+  if (!pele) { const state = arrived(); if (state >= 0) loadPele().catch(() => {})
+    return state < 0 ? { ok: false, error: t('图表引擎无法载入', 'The diagram engine cannot be loaded') } :
+      { ok: false, waiting: true, error: t('正在准备图表…', 'Preparing the diagram…') } }
+  try { const out = pele.render(source, { measurer: measurer(), fontFamily: svgFamily(), fontFamilyMono: svgMono,
+      idPrefix, images: false, links: false, responsive: false, limit: DIAGRAM_SOURCE_LIMIT, outputLimit: 4 << 20 })
     if (!(out.width > 0 && out.height > 0) || out.width > DIAGRAM_SIZE_LIMIT || out.height > DIAGRAM_SIZE_LIMIT)
       return { ok: false, error: t('图表超过 4096 × 4096', 'The diagram is larger than 4096 × 4096') }
     const width = Math.ceil(out.width), height = Math.ceil(out.height)
@@ -151,11 +178,11 @@ const kinds: Record<string, [string, string]> = { flowchart: ['流程图', 'Flow
 export const kindLabel = (kind: string) => kinds[kind] ? t(...kinds[kind]) : 'Mermaid'
 export const svgUrl = (svg: string) => 'data:image/svg+xml;utf8,' + encodeURIComponent(svg)
 // Formulas for the page: the paper's ink at the size of the text around them. Recent ones are kept.
-const formulas = new Map<string, ReturnType<typeof renderMathSvg>>()
+export const FORMULA_CACHE = 96, FORMULA_CACHE_BYTES = 2 << 20
+export const formulas = new Recent<ReturnType<typeof renderMathSvg>>(FORMULA_CACHE, FORMULA_CACHE_BYTES, weight)
 export function formula(tex: string, display: boolean, dark: boolean, size: number) {
-  const key = `${+display}${+dark}${size}\n${tex}`, known = formulas.get(key); if (known) return known
-  const result = renderMathSvg(tex, display, { ink: ink(dark) }, size); formulas.set(key, result)
-  if (formulas.size > 512) formulas.delete(formulas.keys().next().value!); return result
+  const key = `${+display}${+dark}${size}\n${tex}`
+  return formulas.get(key) ?? formulas.set(key, renderMathSvg(tex, display, { ink: ink(dark) }, size))
 }
 // A node view is given an editor object of its own, so a document is known by a key: its session is bound to
 // it, and its cards' extensions carry it in their options.
@@ -197,11 +224,11 @@ function Button(p: { id: string; label: string; icon?: IconName; primary?: boole
   </View>
 }
 type Picture = { ok: true; url: string; width: number; height: number; label: string; baseline?: number } |
-  { ok: false; error: string }
+  { ok: false; error: string; waiting?: boolean }
 type Card = { id: 'diagram' | 'math'; attr: 'source' | 'tex'; title: () => string; empty: () => string
   draw: (source: string, dark: boolean) => Picture }
 const diagramCard: Card = { id: 'diagram', attr: 'source', title: () => t('图表', 'Diagram'),
-  empty: () => t('输入 Mermaid 源码，例如 flowchart LR', 'Type Mermaid source, such as flowchart LR'),
+  empty: () => t('输入 Mermaid 或 Pele 源码，例如 flowchart LR', 'Type Mermaid or Pele source, such as flowchart LR'),
   draw(source, dark) { const d = renderMermaidSvg(source, dark)
     return d.ok ? { ok: true, url: svgUrl(d.svg), width: d.width, height: d.height, label: kindLabel(d.kind) } : d } }
 const mathCard: Card = { id: 'math', attr: 'tex', title: () => t('公式', 'Formula'),
@@ -224,6 +251,7 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
   const dark = () => colorScheme() === 'dark', open = signal(claim(props, source()))
   const draft = signal(source()), room = signal(0)
   const shown = computed(() => card.draw(source(), dark()))
+  const waiting = () => { const now = shown(); return !now.ok && !!now.waiting }
   const preview = signal<Picture>(shown()), good = signal<Picture | undefined>(shown().ok ? shown() : undefined)
   let timer: ReturnType<typeof setTimeout> | undefined, fine = true; cleanup(() => clearTimeout(timer))
   // The preview follows the typing a moment later; while the source is broken it checks again sooner.
@@ -276,13 +304,15 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
         accessibilityLabel={shown().ok ? (shown() as { label: string }).label : card.title()} onPress={begin}
         class={`min-h-[44px] cursor-pointer items-center justify-center px-4
           ${card.id === 'math' ? 'py-2' : 'py-4'}`}>
-        <If when={shown().ok} else={<Text testID={card.id + '-problem'} class="self-stretch rounded-lg
-          bg-warning/10 px-2.5 py-1.5 text-xs leading-5 text-warning">{source().trim() ?
-          (shown() as { error: string }).error : card.empty()}</Text>}>
+        <If when={shown().ok} else={<If when={!waiting()} else={<Text testID={card.id + '-waiting'}
+          class="text-xs text-muted-foreground">{(shown() as { error: string }).error}</Text>}>
+          <Text testID={card.id + '-problem'} class="self-stretch rounded-lg bg-warning/10 px-2.5 py-1.5 text-xs
+            leading-5 text-warning">{source().trim() ? (shown() as { error: string }).error : card.empty()}</Text>
+        </If>}>
           <Figure id={card.id + '-image'} picture={shown()} room={room() - 34} />
         </If>
       </View>
-      <If when={!shown().ok && source().trim()}>
+      <If when={!shown().ok && !waiting() && source().trim()}>
         <Text testID={card.id + '-source'} class="mx-3 mb-3 rounded-lg bg-muted px-3 py-2 text-[13px]
           text-foreground" style={{ fontFamily: mono, lineHeight: 20 }}>{source()}</Text>
       </If>

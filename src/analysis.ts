@@ -47,10 +47,19 @@ function richIndex(editor: Editor): DocumentIndex {
   const extra = sources(atoms)
   return { runs, headings, offsets, flat, lines: lines || 1, words: editor.words() + extra.words,
     get characters() { return editor.characters() - pairs(flat) + extra.characters } }
-}; function sourceIndex(flat: string): DocumentIndex {
-  const headings: Heading[] = [], lineStarts = [0]; let fence = '', above = -1
+} // Front matter at the head of a file, YAML between --- and TOML between +++, holds no heading, and its closing
+// line underlines none. It is read as the editor reads it: closed, and not text with headings after a blank line.
+function frontMatter(flat: string) {
+  const open = /^(---|\+\+\+)[ \t\r]*\n/.exec(flat); if (!open) return 0
+  const close = open[1] === '---' ? /^(?:---|\.\.\.)[ \t\r]*$/gm : /^\+\+\+[ \t\r]*$/gm
+  close.lastIndex = open[0].length; const found = close.exec(flat); if (!found) return 0
+  const body = flat.slice(open[0].length, found.index)
+  return /^[ \t\r]*(?:\n|$)/.test(body) && /^#{1,6}[^\S\n]/m.test(body) ? 0 : found.index + found[0].length
+} function sourceIndex(flat: string): DocumentIndex {
+  const headings: Heading[] = [], lineStarts = [0], head = frontMatter(flat); let fence = '', above = -1
   for (let pos = 0, end = 0; end < flat.length; pos = end + 1) {
     end = flat.indexOf('\n', pos); if (end < 0) end = flat.length; else lineStarts.push(end + 1)
+    if (pos < head) continue
     const first = flat.charCodeAt(pos), line = first === 35 || first === 96 || first === 126 || first === 61 ||
       first === 45 || first === 32 ? flat.slice(pos, end) : ''
     const marker = line && /^ {0,3}(\x60{3,}|~{3,})/.exec(line)?.[1]

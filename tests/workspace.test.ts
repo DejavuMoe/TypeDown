@@ -46,6 +46,7 @@ function fake(written = 'copied') {
   for (const tab of w.tabs()) tab.dispose()
   w = createWorkspace({ reveal: async path => { calls.push('reveal ' + path) },
     perform: role => { calls.push('perform ' + role) }, copy: async text => (copied.push(text), written),
+    browse: async url => { calls.push('browse ' + url); return { opened: !url.includes('nobody') } },
     trash: async path => {
       calls.push('trash ' + path)
       await ((await lstat(path)).isDirectory() ? clean(path) : unlink(path))
@@ -474,7 +475,7 @@ test('no folder is open until one is chosen, and leaving it stays left across re
   w.chooseFolder(root)
   await until(() => w.folder() === root)
   expect(w.tree().map(item => item.label)).toEqual(['sub', '山湖.md'])
-  expect([w.panel(), w.side(), prefs().showSide, w.recentFolders()]).toEqual([null, 'files', true, [root]])
+  expect([w.panel(), w.filesShown(), prefs().showFiles, w.recentFolders()]).toEqual([null, true, true, [root]])
   w.showPanel('search')
   expect(w.panel()).toBe('search')
   // The path of a folder opens it in the tree, not in a tab.
@@ -489,13 +490,17 @@ test('no folder is open until one is chosen, and leaving it stays left across re
   await next.start()
   expect([next.folder(), next.recentFolders(), next.active().path()]).toEqual(['', [sub, root], file])
   for (const tab of next.tabs()) tab.dispose()
-  // A folder that is open when TypeDown quits is open again, unless it is gone by then.
+  // A folder that is open when TypeDown quits is open again with its files listed, unless it is gone by then.
   w.chooseFolder(sub)
   await until(async () => (await session()).folder === sub)
+  await writeFile(join(sub, 'note.md'), 'note')
   const same = createWorkspace()
   await same.start()
   expect(same.folder()).toBe(sub)
+  await until(() => same.tree().length)
+  expect(same.tree().map(item => item.label)).toEqual(['note.md'])
   for (const tab of same.tabs()) tab.dispose()
+  await unlink(join(sub, 'note.md'))
   await rmdir(sub)
   const later = createWorkspace()
   await later.start()
@@ -703,7 +708,8 @@ test('the bin is asked for first, takes a file or a folder, and an unsaved edit 
   await w.reopen()
   expect(w.tabs().length).toBe(2)
   // A bin that fails is said calmly, and nothing is closed or forgotten.
-  w = createWorkspace({ ...{ reveal: async () => {}, perform: () => {}, copy: async () => 'copied' },
+  w = createWorkspace({ ...{ reveal: async () => {}, perform: () => {}, copy: async () => 'copied',
+    browse: async () => ({ opened: true }) },
     trash: async () => { throw Object.assign(Error('remove failed (os error 5)'), { code: 'EACCES' }) } })
   await w.open(file)
   const failing = w.trash({ path: file, directory: false })
@@ -827,4 +833,129 @@ test('Preferences cover the document without touching it, open where they were l
   w.showSettings('about')
   w.showPanel('versions')
   expect([w.settings(), w.panel()]).toEqual([null, 'versions'])
+})
+
+test('a note is named in a row of the tree: a free name is offered, a taken one is said, and Return makes it',
+  async () => {
+  configure({ language: 'zh' }, false)
+  await writeFile(join(root, '未命名.md'), '')
+  await w.browse(root, true)
+  await w.startNaming(root)
+  expect(w.naming()).toEqual({ dir: root, directory: false, name: '未命名 2.md' })
+  expect(w.tree()[0]).toMatchObject({ id: root + '\0naming', label: '' })
+  // The disk's refusal is said under the folder's name, and the row stays for another name.
+  await w.finishNaming('未命名')
+  expect([w.namingProblem(), !!w.naming()]).toEqual(['同名文件或文件夹已存在', true])
+  await w.finishNaming('周报')
+  const made = join(root, '周报.md')
+  expect([w.naming(), w.namingProblem(), w.active().path(), w.chosen()]).toEqual([undefined, '', made, made])
+  // A folder is named the same way, and leaving the row makes nothing.
+  await w.startNaming(root, true)
+  expect(w.naming()?.name).toBe('新建文件夹')
+  w.cancelNaming()
+  expect([w.naming(), (await readdir(root)).sort()]).toEqual([undefined, ['周报.md', '未命名.md'].sort()])
+})
+
+test('the title renames a saved note on disk, names a draft for its first save, and a taken name changes nothing',
+  async () => {
+  await writeFile(file, '# 山湖\n\nText')
+  await writeFile(join(root, '别的.md'), '')
+  await w.open(file)
+  w.renaming.set(true)
+  await w.renameActive('湖山')
+  const moved = join(root, '湖山.md')
+  expect([w.renaming(), w.active().path(), w.active().title()]).toEqual([false, moved, '湖山.md'])
+  expect([(await readdir(root)).sort(), await readFile(moved, 'utf8')]).toEqual([['别的.md', '湖山.md'].sort(),
+    '# 山湖\n\nText'])
+  w.renaming.set(true)
+  await expect(w.renameActive('别的')).rejects.toMatchObject({ code: 'EEXIST' })
+  expect([w.renaming(), w.active().path(), (await readdir(root)).length]).toEqual([false, moved, 2])
+  // A draft keeps its name for the first save, and touches no file.
+  w.newTab()
+  const draft = w.active()
+  w.renaming.set(true)
+  await w.renameActive('周记')
+  expect([w.renaming(), draft.draftName(), draft.title(), w.saveName(draft)]).toEqual([false, '周记', '周记',
+    '周记.md'])
+  expect((await readdir(root)).length).toBe(2)
+})
+
+test('a draft is offered to be saved under its first heading, made a name every desktop takes', () => {
+  configure({ language: 'en' }, false)
+  const named = createTab('Intro\n\n## Not this\n\n#  周记: 雨/雪 *?. \n\nText'), plain = createTab('Only text')
+  const odd = createTab('# CON'), long = createTab('# ' + '长'.repeat(100))
+  try {
+    expect([w.saveName(named), w.saveName(plain), w.saveName(odd)]).toEqual(['周记 雨 雪.md', 'Untitled.md',
+      'Untitled.md'])
+    expect(w.saveName(long)).toBe('长'.repeat(80) + '.md')
+    named.draftName.set('Diary.markdown')
+    expect(w.saveName(named)).toBe('Diary.markdown')
+  } finally { for (const tab of [named, plain, odd, long]) tab.dispose() }
+})
+
+test('documents shown longest ago rest while clean, and wake with their text and caret; edited ones stay awake',
+  async () => {
+  const paths = ['一.md', '二.md', '三.md'].map(name => join(root, name))
+  for (const [i, path] of paths.entries()) await writeFile(path, `# ${i + 1}\n\n正文 ${i + 1}`)
+  await w.open(paths[0])
+  await w.open(paths[1])
+  const [first, second] = w.tabs()
+  first.jump(4, 4, false)
+  await w.open(paths[2])
+  await until(() => first.asleep())
+  expect([first.asleep(), second.asleep(), first.mode(), first.snapshot()]).toEqual([true, false, undefined,
+    '# 1\n\n正文 1'])
+  // An edited document never rests. One woken is the same document, its caret where it was.
+  second.editor()!.insertContent('改')
+  w.changed(second)
+  await w.activate(first)
+  await pause(20)
+  expect([first.asleep(), first.view().kind, first.editor()!.selection.head, first.snapshot()]).toEqual([false,
+    'rich', 4, '# 1\n\n正文 1'])
+  expect([second.asleep(), second.dirty(), second.snapshot()]).toEqual([false, true, '# 改2\n\n正文 2'])
+})
+
+test('a link from the page opens the browser, a note beside the document or a heading; others are shown to copy',
+  async () => {
+  const { calls } = fake()
+  configure({ language: 'en' }, false)
+  await writeFile(file, '# 山湖\n\n## Second Part\n\nText')
+  await writeFile(join(root, '旁边 的.md'), '# 旁边')
+  await w.open(file)
+  await w.openLink(' https://example.org/a ')
+  await w.openLink('https://nobody.example/')
+  expect([calls, w.toast()]).toEqual([['browse https://example.org/a', 'browse https://nobody.example/'],
+    { text: 'The system did not open the link', warning: true }])
+  // Turned off in Preferences, a web or mail address is shown where it was pressed, and nothing is opened.
+  configure({ openLinks: false }, false)
+  await w.openLink('mailto:me@example.org', { x: 3, y: 4 })
+  expect([calls.length, w.linkPeek()]).toEqual([2, { href: 'mailto:me@example.org', at: { x: 3, y: 4 } }])
+  configure({ openLinks: true }, false)
+  const tab = w.active(), second = tab.refresh().headings[1].pos
+  await w.openLink('#second-part')
+  expect(tab.editor()!.selection.head).toBe(second)
+  for (const odd of ['#missing', 'ftp://example.org/x', 'picture.png']) {
+    w.linkPeek.set(undefined)
+    await w.openLink(odd)
+    expect(w.linkPeek()?.href).toBe(odd)
+  }
+  await w.openLink('%E6%97%81%E8%BE%B9%20%E7%9A%84.md#top')
+  expect([w.active().path(), calls.length]).toEqual([join(root, '旁边 的.md'), 2])
+})
+
+test('folders opened before leave the list one at a time or all but the open one, and nothing on disk changes',
+  async () => {
+  const a = join(root, 'a'), b = join(root, 'b')
+  await mkdir(a)
+  await mkdir(b)
+  await w.browse(a, true)
+  await w.browse(b, true)
+  expect(w.recentFolders()).toEqual([b, a])
+  w.forgetFolder(a)
+  expect(w.recentFolders()).toEqual([b])
+  w.clearRecentFolders()
+  expect([w.recentFolders(), w.folder()]).toEqual([[b], b])
+  w.closeFolder()
+  w.clearRecentFolders()
+  expect([w.recentFolders(), (await readdir(root)).sort()]).toEqual([[], ['a', 'b']])
 })

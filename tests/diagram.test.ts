@@ -1,6 +1,7 @@
 import { setNodeAttribute, undo } from 'nsh/base'
 import { expect, test } from 'nsh/test'
-import { DIAGRAM_SOURCE_LIMIT, DIAGRAMS_PER_DOCUMENT, concreteSvg, kindLabel, renderMermaidSvg, svgUrl } from '../src/diagram'
+import { DIAGRAM_CACHE, DIAGRAM_CACHE_BYTES, DIAGRAM_SOURCE_LIMIT, DIAGRAMS_PER_DOCUMENT, FORMULA_CACHE, Recent,
+  concreteSvg, drawings, formula, formulas, kindLabel, loadPele, renderMermaidSvg, svgUrl } from '../src/diagram'
 import { createDocument, sizeOf, type MarkdownDocument } from '../src/markdown'
 
 // One source of each kind of diagram people write most, and the kind pele reports for it.
@@ -25,7 +26,18 @@ const at = (d: MarkdownDocument, type: string) => {
   let pos = 0; for (const n of d.editor.doc.content!) { if (n.type === type) return pos; pos += sizeOf(n) }; return -1
 }
 
-test('pele draws each kind as a concrete SVG for the light paper and the dark one', () => {
+test('pele is read when the first diagram asks for it, and that diagram waits for it quietly', async () => {
+  const early = renderMermaidSvg(kinds.pie)
+  expect(early.ok ? 'drawn' : early.waiting).toBe(true)
+  // An empty source needs no pele to say so.
+  const empty = renderMermaidSvg('  ')
+  expect(empty.ok || !!empty.waiting).toBe(false)
+  await loadPele()
+  expect(renderMermaidSvg(kinds.pie).ok).toBe(true)
+})
+
+test('pele draws each kind as a concrete SVG for the light paper and the dark one', async () => {
+  await loadPele()
   for (const [kind, source] of Object.entries(kinds)) {
     const light = renderMermaidSvg(source), dark = renderMermaidSvg(source, true)
     if (!light.ok || !dark.ok) throw Error(`${kind}: ${light.ok ? '' : light.error}${dark.ok ? '' : dark.error}`)
@@ -47,7 +59,8 @@ test('pele draws each kind as a concrete SVG for the light paper and the dark on
   expect(svgUrl('<svg a="1"/>')).toBe('data:image/svg+xml;utf8,%3Csvg%20a%3D%221%22%2F%3E')
 })
 
-test('a source that cannot be drawn says why, within the limits, and nothing throws', () => {
+test('a source that cannot be drawn says why, within the limits, and nothing throws', async () => {
+  await loadPele()
   const reasons = ['', ' \n ', 'notADiagram\n  A --> B', 'sequenceDiagram\n  Alice->>', 'pie\n  "A" : x',
     'flowchart LR\n  A --> B\n  subgraph S\n  C --> D', 'erDiagram\n  A ||--o{', 'pie\n  "A" : -1'].map(source => {
     const drawn = renderMermaidSvg(source); return drawn.ok ? 'drawn' : drawn.error })
@@ -63,7 +76,8 @@ test('a source that cannot be drawn says why, within the limits, and nothing thr
   expect(huge.ok ? huge.width : huge.error).toContain('4096')
 })
 
-test('nothing in a drawing loads, links or runs, and every color is a concrete one', () => {
+test('nothing in a drawing loads, links or runs, and every color is a concrete one', async () => {
+  await loadPele()
   const raw = '<svg xmlns="http://www.w3.org/2000/svg" style="--a:#123456;color:var(--pele-fg)" onload="evil()" ' +
     'width="10.5" height="10"><script>evil()</script><style>*{fill:red}</style><foreignObject><p>x</p></foreignObject>' +
     '<a href="https://invalid.test"><rect fill="var(--a)" onclick="evil()" style="fill:url(https://invalid.test/x);rx:4px"/>' +
@@ -127,4 +141,64 @@ test(`a document draws up to ${DIAGRAMS_PER_DOCUMENT} diagrams and keeps the res
     expect(d.snapshot()).toBe(source)
     d.dispose()
   }
+})
+
+test('pele fences, in any case, are diagrams too, and keep the word they were opened with', async () => {
+  await loadPele()
+  const source = '```pele\nflowchart LR\n  A --> B\n```\n\n~~~PELE\npie\n  "a" : 1\n~~~\n\n' +
+    '```Pele\nsequenceDiagram\n  A->>B: hi\n```\n\n```Mermaid\nflowchart TD\n  C --> D\n```\n'
+  for (const readOnly of [false, true]) {
+    const d = createDocument(source, '', readOnly), nodes = d.editor.doc.content!
+    expect(nodes.filter(n => n.type === 'diagram').map(n => n.attrs!.language))
+      .toEqual(['pele', 'PELE', 'Pele', 'Mermaid'])
+    expect(d.snapshot()).toBe(source)
+    d.dispose()
+  }
+  // An edited one is written back with its own word, not Mermaid's.
+  const d = createDocument('Intro\n\n```pele\nflowchart LR\n  A --> B\n```\n'), pos = at(d, 'diagram')
+  expect(d.editor.run(setNodeAttribute(pos, 'source', 'flowchart TD\n  A --> C'))).toBe(true)
+  expect(d.snapshot()).toBe('Intro\n\n```pele\nflowchart TD\n  A --> C\n```\n')
+  d.dispose()
+  // Any other word, or one with more after it, is code as before.
+  const other = createDocument('```peles\nA\n```\n\n```pele x\nB\n```\n')
+  expect(other.editor.doc.content!.map(n => n.type)).toEqual(['codeBlock', 'codeBlock'])
+  other.dispose()
+})
+
+test('accessible titles, descriptions and line breaks in labels draw as the picture\'s own text', async () => {
+  await loadPele()
+  const flow = renderMermaidSvg('flowchart LR\n  accTitle: 订单流程\n  accDescr {\n    从下单\n    到发货\n  }\n' +
+    '  A["下单<br/>付款"] --> B[发货<br>签收]', false, 'd0')
+  const sequence = renderMermaidSvg('sequenceDiagram\n  accTitle: Login\n  accDescr: The login flow\n' +
+    '  Alice->>Bob: Hi<br/>there')
+  if (!flow.ok || !sequence.ok) throw Error(`${flow.ok ? '' : flow.error}${sequence.ok ? '' : sequence.error}`)
+  expect(flow.svg).toContain('<title id="d0-title">订单流程</title>')
+  expect(flow.svg).toContain('<desc id="d0-desc">从下单\n到发货</desc>')
+  expect(sequence.svg).toContain('>Login</title>')
+  // A break in a label is a line of its own, never the words `<br>`.
+  for (const drawn of [flow, sequence]) {
+    expect(/&lt;br|<br/i.test(drawn.svg)).toBe(false)
+    expect((drawn.svg.match(/<tspan\b/g) ?? []).length >= 2).toBe(true)
+  }
+  for (const text of ['下单', '付款', '发货', '签收']) expect(flow.svg).toContain(text)
+  expect(/accTitle|accDescr/.test(flow.svg + sequence.svg)).toBe(false)
+})
+
+test('drawings and formulas kept for reuse stay within their count and their bytes', async () => {
+  await loadPele()
+  drawings.clear(); formulas.clear()
+  for (let i = 0; i < DIAGRAM_CACHE + 8; i++) renderMermaidSvg(`flowchart LR\n  A${i} --> B${i}`)
+  expect(drawings.size).toBe(DIAGRAM_CACHE)
+  expect(drawings.bytes > 0 && drawings.bytes <= DIAGRAM_CACHE_BYTES).toBe(true)
+  // The one used last is kept, the oldest one let go.
+  const last = renderMermaidSvg(`flowchart LR\n  A${DIAGRAM_CACHE + 7} --> B${DIAGRAM_CACHE + 7}`)
+  expect(renderMermaidSvg(`flowchart LR\n  A${DIAGRAM_CACHE + 7} --> B${DIAGRAM_CACHE + 7}`)).toBe(last)
+  for (let i = 0; i < FORMULA_CACHE + 30; i++) formula(`x^{${i}}`, false, false, 16)
+  expect(formulas.size).toBe(FORMULA_CACHE)
+  // A budget holds by bytes too, and something larger than all of it is never kept.
+  const small = new Recent<string>(10, 100, text => text.length)
+  for (const text of ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)]) small.set(text[0], text)
+  expect([small.size, small.bytes, small.get('a'), small.get('c')?.length]).toEqual([2, 80, undefined, 40])
+  small.set('huge', 'h'.repeat(500))
+  expect([small.get('huge'), small.size]).toEqual([undefined, 2])
 })

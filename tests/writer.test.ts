@@ -92,16 +92,17 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
     expect(app.texts()).toContain('请先打开一个文件夹')
     await app.press('id:folder-cancel')
     await app.waitFor('id:panel', { state: 'gone' })
-    await app.press('id:side-files')
     await app.press('id:open-beside')
     await app.waitFor('id:tree')
     await app.keyboard.press('mod+shift+f')
     await app.waitFor('id:chooser')
     expect(app.texts().some(text => text.includes(root))).toBe(true)
     await app.type('label:在文件夹的 Markdown 文稿中查找', 'needle')
-    await app.waitFor('text:63  深处的 Needle 在此')
-    // The edited document is searched as it stands, and the text file is not searched at all.
-    expect(app.texts().filter(text => /^\d+  /.test(text))).toEqual(['3  这里有 needle 一处。', '63  深处的 Needle 在此'])
+    await app.waitFor('id:hit-1')
+    // The edited document is searched as it stands, and the text file is not searched at all. Each line found
+    // has its number beside it.
+    expect(app.shows('id:hit-2')).toBe(false)
+    for (const text of ['3', '这里有 needle 一处。', '63', '深处的 Needle 在此']) expect(app.texts()).toContain(text)
     expect(app.texts().includes(join('sub', 'b.md'))).toBe(true)
     await app.keyboard.press('down')
     await app.keyboard.press('enter')
@@ -113,8 +114,8 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
     expect((await source(app))?.endsWith('深处的 针 在此\n')).toBe(true)
     await app.keyboard.press('mod+shift+f')
     await app.type('label:在文件夹的 Markdown 文稿中查找', 'needle')
-    await app.waitFor('text:3  这里有 needle 一处。')
-    expect(app.texts().filter(text => /^\d+  /.test(text))).toEqual(['3  这里有 needle 一处。'])
+    await app.waitFor('id:hit-0')
+    expect([app.shows('id:hit-1'), app.texts().includes('63')]).toEqual([false, false])
     await app.keyboard.press('enter')
     await app.waitUntil(() => !app.shows('id:panel'))
     // The first file was open already, with its unsaved words: it is shown again, not read again.
@@ -281,7 +282,6 @@ test('documents are copied for an assistant: the selection or the document, a fi
     await fromMenu()
     await copied(1, bundle(['a.md（选区）', '新']))
     // A file of the tree, as it is open: the edited document stands in for what the disk still holds.
-    await app.press('id:side-files')
     await app.press('id:open-beside')
     await app.waitFor('id:file-a.md')
     await app.rightClick('id:file-a.md')
@@ -319,7 +319,6 @@ test('a session whose files went away starts clean: no dead document, no warning
     const raw = (texts: string[]) => texts.filter(text => /os error|ENOENT|cannot stat|No such file|磁盘上的文件/i.test(text))
     const next = await open('../App.tsx', { ...size, storage: app.storage() })
     await next.waitFor('text:原文件已移动或删除，已为你保留未保存草稿')
-    await next.press('id:side-files')
     expect([0, 1, 2].map(i => next.accessibility(`id:doc-${i}`)?.label)).toEqual(['未命名', 'kept.md', undefined])
     expect([next.shows('id:conflict'), next.shows('id:dirty'), raw(next.texts())]).toEqual([false, true, []])
     expect(next.texts().some(text => text.includes('没存的'))).toBe(true)

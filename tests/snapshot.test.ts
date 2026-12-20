@@ -36,7 +36,7 @@ test('a diagram is one atom in a document and in its copy, so both find a headin
   d.dispose()
 })
 
-test(`a document and its copy draw up to ${DIAGRAMS_PER_DOCUMENT} diagrams, and no view ever gets a remote image to load`, () => {
+test(`a document and its copy draw up to ${DIAGRAMS_PER_DOCUMENT} diagrams, and only web pictures leave the disk`, () => {
   const images = '![remote](https://example.com/r.png)\n\n![good](pic.png)\n\n> ![share](//server/x.jpg)\n\n' +
     '| A |\n| --- |\n| ![host](file://server/r.png) |\n\n![data](data:image/png;base64,AAAA) ![ftp](ftp://example.com/a.png)'
   // A block that cannot be drawn is still a diagram: its card says why and shows its source.
@@ -46,10 +46,14 @@ test(`a document and its copy draw up to ${DIAGRAMS_PER_DOCUMENT} diagrams, and 
     const visit = (n: (typeof blocks)[number]): unknown => n.type === 'image' ? found.push(String(n.attrs!.src)) :
       n.content?.forEach(visit)
     blocks.forEach(visit)
-    expect(found).toEqual(['', '/book/pic.png', '', '', 'data:image/png;base64,AAAA', ''])
+    // An http(s) picture keeps its address for Preferences to allow; shared drives and other schemes have none.
+    expect(found).toEqual(['https://example.com/r.png', '/book/pic.png', '', '', 'data:image/png;base64,AAAA', ''])
     expect(blocks.filter(n => n.type === 'diagram').length).toBe(DIAGRAMS_PER_DOCUMENT)
     expect(blocks.find(n => n.type === 'diagram')!.attrs!.source).toBe('unknownKind')
-    expect(blocks.filter(n => n.attrs?.language === 'mermaid').length).toBe(3)
+    // A diagram keeps the word of its fence; past the limit the rest stay code blocks.
+    expect(blocks.filter(n => n.type === 'diagram' && n.attrs?.language === 'mermaid').length)
+      .toBe(DIAGRAMS_PER_DOCUMENT)
+    expect(blocks.filter(n => n.type === 'codeBlock' && n.attrs?.language === 'mermaid').length).toBe(3)
     expect(d.snapshot()).toBe(source)
     d.dispose()
   }

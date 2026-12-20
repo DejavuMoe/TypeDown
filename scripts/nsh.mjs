@@ -72,6 +72,8 @@ function run(...args) {
     NO_COLOR: '1', RUSTFLAGS: runnerFlags, CARGO_PROFILE_RUNNER_OPT_LEVEL: 'z', CARGO_PROFILE_RUNNER_PANIC: 'abort',
     CARGO_PROFILE_RUNNER_STRIP: 'symbols', CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '1',
   })
+  const lean = packaging && windows && args[2] === 'windows' && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
+  if (lean) leanRunner(env)
   const result = spawnSync(binary, args, { stdio: packaging ? ['inherit', 'pipe', 'pipe'] : 'inherit', env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
   if (result.stdout) process.stdout.write(result.stdout)
   if (result.stderr) process.stderr.write(result.stderr)
@@ -82,45 +84,26 @@ function run(...args) {
     if (!/Linked the runner without \d+ parts/.test(log) && /has the prebuilt one|untrimmed|using (?:the )?(?:prebuilt|full) runner/i.test(log)) {
       throw Error('NSH fell back to a generic runtime. Check the target linker before distributing this package.')
     }
-    if (windows && args[2] === 'windows' && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg)) &&
-        !/Linked the runner without \d+ parts/.test(log)) trimmedRunner(env)
+    if (lean && !existsSync(resolve('.tools/cargo-runner.txt'))) {
+      throw Error('NSH did not build the Windows runner through scripts/cargo.mjs.')
+    }
   }
 }
 
-// NSH 0.10.1 conservatively enables networking for any image, math for RichEditor
-// and highlighting for Editor. Build the generated offline Windows runner explicitly.
-function trimmedRunner(env) {
-  const rc = globSync('Windows Kits/10/bin/*/x64/rc.exe', { cwd: env['ProgramFiles(x86)'] }).sort().at(-1)
-  if (!rc) throw Error('The Windows SDK resource compiler is required for the offline runner.')
-  const icon = 'dist/windows/TypeDown/nsh/icon.ico'
-  const hash = createHash('sha256').update(readFileSync(icon)).digest('hex').slice(0, 16)
-  const resource = resolve(`.tools/icon-${hash}.res`)
-  writeFileSync('.tools/app.rc', `1 ICON "${icon}"\n`)
-  execFileSync(resolve(env['ProgramFiles(x86)'], rc), ['/nologo', '/fo', resource, '.tools/app.rc'])
-  const features = 'js,svg,editor,rich-editor'
-  const linker = (() => {
-    if (spawnSync('where.exe', ['rust-lld.exe'], { stdio: 'ignore' }).status === 0) return 'rust-lld.exe'
-    const rust = spawnSync('rustc', ['--print', 'target-libdir'], { encoding: 'utf8' })
-    if (rust.status === 0) {
-      const candidate = resolve(rust.stdout.trim(), '../bin', 'rust-lld.exe')
-      if (existsSync(candidate)) return candidate
-    }
-    console.warn('rust-lld.exe is unavailable; using the default MSVC linker.')
-    return undefined
-  })()
-  const linkerArgs = linker ? ['-C', `linker=${linker}`, '-C', 'linker-flavor=lld-link'] : []
-  const cargo = ['rustc', '--manifest-path', '.nsh/rust/windows-app/Cargo.toml',
-    '--locked', '--profile', 'runner', '--target-dir', 'target/lean',
-    '--no-default-features', '--features', features, '--', '-C', `link-arg=${resource}`, '-C', 'link-arg=/OPT:REF',
-    '-C', 'link-arg=/OPT:ICF', ...linkerArgs, '-C', 'link-arg=/Brepro']
-  console.log(`Offline Windows runner keeps ${features} and leaves out net,highlight,math,webp,zlib,crypto`)
-  try {
-    execFileSync('cargo', [...cargo.slice(0, 3), '--offline', ...cargo.slice(3)], { env, stdio: 'inherit' })
-  } catch {
-    console.warn('Offline Windows runner build failed; retrying with the locked Cargo cache and network access.')
-    execFileSync('cargo', cargo, { env, stdio: 'inherit' })
-  }
-  cpSync('target/lean/runner/nsh-app--windows-app.exe', 'dist/windows/TypeDown/TypeDown.exe')
+// NSH 0.10.1 builds the Windows runner with code highlighting for Editor and math for RichEditor, which TypeDown
+// does itself. NSH runs cargo through $CARGO, so its one build of the runner leaves them out (scripts/cargo.mjs)
+// and keeps NSH's icon, version resource and manifest.
+function leanRunner(env) {
+  mkdirSync(resolve('.tools'), { recursive: true })
+  const shim = resolve('.tools/cargo.cmd')
+  writeFileSync(shim, `@"${process.execPath}" "${resolve('scripts/cargo.mjs')}" %*\r\n@exit /b %errorlevel%\r\n`)
+  env.CARGO = shim
+  rmSync(resolve('.tools/cargo-runner.txt'), { force: true })
+  // A runner built before is not taken again on the strength of its stamp: it may have been built whole.
+  for (const stamp of globSync('.nsh/rust/.built/*windows-app*')) rmSync(stamp, { force: true })
+  // Earlier runners NSH moved aside, and the offline runner of 0.1.7, stay out of the Cargo cache.
+  for (const old of globSync('target/runner/nsh-app--windows-app.old*.exe')) rmSync(old, { force: true })
+  rmSync(resolve('target/lean'), { recursive: true, force: true })
 }
 
 // The portable package is small enough for classic ZIP. Keep timestamps reproducible.
@@ -185,12 +168,25 @@ function stripWindows() {
 function verifyPackage(platform) {
   const app = platform === 'macos' ? 'TypeDown.app/Contents/Resources' : 'TypeDown'
   const manifest = resolve('dist', platform, app, 'nsh/capabilities.json')
+  // Pictures on the web are fetched with GET over HTTP(S) only, and only web and mail links leave the app.
   deepStrictEqual(JSON.parse(readFileSync(manifest, 'utf8')), {
-    network: { hosts: [], http: [] }, process: { execute: [], exit: false, env: [] },
+    network: { hosts: [], http: [{ host: '*', methods: ['GET'], schemes: ['http', 'https'] }] },
+    process: { execute: [], exit: false, env: [] },
     fs: { read: ['/', '${dataDir}'], write: ['/', '${dataDir}'] },
     statusBar: false, clipboard: true, picker: true, application: true, homeDir: true,
-    openUrl: false, windows: { kinds: ['normal', 'dialog'] },
+    openUrl: { schemes: ['http', 'https', 'mailto'] }, windows: { kinds: ['normal', 'dialog'] },
   })
+}
+// The Windows runner leaves out NSH's code highlighting, loads pictures from the web and decodes WebP, and
+// carries the version, icon and manifest NSH gives its runners.
+function verifyRunner() {
+  const exe = readFileSync(resolve('dist/windows/TypeDown/TypeDown.exe')), wide = text => Buffer.from(text, 'utf16le')
+  const { version } = JSON.parse(readFileSync('nsh.json', 'utf8')), product = exe.indexOf(wide('ProductVersion'))
+  const checks = [[!exe.includes('syntect'), 'leaves out syntect'], [exe.includes('ureq'), 'loads web pictures'],
+    [exe.includes('image-webp'), 'decodes WebP'], [exe.includes('PerMonitorV2'), 'is per-monitor DPI aware'],
+    [product >= 0 && exe.subarray(product, product + 96).includes(wide(version)), `is version ${version}`]]
+  for (const [ok, what] of checks) if (!ok) throw Error(`TypeDown.exe no longer ${what}`)
+  console.log(`TypeDown.exe: ${exe.length} bytes; ${checks.map(([, what]) => what).join(', ')}`)
 }
 const [task, ...args] = process.argv.slice(2)
 function suite(folder, ...flags) {
@@ -215,7 +211,8 @@ switch (task) {
     await runtime(platform)
     run('package', '--target', platform, '-o', `dist/${platform}`, ...(platform === 'macos' ? ['--sign', '-'] : []), ...args.slice(1))
     verifyPackage(platform)
-    if (platform === 'windows') { stripWindows(); zipWindows() }
+    const lean = windows && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
+    if (platform === 'windows') { stripWindows(); if (lean) verifyRunner(); zipWindows() }
     break
   }
   default: run(task ?? '--version', ...args)

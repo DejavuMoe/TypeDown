@@ -1,7 +1,7 @@
 import { Image, List, Overlay, Scroll, Text, View, batch, cleanup, computed, keymap, signal, windowSize,
   type ViewRef } from 'nsh'
 import { Dialog, Input } from 'nsh/base'
-import { fileMenu, friendlyError, menuGroups, mono, paperMenu, t, tableMenu, type Item } from './commands'
+import { fileMenu, friendlyError, menuGroups, mono, paperMenu, recentMenu, t, tableMenu, type Item } from './commands'
 import { createEntry, listFolder, listPlaces, nameOf, parentPath, type Entry, type Place } from './disk'
 import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, ring, tip } from './panels'
 import { home, w } from './workspace'
@@ -54,7 +54,7 @@ export function PaperMenu() {
   const group = signal(main ? lastGroup : state.kind), at = signal(-1), refs: (ViewRef | undefined)[] = []
   let box: ViewRef | undefined, chosen = false
   const rows = computed(() => state.kind === 'file' ? fileMenu(w, state.target!) : state.kind === 'table' ?
-    tableMenu(w) : paperMenu(w, group()))
+    tableMenu(w) : state.kind === 'recent' ? recentMenu(w, state.target!.path) : paperMenu(w, group()))
   const live = () => rows().flatMap((row, i) => row && !row.disabled ? [i] : [])
   const sides = () => rows().flatMap((row, i) => row?.segment ? [{ row, i }] : [])
   const lead = () => rows().some(row => row && !row.segment && (row.icon || row.checked != null))

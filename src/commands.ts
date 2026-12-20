@@ -4,7 +4,8 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, comm
   deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setTextSelection, unsetAllMarks,
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { parentPath } from './disk'; import type { IconName } from './icons'
-import { blockPlace, resolve } from './markdown'; import type { EditRole, Workspace } from './workspace'
+import { blockPlace, resolve } from './markdown'; import { lightbox } from './picture'
+import type { EditRole, Workspace } from './workspace'
 type Run<T = unknown> = (w: Workspace) => T
 type Row = [group: string, id: string, zh: string, en: string, keys: string, run: Run, on?: Run<boolean>]
 // A row of a menu TypeDown draws itself. A gap between two groups of rows is null. The rows of a `segment` sit
@@ -16,10 +17,13 @@ export const mac = platform.os === 'macos', windows = platform.os === 'windows'
 export const mono = mac ? 'Menlo' : windows ? 'Consolas' : 'monospace'
 // The NSH release TypeDown is built with, as `scripts/nsh-release.json` pins it.
 export const NSH_VERSION = '0.10.1'
+// The files sidebar at the left and the outline rail at the right open and close on their own. Remote pictures
+// and opening links in the browser are on until Preferences turn them off; build and hidden folders stay out of
+// the tree until asked for.
 const defaults = { appearance: 'system' as 'system' | 'light' | 'dark', fontSize: 17, width: 668, sideWidth: 244,
-  language: 'system' as 'system' | 'zh' | 'en', showSide: true, autoSave: false, restore: true, lineHeight: 1.72,
-  embedImages: 'ask' as 'ask' | 'always' | 'never', imageTheme: 'editor' as 'editor' | 'paper',
-  keymap: {} as Record<string, string> }
+  language: 'system' as 'system' | 'zh' | 'en', showFiles: true, showOutline: true, autoSave: false, restore: true,
+  lineHeight: 1.72, embedImages: 'ask' as 'ask' | 'always' | 'never', imageTheme: 'editor' as 'editor' | 'paper',
+  remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string> }
 export type Preferences = typeof defaults
 export const prefs = signal(defaults)
 const chinese = computed(() => /^zh\b/i.test(prefs().language === 'system' ? locale() : prefs().language))
@@ -42,11 +46,13 @@ export function persistPreferences() {
 }; export function loadPreferences(raw: string | null) {
   const p: Record<string, unknown> = { ...defaults }; let saved: Record<string, unknown> = {}
   try { saved = JSON.parse(raw || '{}') ?? {} } catch { /* Damaged settings fall back to the defaults. */ }
+  // Before 0.1.8 one sidebar held both the files and the outline.
+  if (typeof saved.showSide === 'boolean' && saved.showFiles == null) saved.showFiles = saved.showSide
   for (const key in p) if (typeof saved[key] === typeof p[key]) p[key] = saved[key]
   configure(p as typeof defaults, false)
 } // System errors arrive in English with a number in them. What is shown says the same in the reader's words.
 const said: [RegExp, string, string][] = [
-  [/PNG or JPEG/, '仅支持 PNG 或 JPEG 图片', 'Only PNG and JPEG pictures are supported'],
+  [/PNG, JPEG, GIF or WebP/, '仅支持 PNG、JPEG、GIF 或 WebP 图片', 'Only PNG, JPEG, GIF and WebP pictures are supported'],
   [/assets is not a folder/, '文稿旁的 assets 不是文件夹，无法存放图片', 'The assets beside the document is no folder'],
   [/Too many pictures/, '同名图片过多，请改名后重试', 'Too many pictures share this name. Rename it and try again'],
   [/ERR_NAME/, '名称不可用：不能为空或以点开头，也不能包含 \\ / : * ? " < > |',
@@ -150,7 +156,7 @@ export const commands: Row[] = [
   ['paragraph', 'taskList', '任务列表', 'Task List', 'mod+shift+x', rich('toggleTaskList')],
   ['paragraph', 'codeBlock', '代码块', 'Code Fences', 'mod+shift+k|mod+alt+c', rich('toggleCodeBlock')],
   ['paragraph', 'mathBlock', '公式块', 'Math Block', 'mod+shift+m|mod+alt+b', card('mathBlock', 'E = mc^2')],
-  ['paragraph', 'mermaid', '插入图表 (Mermaid)', 'Insert Diagram (Mermaid)', '',
+  ['paragraph', 'mermaid', '插入图表 (Mermaid / Pele)', 'Insert Diagram (Mermaid / Pele)', '',
     card('diagram', 'flowchart LR\n  A[Start] --> B[Finish]')],
   ['paragraph', 'footnote', '插入脚注', 'Insert Footnote', 'mod+alt+n', w => w.footnote()],
   ['paragraph', 'toc', '插入目录 [TOC]', 'Table of Contents', '',
@@ -181,9 +187,8 @@ export const commands: Row[] = [
   ['table', 'alignCenter', '居中', 'Align Center', '', w => w.align('center')],
   ['table', 'alignRight', '右对齐', 'Align Right', '', w => w.align('right')],
   ['view', 'palette', '命令面板…', 'Command Palette…', 'mod+shift+p', w => w.showPanel('commands')],
-  ['view', 'sidebar', '切换侧栏', 'Toggle Sidebar', 'mod+shift+l', w => w.showSide()],
-  ['view', 'outline', '显示大纲', 'Show Outline', 'mod+shift+1|mod+ctrl+1', w => w.showSide('outline')],
-  ['view', 'files', '显示文件', 'Show Files', 'mod+shift+2|mod+ctrl+2', w => w.showSide('files')],
+  ['view', 'sidebar', '文件侧栏', 'Files Sidebar', 'mod+shift+l', w => w.toggleFiles(), w => w.filesShown()],
+  ['view', 'outline', '大纲', 'Outline', 'mod+shift+o', w => w.toggleOutline(), w => w.outlineShown()],
   ['view', 'source', '源码模式', 'Source Code Mode', 'mod+/', w => w.toggleSource(), w => !w.active().editor()],
   ['view', 'focus', '专注模式', 'Focus Mode', 'f8', flip('focus'), w => w.focus()],
   ['view', 'typewriter', '打字机模式', 'Typewriter Mode', 'f9', flip('typewriter'), w => w.typewriter()],
@@ -302,8 +307,8 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
     t('在资源管理器中显示', 'Reveal in Explorer') : t('在文件管理器中显示', 'Reveal in File Manager')
   const bin = mac ? t('移到废纸篓', 'Move to Trash') : windows ? t('移到回收站', 'Move to Recycle Bin') :
     t('移到回收站', 'Move to Trash')
-  return [{ id: 'newNote', icon: 'filePlus', label: t('新建文稿…', 'New Note…'), run: () => w.createIn(dir) },
-    { id: 'newFolder', icon: 'folderPlus', label: t('新建文件夹…', 'New Folder…'), run: () => w.createIn(dir, true) },
+  return [{ id: 'newNote', icon: 'filePlus', label: t('新建文稿', 'New Note'), run: () => w.startNaming(dir) },
+    { id: 'newFolder', icon: 'folderPlus', label: t('新建文件夹', 'New Folder'), run: () => w.startNaming(dir, true) },
     ...(root ? up !== path ? [null, { id: 'parent', icon: 'arrowUp' as const, label: t('打开上级文件夹',
       'Open Parent Folder'), run: () => w.browse(up, true) }] : [] : [null, { id: 'rename', icon: 'pencil' as const,
       label: t('重命名…', 'Rename…'), run: () => w.rename(target) }, { id: 'trash', icon: 'trash' as const,
@@ -312,6 +317,15 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
     { id: 'copyAiContext', icon: 'sparkles', label: t('复制为 AI 上下文', 'Copy for AI Context'),
       run: () => w.copyAiContext(target) },
     { id: 'reveal', icon: 'externalLink', label: shown, run: () => w.revealInFolder(path) }]
+} // A folder opened before: open it again, show it in the system's file manager, or let the list forget it. The
+// folder itself is never touched.
+export function recentMenu(w: Workspace, path: string): Item[] {
+  const shown = mac ? t('在访达中显示', 'Reveal in Finder') : windows ?
+    t('在资源管理器中显示', 'Reveal in Explorer') : t('在文件管理器中显示', 'Reveal in File Manager')
+  return [{ id: 'openRecent', icon: 'folderOpen', label: t('打开文件夹', 'Open Folder'),
+    run: () => w.chooseFolder(path) },
+  { id: 'revealRecent', icon: 'externalLink', label: shown, run: () => w.revealInFolder(path) }, null,
+  { id: 'forgetRecent', icon: 'x', label: t('从历史移除', 'Remove from History'), run: () => w.forgetFolder(path) }]
 }; export const palette = (w: Workspace): CommandItem[] => commands.map(row => ({ id: row[1], keywords: [row[3]],
   label: t(row[2], row[3]), group: t(...groups[row[0]]), checked: row[6]?.(w), shortcut: keysOf(row)[0] }))
 // The blocks a `/` at the start of a line offers, found by their names in either language.
@@ -327,7 +341,7 @@ export const slashBlocks: { id: string; icon: IconName; zh: string; en: string; 
   { id: 'mathBlock', icon: 'sigma', zh: '公式块 ($$)', en: 'Math Block ($$)',
     words: 'math latex tex formula equation $$ 公式 数学' },
   { id: 'mermaid', icon: 'workflow', zh: 'Mermaid 图表', en: 'Mermaid Diagram',
-    words: 'mermaid diagram chart flowchart graph 图 图表 流程图' },
+    words: 'mermaid pele diagram chart flowchart graph 图 图表 流程图' },
   { id: 'table', icon: 'table', zh: '表格', en: 'Table', words: 'table grid 表格 表' },
   { id: 'rule', icon: 'rule', zh: '分隔线', en: 'Divider', words: 'hr rule divider separator line 分隔线 分割线' }]
 export function slashMatches(query: string) { const q = query.trim().toLowerCase()
@@ -358,13 +372,15 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
   const options = { scope: 'app', when: 'always', overFocused: true } as const
   // Only the Mac has a menu bar of the system's. Elsewhere every menu is one TypeDown draws. Preferences keep
   // only the key that opened them, which closes them.
-  const layered = () => !!(w.menuState() || w.confirmDialog())
+  const layered = () => !!(w.menuState() || w.confirmDialog() || lightbox())
   effect(() => { if (mac && w.ready()) Menu.setApplicationMenu(menus(w, true)) }); effect(() => {
     const active = commands.filter(row => w.settings() ? row[1] === 'settings' : held(w, row))
     if (!w.ready() || w.panel() || layered() || recording()) return
     const keys = active.flatMap(row => keysOf(row).map(key => [key, () => run(w, row[1])]))
     return keymap.bind(Object.fromEntries(keys), options)
-  }); effect(() => { const back = layered() || recording() ? undefined : w.panel() === 'link' ?
+  }); effect(() => { const back = layered() || recording() ? undefined : w.renaming() ?
+      () => w.renaming.set(false) : w.naming() ? () => w.cancelNaming() : w.linkPeek() ?
+      () => w.linkPeek.set(undefined) : w.panel() === 'link' ?
       () => w.showPanel(null) : w.panel() ? undefined : w.settings() ? () => w.showSettings(null) :
       w.finder.visible() ? () => w.finder.close() : w.slash() ? undefined : w.focus() ? () => w.focus.set(false) :
       undefined; if (back) return keymap.bind('escape', back, options) }) }

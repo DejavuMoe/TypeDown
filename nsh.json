@@ -1,8 +1,8 @@
 {
   "name": "TypeDown",
   "id": "com.packr2.typedown",
-  "version": "0.1.7",
-  "build": 8,
+  "version": "0.1.8",
+  "build": 9,
   "icon": "resources/icon.png",
   "singleInstance": true,
   "fileTypes": [
@@ -38,6 +38,8 @@
     "picker": true,
     "clipboard": true,
     "homeDir": true,
+    "openUrl": { "schemes": ["http", "https", "mailto"] },
+    "network": { "http": [{ "host": "*", "methods": ["GET"], "schemes": ["http", "https"] }] },
     "fs": { "read": ["/", "${dataDir}"], "write": ["/", "${dataDir}"] }
   }
 }

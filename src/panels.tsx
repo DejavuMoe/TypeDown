@@ -1,11 +1,11 @@
-import { homedir } from 'os'; import { isAbsolute, normalize } from 'path'
-import { Image, List, Text, View, batch, cleanup, createMotion, effect, keymap, signal, windowSize, type JSX,
-  type ListRef, type ViewRef } from 'nsh'
+import { homedir } from 'os'; import { extname, isAbsolute, normalize } from 'path'
+import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotion, effect, keymap, signal,
+  windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'; import { count } from './analysis'
-import { keysOf, mac, mono, palette, rowOf, run, t, type Target } from './commands'
+import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Target } from './commands'
 import { nameOf, parentPath, searchFolder, type Hit } from './disk'
-import { icons, type IconName } from './icons'; import { under, w, type Tab as Doc } from './workspace'
+import { icons, type IconName } from './icons'; import { under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the word count capsule, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
 export const row = 'flex-row items-center justify-between gap-4', label = 'text-[13px] text-foreground'
@@ -67,32 +67,64 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
   </Tabs> }; export function Rise(p: { id?: string; class: string; children: JSX.Element }) {
   const motion = createMotion({ enter: 'fadeInUp', duration: 160 })
   return <View testID={p.id} class={p.class} style={motion.style}>{p.children}</View>
-} // The outline is a hairline with a short ink mark at the section the caret is in. Nothing is filled or tinted.
-function Outline() {
-  const headings = () => w.active().index()?.headings ?? [], at = (i: number) => w.active().outlineRow() === i
-  const visible = signal<[number, number]>([0, -1]), ready = signal(false); let ref: ListRef | undefined
-  effect(() => { const row = w.active().outlineRow(), [first, last] = visible()
+} // Which sections of each document's outline are folded, by level, title and the how-manieth such heading
+// they are, so a fold stays on its heading while the text around it changes.
+const folds = new WeakMap<Doc, Signal<string[]>>()
+const foldsOf = (doc: Doc) => { let own = folds.get(doc); if (!own) folds.set(doc, own = signal<string[]>([]))
+  return own }
+// The outline is a hairline with a short ink mark at the section being read or written. Nothing is filled or
+// tinted. A heading with headings under it folds them away with its chevron; a section folded away is marked
+// on the heading that holds it.
+export function Outline() {
+  const doc = () => w.active(), visible = signal<[number, number]>([0, -1]), ready = signal(false)
+  let ref: ListRef | undefined
+  const rows = computed(() => { const list = doc().index()?.headings ?? [], shut = new Set(foldsOf(doc())())
+    const seen = new Map<string, number>(), out = []; let hide = Infinity
+    for (const [i, h] of list.entries()) { const name = `${h.level}:${h.title}`, n = (seen.get(name) ?? 0) + 1
+      seen.set(name, n); if (h.level > hide) continue; hide = Infinity
+      const key = `${name}#${n}`, parent = (list[i + 1]?.level ?? 0) > h.level, folded = parent && shut.has(key)
+      if (folded) hide = h.level; out.push({ h, i, key, parent, folded })
+    } return out })
+  // The row marked: the heading of the section, or the one its section is folded under.
+  const marked = computed(() => { const at = doc().outlineRow(); let found = -1
+    for (const [n, row] of rows().entries()) if (row.i <= at) found = n; else break; return at < 0 ? -1 : found })
+  const fold = (key: string) => foldsOf(doc()).update(all => all.includes(key) ? all.filter(k => k !== key) :
+    [...all, key])
+  effect(() => { const row = marked(), [first, last] = visible()
     if (ready() && first <= last && row >= 0 && (row < first || row > last))
       ref?.scrollToIndex({ index: row, viewPosition: 0.5, animated: false })
   }); return <List testID="outline" ref={node => { ref = node }} onLayout={() => ready.set(true)}
-    each={headings()} estimatedItemSize={30} keyExtractor={h => h ? `${h.pos}:${h.level}:${h.title}` : ''}
+    each={rows()} estimatedItemSize={30} keyExtractor={r => r ? `${r.h.pos}:${r.key}` : ''}
     onViewableItemsChange={({ viewableItems }) => { const indexes = viewableItems.map(item => item.index)
       if (indexes.length) visible.set([Math.min(...indexes), Math.max(...indexes)])
-    }} class="flex-1" contentClass="py-1" empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
+    }} class="flex-1" contentClass="py-1" empty={<Text class="px-5 py-3 text-xs leading-5 text-muted-foreground">
       {t('输入 # 和空格即可创建标题。', 'Type # and a space to add a heading.')}</Text>}>
-    {(h, i) => <View testID={`heading-${i()}`} role="button" accessibilityLabel={h()!.title}
-      accessibilityState={{ selected: at(i()) }} style={{ borderLeftWidth: 1.5 }} onPress={() => {
-        const pos = h()!.pos; w.active().jump(pos, pos, true, w.typewriter() ? 'center' : 'start') }}
-      class={`group relative ml-4 mr-2 h-[30px] cursor-pointer justify-center border-l border-border pr-2
-        ${ring}`}>
-      <If when={at(i())}>
-        <View testID="outline-mark" class="absolute top-1.5 bottom-1.5 bg-foreground"
-          style={{ left: -1.75, width: 2 }} />
-      </If>
-      <Text style={{ paddingLeft: 12 + (h()!.level - 1) * 12 }} class={`line-clamp-1
-        ${h()!.level > 2 ? 'text-[12px]' : 'text-[13px]'} ${at(i()) ? 'font-semibold text-foreground' :
-        'text-muted-foreground group-hover:text-foreground'}`}>{h()!.title}</Text>
-    </View>}
+    {(r, n) => { const at = () => marked() === n(), indent = () => (r()!.h.level - 1) * 12
+      return <View testID={`heading-${r()!.i}`} role="button" accessibilityLabel={r()!.h.title}
+        accessibilityState={{ selected: at(), ...r()!.parent ? { expanded: !r()!.folded } : {} }}
+        style={{ borderLeftWidth: 1.5 }} onPress={() => {
+          const pos = r()!.h.pos; doc().jump(pos, pos, true, w.typewriter() ? 'center' : 'start') }}
+        class={`group relative ml-5 mr-2 h-[30px] cursor-pointer justify-center border-l border-border pr-2
+          ${ring}`}>
+        <If when={at()}>
+          <View testID="outline-mark" class="absolute top-1.5 bottom-1.5 bg-foreground"
+            style={{ left: -1.75, width: 2 }} />
+        </If>
+        <Text style={{ paddingLeft: 15 + indent() }} class={`line-clamp-1
+          ${r()!.h.level > 2 ? 'text-[12px]' : 'text-[13px]'} ${at() ? 'font-semibold text-foreground' :
+          'text-muted-foreground group-hover:text-foreground'}`}>{r()!.h.title}</Text>
+        {/* After the title, so the chevron lies over its indent and takes the press there. */}
+        <If when={r()!.parent}>
+          <View testID={`heading-fold-${r()!.i}`} role="button" focusable={false}
+            accessibilityLabel={r()!.folded ? t('展开', 'Expand') : t('折叠', 'Collapse')}
+            onPress={() => fold(r()!.key)} style={{ left: indent() + 1 }}
+            class="absolute h-[30px] w-3 cursor-pointer items-center justify-center">
+            <Image src={icons.chevronRight} class={`size-2.5 tint-muted-foreground transition duration-150
+              motion-reduce:transition-none ${r()!.folded ? 'opacity-100' :
+              'rotate-90 opacity-0 group-hover:opacity-100'}`} />
+          </View>
+        </If>
+      </View> }}
   </List>
 } // A small dot for unsaved edits, warm amber; a file changed on disk as well shows it red.
 export const Dot = (p: { doc: Doc; id?: string }) => <If when={p.doc.dirty() || p.doc.conflict()}>
@@ -129,7 +161,60 @@ function Documents() {
         </View> }}</Each>
     </View>
   </If>
-} // The files of the open folder. Without one the pane offers to open one, and the folders opened before.
+} // The folders opened before, the open one left out. A press opens one again, its menu or the × lets the list
+// forget it, and Clear empties the list. No folder or file is ever touched.
+function Recent(p: { limit: number }) {
+  const list = () => w.recentFolders().filter(path => path !== w.folder()).slice(0, p.limit)
+  return <If when={list().length}>
+    <View testID="recent-folders" class="gap-0.5 px-2 pb-1.5">
+      <View class="h-7 flex-row items-center pl-2">
+        <Text class="flex-1 text-[11px] font-medium text-muted-foreground">{t('最近的文件夹', 'Recent Folders')}</Text>
+        <View testID="recent-clear" role="button" accessibilityLabel={t('清空最近的文件夹', 'Clear Recent Folders')}
+          tooltip={tip(t('只清空这个列表，不会删除任何文件', 'Clears this list only. No file is deleted.'))}
+          onPress={() => w.clearRecentFolders()} class={`h-6 cursor-pointer justify-center rounded-md px-1.5
+            transition duration-[130ms] hover:bg-sidebar-accent/60 ${ring}`}>
+          <Text class="text-[11px] text-muted-foreground">{t('清空', 'Clear')}</Text>
+        </View>
+      </View>
+      <Each of={list()}>{(path, i) => <View testID={`recent-folder-${i()}`} role="button"
+        accessibilityLabel={path()} tooltip={tip(path())} onPress={() => w.chooseFolder(path())}
+        onContextMenu={e => w.showMenu({ kind: 'recent', at: e.pagePosition, target: { path: path(),
+          directory: true } })}
+        class={`group h-[30px] cursor-pointer flex-row items-center gap-2 rounded-lg pl-2 pr-0.5
+          hover:bg-sidebar-accent/45 ${ring}`}>
+        <Image src={icons.folder} class="size-4 tint-folder" />
+        <Text class="flex-1 text-[13px] text-sidebar-foreground line-clamp-1">{nameOf(path())}</Text>
+        <View class="opacity-0 transition duration-[130ms] group-hover:opacity-100 group-focus-within:opacity-100">
+          <Tool icon="x" id={`recent-forget-${i()}`} label={t('从历史移除', 'Remove from History')}
+            onPress={() => w.forgetFolder(path())} />
+        </View>
+      </View>}</Each>
+    </View>
+  </If>
+} // The name of a new note or folder, typed in its row. What is typed outlives the row being drawn again.
+let named: Naming | undefined; const typed = signal('')
+function NameRow(p: { depth: number; width: number }) { const at = w.naming()!, fresh = named !== at
+  if (fresh) { named = at; typed.set(at.name) }
+  const stem = at.directory ? at.name.length : at.name.length - extname(at.name).length, since = Date.now()
+  let leave: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(leave))
+  return <View testID="naming" class="h-[30px] flex-row items-center gap-1.5"
+    style={{ paddingLeft: 6 + p.depth * 14, width: p.width }}>
+    <View class="size-3" />
+    <Image src={at.directory ? icons.folder : icons.fileText}
+      class={at.directory ? 'size-4 tint-folder' : 'size-4 tint-muted-foreground'} />
+    {/* Return keeps the focus, so a name the disk refused is typed over in place. */}
+    <Input testID="naming-input" autoFocus autoCorrect={false} autoCapitalize="none" value={typed()}
+      submitBehavior="submit"
+      accessibilityLabel={at.directory ? t('新文件夹名称', 'New folder name') : t('新文稿名称', 'New note name')}
+      ref={ref => { if (fresh) ref.setSelection(0, stem) }} onChange={e => {
+        typed.set(e.value); if (w.namingProblem()) w.namingProblem.set('') }}
+      onSubmit={() => w.invoke(() => w.finishNaming(typed()))} onFocus={() => clearTimeout(leave)}
+      onBlur={() => { if (Date.now() - since > 500) leave = setTimeout(() => w.cancelNaming(), 160) }}
+      class="mr-1 h-6 min-w-0 flex-1 rounded-md border border-primary/60 bg-card px-1.5 text-[13px]
+        text-foreground" />
+  </View>
+} // The files of the open folder. Without one the pane offers to open one, and the folders opened before. A
+// press on a note opens it; a press on a folder opens or closes it.
 function Files() {
   const ready = signal(false), root = (): Target => ({ path: w.folder(), directory: true, root: true })
   // A row is as wide as the pane, whatever its name: the name ends in an ellipsis before the button at its end.
@@ -138,14 +223,8 @@ function Files() {
   const entryOf = (id: string | null) => [...w.folders().values()].flat().find(e => e.path === id)
   let tree: TreeRef | undefined; effect(() => { const id = w.revealed()
     if (id && ready() && has(w.tree(), id)) { tree?.revealItem(id); w.revealed.set('') } })
-  const recent = (path: () => string, i: () => number) => <View testID={`recent-folder-${i()}`} role="button"
-    accessibilityLabel={path()} onPress={() => w.chooseFolder(path())}
-    class={`h-[30px] cursor-pointer flex-row items-center gap-2 rounded-lg px-2 hover:bg-sidebar-accent ${ring}`}>
-    <Image src={icons.folder} class="size-4 tint-folder" />
-    <Text class="flex-1 text-[13px] text-sidebar-foreground line-clamp-1">{nameOf(path())}</Text>
-  </View>
-  const empty = <View testID="files-empty" class="px-3 pt-1">
-    <View class="gap-2 rounded-lg border border-border bg-card/70 p-3.5">
+  const empty = <View testID="files-empty" class="flex-1 pt-1">
+    <View class="mx-3 gap-2 rounded-lg border border-border bg-card/70 p-3.5">
       <Image src={icons.folderOpen} class="size-5 tint-folder" />
       <Text class="text-[13px] font-semibold text-foreground">{t('还没有打开文件夹', 'No folder open')}</Text>
       <Text class="text-xs leading-5 text-muted-foreground">{t('打开一个文件夹，在这里浏览、新建和整理其中的 Markdown 文稿。',
@@ -157,11 +236,8 @@ function Files() {
           onPress={() => w.chooseFolder(parentPath(w.active().path()))} />
       </If>
     </View>
-    <If when={w.recentFolders().length}>
-      <Text class="px-2 pt-4 pb-1 text-[11px] font-medium text-muted-foreground">
-        {t('最近的文件夹', 'Recent Folders')}</Text>
-      <Each of={w.recentFolders()}>{recent}</Each>
-    </If>
+    <View class="h-3" />
+    <Recent limit={8} />
   </View>
   return <View class="flex-1">
     <Documents />
@@ -174,28 +250,36 @@ function Files() {
           <Image src={icons.folderOpen} class="mr-1 size-3.5 tint-folder" />
           <Text testID="folder-name" class="flex-1 text-xs font-semibold text-muted-foreground line-clamp-1">
             {nameOf(w.folder())}</Text>
-          <Tool icon="filePlus" id="new-note" label={t('新建文稿…', 'New Note…')}
-            onPress={() => w.invoke(() => w.createIn(w.folder()))} />
-          <Tool icon="folderPlus" id="new-folder" label={t('新建文件夹…', 'New Folder…')}
-            onPress={() => w.invoke(() => w.createIn(w.folder(), true))} />
+          <Tool icon="filePlus" id="new-note" label={t('新建文稿', 'New Note')}
+            onPress={() => w.invoke(() => w.startNaming(w.folder()))} />
+          <Tool icon="folderPlus" id="new-folder" label={t('新建文件夹', 'New Folder')}
+            onPress={() => w.invoke(() => w.startNaming(w.folder(), true))} />
           <Tool icon="folderOpen" id="open-folder" label={t('切换文件夹…', 'Switch Folder…')}
             onPress={() => w.openFolder()} />
           <Tool icon="x" id="close-folder" label={t('退出文件夹', 'Close Folder')} onPress={() => w.closeFolder()} />
         </View>
+        <If when={w.naming() && w.namingProblem()}>
+          <Text testID="naming-problem" role="alert" class="px-4 pb-1 text-xs leading-5 text-destructive">
+            {w.namingProblem()}</Text>
+        </If>
         <Tree testID="tree" ref={node => { tree = node }} items={w.tree()} reveal={ready()}
           onLayout={e => { span.set(e.bounds.size.width); ready.set(true) }} selected={w.chosen()}
           onSelectedChange={({ selected }) => w.chosen.set(selected)} accessibilityLabel={t('文件', 'Files')}
           itemClass={entry} class="flex-1" listClass="gap-0.5 px-2 pb-2"
           empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
             {t('这个文件夹里没有 Markdown 文件。', 'No Markdown files in this folder.')}</Text>}
-          onExpand={({ id }) => w.invoke(() => w.browse(id))} onAction={({ id }) => w.invoke(() => w.open(id))}
-          renderItem={e => { const target = { path: e.id, directory: e.folder }; let more: ViewRef | undefined
+          onExpand={({ id }) => w.invoke(() => w.browse(id))} onAction={({ id }) => {
+            if (!id.includes('\0')) w.invoke(() => w.open(id)) }}
+          renderItem={e => { if (e.id.endsWith('\0naming')) return <NameRow depth={e.depth}
+              width={Math.max(0, span() - 16)} />
+            const target = { path: e.id, directory: e.folder }; let more: ViewRef | undefined
             const menu = (at: ViewRef | { x: number; y: number }) => { if (e.disabled) return
               w.chosen.set(e.id); w.showMenu({ kind: 'file', at, target }) }
             const live = () => !e.folder && e.id === w.active().path(), doc = () => open(e.id)
-            return <View testID={'file-' + e.label} accessibilityState={{ selected: live() }}
+            const pick = e.folder || e.disabled ? undefined : () => { w.chosen.set(e.id); w.invoke(() => w.open(e.id)) }
+            return <View testID={'file-' + e.label} accessibilityState={{ selected: live() }} focusable={false}
               class={`relative h-[30px] flex-row items-center gap-1.5 rounded-lg
-                ${live() ? 'bg-sidebar-accent' : ''}`}
+                ${live() ? 'bg-sidebar-accent' : ''}`} onPress={pick}
               style={{ paddingLeft: 6 + e.depth * 14, width: Math.max(0, span() - 16) }}
               onContextMenu={at => menu(at.pagePosition)}>
               <If when={live()}><View testID="file-mark" class={bookmark} /></If>
@@ -207,18 +291,24 @@ function Files() {
                 'text-sidebar-foreground'}`}>{e.label}</Text>
               <If when={doc()}><Dot doc={doc()!} /></If>
               <If when={!e.disabled}>
-                <View class="opacity-0 transition duration-[130ms] group-hover:opacity-100">
+                <View class="flex-row opacity-0 transition duration-[130ms] group-hover:opacity-100">
+                  <If when={e.folder}>
+                    <Tool icon="plus" id={'file-new-' + e.label} label={t('在此新建文稿', 'New Note Here')}
+                      onPress={() => w.invoke(() => w.startNaming(e.id))} />
+                  </If>
                   <Tool icon="more" id={'file-menu-' + e.label} label={t('更多操作', 'More')}
                     view={node => { more = node }} onPress={() => menu(more!)} />
                 </View>
               </If>
             </View> }} />
+        <Recent limit={3} />
       </View>
     </If>
   </View>
-}; export function Sidebar() {
+} // The left sidebar holds the files, and Preferences at its foot.
+export function Sidebar() {
   return <View class="flex-1">
-    <If when={w.side() === 'outline'} else={<Files />}><Outline /></If>
+    <Files />
     <View class="flex-row px-2.5 py-2">
       <Do id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()} />
     </View>
@@ -259,16 +349,52 @@ function Files() {
         <Action id="replace-all" label={t('全部替换', 'Replace All')} onPress={() => f.replace(true)} />
       </Rise>
     </If>
-  </Rise> }; export function LinkCard() {
+  </Rise> }
+const web = (url: string) => /^(?:https?|mailto):/i.test(url.trim())
+const copyLink = (url: string) => w.invoke(async () => {
+  await w.copy(url.trim()); w.notify(t('已复制链接地址', 'Link address copied')) })
+export function LinkCard() {
   const url = signal((w.active().editor()!.getAttributes('link') as { href?: string }).href ?? '')
   const apply = () => w.invoke(() => w.link(url()))
-  return <Rise id="link-card" class={float + ' w-[380px] flex-row items-center gap-1'}>
+  return <Rise id="link-card" class={float + ' w-[440px] flex-row items-center gap-1'}>
     <Image src={icons.link} class="mx-1 size-4 tint-muted-foreground" />
     <Input testID="url" class={field} autoFocus autoCorrect={false} autoCapitalize="none" placeholder="https://"
       value={url()} onChange={e => url.set(e.value)} onSubmit={apply} />
+    <If when={url().trim()}>
+      <Tool icon="copy" id="link-copy" label={t('复制链接地址', 'Copy Link Address')} onPress={() => copyLink(url())} />
+    </If>
+    <If when={web(url()) && prefs().openLinks}>
+      <Tool icon="externalLink" id="link-open" label={t('在浏览器中打开', 'Open in Browser')}
+        onPress={() => w.invoke(() => w.openLink(url()))} />
+    </If>
     <Action id="link-apply" primary label={url() ? t('应用', 'Apply') : t('移除链接', 'Remove')} onPress={apply} />
     <Tool icon="x" label={t('关闭', 'Close')} onPress={() => w.showPanel(null)} />
   </Rise>
+} // A link followed with ⌘ or Ctrl that is not opened at once: its address, to copy, and the browser when
+// Preferences allow it. Escape or a press beside it puts it away.
+export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPeek.set(undefined)
+  const outward = web(peek.href), open = () => { close(); w.invoke(() => w.openLink(peek.href)) }
+  return <Overlay anchor={peek.at ?? null} placement="bottom" align="start" offset={10} margin={8} onCancel={close}
+    onPressOutside={close}>
+    <Rise id="link-peek" class={card + ' w-[360px] gap-2 p-2.5'}>
+      <View class="flex-row items-start gap-2">
+        <Image src={icons.link} class="mt-0.5 size-4 tint-muted-foreground" />
+        <Text testID="link-peek-url" class="flex-1 text-xs leading-5 text-foreground line-clamp-3">{peek.href}</Text>
+      </View>
+      <If when={outward && !prefs().openLinks}>
+        <Text class="pl-6 text-[11px] leading-4 text-muted-foreground">
+          {t('在设置中允许点击打开外部链接后，即可在浏览器中打开。',
+            'Allow opening links in Preferences to open it in the browser.')}</Text>
+      </If>
+      <View class="flex-row justify-end gap-1.5">
+        <Action id="link-peek-copy" label={t('复制地址', 'Copy Address')}
+          onPress={() => { copyLink(peek.href); close() }} />
+        <If when={outward && prefs().openLinks}>
+          <Action id="link-peek-open" primary label={t('在浏览器中打开', 'Open in Browser')} onPress={open} />
+        </If>
+      </View>
+    </Rise>
+  </Overlay>
 }; export const figure = (n: number) => n.toLocaleString('en-US')
 // Reading runs at about 300 words, or Chinese characters, a minute.
 export const minutesOf = (words: number) => Math.max(1, Math.round(words / 300))
@@ -334,13 +460,27 @@ export function Stats() {
     empty={<Text class="p-4 text-[13px] text-muted-foreground">{kind === 'versions' ?
       t('保存后将在这里列出本地版本。', 'Saved versions are listed here.') : kind === 'search' && !query().trim() ?
       t('查找范围：', 'Looking in ') + w.folder() : t('没有匹配项', 'No matches')}</Text>}
-    renderItem={e => <View class="flex-1 flex-row items-center gap-2">
-      <If when={kind === 'commands'}>
-        <Image src={icons.check} class={`size-3.5 tint-foreground ${e.checked ? '' : 'opacity-0'}`} />
-      </If>
-      <Text class={label + ' flex-1 line-clamp-1'}>{e.label}</Text>
-      <Text class="text-[11px] text-muted-foreground" style={{ fontFamily: mono }}>{e.shortcutLabel ?? ''}</Text>
-    </View>} />
+    renderItem={e => { const hit = kind === 'search' ? hits()[+e.id] : undefined
+      return <View class="flex-1 flex-row items-center gap-2">
+        <If when={kind === 'commands'}>
+          <Image src={icons.check} class={`size-3.5 tint-foreground ${e.checked ? '' : 'opacity-0'}`} />
+        </If>
+        <If when={hit} else={<Text class={label + ' flex-1 line-clamp-1'}>{e.label}</Text>}>
+          <Text class="w-9 text-right text-[11px] tabular-nums text-muted-foreground" style={{ fontFamily: mono }}>
+            {String((hit?.line ?? 0) + 1)}</Text>
+          <Text testID={`hit-${e.id}`} class={label + ' flex-1 line-clamp-1'}>{marked(hit?.text ?? '', query())
+            .map(([text, on]) => on ? <Text class="rounded-sm bg-amber-400/35 font-semibold text-foreground">
+              {text}</Text> : text)}</Text>
+        </If>
+        <Text class="text-[11px] text-muted-foreground" style={{ fontFamily: mono }}>{e.shortcutLabel ?? ''}</Text>
+      </View> }} />
+} // A line found in the folder, in pieces: the query wherever it is in it, whatever its case, and the rest.
+export function marked(text: string, query: string) { const needle = query.trim().toLowerCase()
+  const out: [string, boolean][] = [], lower = text.toLowerCase(); let at = 0
+  if (needle) for (let i = lower.indexOf(needle); i >= 0 && out.length < 40; i = lower.indexOf(needle, at)) {
+    if (i > at) out.push([text.slice(at, i), false]); out.push([text.slice(i, i + needle.length), true])
+    at = i + needle.length }
+  if (at < text.length) out.push([text.slice(at), false]); return out
 }; function Compare() { const c = w.comparison()!, large = c.before.length + c.after.length > 4 << 20
   const note = large ? t('文稿过大，无法显示逐行差异。', 'Too large for a line-by-line view.') :
     t('两个版本内容相同', 'The versions are identical')

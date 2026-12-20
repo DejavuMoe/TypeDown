@@ -2,7 +2,7 @@ import { Buffer } from 'buffer'; import { mkdir, readFile, stat, unlink, writeFi
 import { isAbsolute, join } from 'path'; import process from 'process'; import { fileURLToPath } from 'url'
 import { OffscreenCanvas, platform, type CanvasRenderingContext2D as Context } from 'nsh'
 import type { RichNodeJSON as Node } from 'nsh/base'; import { t } from './commands'
-import { DIAGRAMS_PER_DOCUMENT, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
+import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, languageLabel, tokenize, type Kind } from './highlight'
 import { drawMath, layoutMath, type MathBox } from './math'
 // A document laid out on paper and drawn on a canvas: the pages of a PDF, or one long picture. Text wraps by
@@ -86,10 +86,23 @@ export function picturePath(src: string) {
   if (/^file:/i.test(src)) try { const path = fileURLToPath(src); return local(path) ? path : undefined } catch {
     return undefined }; return isAbsolute(src) && local(src) ? src : undefined
 }
+const tag = (b: Uint8Array, at: number, text: string) => [...text].every((c, i) => b[at + i] === c.charCodeAt(0))
+const le = (b: Uint8Array, at: number, n: number) => {
+  let v = 0; for (let i = n - 1; i >= 0; i--) v = v * 256 + b[at + i]; return v }
+// The kind and size of a PNG, JPEG, GIF or WebP picture, read from its header.
 export function pictureSize(b: Uint8Array) {
   if (b[0] === 0x89 && b[1] === 0x50 && b.length > 24) return { mime: 'image/png',
     width: (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0,
     height: (b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]) >>> 0 }
+  if (tag(b, 0, 'GIF8') && b.length > 10) return { mime: 'image/gif', width: le(b, 6, 2), height: le(b, 8, 2) }
+  if (tag(b, 0, 'RIFF') && tag(b, 8, 'WEBP') && b.length > 30) {
+    if (tag(b, 12, 'VP8 ') && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a)
+      return { mime: 'image/webp', width: le(b, 26, 2) & 0x3fff, height: le(b, 28, 2) & 0x3fff }
+    if (tag(b, 12, 'VP8L') && b[20] === 0x2f) { const bits = le(b, 21, 4)
+      return { mime: 'image/webp', width: (bits & 0x3fff) + 1, height: (bits / 0x4000 & 0x3fff) + 1 } }
+    if (tag(b, 12, 'VP8X')) return { mime: 'image/webp', width: le(b, 24, 3) + 1, height: le(b, 27, 3) + 1 }
+    return
+  }
   if (b[0] !== 0xff || b[1] !== 0xd8) return
   for (let at = 2; at + 9 < b.length;) { if (b[at] !== 0xff) { at++; continue }; const m = b[at + 1]
     if (m === 0xff) { at++; continue }; if (m === 0xda || m === 0xd9) return
@@ -104,7 +117,7 @@ function walk(nodes: Node[] | undefined, visit: (n: Node) => void) { for (const 
 // The local pictures a document shows that an export could carry, counted before anything is read.
 export function localPictures(nodes: Node[]) { const found = new Set<string>()
   walk(nodes, n => { const src = String(n.attrs?.src ?? ''); if (n.type === 'image' &&
-    (picturePath(src) || /^data:image\/(?:png|jpe?g);base64,/i.test(src))) found.add(src) }); return found
+    (picturePath(src) || /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(src))) found.add(src) }); return found
 }
 // What the pages draw besides text: each diagram as a picture file, and the local pictures when they are to
 // be carried. Files written here go when the export is done (`releaseAssets`).
@@ -116,6 +129,7 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
     const path = join(dir, `${run}-${n++}.${kind}`); await writeFile(path, data); assets.files.push(path); return path }
   const sources: string[] = []; walk(nodes, node => { const s = String(node.attrs?.source ?? '')
     if (node.type === 'diagram' && !sources.includes(s)) sources.push(s) })
+  if (sources.length) await loadPele().catch(() => {})
   for (const [i, source] of sources.entries()) { const drawn = i < DIAGRAMS_PER_DOCUMENT ?
       renderMermaidSvg(source, dim, 'pele') : { ok: false as const, error: t('超出每篇 32 张图表的上限',
         'Over the 32 diagrams a document may draw') }
@@ -131,7 +145,7 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
       if (size > IMAGE_LIMIT || size > budget) { assets.skipped++; continue }
       const bytes = path ? new Uint8Array(await readFile(path)) : new Uint8Array(Buffer.from(data, 'base64'))
       const found = pictureSize(bytes); if (!found || !found.width || !found.height) { assets.skipped++; continue }
-      budget -= bytes.length; const file = path ?? await keep(bytes, found.mime === 'image/png' ? 'png' : 'jpg')
+      budget -= bytes.length; const file = path ?? await keep(bytes, found.mime.slice(6).replace('jpeg', 'jpg'))
       assets.images.set(src, { ...found, path: file, bytes })
     } catch { assets.skipped++ } }
   return assets
@@ -335,8 +349,9 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) {
   }
   function diagram(n: Node, env: Env) {
     const source = String(n.attrs?.source ?? ''), fig = assets.diagrams.get(source)
+    const language = String(n.attrs?.language || 'mermaid'), name = /^pele$/i.test(language) ? 'Pele' : 'Mermaid'
     if (!fig || typeof fig === 'string') { omitted++
-      return code(source, 'mermaid', env, 'Mermaid', t('图表无法绘制：', 'The diagram cannot be drawn: ') +
+      return code(source, language, env, name, t('图表无法绘制：', 'The diagram cannot be drawn: ') +
         (fig ?? t('图表是空的', 'The diagram is empty'))) }
     const unit = S * 1.06 / 16, k = Math.min(unit, env.width / fig.width, room * 0.9 / fig.height)
     const w = fig.width * k, h = fig.height * k, mark = take(env)

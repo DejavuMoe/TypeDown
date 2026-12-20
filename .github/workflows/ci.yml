@@ -11,14 +11,22 @@ env:
 permissions:
   contents: read
 
+# A newer push to the same pull request makes its older run moot.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Each host runs four lanes side by side: types and headless tests, the native UI tests, the release-mode tests
+  # with the benchmark, and the package. Only the package lane needs Rust and its cache.
   desktop:
-    name: ${{ matrix.host }}
+    name: ${{ matrix.lane }} (${{ matrix.host }})
     runs-on: ${{ matrix.host }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        lane: [check, native, bench, package]
         host: [macos-15, windows-2025, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v7
@@ -26,7 +34,9 @@ jobs:
         with:
           node-version: '24.22.1'
       - uses: dtolnay/rust-toolchain@stable
+        if: matrix.lane == 'package'
       - name: Cache Cargo dependencies and targets
+        if: matrix.lane == 'package'
         uses: actions/cache@v6
         with:
           path: |
@@ -49,16 +59,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-4-1 libvulkan1 xvfb xauth fonts-noto-cjk lld
       - name: Type and headless tests
+        if: matrix.lane == 'check'
         run: node scripts/nsh.mjs check
-      - name: Release tests
-        run: node scripts/nsh.mjs test tests --release
       - name: Native UI tests on Linux
-        if: runner.os == 'Linux'
+        if: matrix.lane == 'native' && runner.os == 'Linux'
         run: xvfb-run -a node scripts/nsh.mjs native
       - name: Native UI tests
-        if: runner.os != 'Linux'
+        if: matrix.lane == 'native' && runner.os != 'Linux'
         run: node scripts/nsh.mjs native
+      - name: Release tests
+        if: matrix.lane == 'bench'
+        run: node scripts/nsh.mjs test tests --release
       - name: Release benchmark
+        if: matrix.lane == 'bench'
         run: node scripts/nsh.mjs test bench --release
       - name: Package desktop app
+        if: matrix.lane == 'package'
         run: node scripts/nsh.mjs package
