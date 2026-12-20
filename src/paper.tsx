@@ -1,0 +1,221 @@
+import { Image, List, Overlay, Scroll, Text, View, batch, cleanup, computed, keymap, signal, windowSize,
+  type ViewRef } from 'nsh'
+import { Dialog, Input } from 'nsh/base'
+import { fileMenu, friendlyError, menuGroups, mono, paperMenu, t, type Item } from './commands'
+import { createEntry, listFolder, listPlaces, nameOf, parentPath, type Entry, type Place } from './disk'
+import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, ring } from './panels'
+import { home, w } from './workspace'
+// What TypeDown asks and offers is drawn on its own paper: no dialog or menu of the system's comes up.
+const keys = { scope: 'app', when: 'always', overFocused: true } as const
+const input = 'h-8 rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground'
+const quiet = 'px-1 text-[11px] text-muted-foreground line-clamp-1'
+// A question in a card. Return takes the primary answer and Escape cancels. A name is typed in its field.
+export function Confirm() {
+  const asked = w.confirmDialog()!, value = signal(asked.input ?? ''), named = asked.input != null
+  const answer = (choice: 'primary' | 'discard' | 'cancel') => w.invoke(() => w.answer(choice, value()))
+  const stem = () => asked.stem ?? value().length
+  if (!named) keymap.bind('enter', () => answer('primary'), { ...keys, overFocused: 'pointer' })
+  return <Dialog testID="confirm" role="alertdialog" animation="fade" backdropClass="bg-black/25"
+    backdropTestID="confirm-backdrop" accessibilityLabel={asked.title}
+    accessibilityDescription={asked.description} autoFocus={false} closeOnEscape={false}
+    closeOnBackdropPress={false} onCancel={() => answer('cancel')}
+    class={card + ' m-auto w-[420px] max-w-[92%] gap-2.5 p-5'}>
+    <Text testID="confirm-title" class="text-[15px] font-semibold leading-[22px] text-foreground">
+      {asked.title}</Text>
+    <If when={asked.description}>
+      <Text testID="confirm-description" class="text-[13px] leading-5 text-muted-foreground">
+        {asked.description}</Text>
+    </If>
+    <If when={named}>
+      <Input testID="confirm-input" class={input + ' mt-1'} autoFocus autoCorrect={false} autoCapitalize="none"
+        value={value()} placeholder={asked.placeholder} accessibilityLabel={asked.title}
+        ref={ref => ref.setSelection(0, stem())} onSubmit={() => answer('primary')}
+        onChange={e => { value.set(e.value); if (w.problem()) w.problem.set('') }} />
+    </If>
+    <If when={w.problem()}>
+      <Text testID="confirm-problem" role="alert" class="text-xs leading-5 text-destructive">{w.problem()}</Text>
+    </If>
+    <View class="mt-2 flex-row justify-end gap-2">
+      <If when={asked.discard}>
+        <Action id="confirm-discard" danger class="h-8 px-3.5" label={asked.discard ?? ''}
+          onPress={() => answer('discard')} />
+      </If>
+      <Action id="confirm-cancel" class="h-8 px-3.5" label={t('取消', 'Cancel')} onPress={() => answer('cancel')} />
+      <Action id="confirm-primary" primary class="h-8 px-3.5" label={asked.primary}
+        onPress={() => answer('primary')} />
+    </View>
+  </Dialog>
+} // The menu behind the ⋯ button, a table's handle and a row of the files. The main one keeps the group it
+// was last on. The arrows walk its rows, Return chooses, Escape and a press beside it close it.
+let lastGroup = 'file'
+export function PaperMenu() {
+  const state = w.menuState()!, main = state.kind === 'main', groups = menuGroups()
+  const group = signal(main ? lastGroup : state.kind), at = signal(-1), refs: (ViewRef | undefined)[] = []
+  let box: ViewRef | undefined, chosen = false
+  const rows = computed(() => state.kind === 'file' ? fileMenu(w, state.target!) : paperMenu(w, group()))
+  const live = () => rows().flatMap((row, i) => row && !row.disabled ? [i] : [])
+  const lead = () => rows().some(row => row && (row.icon || row.checked != null))
+  const tall = () => rows().reduce((sum, row) => sum + (row ? 28 : 9), 12)
+  const room = () => Math.max(96, windowSize().height - (main ? 104 : 24)), close = () => w.showMenu()
+  function show(i: number) { at.set(i)
+    refs[i]?.reveal({ vertical: 'nearest', horizontal: 'nearest', animated: false })
+  } function move(by: number) { const all = live(), now = all.indexOf(at())
+    if (all.length) show(all[now < 0 ? by > 0 ? 0 : all.length - 1 : (now + by + all.length) % all.length])
+  } function turn(id: string, walk = false) { lastGroup = id; refs.length = 0
+    group.set(id); at.set(walk ? live()[0] ?? -1 : -1)
+  } const beside = (by: number) => { const i = groups.findIndex(g => g.id === group())
+    turn(groups[(i + by + groups.length) % groups.length].id, true)
+  }; const pick = (row?: Item) => { if (!row || row.disabled || chosen) return
+    chosen = true; close(); w.invoke(() => row.run()) }
+  keymap.bind({ up: () => move(-1), down: () => move(1), tab: () => move(1), 'shift+tab': () => move(-1),
+    home: () => show(live()[0] ?? -1), end: () => show(live().at(-1) ?? -1),
+    ...(main ? { left: () => beside(-1), right: () => beside(1) } : {}) }, { ...keys, repeat: true })
+  // Return and Space choose the row wherever the keyboard is: in the menu, which takes it as it opens, in a
+  // list that had it before, or on the button a press opened the menu with.
+  const choose = { enter: () => pick(rows()[at()]), space: () => pick(rows()[at()]) }
+  keymap.bind(choose, keys); keymap.bind(choose, { ...keys, overFocused: 'pointer' })
+  keymap.bind('escape', close, keys)
+  const line = (row: NonNullable<Item>, i: () => number) => <View testID={'menu-' + row.id}
+    ref={node => { refs[i()] = node }} role={row.checked == null ? 'menuitem' : 'menuitemcheckbox'}
+    accessibilityLabel={row.label} accessibilityState={{ checked: !!row.checked, disabled: !!row.disabled }}
+    focusable={false} disabled={row.disabled} onPress={() => pick(row)} onMouseEnter={() => at.set(i())}
+    class={`h-7 cursor-pointer flex-row items-center gap-2 rounded-lg px-2 hover:bg-accent disabled:opacity-40
+      ${at() === i() ? 'bg-accent' : ''}`}>
+    <If when={lead()}>
+      <Image src={icons[row.icon ?? 'check']} class={`size-4 ${row.icon ? 'tint-muted-foreground' :
+        row.checked ? 'tint-foreground' : 'opacity-0'}`} />
+    </If>
+    <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{row.label}</Text>
+    <If when={row.keys}>
+      <Text class="text-[11px] text-muted-foreground" style={{ fontFamily: mono }}>
+        {keymap.label(row.keys ?? '')}</Text>
+    </If>
+  </View>
+  return [<View testID="menu-backdrop" class="absolute inset-0 z-40" focusable={false}
+    accessibilityElementsHidden onPress={close} onContextMenu={close} />,
+  <Overlay anchor={state.at} placement="bottom" align={main ? 'end' : 'start'} offset={main ? 6 : 4} margin={8}
+    onCancel={close} onPressOutside={close}>
+    <Rise id="paper-menu" class={card + ' overflow-hidden ' + (main ? 'w-[324px]' : 'w-[264px]')}>
+      <View focusable ref={node => { box = node }} onLayout={() => box?.focus()} />
+      <If when={main}>
+        <View role="tablist" class="flex-row gap-0.5 border-b border-border p-1.5">
+          {groups.map(g => <View testID={'menu-tab-' + g.id} role="tab" accessibilityLabel={g.label}
+            accessibilityState={{ selected: group() === g.id }} focusable={false} onPress={() => turn(g.id)}
+            class={`h-7 grow cursor-pointer items-center justify-center rounded-lg px-1.5
+              ${group() === g.id ? 'bg-accent' : 'hover:bg-accent/60'}`}>
+            <Text class={`text-xs ${group() === g.id ? 'font-semibold text-foreground' :
+              'text-muted-foreground'}`}>{g.label}</Text>
+          </View>)}
+        </View>
+      </If>
+      <Scroll testID="menu-rows" role="menu" style={{ height: Math.min(tall(), room()) }} contentClass="p-1.5">
+        <Each of={rows()}>{(row, i) => row() ? line(row()!, i) : <View class="mx-2 my-1 h-px bg-border" />}</Each>
+      </Scroll>
+    </Rise>
+  </Overlay>]
+} // Folders are browsed here, on the same paper, starting from the places a person keeps documents in.
+const places: Record<string, [zh: string, en: string, icon: IconName]> = { documents: ['文稿', 'Documents',
+  'fileText'], desktop: ['桌面', 'Desktop', 'monitor'], downloads: ['下载', 'Downloads', 'download'],
+  home: ['主目录', 'Home', 'home'] }
+function Chip(p: { id: string; icon: IconName; label: string; path: string; go: (path: string) => void }) {
+  return <View testID={p.id} role="button" accessibilityLabel={p.label} accessibilityHint={p.path}
+    onPress={() => p.go(p.path)} class={`h-7 cursor-pointer flex-row items-center gap-1.5 rounded-lg border
+      border-border bg-card px-2.5 transition duration-[130ms] hover:bg-accent active:scale-[0.97] ${ring}`}>
+    <Image src={icons[p.icon]} class={`size-4 ${p.icon === 'folder' ? 'tint-folder' : 'tint-muted-foreground'}`} />
+    <Text class="max-w-[150px] text-xs text-foreground line-clamp-1">{p.label}</Text>
+  </View>
+}; export function FolderDialog() {
+  const dir = signal(''), list = signal<Entry[]>([]), known = signal<Place[]>([]), problem = signal('')
+  const naming = signal(false), name = signal(''); let request = 0
+  const folders = () => list().filter(e => e.directory), notes = () => list().length - folders().length
+  async function go(path: string) { const id = ++request
+    try { const all = await listFolder(path); if (id !== request) return
+      batch(() => { dir.set(path); list.set(all); problem.set(''); naming.set(false); name.set('') })
+    } catch (e) { if (id === request) problem.set(friendlyError(e)) }
+  } async function create() {
+    try { await go(await createEntry(dir(), name(), true)) } catch (e) { problem.set(friendlyError(e)) }
+  } const crumbs = () => { const all: string[] = []
+    for (let path = dir(), up = parentPath(path); path; path = up, up = parentPath(path)) {
+      all.unshift(path); if (up === path) break }; return all }
+  const choose = () => { if (dir()) w.chooseFolder(dir()) }, title = t('选择工作文件夹', 'Choose a Workspace Folder')
+  cleanup(() => { request++ }); listPlaces(home()).then(found => known.set(found), () => {})
+  go(w.folder() || home()).then(() => { if (!dir()) go(home()) })
+  keymap.bind('enter', () => { if (!naming()) choose() }, { scope: 'app', overFocused: 'pointer' })
+  return <Dialog testID="panel" animation="fade" backdropClass="bg-black/20" accessibilityLabel={title}
+    autoFocus={false} onOpenChange={e => { if (!e.open) w.showPanel(null) }}
+    class={card + ' m-auto h-[560px] max-h-[90%] w-[640px] max-w-[94%] p-3'}>
+    <View testID="folder-panel" class="flex-1 gap-2.5">
+      <View class="flex-row items-center justify-between pl-1">
+        <Text class="text-[15px] font-semibold text-foreground">{title}</Text>
+        <Tool icon="x" id="panel-close" label={t('关闭', 'Close')} onPress={() => w.showPanel(null)} />
+      </View>
+      <View class="flex-row flex-wrap gap-1.5">
+        <Each of={known()}>{place => { const { id, path } = place(), named = places[id]
+          return <Chip id={named ? 'place-' + id : 'place-' + path.slice(0, 1).toLowerCase()} path={path} go={go}
+            icon={named?.[2] ?? 'drive'} label={named ? t(named[0], named[1]) : path} /> }}</Each>
+      </View>
+      <If when={w.recentFolders().length}>
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          <Text class="pl-1 pr-0.5 text-[11px] font-medium text-muted-foreground">{t('最近', 'Recent')}</Text>
+          <Each of={w.recentFolders().slice(0, 5)}>{(path, i) => <Chip id={`recent-place-${i()}`} icon="folder"
+            path={path()} label={nameOf(path())} go={go} />}</Each>
+        </View>
+      </If>
+      <View class="flex-row items-center gap-0.5">
+        <Tool icon="arrowUp" id="folder-up" label={t('上级', 'Up')} text={t('上级', 'Up')}
+          onPress={() => go(parentPath(dir()))} />
+        <View class="mx-1 h-4 w-px bg-border" />
+        <View testID="crumbs" class="flex-1 flex-row items-center overflow-hidden">
+          <If when={crumbs().length > 4}><Text class="px-1 text-xs text-muted-foreground">…</Text></If>
+          <Each of={crumbs().slice(-4)}>{(path, i) => <View class="shrink flex-row items-center">
+            <If when={i() || crumbs().length > 4}>
+              <Image src={icons.chevronRight} class="size-3 tint-muted-foreground" />
+            </If>
+            <View testID={`crumb-${i()}`} role="button" accessibilityLabel={path()} onPress={() => go(path())}
+              class={`h-7 shrink cursor-pointer justify-center rounded-lg px-1.5 hover:bg-accent ${ring}`}>
+              <Text class={`text-xs line-clamp-1 ${path() === dir() ? 'font-semibold text-foreground' :
+                'text-muted-foreground'}`}>{nameOf(path())}</Text>
+            </View>
+          </View>}</Each>
+        </View>
+      </View>
+      <View class="flex-1 overflow-hidden rounded-lg border border-border bg-card/60">
+        <If when={naming()}>
+          <View class="flex-row items-center gap-1.5 border-b border-border p-1.5">
+            <Image src={icons.folderPlus} class="mx-1 size-4 tint-folder" />
+            <Input testID="folder-name" class={input + ' h-7 flex-1'} autoFocus autoCorrect={false}
+              autoCapitalize="none" placeholder={t('文件夹名称', 'Folder name')} value={name()}
+              onChange={e => { name.set(e.value); problem.set('') }} onSubmit={create} />
+            <Action id="folder-create" primary label={t('创建', 'Create')} onPress={create} />
+            <Tool icon="x" id="folder-name-cancel" label={t('取消', 'Cancel')} onPress={() => naming.set(false)} />
+          </View>
+        </If>
+        <List testID="folder-list" each={folders()} estimatedItemSize={32} keyExtractor={e => e.path}
+          class="flex-1" contentClass="p-1.5" empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
+            {t('这里没有子文件夹。', 'No folders in here.')}</Text>}>
+          {(e, i) => <View testID={`folder-row-${i()}`} role="button" accessibilityLabel={e().name}
+            onPress={() => go(e().path)}
+            class={`group h-8 cursor-pointer flex-row items-center gap-2 rounded-lg px-2 hover:bg-accent ${ring}`}>
+            <Image src={icons.folder} class="size-4 tint-folder" />
+            <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{e().name}</Text>
+            <Image src={icons.chevronRight}
+              class="size-3 tint-muted-foreground opacity-0 group-hover:opacity-100" />
+          </View>}
+        </List>
+      </View>
+      <If when={problem()} else={<Text testID="folder-path" class={quiet}>{dir() + (notes() ?
+        t(`　·　${notes()} 篇 Markdown 文稿`, `  ·  ${notes()} Markdown ${notes() > 1 ? 'notes' : 'note'}`) : '')}
+      </Text>}>
+        <Text testID="folder-problem" role="alert" class="px-1 text-xs text-destructive">{problem()}</Text>
+      </If>
+      <View class="flex-row items-center gap-2">
+        <Tool icon="folderPlus" id="folder-new" label={t('新建文件夹', 'New Folder')}
+          text={t('新建文件夹', 'New Folder')} on={naming()} onPress={() => { if (dir()) naming.update(on => !on) }} />
+        <View class="flex-1" />
+        <Action id="folder-cancel" class="h-8 px-3.5" label={t('取消', 'Cancel')}
+          onPress={() => w.showPanel(null)} />
+        <Action id="folder-choose" primary class="h-8 px-3.5" disabled={!dir()}
+          label={t('打开此文件夹', 'Open This Folder')} onPress={choose} />
+      </View>
+    </View>
+  </Dialog> }

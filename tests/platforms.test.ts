@@ -3,10 +3,90 @@ import { mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
 import { expect, open, test } from 'nsh/test'
 
+// A folder of its own for one test, beside the project, removed when the test ends.
+async function inFolder(body: (root: string) => Promise<void>) {
+  const root = resolve(`.typedown-launch-${randomUUID()}`)
+  await mkdir(root, { mode: 0o700 })
+  try {
+    await body(root)
+  } finally {
+    if (dirname(root) !== resolve('.') || !basename(root).startsWith('.typedown-launch-')) throw Error('Bad test directory')
+    for (const name of await readdir(root)) await unlink(join(root, name))
+    await rmdir(root)
+  }
+}
+
 // These exercise NSH's platform-specific binding and layout code. The
 // independent `native` task runs ui.test.ts against the real desktop host.
 for (const platform of ['macos', 'linux', 'windows'] as const) {
   const apple = platform === 'macos'
+  test(`${platform} menus, questions and the file tree are TypeDown’s own, in the platform’s keys and words`, () => inFolder(async root => {
+    const file = join(root, 'note.md'), trashed: string[] = [], revealed: string[] = [], bars: unknown[] = [], popups: unknown[] = []
+    await writeFile(file, '# Note\n\ntext')
+    const app = await open('../App.tsx', { platform, width: 1090, height: 750, locale: 'en-US', modules: { 'nsh/desktop': {
+      'Application.launch': { args: ['note.md'], cwd: root }, revealPath: (path: string) => { revealed.push(path) },
+      moveToTrash: async (path: string) => { trashed.push(path); await unlink(path) },
+      'Menu.setApplicationMenu': (items: unknown) => { bars.push(items) }, 'Menu.popup': (items: unknown) => { popups.push(items) } } } })
+    await app.waitFor('id:heading-0')
+    // Only the Mac has a menu bar of the system's, with the app's own menu first.
+    expect(bars.length > 0).toBe(apple)
+    if (apple) expect((bars.at(-1) as { label: string }[]).map(menu => menu.label)).toEqual(
+      ['TypeDown', 'File', 'Edit', 'Paragraph', 'Format', 'Table', 'View'])
+    // The ⋯ menu names the keys of the platform beside its rows.
+    await app.press('id:menu')
+    await app.waitFor('id:menu-save')
+    for (const key of apple ? ['⌘S', '⇧⌘S', '⌥⌘P'] : ['Ctrl+S', 'Ctrl+Shift+S', 'Ctrl+Alt+P']) expect(app.texts()).toContain(key)
+    await app.press('id:menu-tab-edit')
+    await app.waitFor('id:menu-copyAiContext')
+    expect(app.texts()).toContain(apple ? '⇧⌘Z' : 'Ctrl+Y')
+    // The document goes to the clipboard as one block for an assistant, and nothing goes anywhere else.
+    await app.press('id:menu-copyAiContext')
+    const bundle = '# Context Bundle\n\n## File: note.md\n```markdown\n# Note\n\ntext\n```\n'
+    await app.waitFor(`text:Copied AI context: 1 file, ~${Math.ceil(bundle.length / 3.5)} tokens`)
+    expect([app.clipboard(), app.requests().length]).toEqual([bundle, 0])
+    // The menu of a file in the tree is the same paper, with the platform's names for its bin and its files.
+    const bin = platform === 'windows' ? 'Recycle Bin' : 'Trash'
+    const files = apple ? 'Finder' : platform === 'windows' ? 'Explorer' : 'File Manager'
+    const fileMenu = async (row: string) => {
+      await app.rightClick('id:file-note.md')
+      await app.waitFor('id:menu-' + row)
+    }
+    await app.press('id:side-files')
+    await app.press('id:open-beside')
+    await app.waitFor('id:file-note.md')
+    await fileMenu('reveal')
+    expect(['newNote', 'newFolder', 'rename', 'trash', 'copyPath', 'copyAiContext', 'reveal'].map(id => app.accessibility('id:menu-' + id)?.label)).toEqual(
+      ['New Note…', 'New Folder…', 'Rename…', `Move to ${bin}`, 'Copy Path', 'Copy for AI Context', `Reveal in ${files}`])
+    await app.press('id:menu-reveal')
+    await app.waitUntil(() => revealed.length === 1)
+    await fileMenu('copyPath')
+    await app.press('id:menu-copyPath')
+    await app.waitFor('text:Path copied')
+    expect([revealed, app.clipboard()]).toEqual([[file], file])
+    // An unsaved edit is asked about on a card. Escape leaves everything as it is.
+    await app.type('id:rich', 'More ')
+    await app.waitFor('id:dirty')
+    await app.keyboard.press('mod+w')
+    await app.waitFor('id:confirm')
+    expect(app.texts()).toContain('Save changes to “note.md”?')
+    expect(['confirm-discard', 'confirm-cancel', 'confirm-primary'].map(id => app.accessibility('id:' + id)?.label)).toEqual(['Don’t Save', 'Cancel', 'Save'])
+    await app.keyboard.press('escape')
+    await app.waitFor('id:confirm', { state: 'gone' })
+    expect(app.shows('id:dirty')).toBe(true)
+    // The file goes to the bin after a question that Return answers. Its unsaved words stay, as an untitled draft.
+    await fileMenu('trash')
+    await app.press('id:menu-trash')
+    await app.waitFor('id:confirm')
+    expect(app.texts()).toContain(`Move “note.md” to the ${bin}?`)
+    expect(app.texts()).toContain(`The note leaves its folder. It can be restored from the ${bin}. Unsaved edits stay as an untitled draft.`)
+    expect(app.accessibility('id:confirm-primary')?.label).toBe(`Move to ${bin}`)
+    await app.keyboard.press('enter')
+    await app.waitFor(`text:Moved “note.md” to the ${bin}`)
+    expect([trashed, app.shows('id:file-note.md'), app.shows('id:conflict')]).toEqual([[file], false, false])
+    expect([app.accessibility('id:tab-0')?.label, app.shows('id:dirty'), app.texts().includes('More Note')]).toEqual(['Untitled', true, true])
+    // Nothing was asked of the system: no dialog, no menu popped up.
+    expect([app.dialogs().length, app.menu(), popups.length]).toEqual([0, null, 0])
+  }), 30000)
   test(`${platform} find leaves text fields in control and replace opens with the platform key`, async () => {
     const app = await open('../App.tsx', { platform, width: 680, height: 460, locale: 'en-US' })
     await app.paste('id:rich', { text: 'Rose\n\nRose Rose' })
@@ -120,20 +200,26 @@ test('a quit request flushes the newest draft and discard removes it', async () 
   const next = await open('../App.tsx', { ...options, storage })
   await next.waitFor('text:unsaved words')
   expect(next.shows('id:toast')).toBe(true)
-  next.onDialog(() => 'Cancel')
+  // Closing asks on a card of TypeDown's own. Cancel keeps the words, and not saving lets go of the draft.
   await next.keyboard.press('mod+w')
+  await next.waitFor('id:confirm')
+  expect(next.texts()).toContain('Save changes to “Untitled”?')
+  await next.press('id:confirm-cancel')
+  await next.waitFor('id:confirm', { state: 'gone' })
   expect(next.texts().includes('unsaved words')).toBe(true)
-  next.onDialog(() => 'Discard')
   await next.keyboard.press('mod+w')
+  await next.waitFor('id:confirm')
+  await next.press('id:confirm-discard')
+  await next.waitFor('id:confirm', { state: 'gone' })
   expect(next.texts().includes('unsaved words')).toBe(false)
-  expect(Object.keys(next.storage()).some(key => key.endsWith('.draft'))).toBe(false)
+  await next.waitUntil(() => !Object.keys(next.storage()).some(key => key.endsWith('.draft')))
+  expect(next.dialogs().length).toBe(0)
 })
 
-test('a file named at launch opens, saves in place, exports, and a change on disk is shown before anything is lost', async () => {
-  const root = resolve(`.typedown-launch-${randomUUID()}`), file = join(root, 'note.md'), out = join(root, 'note.html')
-  await mkdir(root, { mode: 0o700 })
-  await writeFile(file, '# Launch\n\ntext')
-  try {
+test('a file named at launch opens, saves in place, exports, and a change on disk is shown before anything is lost', () =>
+  inFolder(async root => {
+    const file = join(root, 'note.md'), out = join(root, 'note.html')
+    await writeFile(file, '# Launch\n\ntext')
     const app = await open('../App.tsx', { platform: 'windows', width: 1090, height: 750, locale: 'en-US', modules: {
       'nsh/desktop': { 'Application.launch': { args: ['--inspect', '1090x750', 'note.md'], cwd: root }, pickSavePath: () => out } } })
     await app.waitFor('id:heading-0')
@@ -161,7 +247,10 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     await app.press('id:reload')
     await app.waitFor('text:changed elsewhere')
     expect(app.shows('id:conflict')).toBe(false)
-    await app.press('id:do-versions')
+    // Local versions are a row of the ⋯ menu.
+    await app.press('id:menu')
+    await app.waitFor('id:menu-versions')
+    await app.press('id:menu-versions')
     await app.waitFor('id:chooser')
     await app.keyboard.press('enter')
     await app.waitFor('id:compare')
@@ -169,9 +258,4 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     await app.waitFor('text:New Launch')
     expect(app.shows('id:tab-2')).toBe(true)
     expect(await readFile(file, 'utf8')).toBe('# Launch\n\nchanged elsewhere')
-  } finally {
-    if (dirname(root) !== resolve('.') || !basename(root).startsWith('.typedown-launch-')) throw Error('Bad test directory')
-    for (const name of await readdir(root)) await unlink(join(root, name))
-    await rmdir(root)
-  }
-}, 20000)
+  }), 20000)

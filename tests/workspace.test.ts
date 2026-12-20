@@ -5,7 +5,7 @@ import { pathToFileURL } from 'url'
 import { afterEach, beforeEach, expect, test } from 'nsh/test'
 import { Storage } from 'nsh'
 import { insertContentAt, setTextSelection, undo } from 'nsh/base'
-import { configure, prefs } from '../src/commands'
+import { configure, loadPreferences, prefs } from '../src/commands'
 import { basename, listRecoveries, listVersions, parentPath, readDocument, removeRecovery, searchFolder,
   writeRecovery } from '../src/disk'
 import { createTab, createWorkspace, type Workspace } from '../src/workspace'
@@ -25,12 +25,32 @@ afterEach(async () => {
     await removeRecovery(tab.id)
   }
   await Storage.removeItem('workspace')
+  await Storage.removeItem('preferences')
+  loadPreferences(null)
   await clean(root)
 })
 async function clean(folder: string): Promise<void> {
   for (const name of await readdir(folder))
     await ((await lstat(join(folder, name))).isDirectory() ? clean(join(folder, name)) : unlink(join(folder, name)))
   await rmdir(folder)
+}
+const pause = (ms: number) => new Promise(done => setTimeout(done, ms))
+// The session as it was last written. A workspace writes it a moment after what it remembers has changed.
+const session = async () => JSON.parse(await Storage.getItem('workspace') ?? '{}')
+async function until(ok: () => unknown) {
+  for (let i = 0; i < 300 && !await ok(); i++) await pause(10)
+}
+// A workspace whose system is recorded instead of called. Its bin removes what it is given, as the real one does.
+function fake(written = 'copied') {
+  const calls: string[] = [], copied: string[] = []
+  for (const tab of w.tabs()) tab.dispose()
+  w = createWorkspace({ reveal: async path => { calls.push('reveal ' + path) },
+    perform: role => { calls.push('perform ' + role) }, copy: async text => (copied.push(text), written),
+    trash: async path => {
+      calls.push('trash ' + path)
+      await ((await lstat(path)).isDirectory() ? clean(path) : unlink(path))
+    } })
+  return { calls, copied }
 }
 const png = (fill: number) => Uint8Array.from({ length: 32 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill)
 
@@ -136,6 +156,22 @@ test('navigation, search and stale editor callbacks cannot change a document', a
   expect(tab.snapshot()).toBe('# 第一章\n\n第二章\n')
   await w.open(file)
   expect(w.tabs().length).toBe(1)
+})
+
+test('the outline marks the section of the caret from the moment a document opens, in both views', async () => {
+  await writeFile(file, '# 第一章\n\n正文\n\n## 第二节\n\n更多\n')
+  await w.open(file)
+  const tab = w.active()
+  tab.view()
+  // Nothing was pressed and the caret has not moved: it is in the title, and the outline says so.
+  expect([tab.refresh().headings.length, tab.outlineRow()]).toEqual([2, 0])
+  w.toggleSource()
+  expect([tab.view().kind, tab.outlineRow()]).toEqual(['source', 0])
+  // Text above the first heading belongs to no section.
+  const loose = createTab('正文在前\n\n# 标题\n')
+  loose.view()
+  expect([loose.refresh().headings.length, loose.outlineRow()]).toEqual([1, -1])
+  loose.dispose()
 })
 
 test('reopen restores the last closed named file and zoom commands change the font size', async () => {
@@ -308,7 +344,7 @@ test('a search hit opens its file once and selects the match, in a tab with unsa
 
 test('pictures are imported beside the saved document and linked from assets, once each', async () => {
   await writeFile(file, '图：')
-  await w.open(file, false)
+  await w.open(file)
   const tab = w.active(), editor = tab.editor()!
   editor.run(setTextSelection(3))
   await w.image([{ name: 'shot.png', data: png(1) }, { name: 'shot.png', data: png(1) }, { name: 'shot.png', data: png(2) }])
@@ -364,4 +400,408 @@ test('spacing acts on the selection or the whole document and says what it did',
   w.read()
   w.spacing()
   expect(tab.snapshot()).toBe('中文 English，第 2 章 Draft')
+})
+
+test('a session forgets files that are gone, and keeps the unsaved draft of one as an untitled document', async () => {
+  const gone = join(root, 'gone.md'), lost = join(root, 'lost.md'), moved = join(root, 'moved')
+  await writeFile(file, 'here')
+  await writeFile(lost, 'Disk')
+  const { stamp } = await readDocument(lost)
+  await unlink(lost)
+  await Storage.setItem('preferences', JSON.stringify({ language: 'zh' }))
+  await Storage.setItem('workspace', JSON.stringify({ paths: [gone, file, lost], active: gone, folder: moved,
+    recent: [gone, file, lost], folders: [moved, root] }))
+  await writeRecovery({ id: 'draft-lost', source: 'Unsaved words', path: lost, stamp })
+  await w.start()
+  // Nothing of a missing file is left: no tab, no conflict, no entry in a list, and no folder to be held in.
+  expect(w.tabs().map(tab => [tab.path(), tab.dirty(), tab.conflict(), tab.gone()])).toEqual([
+    ['', true, false, false], [file, false, false, false]])
+  expect([w.active().snapshot(), w.active().title()]).toEqual(['Unsaved words', '未命名'])
+  expect(w.toast()).toEqual({ text: '原文件已移动或删除，已为你保留未保存草稿', warning: false })
+  expect([w.recent(), w.recentFolders(), w.folder()]).toEqual([[file], [root], ''])
+  // The draft is kept under no path from now on, and the session is written without the paths that are gone.
+  expect((await listRecoveries()).map(draft => [draft.id, draft.path, draft.source])).toEqual([
+    ['draft-lost', '', 'Unsaved words']])
+  await until(async () => (await session()).recent?.[0] === file)
+  expect(await session()).toMatchObject({ paths: [file], recent: [file], folders: [root], folder: '', active: '' })
+  // A file that vanished later is reported in the reader's words, and leaves the lists it was in.
+  w.recent.set([gone, file])
+  await w.open(gone).catch(w.fail)
+  expect(w.toast()).toEqual({ text: '找不到该文件，可能已被移动或删除', warning: true })
+  expect([w.recent(), w.tabs().length]).toEqual([[file], 2])
+  // Started again, the draft is an untitled one like any other: nothing is said about a file any more.
+  const again = createWorkspace()
+  await again.start()
+  const draft = again.active()
+  expect([draft.path(), draft.snapshot(), draft.conflict(), again.tabs().length]).toEqual(['', 'Unsaved words', false, 2])
+  expect(again.toast()?.text).toBe('已恢复上次未保存的编辑')
+  for (const tab of again.tabs()) tab.dispose()
+})
+
+test('a restored tab whose file went away before it was shown leaves quietly, on a switch and on a close', async () => {
+  const second = join(root, 'second.md'), third = join(root, 'third.md')
+  for (const path of [file, second, third]) await writeFile(path, basename(path))
+  await Storage.setItem('preferences', JSON.stringify({ language: 'en' }))
+  await Storage.setItem('workspace', JSON.stringify({ paths: [file, second, third], active: file, recent: [second] }))
+  await w.start()
+  expect(w.toast()).toBeUndefined()
+  const lazy = w.tabs()[1]
+  await unlink(second)
+  await w.activate(lazy)
+  expect(w.tabs().map(tab => basename(tab.path()))).toEqual(['山湖.md', 'third.md'])
+  expect([w.active().path(), lazy.closed, w.recent()]).toEqual([file, true, []])
+  expect(w.toast()).toEqual({ text: 'File not found; it may have been moved or deleted', warning: true })
+  // The neighbor that would be shown next is gone too: it leaves, and an empty document takes the place.
+  await unlink(third)
+  await w.close()
+  expect(w.tabs().map(tab => [tab.path(), tab.snapshot(), tab.conflict()])).toEqual([['', '', false]])
+})
+
+test('no folder is open until one is chosen, and leaving it stays left across restarts', async () => {
+  const sub = join(root, 'sub')
+  await mkdir(sub)
+  await writeFile(file, 'text')
+  await Storage.setItem('preferences', JSON.stringify({ language: 'en' }))
+  // An earlier version followed the last file into its folder and kept that: nobody chose it, so it stays shut.
+  await Storage.setItem('workspace', JSON.stringify({ paths: [], folder: root, recent: [] }))
+  await w.start()
+  expect([w.folder(), w.tree(), w.recentFolders()]).toEqual(['', [], []])
+  // A file opens in a tab and leaves the folder alone. Finding in a folder asks for one first.
+  await w.open(file)
+  expect(w.folder()).toBe('')
+  w.showPanel('search')
+  expect([w.panel(), w.toast()?.text]).toEqual(['folder', 'Open a folder first'])
+  w.chooseFolder(root)
+  await until(() => w.folder() === root)
+  expect(w.tree().map(item => item.label)).toEqual(['sub', '山湖.md'])
+  expect([w.panel(), w.side(), prefs().showSide, w.recentFolders()]).toEqual([null, 'files', true, [root]])
+  w.showPanel('search')
+  expect(w.panel()).toBe('search')
+  // The path of a folder opens it in the tree, not in a tab.
+  await w.open(sub)
+  await until(() => w.folder() === sub)
+  expect([w.recentFolders(), w.tabs().length]).toEqual([[sub, root], 1])
+  w.closeFolder()
+  expect([w.folder(), w.tree(), w.chosen()]).toEqual(['', [], null])
+  await until(async () => (await session()).folders?.[0] === sub && (await session()).folder === '')
+  expect(await session()).toMatchObject({ folder: '', folders: [sub, root] })
+  const next = createWorkspace()
+  await next.start()
+  expect([next.folder(), next.recentFolders(), next.active().path()]).toEqual(['', [sub, root], file])
+  for (const tab of next.tabs()) tab.dispose()
+  // A folder that is open when TypeDown quits is open again, unless it is gone by then.
+  w.chooseFolder(sub)
+  await until(async () => (await session()).folder === sub)
+  const same = createWorkspace()
+  await same.start()
+  expect(same.folder()).toBe(sub)
+  for (const tab of same.tabs()) tab.dispose()
+  await rmdir(sub)
+  const later = createWorkspace()
+  await later.start()
+  expect([later.folder(), later.recentFolders(), later.toast()]).toEqual(['', [root], undefined])
+  for (const tab of later.tabs()) tab.dispose()
+  // The folder that is open went away: the tree lets go of it and says so calmly.
+  await w.browse().catch(w.fail)
+  expect([w.folder(), w.recentFolders()]).toEqual(['', [root]])
+  expect(w.toast()).toEqual({ text: 'File not found; it may have been moved or deleted', warning: true })
+})
+
+test('questions are asked on a card of TypeDown’s own, one at a time, and each answer does what it says', async () => {
+  await writeFile(file, 'Disk')
+  await w.open(file)
+  const tab = w.active()
+  tab.editor()!.insertContent('Mine ')
+  w.changed(tab)
+  configure({ language: 'zh' }, false)
+  const closing = w.close()
+  await until(() => w.confirmDialog())
+  expect(w.confirmDialog()).toEqual({ title: '保存对「山湖.md」的修改？', description: '不保存将丢弃这个标签页中未保存的编辑。',
+    primary: '保存', discard: '不保存' })
+  // The card is up: asking to close again is not a second card, and a menu cannot stay open under it.
+  await w.close()
+  await w.answer('cancel')
+  await closing
+  expect([w.tabs().length, tab.closed, tab.dirty(), w.confirmDialog()]).toEqual([1, false, true, undefined])
+  expect((await readDocument(file)).source).toBe('Disk')
+  w.showMenu({ kind: 'main', at: { x: 0, y: 0 } })
+  const saving = w.close()
+  await until(() => w.confirmDialog())
+  expect(w.menuState()).toBeUndefined()
+  await w.answer('primary')
+  await saving
+  expect([(await readDocument(file)).source, tab.closed, w.active().path()]).toEqual(['Mine Disk', true, ''])
+  // Not saving discards the edit and leaves the file as it was.
+  await w.open(file)
+  const again = w.active()
+  again.editor()!.insertContent('Lost ')
+  w.changed(again)
+  const discarding = w.close()
+  await until(() => w.confirmDialog())
+  await w.answer('discard')
+  await discarding
+  expect([(await readDocument(file)).source, again.closed]).toEqual(['Mine Disk', true])
+  // Reloading over an edit asks first, and says which file.
+  await w.open(file)
+  const third = w.active()
+  third.editor()!.insertContent('Draft ')
+  w.changed(third)
+  await writeFile(file, 'Other')
+  const kept = w.reload()
+  expect(w.confirmDialog()).toEqual({ title: '放弃编辑并重新载入？', description: file, primary: '重新载入' })
+  await w.answer('cancel')
+  await kept
+  expect(third.snapshot()).toBe('Draft Mine Disk')
+  const reloading = w.reload()
+  await w.answer('primary')
+  await reloading
+  expect([third.snapshot(), third.dirty(), third.conflict()]).toEqual(['Other', false, false])
+  // A new question cancels the one before it, and an answer nobody asked for does nothing.
+  const first = w.createIn(root), second = w.createIn(root, true)
+  await first
+  expect(w.confirmDialog()?.title).toBe('新建文件夹')
+  await w.answer('cancel')
+  await second
+  await w.answer('primary', 'stray')
+  expect([w.confirmDialog(), (await readdir(root)).sort()]).toEqual([undefined, ['山湖.md']])
+})
+
+test('a file that changes on disk is told apart from one that is gone, and its text stays either way', async () => {
+  await writeFile(file, 'Disk')
+  await w.open(file)
+  const tab = w.active()
+  expect([tab.conflict(), tab.gone()]).toEqual([false, false])
+  await writeFile(file, 'Other words')
+  await w.checkDisk()
+  expect([tab.conflict(), tab.gone(), tab.snapshot()]).toEqual([true, false, 'Disk'])
+  await unlink(file)
+  await w.checkDisk()
+  expect([tab.conflict(), tab.gone(), tab.snapshot()]).toEqual([true, true, 'Disk'])
+  // The file comes back: the tab can be reloaded from it, and is in step with the disk again.
+  await writeFile(file, 'Back')
+  await w.checkDisk()
+  expect([tab.conflict(), tab.gone()]).toEqual([true, false])
+  await w.reload()
+  expect([tab.snapshot(), tab.conflict(), tab.gone(), tab.dirty()]).toEqual(['Back', false, false, false])
+})
+
+test('the tree makes and renames notes and folders, refuses a taken name in place, and what is open follows', async () => {
+  fake()
+  configure({ language: 'en' }, false)
+  await writeFile(file, 'Lake')
+  await w.browse(root, true)
+  const making = w.createIn(root)
+  expect(w.confirmDialog()).toMatchObject({ title: 'New Note', description: root, primary: 'Create', input: '' })
+  // A name the disk cannot take, or one that is taken, is said on the card, which stays open for another.
+  await w.answer('primary', 'a/b')
+  expect([w.problem(), !!w.confirmDialog()]).toEqual([
+    'That name cannot be used: no \\ / : * ? " < > | and no leading dot', true])
+  await w.answer('primary', '山湖')
+  expect([w.problem(), !!w.confirmDialog()]).toEqual(['A file or folder with that name already exists', true])
+  await w.answer('primary', ' 周报 ')
+  await making
+  const note = join(root, '周报.md')
+  expect([w.confirmDialog(), w.problem(), w.active().path(), w.chosen(), w.revealed()]).toEqual([undefined, '', note,
+    note, note])
+  expect([w.tree().map(item => item.label).sort(), await readFile(note, 'utf8')]).toEqual([['周报.md', '山湖.md'], ''])
+  // A new folder is shown in the tree and opens nothing. A cancelled card makes nothing.
+  const foldering = w.createIn(root, true)
+  expect(w.confirmDialog()).toMatchObject({ title: 'New Folder', description: root })
+  await w.answer('primary', '归档')
+  await foldering
+  const archive = join(root, '归档')
+  expect([w.chosen(), w.active().path(), w.tree()[0]]).toMatchObject([archive, note, { id: archive, label: '归档',
+    expandable: true }])
+  const cancelled = w.createIn(archive)
+  await w.answer('cancel')
+  await cancelled
+  expect(await readdir(archive)).toEqual([])
+  // A renamed note keeps its tab, its unsaved edit and its saved versions, and never lands on another file.
+  const tab = w.active()
+  tab.editor()!.insertContent('Draft')
+  w.changed(tab)
+  expect(await w.save()).toBe(true)
+  tab.editor()!.insertContent(' more')
+  w.changed(tab)
+  const renaming = w.rename({ path: note, directory: false })
+  expect(w.confirmDialog()).toMatchObject({ title: 'Rename “周报.md”', primary: 'Rename', input: '周报.md', stem: 2 })
+  await w.answer('primary', '山湖.md')
+  expect([w.problem(), tab.path()]).toEqual(['A file or folder with that name already exists', note])
+  await w.answer('primary', '月报')
+  await renaming
+  const renamed = join(root, '月报.md')
+  expect([tab.path(), tab.title(), tab.dirty(), tab.snapshot(), w.chosen()]).toEqual([renamed, '月报.md', true,
+    'Draft more', renamed])
+  expect([w.recent().includes(renamed), w.recent().includes(note)]).toEqual([true, false])
+  expect((await readdir(root)).sort()).toEqual(['山湖.md', '归档', '月报.md'].sort())
+  await until(async () => (await listVersions(renamed)).length === 1)
+  expect([(await listVersions(renamed)).length, (await listVersions(note)).length]).toEqual([1, 0])
+  expect(await w.save()).toBe(true)
+  expect([await readFile(renamed, 'utf8'), await readFile(file, 'utf8')]).toEqual(['Draft more', 'Lake'])
+  // A renamed folder takes along the documents that are open from inside it.
+  const inner = join(archive, 'inner.md')
+  await writeFile(inner, 'Inner')
+  await w.open(inner)
+  await w.browse(archive)
+  const moving = w.rename({ path: archive, directory: true })
+  expect(w.confirmDialog()).toMatchObject({ title: 'Rename “归档”', input: '归档', stem: 2 })
+  await w.answer('primary', '旧稿')
+  await moving
+  const old = join(root, '旧稿')
+  expect([w.active().path(), w.chosen(), w.folders().has(archive)]).toEqual([join(old, 'inner.md'), old, false])
+  expect(w.recent().slice(0, 2)).toEqual([join(old, 'inner.md'), renamed])
+  w.active().editor()!.insertContent('Deep ')
+  w.changed(w.active())
+  expect(await w.save()).toBe(true)
+  expect(await readFile(join(old, 'inner.md'), 'utf8')).toBe('Deep Inner')
+})
+
+test('the bin is asked for first, takes a file or a folder, and an unsaved edit stays as an untitled draft', async () => {
+  const { calls } = fake()
+  configure({ language: 'en' }, false)
+  const note = join(root, '月报.md'), dir = join(root, '旧稿'), inner = join(dir, 'inner.md')
+  await mkdir(dir)
+  for (const [path, text] of [[file, 'Lake'], [note, 'Note'], [inner, 'Inner']]) await writeFile(path, text)
+  await w.browse(root, true)
+  await w.browse(dir)
+  for (const path of [file, note, inner]) await w.open(path)
+  const tab = w.tabs().find(doc => doc.path() === note)!
+  // Cancelling leaves the disk and the tabs as they were.
+  const keeping = w.trash({ path: note, directory: false })
+  expect(w.confirmDialog()).toEqual({ title: 'Move “月报.md” to the Trash?', primary: 'Move to Trash',
+    description: 'The note leaves its folder. It can be restored from the Trash.' })
+  await w.answer('cancel')
+  await keeping
+  expect([calls, w.tabs().length, await readFile(note, 'utf8')]).toEqual([[], 3, 'Note'])
+  // The edit of a binned note is not lost with it: it stays, as an untitled draft that conflicts with nothing.
+  w.activate(tab)
+  tab.editor()!.insertContent('Mine ')
+  w.changed(tab)
+  w.chosen.set(note)
+  const binning = w.trash({ path: note, directory: false })
+  expect(w.confirmDialog()!.description).toBe(
+    'The note leaves its folder. It can be restored from the Trash. Unsaved edits stay as an untitled draft.')
+  await w.answer('primary')
+  await binning
+  expect(calls).toEqual(['trash ' + note])
+  expect([tab.path(), tab.title(), tab.snapshot(), tab.dirty(), tab.conflict(), tab.gone(), tab.closed]).toEqual(['',
+    'Untitled', 'Mine Note', true, false, false, false])
+  expect(w.toast()).toEqual({ text: 'Moved “月报.md” to the Trash', warning: false })
+  expect([w.recent().includes(note), w.chosen(), w.tree().map(item => item.label)]).toEqual([false, null,
+    ['旧稿', '山湖.md']])
+  await until(async () => (await listRecoveries()).some(draft => draft.id === tab.id))
+  expect((await listRecoveries()).find(draft => draft.id === tab.id)).toMatchObject({ path: '', source: 'Mine Note' })
+  // A folder goes with everything in it. The clean tab of a file inside closes, and nothing can reopen it.
+  const last = w.trash({ path: dir, directory: true })
+  expect(w.confirmDialog()).toMatchObject({ title: 'Move “旧稿” to the Trash?',
+    description: 'The folder goes with everything in it. It can be restored from the Trash.' })
+  await w.answer('primary')
+  await last
+  expect(calls).toEqual(['trash ' + note, 'trash ' + dir])
+  expect(w.tabs().map(doc => doc.path())).toEqual([file, ''])
+  expect([w.folders().has(dir), w.recent(), await readdir(root)]).toEqual([false, [file], ['山湖.md']])
+  await w.reopen()
+  expect(w.tabs().length).toBe(2)
+  // A bin that fails is said calmly, and nothing is closed or forgotten.
+  w = createWorkspace({ ...{ reveal: async () => {}, perform: () => {}, copy: async () => 'copied' },
+    trash: async () => { throw Object.assign(Error('remove failed (os error 5)'), { code: 'EACCES' }) } })
+  await w.open(file)
+  const failing = w.trash({ path: file, directory: false })
+  await w.answer('primary')
+  await failing.catch(w.fail)
+  expect(w.toast()).toEqual({ text: 'No permission to use this location', warning: true })
+  expect([w.active().path(), await readFile(file, 'utf8')]).toEqual([file, 'Lake'])
+})
+
+test('AI context is one offline bundle of the selection, the document, a file or a folder, with a count and an estimate', async () => {
+  const { copied } = fake()
+  configure({ language: 'en' }, false)
+  const said = (files: number) => `Copied AI context: ${files} ${files > 1 ? 'files' : 'file'}, ~` +
+    Math.ceil(copied.at(-1)!.length / 3.5).toLocaleString('en-US') + ' tokens'
+  // An empty document has nothing to give.
+  await w.copyAiContext()
+  expect([copied, w.toast()]).toEqual([[], { text: 'No Markdown to copy', warning: false }])
+  w.openCopy('# Plan\n\nAlpha beta')
+  const tab = w.active()
+  await w.copyAiContext()
+  expect(copied.at(-1)).toBe('# Context Bundle\n\n## File: Untitled.md\n```markdown\n# Plan\n\nAlpha beta\n```\n')
+  expect(w.toast()).toEqual({ text: said(1), warning: false })
+  expect(said(1)).toBe('Copied AI context: 1 file, ~22 tokens')
+  // A selection goes alone, under a name that says so. Reading has no selection to give.
+  tab.editor()!.run(setTextSelection(7, 12))
+  await w.copyAiContext()
+  expect(copied.at(-1)).toBe('# Context Bundle\n\n## File: Untitled.md (selection)\n```markdown\nAlpha\n```\n')
+  w.read()
+  await w.copyAiContext()
+  expect(copied.at(-1)).toContain('## File: Untitled.md\n```markdown\n# Plan')
+  w.read()
+  // A file of the tree is read from the disk, unless it is open with edits: then they stand in for it.
+  const sub = join(root, 'sub'), other = join(sub, '其它.md')
+  await mkdir(join(sub, 'node_modules'), { recursive: true })
+  await writeFile(file, '\ufeff# 山湖\r\n\r\n```js\nlet a\n```\r\n')
+  await writeFile(other, 'Other')
+  await writeFile(join(sub, 'node_modules', 'x.md'), 'skipped')
+  await writeFile(join(root, 'notes.txt'), 'not Markdown')
+  await w.copyAiContext({ path: file, directory: false })
+  expect(copied.at(-1)).toBe('# Context Bundle\n\n## File: 山湖.md\n````markdown\n# 山湖\n\n```js\nlet a\n```\n````\n')
+  await w.open(other)
+  w.active().editor()!.insertContent('Unsaved ')
+  w.changed(w.active())
+  await w.copyAiContext({ path: other, directory: false })
+  expect(copied.at(-1)).toBe('# Context Bundle\n\n## File: 其它.md\n```markdown\nUnsaved Other\n```\n')
+  await w.copyAiContext()
+  expect(copied.at(-1)).toBe('# Context Bundle\n\n## File: 其它.md\n```markdown\nUnsaved Other\n```\n')
+  // A folder gives its Markdown under paths relative to it, nearest first, and says how many files went in.
+  await w.copyAiContext({ path: root, directory: true, root: true })
+  expect(copied.at(-1)).toBe('# Context Bundle\n\n## File: 山湖.md\n````markdown\n# 山湖\n\n```js\nlet a\n```\n````\n\n' +
+    '## File: sub/其它.md\n```markdown\nUnsaved Other\n```\n')
+  expect(w.toast()).toEqual({ text: said(2), warning: false })
+  // What passes 32 files is left out, and the toast admits it.
+  const crowd = join(root, 'crowd')
+  await mkdir(crowd)
+  await Promise.all(Array.from({ length: 34 }, (_, i) => writeFile(join(crowd, `n${i}.md`), 'note ' + i)))
+  await w.copyAiContext({ path: crowd, directory: true })
+  expect(copied.at(-1)!.split('## File: ').length - 1).toBe(32)
+  expect(w.toast()?.text).toBe(said(32) + ' (limits reached, partial)')
+  const empty = join(root, 'empty')
+  await mkdir(empty)
+  const before = copied.length
+  await w.copyAiContext({ path: empty, directory: true })
+  expect([copied.length, w.toast()?.text]).toEqual([before, 'No Markdown to copy'])
+  await expect(w.copyAiContext({ path: join(root, 'gone.md'), directory: false })).rejects.toMatchObject({ code: 'ENOENT' })
+  // The path of an entry is copied as it is. A clipboard that refuses is reported, not passed over.
+  await w.copyPath(other)
+  expect([copied.at(-1), w.toast()?.text]).toEqual([other, 'Path copied'])
+  fake('failed')
+  w.openCopy('text')
+  await expect(w.copyAiContext()).rejects.toThrow('Clipboard unavailable')
+  await expect(w.copyPath(other)).rejects.toThrow('Clipboard unavailable')
+})
+
+test('the edits of the drawn menu act on the document, and reveal asks the system for the path it was given', async () => {
+  const { calls } = fake()
+  w.openCopy('Lake')
+  const tab = w.active(), editor = tab.editor()!
+  editor.insertContent('Blue ')
+  w.perform('undo')
+  expect(tab.snapshot()).toBe('Lake')
+  w.perform('redo')
+  expect(tab.snapshot()).toBe('Blue Lake')
+  w.perform('selectAll')
+  expect(editor.selection).toEqual({ type: 'all' })
+  // Cut, copy and paste are the system's own. It is asked once the document has the focus back.
+  for (const role of ['cut', 'copy', 'paste'] as const) w.perform(role)
+  expect(calls).toEqual([])
+  await until(() => calls.length === 3)
+  expect(calls).toEqual(['perform cut', 'perform copy', 'perform paste'])
+  // Reading changes nothing, and the source view has its own commands, so the system is not asked for it.
+  w.read()
+  for (const role of ['undo', 'cut', 'paste'] as const) w.perform(role)
+  w.read()
+  w.toggleSource()
+  for (const role of ['undo', 'copy', 'selectAll'] as const) w.perform(role)
+  await pause(120)
+  expect([calls.length, tab.snapshot()]).toEqual([3, 'Blue Lake'])
+  await w.revealInFolder(file)
+  expect(calls.at(-1)).toBe('reveal ' + file)
 })

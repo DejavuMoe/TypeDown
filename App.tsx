@@ -11,4 +11,4 @@ mount(() => { const started = w.start(), launch = Application.launch()
     titleBar={{ style: 'hidden', height: mac ? 40 : 36 }} defaultSize={{ width: 1090, height: 750 }}
     minSize={{ width: 680, height: 460 }} closeOnPress={false} onClosePress={() => w.quit()}
     onFocusChange={({ focused }) => { if (focused && w.ready()) w.invoke(() => w.checkDisk()) }}>
-    <If when={w.ready()}><Shell /></If> </Window> })
+    <If when={w.ready()}><Shell /></If></Window> })

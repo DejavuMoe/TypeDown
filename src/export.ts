@@ -32,4 +32,10 @@ export async function exportDocument(tab: Tab, format: 'html' | 'txt', confirm: 
   await saveFile(path, text, expected, current)
   const note = kept ? t('，保留为源码的图表 ', ' · Diagrams kept as source ') + kept : ''
   return t('已导出 ', 'Exported ') + basename(path) + note
+} // Documents as one block of text to paste into an assistant. Each fence outlasts the backticks of its file.
+export function contextBundle(files: { name: string; text: string }[]) {
+  return '# Context Bundle\n\n' + files.map(({ name, text }) => {
+    const body = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').replace(/\s+$/, '')
+    const fence = '`'.repeat(Math.max(3, ...(body.match(/`+/g) ?? []).map(run => run.length + 1)))
+    return `## File: ${name}\n${fence}markdown\n${body}\n${fence}\n` }).join('\n')
 }

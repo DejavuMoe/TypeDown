@@ -86,6 +86,15 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
     const app = await launched(root, 'a.md')
     await app.waitFor('id:heading-0')
     await app.type('id:rich', '未保存 ')
+    // With no folder open there is nowhere to look: the browser for one comes up, and says why.
+    await app.keyboard.press('mod+shift+f')
+    await app.waitFor('id:folder-panel')
+    expect(app.texts()).toContain('请先打开一个文件夹')
+    await app.press('id:folder-cancel')
+    await app.waitFor('id:panel', { state: 'gone' })
+    await app.press('id:side-files')
+    await app.press('id:open-beside')
+    await app.waitFor('id:tree')
     await app.keyboard.press('mod+shift+f')
     await app.waitFor('id:chooser')
     expect(app.texts().some(text => text.includes(root))).toBe(true)
@@ -235,3 +244,116 @@ test('a table column is aligned from the table commands, and drawings follow the
   await app.setColorScheme('light')
   expect(app.count('id:diagram-canvas')).toBe(3)
 }, 25000)
+
+test('documents are copied for an assistant: the selection or the document, a file of the tree, or the Markdown of a folder', async () => {
+  await inFolder({ 'a.md': '# A\n\n甲 text\n', 'notes/b.md': '# B\n\n```js\nlet x\n```\n', 'notes/.git/c.md': 'hidden',
+    'notes/empty.md': ' \n', 'node_modules/d.md': 'noise', 'e.txt': 'not Markdown' }, async root => {
+    const app = await launched(root, 'a.md')
+    await app.waitFor('id:heading-0')
+    await app.type('id:rich', '新')
+    await app.waitFor('id:dirty')
+    const fence = (text: string) => (text.includes('```') ? '````' : '```')
+    const bundle = (...files: [name: string, text: string][]) => '# Context Bundle\n\n' + files.map(([name, text]) =>
+      `## File: ${name}\n${fence(text)}markdown\n${text}\n${fence(text)}\n`).join('\n')
+    // The toast counts the files and estimates the tokens: a character is taken for two sevenths of one.
+    const copied = async (files: number, text: string) => {
+      await app.waitUntil(() => app.clipboard() === text)
+      await app.waitFor(`text:已复制 AI 上下文：${files} 个文件，约 ${Math.ceil(text.length / 3.5)} tokens`)
+    }
+    const fromMenu = async () => {
+      await app.press('id:menu')
+      await app.press('id:menu-tab-edit')
+      await app.press('id:menu-copyAiContext')
+    }
+    // The document as it stands, unsaved words included, from the ⋯ menu and from the palette.
+    await fromMenu()
+    await copied(1, bundle(['a.md', '# 新A\n\n甲 text']))
+    await command(app, '复制为 AI 上下文')
+    await copied(1, bundle(['a.md', '# 新A\n\n甲 text']))
+    // A selection is copied alone, and says that it is one.
+    await app.keyboard.press('shift+left')
+    await fromMenu()
+    await copied(1, bundle(['a.md（选区）', '新']))
+    // A file of the tree, as it is open: the edited tab stands in for what the disk still holds.
+    await app.press('id:side-files')
+    await app.press('id:open-beside')
+    await app.waitFor('id:file-a.md')
+    await app.rightClick('id:file-a.md')
+    await app.press('id:menu-copyAiContext')
+    await copied(1, bundle(['a.md', '# 新A\n\n甲 text']))
+    // A folder gives its Markdown, named from the folder. A fence outlasts the backticks of its file, and
+    // hidden folders, empty notes and other kinds of file stay out.
+    await app.rightClick('id:file-notes')
+    await app.press('id:menu-copyAiContext')
+    await copied(1, bundle(['b.md', '# B\n\n```js\nlet x\n```']))
+    // The open folder itself, from the pane around the tree: nearest files first, dependencies left out.
+    await app.rightClick('id:files')
+    await app.waitFor('id:menu-copyAiContext')
+    expect([app.shows('id:menu-rename'), app.shows('id:menu-trash')]).toEqual([false, false])
+    await app.press('id:menu-copyAiContext')
+    await copied(2, bundle(['a.md', '# 新A\n\n甲 text'], ['notes/b.md', '# B\n\n```js\nlet x\n```']))
+    expect([app.requests().length, app.dialogs().length, app.menu()]).toEqual([0, 0, null])
+    expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# A\n\n甲 text\n')
+  })
+}, 30000)
+
+test('a session whose files went away starts clean: no dead tab, no warning, and unsaved words stay as an untitled draft', async () => {
+  await inFolder({ 'gone.md': '# Gone\n', 'kept.md': '# Kept\n', 'lost.md': '# Lost\n' }, async root => {
+    const app = await open('../App.tsx', { ...size, modules: { 'nsh/desktop': {
+      'Application.launch': { args: ['gone.md', 'kept.md', 'lost.md'], cwd: root } } } })
+    await app.waitFor('id:tab-2')
+    await app.waitUntil(() => app.texts().includes('Lost'))
+    await app.type('id:rich', '没存的 ')
+    await app.waitFor('id:dirty')
+    await app.quitRequest()
+    expect(app.quit()).toBe(true)
+    await unlink(join(root, 'gone.md'))
+    await unlink(join(root, 'lost.md'))
+    // The file that is gone has no tab, and nothing warns about it. The one with unsaved words is a draft now.
+    const raw = (texts: string[]) => texts.filter(text => /os error|ENOENT|cannot stat|No such file|磁盘上的文件/i.test(text))
+    const next = await open('../App.tsx', { ...size, storage: app.storage() })
+    await next.waitFor('text:原文件已移动或删除，已为你保留未保存草稿')
+    expect([0, 1, 2].map(i => next.accessibility(`id:tab-${i}`)?.label)).toEqual(['未命名', 'kept.md', undefined])
+    expect([next.shows('id:conflict'), next.shows('id:dirty'), raw(next.texts())]).toEqual([false, true, []])
+    expect(next.texts().some(text => text.includes('没存的'))).toBe(true)
+    // Quick Open offers what is still there: the file that is left, beside its tab, and neither of the others.
+    await next.keyboard.press('mod+p')
+    await next.waitFor('id:chooser')
+    expect(['gone.md', 'kept.md', 'lost.md'].map(name => next.texts().filter(text => text.includes(name)).length)).toEqual([0, 2, 0])
+    await next.keyboard.press('escape')
+    await next.quitRequest()
+    // Started once more, the draft is an untitled one like any other: nothing is said about a file.
+    const third = await open('../App.tsx', { ...size, storage: next.storage() })
+    await third.waitFor('text:已恢复上次未保存的编辑')
+    expect([third.shows('id:conflict'), third.accessibility('id:tab-0')?.label, raw(third.texts())]).toEqual([false, '未命名', []])
+  })
+}, 30000)
+
+test('a wheel over the tab strip moves it sideways, and a tab that becomes the active one comes back into view', async () => {
+  const names = ['一份标题很长很长的中文文稿用来占满标签栏.md', 'quarterly-planning-notes-2026-final.md', '另一份同样很长的文稿标题与路径.md',
+    'A long English document title that ends early.md', '最后一份很长很长的文稿标题在这里.md']
+  await inFolder(Object.fromEntries(names.map(name => [name, '# ' + name])), async root => {
+    const app = await open('../App.tsx', { ...size, reducedMotion: true, modules: { 'nsh/desktop': {
+      'Application.launch': { args: names, cwd: root } } } })
+    await app.waitFor('id:tab-4')
+    const strip = app.layout('id:tab-strip')!, at = (i: number) => app.layout(`id:tab-box-${i}`)!
+    const shown = (i: number) => at(i).x > strip.x - 0.5 && at(i).x + at(i).width < strip.x + strip.width + 0.5
+    // More tabs than the strip has room for: the last one, which is active, is in view and the first is not.
+    await app.waitUntil(() => shown(4))
+    expect(shown(0)).toBe(false)
+    const before = at(0).x
+    await app.wheel('id:tab-strip', { y: -160 })
+    await app.waitUntil(() => Math.abs(at(0).x - before - 160) < 1)
+    // The strip stops at its ends however far the wheel turns.
+    await app.wheel('id:tab-strip', { y: -9000 })
+    await app.waitUntil(() => shown(0))
+    expect(at(0).x - strip.x).toBeLessThan(6)
+    expect(shown(4)).toBe(false)
+    await app.wheel('id:tab-strip', { y: 9000 })
+    await app.waitUntil(() => shown(4))
+    // The wheel moved the strip only: the active tab is the same, and choosing the first one brings it in.
+    expect(app.accessibility('id:tab-4')?.selected).toBe(true)
+    await app.keyboard.press('ctrl+tab')
+    await app.waitUntil(() => app.accessibility('id:tab-0')?.selected === true && shown(0))
+  })
+}, 30000)

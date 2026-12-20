@@ -1,8 +1,8 @@
 import { expect, test } from 'nsh/test'
 import { createRichEditor, RichEditorPlugin, StarterKit, TableKit, undo, type EditorRef, type EditorSelection,
   type RichNodeJSON } from 'nsh/base'
-import { activeHeading, buildIndex, count, findMatches, highlightMatches, jumpTo, replaceMatches,
-  spaceCjk } from '../src/analysis'
+import { activeHeading, buildIndex, cancelReach, count, findMatches, gliding, highlightMatches, jumpTo,
+  replaceMatches, spaceCjk } from '../src/analysis'
 import { createDocument } from '../src/markdown'
 
 const editorFor = (doc: RichNodeJSON) => createRichEditor({ doc,
@@ -135,13 +135,19 @@ function lazyView(heights: number[], sizes: number[]) {
       const i = tops().findLastIndex(at => at <= y)
       return known[i] ? starts[i] + 1 : null
     } }
-  const ref = { scrollToPosition: (pos: number) => { if (known[block(pos)]) scroll(tops()[block(pos)] - screen / 2) },
+  // The view brings a place it has measured to its middle, or to its top when asked to. `lands` keeps what it was asked.
+  const lands: [number, { block?: string; animated?: boolean } | undefined][] = []
+  const ref = { scrollToPosition: (pos: number, options?: { block?: string; animated?: boolean }) => {
+      lands.push([pos, options])
+      if (known[block(pos)]) scroll(tops()[block(pos)] - (options?.block === 'start' ? 0 : screen / 2)) },
     setScrollOffset: ({ y }: { y: number }) => scroll(y), scrollOffset: async () => ({ x: 0, y: top }) }
   // A place is shown once it stands near the middle of the screen, or as near as the ends of the document allow.
   const shows = (pos: number) => known[block(pos)] && (Math.abs(tops()[block(pos)] - top - screen / 2) < screen * 0.3 ||
     tops()[block(pos)] >= top && tops()[block(pos)] < top + screen && (!top || top >= content() - screen))
-  return { editor: editor as never, ref: ref as never, total, shows, moves,
-    extent: () => ({ content: content(), height: screen }) }
+  // How far below the top of the view a measured place stands.
+  const offset = (pos: number) => known[block(pos)] ? tops()[block(pos)] - top : null
+  return { editor: editor as never, ref: ref as never, total, shows, moves, lands, offset,
+    extent: () => ({ content: content(), height: screen, top }) }
 }
 test('a jump reaches a block the view has not measured, however unevenly the document is laid out', async () => {
   const short = (n: number) => Array.from({ length: n }, () => [20, 6]), long = (n: number) =>
@@ -167,6 +173,65 @@ test('a jump reaches a block the view has not measured, however unevenly the doc
   jumpTo(blind.editor, 5000, 5000, blind.ref)
   await new Promise(resolve => setTimeout(resolve, 150))
   expect(blind.moves).toEqual([])
+}, 30000)
+
+test('a jump from the outline glides its heading to the top of the view, and reaches one not yet measured without motion', async () => {
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+  const near = lazyView([20, 20, 20, 900, 900], [6, 6, 6, 6, 6])
+  expect(gliding()).toBe(false)
+  jumpTo(near.editor, 8, 8, near.ref, near.extent, 'start')
+  expect(near.lands).toEqual([[8, { block: 'start', animated: true }]])
+  expect([near.offset(8), gliding()]).toEqual([0, true])
+  // The glide is left the time to land, and what has landed is not moved again.
+  await pause(760)
+  expect([near.lands.length, near.offset(8), gliding()]).toEqual([1, 0, false])
+  // With the typewriter on the heading glides to the middle instead.
+  jumpTo(near.editor, 20, 20, near.ref, near.extent, 'center')
+  expect(near.lands.at(-1)).toEqual([20, { block: 'center', animated: true }])
+  expect(gliding()).toBe(true)
+  // A jump of any other kind ends the glide. It is shown at once, in the middle and without motion.
+  jumpTo(near.editor, 26, 26, near.ref, near.extent)
+  expect(gliding()).toBe(false)
+  await pause(260)
+  expect([near.lands.slice(2), near.offset(26)]).toEqual([[[26, { block: 'center', animated: false }]], 300])
+  // Nothing is asked of the view, and nothing is watched, when the place already is where it belongs.
+  jumpTo(near.editor, 26, 26, near.ref, near.extent)
+  jumpTo(near.editor, 26, 26, near.ref, near.extent, 'center')
+  await pause(120)
+  expect([near.lands.length, near.offset(26), gliding()]).toEqual([3, 300, false])
+  jumpTo(near.editor, 26, 26, near.ref, near.extent, 'start')
+  expect([near.lands.at(-1), near.offset(26), gliding()]).toEqual([[26, { block: 'start', animated: true }], 0, true])
+  cancelReach()
+  expect(gliding()).toBe(false)
+  jumpTo(near.editor, 26, 26, near.ref, near.extent, 'start')
+  expect([near.lands.length, gliding()]).toEqual([4, false])
+  // Nor when the ends of the document keep it away: its first lines cannot leave the top, and a document
+  // shorter than the view does not scroll at all.
+  jumpTo(near.editor, 2, 2, near.ref, near.extent, 'start')
+  await pause(760)
+  expect(near.offset(2)).toBe(0)
+  const asked = near.lands.length
+  jumpTo(near.editor, 8, 8, near.ref, near.extent)
+  jumpTo(near.editor, 2, 2, near.ref, near.extent, 'start')
+  const brief = lazyView([20, 20, 20], [6, 6, 6])
+  jumpTo(brief.editor, 8, 8, brief.ref, brief.extent, 'start')
+  jumpTo(brief.editor, 14, 14, brief.ref, brief.extent)
+  await pause(120)
+  expect([near.lands.length - asked, brief.lands, brief.moves, gliding()]).toEqual([0, [], [], false])
+  // A heading the view has yet to measure is closed in on first. The heights guessed on the way change as they
+  // are measured, so it is put at the top without motion, and again until it rests there.
+  const short = Array.from({ length: 900 }, () => [20, 6])
+  const far = lazyView(short.map(b => b[0]), short.map(b => b[1])), pos = Math.round(far.total * 0.9)
+  jumpTo(far.editor, pos, pos, far.ref, far.extent, 'start')
+  expect([far.lands, gliding()]).toEqual([[], false])
+  const rests = () => Math.abs(far.offset(pos) ?? 99) < 4
+  for (let i = 0; i < 150 && !rests(); i++) await pause(20)
+  await pause(400)
+  expect(rests()).toBe(true)
+  expect(far.lands.length).toBeGreaterThan(0)
+  expect(far.lands.length).toBeLessThan(7)
+  expect(far.lands.every(([at, o]) => at === pos && o?.block === 'start' && o.animated === false)).toBe(true)
+  expect(gliding()).toBe(false)
 }, 30000)
 
 test('one replacement keeps the marks of its text, and all of them are one undo step', () => {

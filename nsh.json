@@ -1,8 +1,8 @@
 {
   "name": "TypeDown",
   "id": "com.packr2.typedown",
-  "version": "0.1.4",
-  "build": 5,
+  "version": "0.1.5",
+  "build": 6,
   "icon": "resources/icon.png",
   "singleInstance": true,
   "fileTypes": [
@@ -13,7 +13,7 @@
     "theme": { "radius": "0.5rem" },
     "light": {
       "background": "#FAF9F5", "foreground": "#25282D", "card": "#FFFFFF", "card-foreground": "#25282D",
-      "popover": "#FFFFFF", "popover-foreground": "#25282D", "primary": "#2563EB", "primary-foreground": "#FFFFFF",
+      "popover": "#FAF9F5", "popover-foreground": "#25282D", "primary": "#2563EB", "primary-foreground": "#FFFFFF",
       "secondary": "#EFEDE6", "secondary-foreground": "#25282D", "muted": "#F1EFE9", "muted-foreground": "#676C75",
       "accent": "#EBE9E1", "accent-foreground": "#25282D", "destructive": "#CC3D31", "border": "#E4E1D8",
       "input": "#DCD8CE", "ring": "#2563EB", "sidebar": "#F2F1EC", "sidebar-foreground": "#3B3F46",
@@ -23,7 +23,7 @@
     },
     "dark": {
       "background": "#16181C", "foreground": "#E3E5E8", "card": "#1E2126", "card-foreground": "#E3E5E8",
-      "popover": "#22252B", "popover-foreground": "#E3E5E8", "primary": "#60A5FA", "primary-foreground": "#0B1220",
+      "popover": "#181A1F", "popover-foreground": "#E3E5E8", "primary": "#60A5FA", "primary-foreground": "#0B1220",
       "secondary": "#23262C", "secondary-foreground": "#E3E5E8", "muted": "#1F2227", "muted-foreground": "#9AA1AB",
       "accent": "#282C33", "accent-foreground": "#E3E5E8", "destructive": "#FF8A7A", "border": "#2B2F36",
       "input": "#343943", "ring": "#60A5FA", "sidebar": "#121417", "sidebar-foreground": "#C9CDD3",
