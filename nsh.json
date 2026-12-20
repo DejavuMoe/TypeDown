@@ -1,8 +1,8 @@
 {
   "name": "TypeDown",
   "id": "com.packr2.typedown",
-  "version": "0.1.3",
-  "build": 4,
+  "version": "0.1.4",
+  "build": 5,
   "icon": "resources/icon.png",
   "singleInstance": true,
   "fileTypes": [
