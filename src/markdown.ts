@@ -1,13 +1,14 @@
 import { dirname, join } from 'path'; import { Image, signal, Text } from 'nsh'
 import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteRange, first, goToNextCell,
-  liftListItem, markdown, markRule, RichEditorPlugin, RichImage, StarterKit, TableKit, textRule, updateAttributes,
-  type RichEditorSession as Editor, type RichNodeJSON as Node, type RichSliceJSON,
-  type RichTransactionJSON } from 'nsh/base'; import { Diagram, layoutDiagram } from './diagram'
+  insertContentAt, liftListItem, markdown, markRule, RichEditorPlugin, RichImage, StarterKit, TableKit, textRule,
+  updateAttributes, type RichEditorSession as Editor, type RichNodeJSON as Node, type RichSliceJSON,
+  type RichTransactionJSON } from 'nsh/base'
+import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
+  openNext } from './diagram'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
   last?: { nodes: Node[]; value: string } }
 type CachedTree = { revision: number; tree: Node; caret?: number; until: ReturnType<typeof setTimeout> }
-export type Preview = { kind: 'math' | 'diagram'; text: string }
 export type MarkdownDocument = ReturnType<typeof createDocument>
 export const resolve = (editor: Editor, pos: number) => editor.resolve(pos) as Position
 const trees = new WeakMap<Editor, CachedTree>()
@@ -33,8 +34,18 @@ const hidden = { default: null, rendered: false }, blockTypes = ['paragraph', 'h
 const attr = (types: string[], name: string) => ({ types, attributes: { [name]: hidden } })
 const origin = defineExtension({ name: 'markdownSource', addGlobalAttributes: () =>
   [attr(blockTypes, 'sourceIndex'), attr(['codeBlock'], 'fenced'), attr(['image'], 'markdownSrc')] })
-const figure = defineExtension({ name: 'diagram', node: { group: 'block', atom: true, attrs: { source: {} } },
-  addNodeView: () => props => Diagram({ source: props.node.attrs.source }) })
+// Diagrams and formulas are atoms of the document: their source is an attribute, edited in a card of its own,
+// and an untouched one is written back as the bytes it was read from. Each document's copy of them carries
+// the document's key to its cards.
+const keyed = () => ({ doc: '' })
+const figure = defineExtension({ name: 'diagram', node: { group: 'block', atom: true, attrs: { source: { default: '' },
+  sourceIndex: hidden, fence: { default: '```', rendered: false } }, renderText: '```mermaid\n{source}\n```' },
+  addOptions: keyed, addNodeView: () => DiagramCard })
+const displayMath = defineExtension({ name: 'mathBlock', node: { group: 'block', atom: true,
+  attrs: { tex: { default: '' }, sourceIndex: hidden }, renderText: '$$\n{tex}\n$$' }, addOptions: keyed,
+  addNodeView: () => MathCard })
+const inlineMath = defineExtension({ name: 'mathInline', node: { group: 'inline', inline: true, atom: true,
+  attrs: { tex: { default: '' } }, renderText: '${tex}$' }, addOptions: keyed, addNodeView: () => MathInline })
 const atom = String.raw`(?:[^$\\]|\\.)`, number = String.raw`[0-9]+(?:[.,][0-9]+)*`
 const numericMath = String.raw`${number}(?:[^$0-9.,\s]|[ \t]+(?:[-+=/<>^\\]|\*[ \t]))`
 const mathBody = String.raw`(?:${number}|(?:[^$0-9\\]|\\.|${numericMath})${atom}*)?`
@@ -92,20 +103,29 @@ function splitSource(text: string) {
     offset = skip(offset)
   }; if (!blocks.length) blocks.push({ gap: '', raw: '' }); return { blocks, tail: text.slice(end) }
 }; const price = /(?!\d+(?:[.,]\d+)*[.,;:!?]?[ \t]+(?:\$|\p{L}{2,}|[*_~=]{2}))/u.source
-const inlineMath = new RegExp(String.raw`\$\$|\$${price}(?:\\[^\n]|[^$\\\n])+\$(?!\d)`, 'u')
+const mathSpan = new RegExp(String.raw`\$\$|\$${price}(?:\\[^\n]|[^$\\\n])+\$(?!\d)`, 'u')
 const guard = new RegExp(/\\[^\n]|(?<!\x60)(\x60+)(?!\x60)[^\x60\n]*\1(?!\x60)|~{2,}|~[^~\s]+~(?!~)/.source +
   /|(?<![=\s])==(?!=)|(?<!=)==(?![=\s])|<\/?u>|\[toc\]|\[\^[^\[\]\n]+\]|\[[^\[\]\n]+\]\[[^\[\]\n]*\]/.source +
-  /|<(?![a-z][\w+.-]*:\S|\S+@)\/?[a-z!][^<>\n]*>|/.source + inlineMath.source, 'giu')
+  /|<(?![a-z][\w+.-]*:\S|\S+@)\/?[a-z!][^<>\n]*>|/.source + mathSpan.source, 'giu')
 const spelled: Record<string, string> = { '==': '\ue002', '<u>': '\ue003', '</u>': '\ue004' }
 const literal = Object.fromEntries(Object.entries(spelled).map(([text, mark]) => [mark, text]))
 const styles = [['highlight', '\ue002', '\ue002'], ['underline', '\ue003', '\ue004']].map(([type, open, close]) =>
   ({ type, open, close, pair: new RegExp(`${open}(?=\\S)[^${open}${close}]+?(?<=\\S)${close}`) }))
-const shield = (text: string, mask: (s: string) => string, write = false): string => text.replace(guard, s =>
-  write && s === '\\=' ? '\\' + mask(s) : write && s[0] === '\x60' ? s[0] + shield(s.slice(1), mask, true) :
-  /^(?:[\\\x60]|~~)/.test(s) ? s : !spelled[s] ? mask(s) : write ? mask('\\' + s) : spelled[s])
-const caretMath = new RegExp('\\\\.|' + inlineMath.source, 'gu')
+// Text that would read as a formula is written with its dollar escaped, and what follows that dollar is written
+// as the text it is: its closing dollar may open a formula with what comes after it, and is escaped then too.
+function shield(text: string, mask: (s: string) => string, write = false): string {
+  const one = (s: string) => write && s === '\\=' ? '\\' + mask(s) : write && s[0] === '\x60' ?
+    s[0] + shield(s.slice(1), mask, true) : /^(?:[\\\x60]|~~)/.test(s) ? s : !spelled[s] ? mask(s) :
+    write ? mask('\\' + s) : spelled[s]
+  if (!write) return text.replace(guard, one); let out = '', at = 0
+  for (let m = (guard.lastIndex = 0, guard.exec(text)); m; m = guard.exec(text)) {
+    const dollar = m[0][0] === '$' && m[0] !== '$$', piece = dollar ? mask('\\$') : one(m[0])
+    out += text.slice(at, m.index) + piece; guard.lastIndex = at = m.index + (dollar ? 1 : m[0].length)
+  }; return out + text.slice(at)
+}
+const caretMath = new RegExp('\\\\.|' + mathSpan.source, 'gu')
 const isCode = (n: Node) => !!n.marks?.some(m => m.type === 'code'); function tokens(saved: string[] = []) {
-  return { mask: (s: string) => `\ue000${saved.push(s) - 1}\ue001`, restore: (s: string) =>
+  return { saved, mask: (s: string) => `\ue000${saved.push(s) - 1}\ue001`, restore: (s: string) =>
     s.replace(/\ue000(\d+)\ue001|[\ue002-\ue004]/g, (all, i) => saved[i] ?? literal[all] ?? all) }
 }; function style(content: Node[]) { const size = (n: Node) => n.text?.length ?? 1
   const flat = () => content.map(n => n.text == null || isCode(n) ? '\ufffc'.repeat(size(n)) : n.text).join('')
@@ -134,6 +154,19 @@ const isCode = (n: Node) => !!n.marks?.some(m => m.type === 'code'); function to
     } }; return content
 }; function walk(nodes: Node[], visit: (n: Node) => void) { for (const n of nodes) {
     visit(n); if (n.content) walk(n.content, visit) } }
+// The `$...$` spans the shield set aside become formula atoms. A dollar the shield let through (an escape, a
+// price, code) stays text.
+function formulas(nodes: Node[], saved: string[]) { walk(nodes, n => {
+  if (n.type === 'codeBlock' || !n.content?.some(c => c.text?.includes('\ue000'))) return
+  n.content = n.content.flatMap(c => { if (c.text == null || isCode(c) || !c.text.includes('\ue000')) return [c]
+    const out: Node[] = [], text = c.text; let last = 0
+    for (const m of text.matchAll(/\ue000(\d+)\ue001/g)) { const span = saved[+m[1]] ?? ''
+      if (span[0] !== '$' || span.startsWith('$$') || span.length < 3) continue
+      if (m.index > last) out.push({ ...c, text: text.slice(last, m.index) })
+      out.push({ type: 'mathInline', attrs: { tex: span.slice(1, -1) }, ...(c.marks ? { marks: c.marks } : {}) })
+      last = m.index + m[0].length
+    }; if (last && last < text.length) out.push({ ...c, text: text.slice(last) }); return last ? out : [c] })
+}) }
 const lines = (n: Node): Node[][] => n.content?.some(c => c.content) ? n.content.flatMap(lines) : [n.content ?? []]
 const texts = (nodes: Node[]): string[] => nodes.flatMap(n => n.text != null ? [n.text] : texts(n.content ?? []))
 function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) {
@@ -147,8 +180,9 @@ function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) 
 }; const settings = { typography: false, trailingNode: false, codeBlockHighlight: false, subscript: false,
   superscript: false, textStyle: false, codeBlock: { enableTabIndentation: true } }
 export const sizeOf = (n: Node): number => n.text?.length ?? (n.content ?
-  n.content.reduce((sum, c) => sum + sizeOf(c), 2) : /^(?:image|hardBreak|horizontalRule|diagram)$/.test(n.type) ?
-    1 : 2); let shared: Editor | undefined
+  n.content.reduce((sum, c) => sum + sizeOf(c), 2) :
+    /^(?:image|hardBreak|horizontalRule|diagram|mathBlock|mathInline)$/.test(n.type) ? 1 : 2)
+let shared: Editor | undefined
 export const codec = () => shared ??= createRichEditor({
   extensions: [StarterKit.configure({ ...settings, history: false }), TableKit, origin], plugins: [] })
 function encodeMarkdown(nodes: Node[]) { codec().setContent(nodes); return codec().getMarkdown().replace(/\n$/, '')
@@ -166,9 +200,14 @@ function plainLine(raw: string, sourceIndex: number): Node | undefined {
   if (text) return { type: h ? 'heading' : 'paragraph', attrs, content: [{ type: 'text', text }] }
 }; const decode = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
 const cells = (line: string) => line.trim().replace(/\\./g, '.').replace(/^\||\|$/g, '').split('|').length
+// A diagram's fence outlasts every run of its characters that opens a line of the source.
+function fenced(source: string, mark = '```') { const char = mark[0] === '~' ? '~' : '`'
+  const runs = source.match(char === '~' ? /^ {0,3}~{3,}/gm : /^ {0,3}`{3,}/gm) ?? []
+  const fence = char.repeat(Math.max(3, mark.length, ...runs.map(run => run.trim().length + 1)))
+  return `${fence}mermaid\n${source}\n${fence}` }
 export function createDocument(source: string, path = '', reading = false) {
   const bom = source.startsWith('\ufeff') ? '\ufeff' : '', eol = /\r\n?|\n/.exec(source)?.[0] ?? '\n'
-  const { blocks, tail } = splitSource(source.slice(bom.length)), location = signal(path)
+  const { blocks, tail } = splitSource(source.slice(bom.length)), location = signal(path); let figures = 0
   function imageAttrs(src: string) { const url = src.trim(), base = location().replace(/\\/g, '/')
     if (/^(?:[\\/]{2}|file:\/\/[^/])/i.test(url) || /^[a-z][\w+.-]*:/i.test(url) &&
         !/^(?:file:|data:image\/|[a-z]:[\\/])/i.test(url)) return { src: '', markdownSrc: src }
@@ -182,12 +221,13 @@ export function createDocument(source: string, path = '', reading = false) {
       return Image({ src: local, accessibilityLabel: alt, onError: () => failed.set(local),
         style: { width: width ?? undefined, height: height ?? undefined, maxWidth: 640, objectFit: 'contain' } })
     } } }); function parse(raw: string): Node[] {
-    const code = fence.test(raw) || indented.test(raw), { mask, restore } = tokens()
+    const code = fence.test(raw) || indented.test(raw), { mask, restore, saved } = tokens()
     codec().setContent(code ? raw : shield(raw, mask), 'markdown'); let nodes = codec().doc.content!
     if (!code && /==|<u>/.test(raw)) {
       walk(nodes, n => { if (n.type !== 'codeBlock' && n.content?.some(c => c.text)) style(n.content) })
       codec().setContent(nodes); nodes = codec().doc.content!
-    }; walk(nodes, n => { if (n.text) n.text = restore(n.text); for (const { attrs } of [n, ...n.marks ?? []])
+    }; if (!code && saved.length) formulas(nodes, saved)
+    walk(nodes, n => { if (n.text) n.text = restore(n.text); for (const { attrs } of [n, ...n.marks ?? []])
         for (const k in attrs) if (typeof attrs[k] === 'string') attrs[k] = restore(attrs[k])
       if (n.type === 'image') Object.assign(n.attrs!, imageAttrs(String(n.attrs!.src ?? '')))
     }); if (fence.test(raw)) for (const n of nodes) if (n.type === 'codeBlock') n.attrs!.fenced = true
@@ -199,6 +239,13 @@ export function createDocument(source: string, path = '', reading = false) {
     }; let nodes = block.literal || /[\ue000-\ue004]/.test(raw) ? [] : parse(raw)
     const wide = (n: Node) => n.type === 'table' &&
       raw.split('\n').some(s => cells(s) > n.content![0].content!.length)
+    const one = nodes.length === 1 ? nodes[0] : undefined, mark = fence.exec(raw)?.[1]
+    // A `$$` block is a formula, and a fenced Mermaid block a diagram, up to the diagrams a document may draw.
+    if (block.literal === 'latex')
+      nodes = [{ type: 'mathBlock', attrs: { tex: raw.split('\n').slice(1, -1).join('\n') } }]
+    else if (one?.type === 'codeBlock' && mark && /^mermaid$/i.test(String(one.attrs?.language)) &&
+        figures < DIAGRAMS_PER_DOCUMENT) {
+      figures++; nodes = [{ type: 'diagram', attrs: { source: one.content?.[0]?.text ?? '', fence: mark } }] }
     if (!nodes.length || raw && nodes.length === 1 && nodes[0].type === 'paragraph' && !nodes[0].content ||
         raw.includes('|') && nodes.some(wide)) {
       block.literal ||= 'markdown'; const text = [{ type: 'text', text: raw }]
@@ -206,9 +253,20 @@ export function createDocument(source: string, path = '', reading = false) {
     }; for (const n of nodes) n.attrs!.sourceIndex = index; return block.original = nodes
   }; function write(nodes: Node[], block?: Block): string { if (nodes.some(n => literalCode(n, block)))
       return nodes.map(n => literalCode(n, block) ? n.content?.[0]?.text ?? '' : write([n], block)).join('\n\n')
+    if (nodes.some(n => n.type === 'diagram' || n.type === 'mathBlock')) return nodes.map(n => n.type === 'diagram' ?
+      fenced(String(n.attrs?.source ?? '').replace(/\s+$/, ''), String(n.attrs?.fence || '```')) :
+      n.type === 'mathBlock' ? `$$\n${String(n.attrs?.tex ?? '').replace(/\s+$/, '')}\n$$` : write([n], block))
+      .join('\n\n')
     const { mask, restore } = tokens(); function encode(n: Node, table = false): Node {
       const text = table ? n.text?.replace(/\n/g, ' ') : n.text
       if (text != null) return isCode(n) ? n : { ...n, text: shield(text, mask, true) }
+      // A formula is set aside whole, so nothing in its TeX is escaped as Markdown.
+      if (n.type === 'mathInline') return { type: 'text', text: mask(`$${String(n.attrs?.tex ?? '')
+        .replace(/\s*\n\s*/g, ' ')}$`), ...(n.marks?.length ? { marks: n.marks } : {}) }
+      // Inside a list or a quote a diagram or a formula is written as the code it is made of.
+      if (n.type === 'diagram' || n.type === 'mathBlock') { const value = String(n.attrs?.source ?? n.attrs?.tex ?? '')
+        return { type: 'codeBlock', attrs: { language: n.type === 'diagram' ? 'mermaid' : 'latex' },
+          ...(value ? { content: [{ type: 'text', text: value }] } : {}) } }
       if (n.type === 'hardBreak' && table) return { type: 'text', text: mask('<br>') }
       if (/^table(?:Cell|Header)$/.test(n.type) && (n.content!.length > 1 || n.content![0].type !== 'paragraph')) {
         const content = lines(n).flatMap((line, i) => i ? [{ type: 'hardBreak' }, ...line] : line)
@@ -216,8 +274,9 @@ export function createDocument(source: string, path = '', reading = false) {
       }; if (n.type === 'codeBlock' || !n.content && n.type !== 'image') return n
       if (n.type === 'table') n = { ...n, content: n.content!.map((row, i) => ({ ...row,
         content: row.content!.map(cell => ({ ...cell, type: i ? 'tableCell' : 'tableHeader' })) })) }
-      if (n.type !== 'image')
-        return { ...n, content: spell(n.content!.map(c => encode(c, table || n.type === 'table'))) }
+      // A formula with no TeX yet is still being written, and is nothing to write.
+      if (n.type !== 'image') return { ...n, content: spell(n.content!.filter(c => c.type !== 'mathInline' ||
+        String(c.attrs?.tex ?? '').trim()).map(c => encode(c, table || n.type === 'table'))) }
       const image = { ...n, attrs: { ...n.attrs, src: n.attrs?.markdownSrc ?? n.attrs?.src } }
       return !table ? image : { type: 'text',
         text: mask(encodeMarkdown([{ type: 'paragraph', content: [image] }]).replace(/(?<!\\)\|/g, '\\|')) }
@@ -229,34 +288,76 @@ export function createDocument(source: string, path = '', reading = false) {
     const inline = nodes.length === 1 && nodes[0].type === 'paragraph' && !toc.test(parts[0].raw)
     if (!editor.insertContent(inline ? nodes[0].content ?? [] : nodes)) return false
     if (!inline) blocks.push(...parts); return true
-  }); const content = blocks.flatMap(read), tree = { type: 'doc', content }; let figures = 0
-  if (reading) content.forEach((n, i) => { const source = n.content?.[0]?.text ?? ''
-    if (n.type !== 'codeBlock' || n.attrs?.language !== 'mermaid' || figures === 16 ||
-      !layoutDiagram(source)) return
-    figures++; content[i] = { type: 'diagram', attrs: { source } } })
+  }); const content = blocks.flatMap(read), tree = { type: 'doc', content }
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
+  const key = documentKey(), cards = [figure, displayMath, inlineMath].map(card => card.configure({ doc: key }))
   const editor: Editor = createRichEditor({ doc: tree, editable: !reading,
-    extensions: [typing, kit, localImage, TableKit, origin, figure],
+    extensions: [typing, kit, localImage, TableKit, origin, ...cards],
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
-      new RichEditorPlugin('typedown-find').filterTransaction(tr => observe(editor, tr))] })
-  cacheTree(editor, tree); let pendingTask: { run: () => void; timer?: ReturnType<typeof setTimeout> } | undefined
+      new RichEditorPlugin('typedown-find').filterTransaction(tr => observe(editor, tr)),
+      new RichEditorPlugin('code-highlight')] })
+  bindDocument(editor, key); cacheTree(editor, tree)
+  let pendingTask: { run: () => void; timer?: ReturnType<typeof setTimeout> } | undefined
   let applyingTask = false; const flushTask = () => {
     const task = pendingTask; if (!task || applyingTask) return; pendingTask = undefined; clearTimeout(task.timer)
     applyingTask = true
-    try { task.run() } finally { applyingTask = false } }; editor.on('transaction', event => {
-    if (applyingTask || !live || (event as { origin?: string }).origin !== 'input') return
-    const { head, anchor } = editor.selection, at = resolve(editor, head ?? 0)
-    const marker = head === anchor && at.parent === 'paragraph' ? editor.textBetween(at.start, head) : ''
-    if (head! - at.start !== 4 || !/^\[[ xX]\] $/.test(marker)) return
+    try { task.run() } finally { applyingTask = false } }
+  // What typing makes, turned into what it stands for a moment later, as a change of its own: `[ ] ` at the
+  // start of a bullet, a closed `$...$`, `$$` and Return, a fence of Mermaid.
+  function later(run: () => void) { clearTimeout(pendingTask?.timer)
+    const task: { run: () => void; timer?: ReturnType<typeof setTimeout> } = pendingTask = { run }
+    task.timer = setTimeout(flushTask, 16) }
+  // Typing counts, and so do the keys and rules that make blocks: Return after `$$`, a fence the Markdown rules
+  // turn into a code block. Undo, paste and drop never do, so an undone card stays the text it was.
+  editor.on('transaction', event => { const origin = (event as { origin?: string }).origin ?? ''
+    if (applyingTask || !live || !/^(?:input|user|api)$/.test(origin)) return
+    const { head, anchor } = editor.selection; if (head == null || head !== anchor || editor.composing) return
+    const at = resolve(editor, head); if (at.parent === 'codeBlock') return figureAt(at)
+    if (at.parent !== 'paragraph' && at.parent !== 'heading') return
+    if (at.start === at.end && at.depth === 1) return formulaBlockAt(at); if (origin === 'api') return
+    if (at.parent === 'paragraph' && head - at.start === 4) taskAt(at, head)
+    else if (head - at.start > 2 && editor.textBetween(head - 1, head) === '$') formulaAt(at, head)
+  }); function taskAt(at: Position, head: number) {
+    const marker = editor.textBetween(at.start, head); if (!/^\[[ xX]\] $/.test(marker)) return
     const item = resolve(editor, at.start - 1), list = resolve(editor, item.start - 1)
     if (item.parent !== 'listItem' || item.index || list.parent !== 'bulletList') return
     const lift = !list.index && item.end + 1 === list.end ? [] : [liftListItem('listItem')]
-    const task: { run: () => void; timer?: ReturnType<typeof setTimeout> } = pendingTask = { run: () => {
-      const now = live ? editor.selection.head ?? 0 : -1
-      if (now >= head! && resolve(editor, now).start === at.start && editor.textBetween(at.start, head) === marker)
+    later(() => { const now = live ? editor.selection.head ?? 0 : -1
+      if (now >= head && resolve(editor, now).start === at.start && editor.textBetween(at.start, head) === marker)
         editor.run(chain([deleteRange({ from: at.start, to: head }), ...lift, command('toggleTaskList'),
-          updateAttributes('taskItem', { checked: marker[1] !== ' ' })]))
-    } }; task.timer = setTimeout(flushTask, 16) }); function serialize(content: Node[], whole = true) {
+          updateAttributes('taskItem', { checked: marker[1] !== ' ' })])) })
+  } function formulaAt(at: Position, head: number) {
+    const block = editor.nodeAt(at.start - 1); if (!block?.content || editor.isActive('code')) return
+    const flat = block.content.map(n => n.text == null || isCode(n) ? '\ufffc'.repeat(sizeOf(n)) : n.text).join('')
+    const before = flat.slice(0, head - at.start); let found: RegExpExecArray | undefined
+    for (const m of before.matchAll(caretMath)) if (m.index + m[0].length === before.length) found = m
+    const span = found?.[0] ?? '', tex = span.slice(1, -1)
+    if (span[0] !== '$' || span.startsWith('$$') || span.includes('\ufffc') || !tex.trim()) return
+    // Typing on before it turns leaves the caret where the typing took it, and the formula still turns, unless a
+    // digit came right after its dollar: `$5-$10` is a range of prices, as it reads from the file.
+    const from = at.start + found!.index; later(() => { try {
+      if (!live || editor.composing || editor.textBetween(from, head) !== span) return
+      if (head < resolve(editor, head).end && /\d/.test(editor.textBetween(head, head + 1))) return
+      editor.run(insertContentAt({ from, to: head }, { type: 'mathInline', attrs: { tex } },
+        { updateSelection: false }))
+    } catch { /* The text it was typed in has changed. */ } })
+  } function formulaBlockAt(at: Position) { if (at.parent !== 'paragraph' || at.start < 3) return
+    const before = resolve(editor, at.start - 2)
+    if (before.parent !== 'paragraph' || before.depth !== 1 || editor.textBetween(before.start, before.end) !== '$$')
+      return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
+      if (!live || now.start !== at.start || now.end !== at.end ||
+        editor.textBetween(before.start, before.end) !== '$$') return; openNext(editor, 'mathBlock', '')
+      editor.run(insertContentAt({ from: before.start - 1, to: at.end + 1 }, { type: 'mathBlock', attrs: { tex: '' } }))
+    })
+  } function figureAt(at: Position) { if (at.depth !== 1 || at.start !== at.end) return
+    const { language } = editor.getAttributes('codeBlock') as { language?: string }
+    if (!/^mermaid$/i.test(language ?? '') || figures >= DIAGRAMS_PER_DOCUMENT) return
+    later(() => { const now = resolve(editor, editor.selection.head ?? 0)
+      if (!live || now.start !== at.start || now.end !== at.end || now.parent !== 'codeBlock') return
+      figures++; openNext(editor, 'diagram', '')
+      editor.run(insertContentAt({ from: at.start - 1, to: at.end + 1 }, { type: 'diagram', attrs: { source: '' } }))
+    })
+  } function serialize(content: Node[], whole = true) {
     const added = content[0]?.attrs?.sourceIndex == null && content[0]?.attrs?.language === 'yaml'
     let output = whole ? bom + (added ? '' : blocks[0].gap) : '', previous = -1, previousChanged = false
     for (let i = 0; i < content.length;) {
@@ -277,7 +378,7 @@ export function createDocument(source: string, path = '', reading = false) {
         if (block) block.last = { nodes: group, value }; output += value
       } }; return whole ? output + tail : output
   }; function slice(from: number, to: number) {
-    flushTask(); const cut = (nodes: Node[], pos: number): Node[] => nodes.flatMap(n => {
+    flushTask(); flushDrafts(editor); const cut = (nodes: Node[], pos: number): Node[] => nodes.flatMap(n => {
       const start = pos, end = pos += sizeOf(n); if (end <= from || start >= to) return []
       if (n.text != null) return [{ ...n, text: n.text.slice(Math.max(0, from - start), to - start) }]
       return !n.content || from <= start && to >= end ? [n] : [{ ...n, content: cut(n.content, start + 1) }]
@@ -287,19 +388,14 @@ export function createDocument(source: string, path = '', reading = false) {
     return inline ? write([{ type: 'paragraph', content: cut(inline.content ?? [], at.start) }]) :
       serialize(cut(richTree(editor).content!, 0), false).replace(/^(?:[ \t]*\r?\n)+|\s+$/g, '')
   }; let revision = editor.revision, saved = source, live = true; function snapshot() {
-    flushTask(); if (revision !== editor.revision) saved = serialize(richTree(editor).content!)
+    flushTask(); flushDrafts(editor); if (revision !== editor.revision) saved = serialize(richTree(editor).content!)
     revision = editor.revision; return saved
   }; function dispose() { clearTimeout(pendingTask?.timer); pendingTask = undefined; editor.dispose(); live = false
     cacheTree(editor) }; return { editor, snapshot, slice, setPath: (next: string) => location.set(next), dispose }
-}; export function activePreview(editor: Editor): Preview | null {
-  const { head, type } = editor.selection; if (type !== 'text' || head == null || editor.composing) return null
-  const { parent, start, end } = resolve(editor, head), size = end - start, offset = head - start
-  const { language } = editor.getAttributes('codeBlock') as { language?: string }
-  if (parent === 'codeBlock') return language === 'mermaid' && size <= 16384 ?
-    { kind: 'diagram', text: editor.textBetween(start, end) } : null
-  if (size > 8192 || parent !== 'paragraph' && parent !== 'heading' || editor.isActive('code')) return null
-  const text = editor.textBetween(start, end); if (text.length !== size || !text.includes('$')) return null
-  for (const m of text.matchAll(caretMath)) { if (m.index > offset) break
-    const tex = m[0][0] === '$' && offset <= m.index + m[0].length && m[0].slice(1, -1).trim()
-    if (tex) return { kind: 'math', text: tex } }; return null
+} // Where a block goes in at the top level of the document: after the block around `pos`, or in place of it
+// when that is an empty paragraph.
+export function blockPlace(editor: Editor, pos: number) {
+  let at = resolve(editor, pos); while (at.depth > 1) at = resolve(editor, at.start - 1)
+  if (!at.depth) return { from: pos, to: pos }; const empty = at.parent === 'paragraph' && at.start === at.end
+  return empty ? { from: at.start - 1, to: at.end + 1 } : { from: at.end + 1, to: at.end + 1 }
 }

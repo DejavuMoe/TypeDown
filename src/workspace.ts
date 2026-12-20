@@ -13,7 +13,7 @@ import { basename, collectMarkdown, createEntry, documentStamp, exists, importIm
   isMarkdownFile, isMissing, listFolder, listRecoveries, listVersions, moveVersions, parentPath, pickSave,
   readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameStamp, saveFile, uniqueId,
   writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
-import { contextBundle, exportDocument } from './export'
+import { contextBundle, exportDocument, type Format } from './export'
 import { createDocument, resolve, sizeOf, type MarkdownDocument } from './markdown'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
@@ -306,8 +306,17 @@ export function createWorkspace(system = desktop) {
     if (request !== compareRequest || tab !== active() || !current()) return; if (copy) return openCopy(before)
     const label = version ? new Date(version.updatedAt).toLocaleString() : t('磁盘文件', 'On disk')
     comparison.set({ before, after: tab.snapshot(), label }); showPanel('compare')
-  } async function exportFile(format: 'html' | 'txt') {
-    const message = await exportDocument(active(), format, overwrite); if (message) notify(message)
+  } // Local pictures go into an export only when asked for here, once per export.
+  async function embed(count: number) { const { choice } = await ask({
+      title: t('嵌入本地图片？', 'Embed local pictures?'),
+      description: t(`文档引用了 ${count} 张本地图片。嵌入会读取这些图片并放进导出的文件；不嵌入则以图片说明代替。`,
+        `The document shows ${count} local ${count === 1 ? 'picture' : 'pictures'}. Embedding reads them into the ` +
+        'exported file. Otherwise their descriptions stand in for them.'),
+      primary: t('嵌入图片', 'Embed'), discard: t('不嵌入', 'Don’t Embed') })
+    return choice === 'cancel' ? undefined : choice === 'primary'
+  } async function exportFile(format: Format) {
+    const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text) })
+    if (done) notify(done.text, done.warn)
   } async function close(tab = active()) { if (tab.closed || tab.composing || confirming || quitting) return
     confirming = true
     try { await tab.saveTask
@@ -504,7 +513,7 @@ export function createWorkspace(system = desktop) {
     notify, fail, invoke, start, newTab: () => add(createTab(), false), activate, cycle, open, reopen, receive,
     browse, showPanel, openFolder, closeFolder, chooseFolder, showSide, showMenu, held, answer, changed,
     toggleSource: () => turn(true), read: () => turn(false), checkDisk, reload, save, openCopy, compare,
-    exportFile, close, quit, edit, link, zoomIn, zoomOut, zoomReset, copyMarkdown, copyAiContext, copyPath,
+    exportFile, close, quit, edit, link, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext, copyPath,
     perform, pastePlain, spacing, reveal, image, drop, footnote, align, moveParagraph, duplicateParagraph,
     createIn, rename, trash, detach, revealInFolder: (path: string) => system.reveal(path) }
 }; export const w = createWorkspace()

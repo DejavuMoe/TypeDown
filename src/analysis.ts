@@ -4,7 +4,9 @@ import type { EditorRef, EditorSearchResult, RichEditorRef, RichEditorSession as
 import type { Tab } from './workspace'
 type Heading = { level: number; title: string; pos: number }
 type Matches = Range[] & { index?: DocumentIndex; truncated?: boolean }
-type Run = { pos: number; text: string; nodes?: Node[]; code?: boolean }
+// A run of text knows the formulas it touches, which spacing reads as Latin text beside it.
+export type Run = { pos: number; text: string; nodes?: Node[]; code?: boolean; language?: string; before?: Node
+  after?: Node }
 type FindOptions = { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; scope?: Range }
 export type DocumentIndex = { flat: string; lower?: string; offsets: number[]; runs: Run[]
   headings: Heading[]; words: number; characters: number; lines: number; lineStarts?: number[] }
@@ -14,23 +16,37 @@ export function count(text: string) {
   codec().setContent(text ? [{ type: 'codeBlock', content: [{ type: 'text', text }] }] : [])
   return { words: codec().words(), characters: codec().characters() - pairs(text) }
 }; const titleOf = (s: string) => s.trim().replace(/\s+/g, ' ')
+// A formula or a diagram counts as the source it shows, as a code block counts its code: the editor counts
+// each of them as one character and no word.
+function sources(texts: string[]) { if (!texts.length) return { words: 0, characters: 0 }
+  const { words, characters } = count(texts.join('\n'))
+  return { words, characters: characters - (texts.length - 1) - texts.length }
+}
 function richIndex(editor: Editor): DocumentIndex {
-  const runs: Run[] = [], headings: Heading[] = [], offsets: number[] = []; let pos = 0, at = 0, lines = 0
-  function add(nodes: Node[], code: boolean) {
+  const runs: Run[] = [], headings: Heading[] = [], offsets: number[] = [], atoms: string[] = []
+  let pos = 0, at = 0, lines = 0
+  const formula = (n?: Node) => n?.type === 'mathInline' ? n : undefined
+  function add(nodes: Node[], code: boolean, language?: unknown, before?: Node, after?: Node) {
     const text = nodes.length === 1 ? nodes[0].text! : nodes.map(n => n.text).join('')
-    runs.push({ pos, text, nodes: nodes.length > 1 || nodes[0].marks ? nodes : undefined, code }); offsets.push(at)
-    at += text.length + 1; pos += text.length
+    runs.push({ pos, text, nodes: nodes.length > 1 || nodes[0].marks ? nodes : undefined, code,
+      ...code ? { language: String(language ?? '') } : {}, ...before && { before }, ...after && { after } })
+    offsets.push(at); at += text.length + 1; pos += text.length
   }; function visit({ type, content, attrs }: Node) {
     const start = ++pos; if (type !== 'paragraph' && type !== 'heading' && type !== 'codeBlock') {
+      if (type === 'diagram' || type === 'mathBlock') atoms.push(String(attrs?.source ?? attrs?.tex ?? ''))
       content?.forEach(visit); if (content) pos++; return
     } lines++; for (let i = 0, from = 0; content && i <= content.length; i++) {
-      if (content[i]?.text != null) continue; if (i > from) add(content.slice(from, i), type === 'codeBlock')
+      if (content[i]?.text != null) continue
+      if (i > from) add(content.slice(from, i), type === 'codeBlock', attrs?.language, formula(content[from - 1]),
+        formula(content[i]))
+      if (content[i]?.type === 'mathInline') atoms.push(String(content[i].attrs?.tex ?? ''))
       from = i + 1; if (content[i]) pos++
     }; const title = type === 'heading' && content && titleOf(content.map(n => n.text ?? ' ').join(''))
     if (title) headings.push({ level: Number(attrs?.level ?? 1), title, pos: start }); pos++
   } richTree(editor).content?.forEach(visit); const flat = runs.map(r => r.text).join('\n')
-  return { runs, headings, offsets, flat, lines: lines || 1, words: editor.words(),
-    get characters() { return editor.characters() - pairs(flat) } }
+  const extra = sources(atoms)
+  return { runs, headings, offsets, flat, lines: lines || 1, words: editor.words() + extra.words,
+    get characters() { return editor.characters() - pairs(flat) + extra.characters } }
 }; function sourceIndex(flat: string): DocumentIndex {
   const headings: Heading[] = [], lineStarts = [0]; let fence = '', above = -1
   for (let pos = 0, end = 0; end < flat.length; pos = end + 1) {
@@ -148,20 +164,25 @@ const latin = String.raw`[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff]`
 const seam = new RegExp(`(?<=${cjk})(?=${latin})|(?<=${latin})(?=${cjk})`, 'gu')
 const spared = new RegExp(String.raw`\$[^$\n]+\$|(?:[A-Za-z][\w+.-]*:\/\/|[Ww]{3}\.)\S+|[\w.+-]+@[\w.-]+|` +
   String.raw`<[^<>\n]+>|!?\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])|\[\^[^\]\n]+\]`, 'g')
+// Code and a formula read as Latin text, so a seam beside either is spaced, and none inside them.
 export function spaceCjk(editor: Editor, scope?: Range) {
   const seams: [number, Node['marks']][] = [], blocks = richTree(editor).content ?? []
+  const size = (n: Node) => n.text?.length ?? 1
   for (const run of richIndex(editor).runs) if (!run.code) {
-    const nodes = run.nodes ?? [{ type: 'text', text: run.text }]
-    const text = nodes.map(n => n.marks?.some(m => m.type === 'code') ? 'a'.repeat(n.text!.length) : n.text)
-      .join(''); let i = 0, end = nodes[0].text!.length
+    const nodes = [...run.before ? [run.before] : [], ...run.nodes ?? [{ type: 'text', text: run.text }],
+      ...run.after ? [run.after] : []], lead = run.before ? 1 : 0
+    const text = nodes.map(n => n.text == null || n.marks?.some(m => m.type === 'code') ? 'a'.repeat(size(n)) :
+      n.text).join(''); let i = 0, end = size(nodes[0])
     for (const { index: at } of text.replace(spared, s => (/^[<![]/.test(s) ? ' ' : 'a').repeat(s.length))
-      .matchAll(seam)) { while (at > end) end += nodes[++i].text!.length
-      const pos = run.pos + at, marks = nodes[i].marks?.filter(m => at < end ||
+      .matchAll(seam)) { while (at > end) end += size(nodes[++i])
+      const pos = run.pos - lead + at, marks = nodes[i].marks?.filter(m => at < end ||
         nodes[i + 1].marks?.some(o => JSON.stringify(o) === JSON.stringify(m)))
       if (!scope || pos > scope.from && pos < scope.to) seams.push([pos, marks])
     } }; if (!seams.length || !editor.isEditable || editor.composing) return 0
   let k = 0, pos = 0, from = 0, to = 0, first = -1, last = 0; const fill = (n: Node, start: number): Node[] => {
     const end = start + sizeOf(n), parts: Node[] = []; if (!(seams[k]?.[0] < end)) return [n]
+    // Only a seam before it can fall on a formula: the one after it opens the text that follows.
+    if (n.text == null && !n.content) return [{ type: 'text', text: ' ', marks: seams[k++][1] }, n]
     if (n.text == null) return [{ ...n, content: n.content!.flatMap(c =>
       fill(c, (start += sizeOf(c)) - sizeOf(c) + 1)) }]; for (let cut = 0; cut < n.text.length; k++) {
       const next = seams[k]?.[0] < end ? seams[k][0] - start : n.text.length

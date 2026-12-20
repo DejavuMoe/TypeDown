@@ -2,6 +2,9 @@ import { randomUUID } from 'crypto'
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
 import { expect, open, test } from 'nsh/test'
+import { inflateSync } from 'zlib'
+import { codeColors } from '../src/highlight'
+import { readPng } from '../src/pdf'
 
 // Without --target this requests the simulated desktop. A native --target
 // uses its own OS, regardless of the desktop platform chosen here.
@@ -220,16 +223,16 @@ test('typing Markdown directly formats a heading, emphasis and GFM tasks', async
   expect(await source(app)).toBe('- [x] Done')
 }, 25000)
 
-test('inline formula, typewriter scrolling and reading leave the Markdown editable', async () => {
+test('a typed formula stands on its line, and typewriter scrolling and reading leave the Markdown editable', async () => {
   const app = await launch()
   await app.type('id:rich', 'Area $r^2$')
-  await app.waitFor('id:formula-preview')
-  expect(app.texts().includes('r^2')).toBe(true)
+  await app.waitFor('id:math-inline')
+  expect(app.count('id:math-inline')).toBe(1)
   await app.keyboard.press('f9')
   await app.press('id:stats')
   await app.waitFor('id:word-count')
-  // The counts are those of the text just typed, not of the index before it.
-  expect(app.texts().includes('10')).toBe(true)
+  // The counts are those of the text just typed, not of the index before it: a formula counts as its TeX.
+  expect(['词数', '3', '字符', '8'].every(text => app.texts().includes(text))).toBe(true)
   expect(app.accessibility('id:typewriter')?.checked).toBe('true')
   expect(app.accessibility('id:focus')?.checked).toBe('false')
   await app.keyboard.press('escape')
@@ -251,7 +254,7 @@ test('inline formula, typewriter scrolling and reading leave the Markdown editab
   expect((await source(app))?.includes('r^2')).toBe(false)
 }, 20000)
 
-test('the command palette inserts a diagram, the caret previews it and reading draws it', async () => {
+test('the command palette inserts a diagram card open for its source, and Done and reading draw it', async () => {
   const app = await launch()
   await app.paste('id:rich', { text: '# Lake\n\n## Water\n\nText' })
   await app.waitFor('id:heading-1')
@@ -259,15 +262,167 @@ test('the command palette inserts a diagram, the caret previews it and reading d
   await app.type('label:搜索命令', 'mermaid')
   await app.keyboard.press('enter')
   expect(app.shows('id:panel')).toBe(false)
+  await app.waitFor('id:diagram-input')
+  expect(app.value('id:diagram-input')).toBe('flowchart LR\n  A[Start] --> B[Finish]')
   await app.waitFor('id:diagram-preview')
+  // A broken source keeps the last good drawing, dimmed, and says what is wrong in a line.
+  await app.type('id:diagram-input', ' -->')
+  await app.waitFor('id:diagram-problem')
+  expect(app.count('id:diagram-preview')).toBe(1)
+  for (let i = 0; i < 4; i++) await app.keyboard.press('backspace')
+  await app.waitFor('id:diagram-problem', { state: 'gone' })
+  await app.keyboard.press('mod+enter')
+  await app.waitFor('id:diagram-input', { state: 'gone' })
+  await app.waitFor('id:diagram-image')
   await app.keyboard.press('mod+shift+r')
   await app.waitFor('id:reader')
-  expect(app.count('id:diagram-canvas')).toBe(1)
+  expect(app.count('id:diagram-image')).toBe(1)
   await app.keyboard.press('escape')
   await app.waitFor('id:rich')
   const text = await source(app) ?? ''
   expect(text).toBe('# Lake\n\n## Water\n\nText\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```')
 }, 22000)
+
+test('a diagram edited in its card goes into the document as one change, and the source view shows it', async () => {
+  const app = await launch(), figure = '```mermaid\nflowchart LR\n  A --> B\n```'
+  await app.paste('id:rich', { text: `Intro\n\n${figure}\n\nEnd` })
+  await app.waitFor('id:diagram-image')
+  await app.press('id:diagram-view')
+  await app.waitFor('id:diagram-input')
+  await app.type('id:diagram-input', '\n  B --> C')
+  await app.press('id:diagram-done')
+  await app.waitFor('id:diagram-input', { state: 'gone' })
+  expect(await source(app)).toBe('Intro\n\n```mermaid\nflowchart LR\n  A --> B\n  B --> C\n```\n\nEnd')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await app.keyboard.press('mod+z')
+  expect(await source(app)).toBe(`Intro\n\n${figure}\n\nEnd`)
+  // What is typed in an open card is never lost to a switch of view: the source takes it in first.
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await app.press('id:diagram-view')
+  await app.waitFor('id:diagram-input')
+  await app.type('id:diagram-input', '\n  B --> D')
+  await app.keyboard.press('mod+/')
+  expect(await source(app)).toBe('Intro\n\n```mermaid\nflowchart LR\n  A --> B\n  B --> D\n```\n\nEnd')
+}, 22000)
+
+test('a typed Mermaid fence or $$ and Return opens a card for the source in its place', async () => {
+  const app = await launch()
+  await app.type('id:rich', '```mermaid')
+  await app.keyboard.press('enter')
+  await app.waitFor('id:diagram-input')
+  expect(app.value('id:diagram-input')).toBe('')
+  await app.type('id:diagram-input', 'flowchart LR\n  A --> B')
+  await app.keyboard.press('mod+enter')
+  await app.waitFor('id:diagram-image')
+  expect(await source(app)).toBe('```mermaid\nflowchart LR\n  A --> B\n```')
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', '$$')
+  await app.keyboard.press('enter')
+  await app.waitFor('id:math-input')
+  await app.type('id:math-input', '\\sqrt{2}')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:math-image')
+  expect(await source(app)).toBe('$$\n\\sqrt{2}\n$$')
+}, 22000)
+
+test('pressing a formula edits its TeX in a popover beside it, as one change', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: 'Area $r^2$ end\n\n$$\nE = mc^2\n$$' })
+  await app.waitFor('id:math-inline')
+  await app.waitFor('id:math-image')
+  await app.press('id:math-inline')
+  await app.waitFor('id:math-inline-input')
+  expect(app.value('id:math-inline-input')).toBe('r^2')
+  await app.type('id:math-inline-input', '\\frac{')
+  await app.waitFor('id:math-inline-problem')
+  for (let i = 0; i < 6; i++) await app.keyboard.press('backspace')
+  await app.type('id:math-inline-input', ' + \\pi')
+  await app.keyboard.press('enter')
+  await app.waitFor('id:math-inline-input', { state: 'gone' })
+  expect(await source(app)).toBe('Area $r^2 + \\pi$ end\n\n$$\nE = mc^2\n$$')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await app.keyboard.press('mod+z')
+  expect(await source(app)).toBe('Area $r^2$ end\n\n$$\nE = mc^2\n$$')
+  // A display formula opens in its card, and Escape puts what was typed in.
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await app.press('id:math-view')
+  await app.waitFor('id:math-input')
+  await app.type('id:math-input', ' + 1')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:math-input', { state: 'gone' })
+  expect(await source(app)).toBe('Area $r^2$ end\n\n$$\nE = mc^2 + 1\n$$')
+}, 22000)
+
+test('a code block wears its language and a button that copies its exact code, leaving the caret where it was', async () => {
+  const app = await launch(), code = 'const a = 1\n  // 缩进 & <b>'
+  await app.paste('id:rich', { text: `Intro\n\n\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`\nplain\n\`\`\`\n\nEnd` })
+  await app.waitFor('id:code-badge-1')
+  expect([app.texts().includes('TypeScript'), app.texts().includes('Text')]).toEqual([true, true])
+  await app.press('id:code-copy-0')
+  await app.waitUntil(() => app.clipboard() === code)
+  expect(app.accessibility('id:code-copy-0')?.label).toBe('已复制')
+  // The editor keeps the focus and the caret stays at the end of the document, where the next key goes.
+  await app.keyboard.press('x')
+  expect(await source(app)).toBe(`Intro\n\n\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`\nplain\n\`\`\`\n\nEndx`)
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:code-badge-0')
+  await app.waitUntil(() => app.accessibility('id:code-copy-0')?.label === '复制代码', { timeout: 4000 })
+}, 22000)
+
+// How many pixels of the window are near one of the inks (#rrggbb) on a real platform; a headless run draws
+// nothing and gives undefined. The rows are read a turn at a time, as a script call has a time budget.
+async function inked(app: App, inks: string[], near = 48) {
+  const shot = await app.screenshot().catch((e: Error) => { if (/--target/.test(e?.message ?? '')) return; throw e })
+  if (!shot) return
+  const { width, height, colors: n, data } = readPng(shot), raw = inflateSync(data), stride = width * n
+  const want = inks.map(ink => [1, 3, 5].map(i => parseInt(ink.slice(i, i + 2), 16)))
+  let row = new Uint8Array(stride), prior = new Uint8Array(stride), found = 0
+  for (let y = 0, at = 0; y < height; y++) {
+    if (y % 128 === 127) await new Promise(resolve => setTimeout(resolve, 0))
+    const filter = raw[at++], line = raw.subarray(at, at + stride); at += stride
+    if (filter === 0) row.set(line)
+    else if (filter === 2) for (let x = 0; x < stride; x++) row[x] = (line[x] + prior[x]) & 255
+    else for (let x = 0; x < stride; x++) {
+      const a = x < n ? 0 : row[x - n], b = prior[x], c = x < n ? 0 : prior[x - n], p = a + b - c
+      const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c)
+      row[x] = (line[x] + (filter === 1 ? a : filter === 3 ? (a + b) >> 1 :
+        pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255 }
+    for (let i = 0; i < stride; i += n) {
+      const r = row[i], g = row[i + 1], b = row[i + 2]
+      if (Math.max(r, g, b) - Math.min(r, g, b) < 32) continue // Ink, paper and gray rules.
+      if (want.some(([r0, g0, b0]) => Math.abs(r - r0) + Math.abs(g - g0) + Math.abs(b - b0) < near)) found++ }
+    const t = prior; prior = row; row = t
+  }
+  return found
+}
+
+test('code is colored where it shows: in a file just opened, after the caret moves and far down the page', () =>
+  inFolder(async root => {
+    const code = '```ts\nexport function area(r: number): string {\n  const half = r / 2\n  return `${half}` // 面积\n}\n```'
+    const far = '```rust\npub fn main() {\n    let mut total = 0;\n    for i in 0..3 { if i > 1 { return } total += i }\n}\n```'
+    await writeFile(join(root, 'code.md'), ['# Code', code, ...Array.from({ length: 80 }, (_, i) => `Line ${i}.`),
+      '## Far', far].join('\n\n'))
+    const app = await launch(), keyword = [...codeColors.keyword]
+    await openPath(app, join(root, 'code.md'))
+    await app.waitFor('id:code-badge-0')
+    expect(app.texts().includes('TypeScript')).toBe(true)
+    // Natively the keywords wear their ink. Headless there is no picture, and the badge above is what shows.
+    const colored = async (least: number) => { for (let i = 0; i < 20; i++) {
+      const found = await inked(app, keyword); if (found == null || found > least) return true; await app.wait(250) }
+      return false }
+    expect(await colored(40)).toBe(true)
+    await app.keyboard.press('right')
+    await app.keyboard.press('right')
+    await app.wait(400)
+    expect(await colored(40)).toBe(true)
+    await app.press('id:heading-1')
+    await app.wait(900)
+    expect(await colored(20)).toBe(true)
+  }), 60000)
 
 test('while a page is read, a row of the outline scrolls what is read and the document keeps its caret', async () => {
   const app = await launch(), figure = '```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```'
@@ -279,7 +434,7 @@ test('while a page is read, a row of the outline scrolls what is read and the do
   await app.waitUntil(() => app.accessibility('id:heading-0')?.selected === true)
   await app.keyboard.press('mod+shift+r')
   await app.waitFor('id:reader')
-  expect(app.count('id:diagram-canvas')).toBe(1)
+  expect(app.count('id:diagram-image')).toBe(1)
   // A row takes the mark while its section is read, past the diagram that stands where its code was.
   await app.press('id:heading-2')
   await app.waitUntil(() => app.accessibility('id:heading-2')?.selected === true)
@@ -750,3 +905,66 @@ test('Quick Open narrows to the notes that hold the query, and Return on a typed
     expect(app.accessibility('id:tab-1')?.label).toBe('周报.md')
   }), 30000)
 
+
+// A desensitized note with every kind of block an export draws, long enough for more than one page.
+const showcase = ['# 季度笔记 Quarterly Notes', '这是一份**中英混排**的示例：*Typography* 与 `code`，行内公式 $A = \\pi r^2$。',
+  '## 表格 Table', '| 项目 Item | 数量 Count | 说明 Note |\n| --- | :---: | --- |\n| 苹果 Apple | 3 | 新鲜 fresh |\n' +
+  '| 香蕉 Banana | 12 | 很长的一段说明文字，用来检查单元格换行 wrapping in a cell |',
+  '- [x] 完成草稿 Draft done\n- [ ] 校对 Proofread\n  - 嵌套 Nested item', '> 引用一段话 A quoted line.\n> 第二行 Second line.',
+  '```mermaid\nflowchart LR\n  A[开始 Start] --> B{检查 Check}\n  B -->|是 yes| C[完成 Done]\n  B -->|否 no| A\n```',
+  '```mermaid\nsequenceDiagram\n  participant 甲\n  participant B\n  甲->>B: 你好 hello\n  B-->>甲: 收到 ok\n```',
+  '$$\n\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}\n$$',
+  '$$\n\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\n$$',
+  '```ts\nexport function area(r: number): number {\n  return Math.PI * r ** 2 // 面积\n}\n```',
+  '```rust\nfn main() {\n    let v = vec![1, 2, 3];\n    println!("{}", v.len());\n}\n```',
+  ...Array.from({ length: 24 }, (_, i) => `第 ${i + 1} 段：这一段文字用来把内容推到第二页。Paragraph ${i + 1} pushes the ` +
+    'content onto a second page, with enough words to wrap across the measure of an A4 page.')].join('\n\n')
+const latin = (bytes: Uint8Array) => Array.from(bytes, b => String.fromCharCode(b)).join('')
+
+test('a PDF is drawn page by page and a long picture up to its limit, by the platform’s own canvas', () =>
+  inFolder(async root => {
+    await writeFile(join(root, 'doc.md'), showcase)
+    await writeFile(join(root, 'long.md'), Array.from({ length: 700 }, (_, i) =>
+      `第 ${i + 1} 段 Paragraph ${i + 1} of a very long note.`).join('\n\n'))
+    // A native target refuses stand-ins for its modules: only there is there a canvas that draws.
+    const options = { width: 640, height: 360, locale: 'zh-CN' } as const; let native = false
+    let app = await open('./export-app.tsx', { ...options, modules: { nsh: {} } }).catch(e => {
+      if ((e as { code?: string })?.code !== 'ERR_NSH_TEST_UNSUPPORTED') throw e
+      native = true; return open('./export-app.tsx', options) })
+    const status = () => app.texts().find(text => /^(?:working|done|unavailable|error)/.test(text)) ?? ''
+    await app.type('id:folder', root)
+    await app.press('id:run')
+    await app.waitUntil(() => /^(?:done|unavailable|error)/.test(status()), { timeout: 100000 })
+    if (!native) {
+      // A headless engine has no canvas: the export says so, and writes nothing.
+      expect(status()).toBe('unavailable')
+      expect((await readdir(root)).sort()).toEqual(['doc.md', 'long.md'])
+      return
+    }
+    expect(status()).toMatch(/^done /)
+    const result = JSON.parse(status().slice(5))
+    expect(result.pdf).toMatchObject({ truncated: false, omitted: 0 })
+    expect(result.pdf.pages).toBeGreaterThan(1)
+    // A PDF 1.4 whose cross-reference table points at each of its objects, one picture of 2× A4 a page.
+    const pdf = new Uint8Array(await readFile(join(root, 'doc.pdf'))), text = latin(pdf)
+    expect(text.startsWith('%PDF-1.4\n')).toBe(true)
+    expect(text.endsWith('%%EOF\n')).toBe(true)
+    const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)?.[1]), count = 6 + 3 * result.pdf.pages
+    expect(text.startsWith(`xref\n0 ${count}\n`, xref)).toBe(true)
+    const offsets = text.slice(xref).split('\n').slice(3, 2 + count).map(line => Number(line.slice(0, 10)))
+    expect(offsets.every((at, i) => text.startsWith(`${i + 1} 0 obj\n`, at))).toBe(true)
+    expect(text).toContain(`/Type /Pages /Kids [`)
+    expect(text).toContain(`/Count ${result.pdf.pages} >>`)
+    expect(text.match(/\/Subtype \/Image \/Width 1190 \/Height 1684 /g)?.length).toBe(result.pdf.pages)
+    expect(text).toContain('/Title (doc) /Creator (TypeDown)')
+    // The long picture is 780 points wide at twice the scale, as tall as the note; a longer one stops at 16384 pixels.
+    const png = readPng(new Uint8Array(await readFile(join(root, 'doc.png'))))
+    expect([png.width, result.png.width, result.png.truncated, result.png.omitted]).toEqual([1560, 1560, false, 0])
+    expect(png.height).toBe(result.png.height)
+    expect(png.height).toBeGreaterThan(2400)
+    expect(png.height).toBeLessThan(16384)
+    // Drawn pixels compress far less than an empty sheet would.
+    expect(png.data.length).toBeGreaterThan(60000)
+    const long = readPng(new Uint8Array(await readFile(join(root, 'long.png'))))
+    expect([long.width, long.height, result.long.truncated]).toEqual([1560, 16384, true])
+  }), 150000)

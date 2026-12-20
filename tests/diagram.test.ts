@@ -1,133 +1,130 @@
+import { setNodeAttribute, undo } from 'nsh/base'
 import { expect, test } from 'nsh/test'
-import { layoutDiagram, diagramImage } from '../src/diagram'
+import { DIAGRAM_SOURCE_LIMIT, DIAGRAMS_PER_DOCUMENT, concreteSvg, kindLabel, renderMermaidSvg, svgUrl } from '../src/diagram'
+import { createDocument, sizeOf, type MarkdownDocument } from '../src/markdown'
 
-// A page, an ink, a line colour and eight hues that no theme has, to tell what a scene paints with.
-const palette = { ink: '#010101', paper: '#020202', line: '#030303', hues: [1, 2, 3, 4, 5, 6, 7, 8].map(n => '#a' + n) }
-// Paints a scene on a context that records every call and every property it is given, in order.
-function paint(source: string, p = palette) {
-  const calls: unknown[][] = []
-  const ctx = new Proxy({ measureText: (s: string) => ({ width: s.length * 7 }) } as Record<string, unknown>, {
-    get: (own, key: string) => own[key] ?? ((...args: unknown[]) => { calls.push([key, ...args]) }),
-    set: (_, key: string, value) => !!calls.push([key, value]),
-  })
-  layoutDiagram(source)!.draw(ctx as never, p)
-  const of = (name: string) => calls.filter(c => c[0] === name).map(c => c.slice(1))
-  return { of, colors: [...new Set([...of('fillStyle'), ...of('strokeStyle')].map(c => String(c[0])))].sort() }
+// One source of each kind of diagram people write most, and the kind pele reports for it.
+const kinds: Record<string, string> = {
+  flowchart: 'flowchart LR\n  A[开始] --> B{检查}\n  B -->|是| C[完成]',
+  sequence: 'sequenceDiagram\n  Alice->>Bob: Hi\n  Bob-->>Alice: Hello',
+  class: 'classDiagram\n  class Animal {\n    +name: string\n    +eat()\n  }\n  Animal <|-- Dog',
+  state: 'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy\n  Busy --> [*]',
+  er: 'erDiagram\n  CUSTOMER ||--o{ ORDER : places',
+  pie: 'pie title Pets\n  "Dogs" : 386\n  "Cats" : 85',
+  gantt: 'gantt\n  title Plan\n  dateFormat YYYY-MM-DD\n  section A\n  Task one :a1, 2024-01-01, 30d',
+  mindmap: 'mindmap\n  root((TypeDown))\n    Editor\n    Export',
+  timeline: 'timeline\n  title History\n  2023 : Start\n  2024 : Ship',
+  journey: 'journey\n  title Day\n  section Work\n    Write: 5: Me',
+  gitGraph: 'gitGraph\n  commit\n  branch dev\n  commit\n  checkout main\n  merge dev',
+  quadrantChart: 'quadrantChart\n  title Reach\n  x-axis Low --> High\n  y-axis Low --> High\n  A: [0.3, 0.6]',
+  xychart: 'xychart-beta\n  title "Sales"\n  x-axis [jan, feb]\n  y-axis "Revenue" 0 --> 100\n  bar [50, 60]',
+}
+// What a drawing may never carry: a CSS variable or sheet, script, foreign HTML, or a link or picture to load.
+const unsafe = /var\(|<style|style="|<script|<foreignObject|<iframe|<image|<a[\s>]|\son[\w-]*=|href="(?!#)|url\((?!#)/i
+const at = (d: MarkdownDocument, type: string) => {
+  let pos = 0; for (const n of d.editor.doc.content!) { if (n.type === type) return pos; pos += sizeOf(n) }; return -1
 }
 
-test('flowcharts share layered geometry, labelled arrows, cycles and every direction', () => {
-  const source = 'A[采样] --> B{数据有效？}\nB -->|是| C[(记录)]\nB -->|否| D["重新测量"]\nD -.-> A; C ==> C'
-  const lr = layoutDiagram('flowchart LR\n%% comment\n' + source)!
-  expect(lr.names).toEqual(['采样', '数据有效？', '记录', '重新测量'])
-  // A shape this drawing does not know stays text. Brackets that belong to the words stay in the label.
-  expect(layoutDiagram('graph LR\nA --> C[[子]]')).toBeUndefined()
-  expect(layoutDiagram('graph LR\nA["引号"] --> B[f(x)] --> C[(a) + (b)]')!.names).toEqual(['引号', 'f(x)', '(a) + (b)'])
-  expect(lr.edges[1].label).toBe('是')
-  expect(lr.edges[3]).toEqual({ from: 3, to: 0, label: '', dashed: true })
-  expect(lr.edges[4]).toMatchObject({ from: 2, to: 2 })
-  expect(lr.width).toBeGreaterThan(lr.height)
-  for (const direction of ['TB', 'TD', 'BT']) expect(layoutDiagram(`graph ${direction}\n` + source)!.width).toBeLessThan(lr.width)
-  expect(layoutDiagram('graph RL\n' + source)).toMatchObject({ width: lr.width, height: lr.height })
-})
-
-test('a flowchart is painted with the palette it is given: round cards, crisp lines and filled arrow heads', () => {
-  const { of, colors } = paint('graph LR\nA[开始] -->|下一步| B(结束)\nB -.-> B')
-  // Nothing is painted in a colour of its own, so a drawing follows the theme and the export gets its paper.
-  expect(colors).toEqual(['#010101', '#020202', '#030303', '#0303031f'])
-  expect(of('fillRect')[0]).toEqual([0, 0, 320, 90])
-  expect(of('arcTo')).toHaveLength(8)
-  expect(of('arcTo').every(corner => corner[4] === 8)).toBe(true)
-  expect(of('lineWidth')).toEqual([[1.5]])
-  expect(of('setLineDash')).toEqual([[[]], [[4, 4]], [[]], [[]]])
-  // Two heads, then a page fill and a tint under each of the two cards.
-  expect(of('fill')).toHaveLength(6)
-  expect(of('fillText').map(text => text[0])).toEqual(['', '下一步', '', '开始', '结束'])
-  // The arrow ends on the border of the card it points at, 55 points before its middle.
-  expect(of('lineTo')[0]).toEqual([185, 45])
-  const other = paint('graph LR\nA-->B', { ...palette, ink: '#fefefe', paper: '#101010' })
-  expect(other.colors).toEqual(['#030303', '#0303031f', '#101010', '#fefefe'])
-})
-
-test('an edge that passes a rank bends around the card there, and carries its label at the bend', () => {
-  const source = 'A --> B\nB -->|是| C\nB -.->|否| D\nC --> D'
-  // A, B, C and D take a rank each. The edge from B to D takes the lane under C, so the chart is two lanes deep.
-  expect(layoutDiagram('graph LR\n' + source)).toMatchObject({ width: 640, height: 180 })
-  expect(layoutDiagram('graph TD\n' + source)).toMatchObject({ width: 320, height: 360 })
-  const { of } = paint('graph LR\n' + source)
-  expect(of('lineTo').some(([x, y]) => x === 400 && y === 135)).toBe(true)
-  expect(of('fillText').find(text => text[0] === '否')).toEqual(['否', 400, 139.5, 120])
-  // The edge to the next rank is a straight line, with its label on it.
-  expect(of('fillText').find(text => text[0] === '是')).toEqual(['是', 320, 72, 120])
-  // An edge back to the start of a chain goes around the node between them too. A plain chain keeps one lane.
-  expect(layoutDiagram('graph LR\nA --> B\nB --> C\nC --> A')!.height).toBe(180)
-  expect(paint('graph LR\nA --> B\nB --> C\nC --> A').of('lineTo').some(([x, y]) => x === 240 && y === 135)).toBe(true)
-  expect(layoutDiagram('graph LR\nA --> B\nB --> C')!.height).toBe(90)
-})
-
-test('a sequence diagram lines its participants up over dashed lifelines and stacks their messages', () => {
-  const source = 'sequenceDiagram\nparticipant U as 用户\nactor S as 服务\nU->>S: 请求\nS-->>U: 响应\nS->>S: 记录\nU-xS: 取消\nS-)U: 通知'
-  const scene = layoutDiagram(source)!
-  expect(scene.names).toEqual(['用户', '服务'])
-  expect(scene.edges).toEqual([{ from: 0, to: 1, label: '请求', dashed: false }, { from: 1, to: 0, label: '响应', dashed: true },
-    { from: 1, to: 1, label: '记录', dashed: false }, { from: 0, to: 1, label: '取消', dashed: false },
-    { from: 1, to: 0, label: '通知', dashed: false }])
-  expect([scene.width, scene.height]).toEqual([320, 78 + 44 * 5])
-  const { of, colors } = paint(source)
-  expect(colors).toEqual(['#010101', '#01010155', '#020202', '#030303', '#0303031f'])
-  expect(of('arcTo')).toHaveLength(8)
-  expect(of('setLineDash').filter(dash => String(dash[0]) === '3,4')).toHaveLength(2)
-  expect(of('setLineDash').filter(dash => String(dash[0]) === '5,4')).toHaveLength(1)
-  expect(of('fillText').map(text => text[0])).toEqual(['', '用户', '服务', '请求', '响应', '记录', '取消', '通知'])
-  // Participants met in a message are added in the order they speak.
-  expect(layoutDiagram('sequenceDiagram\nB->>A: hi')!.names).toEqual(['B', 'A'])
-})
-
-test('a pie chart gives each slice the next hue, a gap of the page and its share in the legend', () => {
-  const source = 'pie showData title 语言占比\n"TypeScript" : 60\n"TSX": 30.5\n"其它": 9.5'
-  const scene = layoutDiagram(source)!
-  expect(scene.names).toEqual(['TypeScript', 'TSX', '其它'])
-  expect([scene.width, scene.height]).toEqual([480, 236])
-  const { of, colors } = paint(source)
-  expect(colors).toEqual(['#010101', '#020202', '#030303', '#a1', '#a2', '#a3'])
-  const arcs = of('arc') as number[][]
-  expect(arcs.map(arc => arc.slice(0, 3))).toEqual([[116, 136, 84], [116, 136, 84], [116, 136, 84]])
-  expect(arcs[0][3]).toBe(-Math.PI / 2)
-  expect(arcs[1][3]).toBe(arcs[0][4])
-  expect(Math.abs(arcs[2][4] - Math.PI * 1.5)).toBeLessThan(1e-9)
-  expect(of('stroke')).toHaveLength(3)
-  expect(of('fillText').map(text => text[0])).toEqual(['语言占比', 'TypeScript  60%', 'TSX  30.5%', '其它  9.5%'])
-  // The title may stand on its own line. A single slice is a full disc without a gap.
-  const one = paint('pie\ntitle 全部\n"唯一": 3')
-  expect(one.of('fillText').map(text => text[0])).toEqual(['全部', '唯一  100%'])
-  expect(one.of('stroke')).toHaveLength(0)
-  expect(layoutDiagram('pie\n"N": 1')).toMatchObject({ width: 480, height: 200, names: ['N'] })
-})
-
-test('incomplete, excessive and unsupported syntax keeps editable code', () => {
-  const slices = (n: number) => 'pie\n' + Array.from({ length: n }, (_, i) => `"s${i}": 1`).join('\n')
-  expect(layoutDiagram(slices(8))).toBeDefined()
-  for (const bad of ['graph LR', 'gantt\ntitle XX', 'stateDiagram\nA --> B', 'sequenceDiagram', 'sequenceDiagram\nA->>B',
-    'sequenceDiagram\nparticipant A', 'sequenceDiagram\nloop Daily\nA->>B: Hi\nend', 'sequenceDiagram\nA->>B: Hi\nNote over A: x',
-    'sequenceDiagram\n' + Array.from({ length: 27 }, (_, i) => `p${i}->>p${i + 1}: x`).join('\n'),
-    'pie', 'pie title Only', 'pie\n"A": 0', 'pie\n"A": -1', 'pie\n"A": 1\nB: 2', 'pie\n"A": x', slices(9),
-    'pie title ' + 'x'.repeat(161) + '\n"A": 1',
-    'graph LR\nA --> B\nclick A "https://invalid.test"', 'graph LR\nA-->B\n'.padEnd(16385), 'graph LR\nA -->',
-    'flowchart TD\n' + 'A-->B\n'.repeat(81), 'graph LR\nA[' + 'x'.repeat(161) + ']',
-    'graph LR\n' + Array.from({ length: 49 }, (_, i) => 'x' + i).join('\n')])
-    expect(layoutDiagram(bad)).toBeUndefined()
-})
-
-test('2x export keeps an unavailable renderer and over-budget diagram offline', async () => {
-  expect(await diagramImage('bad')).toBeUndefined()
-  expect(await diagramImage('graph LR\nA-->B-->C-->D-->E-->F-->G')).toBeUndefined()
-  for (const [source, width, height] of [['graph LR\nA-->B', 640, 180], ['pie\n"A": 1\n"B": 2', 960, 400],
-    ['sequenceDiagram\nA->>B: Hi', 640, 244]] as const) {
-    const image = await diagramImage(source)
-    if (image) {
-      const view = new DataView(image.buffer)
-      expect(view.getUint32(0)).toBe(0x89504e47)
-      expect(view.getUint32(16)).toBe(width)
-      expect(view.getUint32(20)).toBe(height)
+test('pele draws each kind as a concrete SVG for the light paper and the dark one', () => {
+  for (const [kind, source] of Object.entries(kinds)) {
+    const light = renderMermaidSvg(source), dark = renderMermaidSvg(source, true)
+    if (!light.ok || !dark.ok) throw Error(`${kind}: ${light.ok ? '' : light.error}${dark.ok ? '' : dark.error}`)
+    expect([light.kind, dark.kind]).toEqual([kind, kind])
+    for (const drawn of [light, dark]) {
+      expect(unsafe.test(drawn.svg)).toBe(false)
+      // The root is as large as the drawing in whole points, over the view box it was drawn in.
+      const root = /^<svg\b[^>]*>/.exec(drawn.svg)![0]
+      expect(root.startsWith(`<svg width="${drawn.width}" height="${drawn.height}" `)).toBe(true)
+      expect(root).toMatch(/ viewBox="[-\d.]+ [-\d.]+ [\d.]+ [\d.]+"/)
+      expect([drawn.width > 0, drawn.height > 0, drawn.width <= 4096, drawn.height <= 4096]).toEqual([true, true, true, true])
     }
+    // Each paper's own ink, and none of the other's.
+    expect([light.svg.includes('#25282D'), light.svg.includes('#E3E5E8')]).toEqual([true, false])
+    expect([dark.svg.includes('#E3E5E8'), dark.svg.includes('#25282D')]).toEqual([true, false])
+  }
+  expect(renderMermaidSvg(kinds.pie)).toBe(renderMermaidSvg(kinds.pie))
+  expect(kindLabel('notAKind')).toBe('Mermaid')
+  expect(svgUrl('<svg a="1"/>')).toBe('data:image/svg+xml;utf8,%3Csvg%20a%3D%221%22%2F%3E')
+})
+
+test('a source that cannot be drawn says why, within the limits, and nothing throws', () => {
+  const reasons = ['', ' \n ', 'notADiagram\n  A --> B', 'sequenceDiagram\n  Alice->>', 'pie\n  "A" : x',
+    'flowchart LR\n  A --> B\n  subgraph S\n  C --> D', 'erDiagram\n  A ||--o{', 'pie\n  "A" : -1'].map(source => {
+    const drawn = renderMermaidSvg(source); return drawn.ok ? 'drawn' : drawn.error })
+  // One line each, naming the line of the source where the parser stopped.
+  expect(reasons.map(reason => reason.replace(/^(?:第 \d+ 行：|Line \d+: )/, '').length > 0)).toEqual(Array(8).fill(true))
+  expect(reasons.some(reason => reason.includes('\n'))).toBe(false)
+  expect(reasons.slice(3, 7).every(reason => /^(?:第 [2-4] 行：|Line [2-4]: )/.test(reason))).toBe(true)
+  const long = renderMermaidSvg('flowchart LR\n' + '  A --> B\n'.repeat(DIAGRAM_SOURCE_LIMIT / 10 + 1))
+  expect(long.ok ? '' : long.error).toContain('32 KiB')
+  // A chart may not be larger than 4096 points either way.
+  const wide = 'flowchart LR\n  ' + Array.from({ length: 160 }, (_, i) => `n${i}[第 ${i} 个节点的名字]`).join(' --> ')
+  const huge = renderMermaidSvg(wide)
+  expect(huge.ok ? huge.width : huge.error).toContain('4096')
+})
+
+test('nothing in a drawing loads, links or runs, and every color is a concrete one', () => {
+  const raw = '<svg xmlns="http://www.w3.org/2000/svg" style="--a:#123456;color:var(--pele-fg)" onload="evil()" ' +
+    'width="10.5" height="10"><script>evil()</script><style>*{fill:red}</style><foreignObject><p>x</p></foreignObject>' +
+    '<a href="https://invalid.test"><rect fill="var(--a)" onclick="evil()" style="fill:url(https://invalid.test/x);rx:4px"/>' +
+    '</a><image href="https://invalid.test/i.png"/><use href="#mark"/><rect fill="url(#grad)" stroke="var(--none, #0a0b0c)"/>' +
+    '<rect fill="color-mix(in srgb, #000000 50%, #ffffff)"/><rect fill="light-dark(#111111, #222222)"/></svg>'
+  for (const dark of [false, true]) {
+    const svg = concreteSvg(raw, dark, { width: 11, height: 10 })!
+    for (const bad of ['evil', 'invalid.test', '<script', '<style', 'foreignObject', 'var(', '<image', '<a ', 'red'])
+      expect(svg.includes(bad)).toBe(false)
+    for (const kept of ['<svg width="11" height="10" viewBox="0 0 11 10" ', 'fill="#123456"', 'rx="4"', 'href="#mark"',
+      'url(#grad)', 'stroke="#0a0b0c"', 'fill="#808080"', `fill="${dark ? '#222222' : '#111111'}"`,
+      `color="${dark ? '#E3E5E8' : '#25282D'}"`]) expect(svg).toContain(kept)
+  }
+  // A link in the chart's own syntax draws the chart without it.
+  const clicked = renderMermaidSvg('flowchart LR\n  A --> B\n  click A "https://invalid.test" "tip"')
+  expect(clicked.ok && !clicked.svg.includes('invalid.test')).toBe(true)
+  expect(concreteSvg('<p>not a picture</p>', false)).toBeUndefined()
+})
+
+test('Mermaid fences are diagrams in writing and in reading, and an untouched one is written back byte for byte', () => {
+  const fences = ['```mermaid\nflowchart LR\n  A --> B\n```', '~~~ mermaid\nsequenceDiagram\n  A->>B: hi\n~~~',
+    '````Mermaid\npie\n  "a" : 1\n````']
+  for (const eol of ['\n', '\r\n']) {
+    const source = ('\ufeff# 图\n\n' + fences.join('\n\n') + '\n\n```js\nlet a\n```\n').replace(/\n/g, eol)
+    for (const reading of [false, true]) {
+      const d = createDocument(source, '', reading), nodes = d.editor.doc.content!
+      expect(nodes.filter(n => n.type === 'diagram').map(n => n.attrs!.source)).toEqual(['flowchart LR\n  A --> B',
+        'sequenceDiagram\n  A->>B: hi', 'pie\n  "a" : 1'])
+      expect(nodes.filter(n => n.type === 'codeBlock').map(n => n.attrs!.language)).toEqual(['js'])
+      expect(d.snapshot()).toBe(source)
+      d.dispose()
+    }
+  }
+})
+
+test('a diagram edited in its card is one change, written with the fence it was read with', () => {
+  const source = 'Intro\n\n~~~mermaid\nflowchart LR\n  A --> B\n~~~\n\nEnd', d = createDocument(source)
+  const pos = at(d, 'diagram')
+  expect(d.editor.run(setNodeAttribute(pos, 'source', 'flowchart TD\n  A --> C'))).toBe(true)
+  expect(d.snapshot()).toBe('Intro\n\n~~~mermaid\nflowchart TD\n  A --> C\n~~~\n\nEnd')
+  expect(d.editor.run(undo())).toBe(true)
+  expect(d.snapshot()).toBe(source)
+  // A fence inside the source makes the one around it longer, so the block still ends where it should.
+  d.editor.run(setNodeAttribute(pos, 'source', 'flowchart LR\n~~~~\n  A --> B'))
+  expect(d.snapshot()).toBe('Intro\n\n~~~~~mermaid\nflowchart LR\n~~~~\n  A --> B\n~~~~~\n\nEnd')
+  expect(createDocument(d.snapshot()).editor.doc.content![1].attrs!.source).toBe('flowchart LR\n~~~~\n  A --> B')
+  d.dispose()
+  // Inside a list a Mermaid block stays the code it is.
+  const nested = createDocument('- item\n\n  ```mermaid\n  flowchart LR\n    A --> B\n  ```')
+  expect(nested.snapshot()).toBe('- item\n\n  ```mermaid\n  flowchart LR\n    A --> B\n  ```')
+  nested.dispose()
+})
+
+test(`a document draws up to ${DIAGRAMS_PER_DOCUMENT} diagrams and keeps the rest as code`, () => {
+  const source = Array.from({ length: DIAGRAMS_PER_DOCUMENT + 2 }, (_, i) =>
+    '```mermaid\nflowchart LR\n  A' + i + ' --> B\n```').join('\n\n')
+  for (const reading of [false, true]) {
+    const d = createDocument(source, '', reading), nodes = d.editor.doc.content!
+    expect(nodes.filter(n => n.type === 'diagram').length).toBe(DIAGRAMS_PER_DOCUMENT)
+    expect(nodes.filter(n => n.type === 'codeBlock' && n.attrs!.language === 'mermaid').length).toBe(2)
+    expect(d.snapshot()).toBe(source)
+    d.dispose()
   }
 })

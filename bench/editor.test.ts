@@ -2,10 +2,11 @@ import { randomUUID } from 'crypto'
 import { mkdir, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
-import { command, undo } from 'nsh/base'
+import { command, setTextSelection, undo } from 'nsh/base'
 import { buildIndex, findMatches, jumpTo, replaceMatches, spaceCjk } from '../src/analysis'
 import { collectMarkdown, searchFolder } from '../src/disk'
 import { contextBundle } from '../src/export'
+import { DOCUMENT_LIMIT, TOKEN_LIMIT, createHighlighter } from '../src/highlight'
 import { createDocument } from '../src/markdown'
 
 test('100k words, 10k paragraphs, 250 headings, table and code', () => {
@@ -105,3 +106,61 @@ test('24k CJK seams, 4k styled runs and a folder of 400 documents', async () => 
   }
   console.log('Writer commands, milliseconds', timings)
 }, 60000)
+
+test('code in 300 blocks among 100k words is colored around the view, and typing in it stays quick', () => {
+  const timings: Record<string, number> = {}
+  function measure<T>(name: string, fn: () => T): T {
+    const start = performance.now()
+    const value = fn()
+    timings[name] = +(performance.now() - start).toFixed(2)
+    return value
+  }
+  // Six languages in blocks of about 1 KiB: 300 KiB of code, past the 256 KiB a document is colored for.
+  const samples: [string, string][] = [
+    ['ts', 'export async function load(path: string): Promise<number> {\n  const text = await read(path) // 读取\n  return text.length * 2 + 0x1f\n}\n'],
+    ['rust', 'fn total(items: &[u32]) -> u64 {\n    let mut sum: u64 = 0; // 求和\n    for i in items { sum += *i as u64 }\n    sum\n}\n'],
+    ['python', 'def area(r: float) -> float:\n    """Area of a circle."""\n    return 3.14159 * r ** 2  # 面积\n\n'],
+    ['json', '{ "name": "TypeDown", "version": "0.1.6", "offline": true, "count": 42, "tags": ["md", "native"] }\n'],
+    ['bash', 'for f in *.md; do\n  echo "file: $f" && wc -l "$f" # 行数\ndone\n'],
+    ['sql', "SELECT id, title FROM notes WHERE updated > '2026-01-01' ORDER BY updated DESC LIMIT 10; -- 最近\n"]]
+  const blocks = Array.from({ length: 300 }, (_, i) => { const [language, code] = samples[i % samples.length]
+    return '```' + language + '\n' + code.repeat(Math.ceil(1024 / code.length)).trimEnd() + `\n// block ${i}\n` + '```' })
+  const prose = Array.from({ length: 10_000 }, (_, i) => `At station ${i} the last train rolls into the valley.`)
+  const text = prose.map((line, i) => i % 33 === 0 && blocks[i / 33] ? line + '\n\n' + blocks[i / 33] : line).join('\n\n')
+  const doc = createDocument(text), editor = doc.editor
+  const runs = () => buildIndex(editor).runs.filter(run => run.code)
+  const code = runs()
+  expect(code.length).toBe(blocks.filter((_, i) => i * 33 < prose.length).length)
+  expect(code.reduce((n, run) => n + run.text.length, 0)).toBeGreaterThan(DOCUMENT_LIMIT)
+  // Scanning all the code there may be, up to the 256 KiB budget: what lies past it stays plain.
+  const whole = measure('highlightDocument', () => createHighlighter(Infinity)(code))
+  let budget = DOCUMENT_LIMIT, last = 0
+  for (const run of code) { budget -= run.text.length; if (budget < 0) break; last = run.pos + run.text.length }
+  expect(whole.length).toBeGreaterThan(30_000)
+  expect(whole.every(d => (d.to ?? 0) <= last)).toBe(true)
+  // The view wears at most 600 colored tokens, the block it shows first: each costs a little on every keystroke.
+  const paint = createHighlighter(), near = [7, 6, 8, 5, 9].map(i => code[i])
+  const first = measure('highlightView', () => paint(near))
+  expect(first.length).toBe(TOKEN_LIMIT)
+  expect(first.some(d => (d.from ?? 0) >= code[7].pos && (d.to ?? 0) <= code[7].pos + code[7].text.length)).toBe(true)
+  expect(measure('highlightViewCached', () => paint(near)).length).toBe(TOKEN_LIMIT)
+  measure('decorateNative', () => editor.setDecorations('code-highlight', first))
+  editor.run(setTextSelection(code[7].pos + 10))
+  // The first keys lay the block out with its new colors. What is measured is the typing that follows.
+  for (let i = 0; i < 5; i++) editor.insertContent('x')
+  const edits: number[] = []
+  for (let i = 0; i < 200; i++) {
+    const t = performance.now()
+    editor.insertContent('x')
+    edits.push(performance.now() - t)
+  }
+  edits.sort((a, b) => a - b)
+  timings.codeEditP50 = +edits[99].toFixed(3)
+  timings.codeEditP95 = +edits[189].toFixed(3)
+  // Recoloring after the edit scans the one block that changed.
+  const changed = runs()
+  expect(changed[7].text.includes('x'.repeat(100))).toBe(true)
+  const again = measure('highlightEdited', () => paint([7, 6, 8, 5, 9].map(i => changed[i])))
+  expect(again.length).toBe(TOKEN_LIMIT)
+  console.log(`Code highlighting, ${code.length} blocks, ${text.length} UTF-16 units, milliseconds`, timings)
+}, 30000)

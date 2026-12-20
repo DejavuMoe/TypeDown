@@ -211,8 +211,12 @@ test('a footnote, a contents marker, metadata, inline math and spacing come from
   await app.keyboard.press('mod+alt+s')
   // The mark and its note keep their spelling: only the seam in the sentence is spaced.
   await app.waitFor('text:已添加 1 处间距')
+  // The formula goes in empty, with its editor open beside it for the TeX.
   await app.keyboard.press('mod+alt+m')
-  await app.type('id:rich', 'x^2')
+  await app.waitFor('id:math-inline-input')
+  await app.type('id:math-inline-input', 'x^2')
+  await app.keyboard.press('enter')
+  await app.waitFor('id:math-inline-input', { state: 'gone' })
   expect(await source(app)).toBe('正文 English[^1]续$x^2$\n\n[^1]: 注释Note')
   await app.keyboard.press('mod+/')
   await command(app, '插入目录')
@@ -238,11 +242,11 @@ test('a table column is aligned from the table commands, and drawings follow the
     'flowchart TD\nA --> B', 'gantt\ntitle 不支持'].map(code => '```mermaid\n' + code + '\n```').join('\n\n') })
   await app.keyboard.press('mod+shift+r')
   await app.waitFor('id:reader')
-  // Three kinds are drawn, in the dark as in the light. The fourth stays the code it is, with no note in its place.
-  expect(app.count('id:diagram-canvas')).toBe(3)
-  expect(app.texts().includes('图表保留为源码')).toBe(false)
+  // Each kind is drawn and named on its card, in the dark as in the light.
+  expect(app.count('id:diagram-image')).toBe(4)
+  expect(['时序图', '饼图', '流程图', '甘特图'].every(label => app.texts().includes(label))).toBe(true)
   await app.setColorScheme('light')
-  expect(app.count('id:diagram-canvas')).toBe(3)
+  expect(app.count('id:diagram-image')).toBe(4)
 }, 25000)
 
 test('documents are copied for an assistant: the selection or the document, a file of the tree, or the Markdown of a folder', async () => {
