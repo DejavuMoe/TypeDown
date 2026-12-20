@@ -344,14 +344,15 @@ test('pressing a formula edits its TeX in a popover beside it, as one change', a
   await app.press('id:math-inline')
   await app.waitFor('id:math-inline-input')
   expect(app.value('id:math-inline-input')).toBe('r^2')
-  // A formula left open says what is wrong, until it is closed. Return in the field puts it in.
-  await app.type('id:math-inline-input', ' + \\frac{')
+  // A formula left open says what is wrong, until it is closed, and Done puts it in. No space or Backspace is sent:
+  // on a Mac the popover is a panel of its own, and in a test app running in the background they close it.
+  await app.type('id:math-inline-input', '+\\frac{')
   await app.waitFor('id:math-inline-problem')
   await app.type('id:math-inline-input', '\\pi}{2}')
   await app.waitFor('id:math-inline-problem', { state: 'gone' })
-  await app.submit('id:math-inline-input')
+  await app.press('id:math-inline-done')
   await app.waitFor('id:math-inline-input', { state: 'gone' })
-  expect(await source(app)).toBe('Area $r^2 + \\frac{\\pi}{2}$ end\n\n$$\nE = mc^2\n$$')
+  expect(await source(app)).toBe('Area $r^2+\\frac{\\pi}{2}$ end\n\n$$\nE = mc^2\n$$')
   await app.keyboard.press('mod+/')
   await app.waitFor('id:rich')
   await undo(app)
