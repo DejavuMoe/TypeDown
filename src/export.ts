@@ -3,6 +3,7 @@ import { t } from './commands'; import { DIAGRAMS_PER_DOCUMENT, renderMermaidSvg
 import { basename, exportStamp, pickSave, saveFile } from './disk'
 import { BLOCK_LIMIT, codeColors, languageLabel, tokenize } from './highlight'
 import { createDocument } from './markdown'; import { renderMathSvg } from './math'
+import { noteContent } from './notes'
 import { buildPdf } from './pdf'
 import { A4, Cancelled, LONG, drawLong, drawPages, localPictures, prepareAssets, releaseAssets,
   type Assets } from './pages'
@@ -26,7 +27,10 @@ const paperCss = ':root{color-scheme:light}body{margin:0 auto;max-width:46em;pad
   'border-radius:3px}hr{border:0;border-top:1px solid #D6D2C7;margin:2em 0}figure{margin:1.4em 0;' +
   'text-align:center}figure svg{max-width:100%;height:auto}.math-display{margin:1em 0;text-align:center;' +
   'overflow-x:auto}.math svg{display:inline}ul.tasks{list-style:none;padding-left:1.2em}' +
-  'ul.tasks input{margin:0 .5em 0 -1.3em}.missing{color:#676C75;font-style:italic}.failed{color:#B86E12}' +
+  'ul.tasks input{margin:0 .5em 0 -1.3em}sup.fn{line-height:0}sup.fn a{text-decoration:none}' +
+  '.footnote{margin:.3em 0;font-size:.9em;color:#565B63}.footnote.first{margin-top:2em;padding-top:1em;' +
+  'border-top:1px solid #E4E1D8}.footnote b{color:#25282D;margin-right:.4em}.footnote .back{margin-left:.4em}' +
+  'pre.frontmatter{font-size:.85em}.missing{color:#676C75;font-style:italic}.failed{color:#B86E12}' +
   Object.entries(codeColors).map(([kind, [light]]) => `.tk-${kind}{color:${light}${kind === 'comment' ?
     ';font-style:italic' : ''}}`).join('')
 const style = '@page { size: A4; margin: 18mm } ' + paperCss + '@media print { body{max-width:none;padding:0;' +
@@ -44,9 +48,10 @@ const close = (mark: { type: string }) => mark.type === 'link' ? '</a>' : tags[m
 type HtmlAssets = { images: Assets['images']; diagrams: number }
 // The body of a page as HTML of its own: marks nest as the editor nests them, code is colored by the same
 // scanner, a diagram is its drawing and a formula its picture, both as SVG in the page.
-function html(nodes: Node[], assets: HtmlAssets): string {
+function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0
   function inline(content: Node[] = []) { let out = ''; const active: Node['marks'] & {} = []
-    for (const n of content) { const marks = n.text != null || n.type === 'mathInline' ? n.marks ?? [] : []
+    for (const n of content) { const marks = n.text != null || n.type === 'mathInline' || n.type === 'footnoteRef' ?
+      n.marks ?? [] : []
       let keep = 0; while (keep < active.length && keep < marks.length &&
         JSON.stringify(active[keep]) === JSON.stringify(marks[keep])) keep++
       while (active.length > keep) out += close(active.pop()!)
@@ -54,7 +59,9 @@ function html(nodes: Node[], assets: HtmlAssets): string {
       if (n.text != null) out += escape(n.text)
       else if (n.type === 'hardBreak') out += '<br>'
       else if (n.type === 'mathInline') out += formula(String(n.attrs?.tex ?? ''), false)
-      else if (n.type === 'image') out += picture(n) }
+      else if (n.type === 'image') out += picture(n)
+      else if (n.type === 'footnoteRef') { const label = escape(String(n.attrs?.label ?? ''))
+        out += `<sup class="fn"><a href="#fn-${label}" id="fnref-${label}">${label}</a></sup>` } }
     while (active.length) out += close(active.pop()!); return out }
   function picture(n: Node) { const src = String(n.attrs?.src ?? ''), alt = String(n.attrs?.alt ?? '')
     const pic = assets.images.get(src); if (!pic) return escape(alt)
@@ -66,12 +73,13 @@ function html(nodes: Node[], assets: HtmlAssets): string {
     const svg = drawn.svg.replace('<svg ', `<svg style="vertical-align:${display ? 'middle' :
       `${-(drawn.height - drawn.baseline).toFixed(2)}px`}" `)
     return display ? `<div class="math-display">${svg}</div>` : `<span class="math">${svg}</span>` }
-  function code(text: string, language: unknown) {
+  function code(text: string, language: unknown, kind = '') {
     const lang = String(language ?? ''), label = lang ? ` data-language="${escape(languageLabel(lang))}"` : ''
     let body = '', at = 0; for (const [from, to, kind] of text.length <= BLOCK_LIMIT ? tokenize(text, lang) : []) {
       body += escape(text.slice(at, from)) + `<span class="tk-${kind}">${escape(text.slice(from, to))}</span>`
       at = to }; body += escape(text.slice(at))
-    return `<pre${label}><code${lang ? ` class="language-${escape(lang)}"` : ''}>${body}</code></pre>` }
+    return `<pre${kind ? ` class="${kind}"` : ''}${label}><code${lang ? ` class="language-${escape(lang)}"` : ''}>` +
+      `${body}</code></pre>` }
   function block(n: Node): string { const inner = () => (n.content ?? []).map(block).join('')
     const align = n.attrs?.textAlign ? ` style="text-align:${escape(String(n.attrs.textAlign))}"` : ''
     switch (n.type) {
@@ -98,6 +106,13 @@ function html(nodes: Node[], assets: HtmlAssets): string {
         return drawn?.ok ? `<figure class="diagram">${drawn.svg}</figure>` :
           code(source, n.attrs?.language || 'mermaid') }
       case 'image': return `<p>${picture(n)}</p>`
+      // A note is a row led by its label, whose arrow goes back to where it is referenced; metadata is its source.
+      case 'footnoteDef': { const label = escape(String(n.attrs?.label ?? ''))
+        const text = inline(noteContent(String(n.attrs?.text ?? '')))
+        return `<div class="footnote${notes++ ? '' : ' first'}" id="fn-${label}"><b>${label}.</b>${text}` +
+          `<a class="back" href="#fnref-${label}">↩</a></div>` }
+      case 'frontmatter': { const source = String(n.attrs?.source ?? '')
+        return code(source, n.attrs?.format || (source.startsWith('+++') ? 'toml' : 'yaml'), 'frontmatter') }
       default: return n.content ? inner() : n.text != null ? escape(n.text) : '' }
   } return nodes.map(block).join('')
 }
@@ -113,7 +128,7 @@ export function renderHtml(nodes: Node[], title: string, images: Assets['images'
 export function renderText(nodes: Node[]) { const lines: string[] = []
   const inline = (content: Node[] = []) => content.map(n => n.text ?? (n.type === 'hardBreak' ? '\n' :
     n.type === 'mathInline' ? `$${String(n.attrs?.tex ?? '')}$` : n.type === 'image' ? String(n.attrs?.alt ?? '') :
-    '')).join('').replace(/[ \t]+$/gm, '')
+    n.type === 'footnoteRef' ? `[^${String(n.attrs?.label ?? '')}]` : '')).join('').replace(/[ \t]+$/gm, '')
   const cell = (n: Node) => (n.content ?? []).map(p => inline(p.content).replace(/\n/g, ' ')).join(' ')
   function block(n: Node) { switch (n.type) {
     case 'paragraph': case 'heading': return void lines.push(inline(n.content))
@@ -122,6 +137,8 @@ export function renderText(nodes: Node[]) { const lines: string[] = []
     case 'mathBlock': return void lines.push(`$$\n${String(n.attrs?.tex ?? '')}\n$$`)
     case 'tableRow': return void lines.push((n.content ?? []).map(cell).join('\t'))
     case 'horizontalRule': return
+    case 'footnoteDef': return void lines.push(`[^${String(n.attrs?.label ?? '')}]: ${String(n.attrs?.text ?? '')}`)
+    case 'frontmatter': return void lines.push(String(n.attrs?.source ?? ''))
     case 'image': return void lines.push(String(n.attrs?.alt ?? ''))
     default: for (const c of n.content ?? []) block(c) } }
   for (const n of nodes) block(n); return lines.join('\n')

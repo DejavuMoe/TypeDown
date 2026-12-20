@@ -101,6 +101,8 @@ for (const [ids, label, family, keywords, types, literals, extra] of table) {
     literals: words(literals), hash: family === 'py', ...extra }
   for (const id of ids.split(' ')) languages.set(id, language)
 }
+// The fence names a code block's language field offers, the common one of each language first.
+export const languageNames = ['text', ...table.flatMap(([ids]) => ids.split(' '))]
 export const languageOf = (name: unknown) => languages.get(String(name ?? '').trim().toLowerCase())
 // The name a code block shows on its badge: the language's own, or what its fence says.
 export const languageLabel = (name: unknown) => languageOf(name)?.label ?? (String(name ?? '').trim() || 'Text')
@@ -295,13 +297,14 @@ export const TOKEN_LIMIT = 600
 // Decorations for parts of a document's code, in the order given, up to `limit` tokens. A block over 64 KiB stays
 // plain, and so does what comes after 256 KiB of code. The tokens of the last 256 blocks colored are kept by text
 // and language, so scrolling back and recoloring after an edit scan only what changed.
+// `scans` counts the blocks it had to scan, for a check that the same blocks again are not scanned again.
 export function createHighlighter(limit = TOKEN_LIMIT) {
   const kept = new Map<string, Token[]>()
   function tokensOf(part: Part) { const key = String(part.language).toLowerCase() + '\n' + part.text
     let tokens = kept.get(key); if (tokens) kept.delete(key)
-    else tokens = tokenize(part.text, part.language).filter(token => token[2] !== 'punctuation')
+    else { decorate.scans++; tokens = tokenize(part.text, part.language).filter(token => token[2] !== 'punctuation') }
     kept.set(key, tokens); if (kept.size > 256) kept.delete(kept.keys().next().value!); return tokens }
-  return function decorate(parts: Part[]): RichDecoration[] {
+  function decorate(parts: Part[]): RichDecoration[] {
     const out: RichDecoration[] = []; let budget = DOCUMENT_LIMIT, room = limit
     for (const part of parts) { if (part.text.length > BLOCK_LIMIT || !languageOf(part.language)) continue
       budget -= part.text.length; if (budget < 0 || room <= 0) break
@@ -311,5 +314,5 @@ export function createHighlighter(limit = TOKEN_LIMIT) {
         room--; out.push({ from: part.pos + from, to: part.pos + to, kind: 'inline', attrs: { class: classes[kind] } })
       }
     }; return out.sort((a, b) => a.from! - b.from!)
-  }
+  }; decorate.scans = 0; return decorate
 }

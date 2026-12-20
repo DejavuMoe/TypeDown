@@ -4,7 +4,8 @@ import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteR
   textRule, updateAttributes, type RichEditorSession as Editor, type RichNodeJSON as Node, type RichSliceJSON,
   type RichTransactionJSON } from 'nsh/base'
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
-  openNext } from './diagram'; import { PictureView } from './picture'
+  openNext } from './diagram'; import { FrontMatter, NoteDef, NoteRef, sizeOf } from './notes'
+import { PictureView } from './picture'; export { sizeOf }
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
   last?: { nodes: Node[]; value: string } }
@@ -40,6 +41,11 @@ const origin = defineExtension({ name: 'markdownSource', addGlobalAttributes: ()
 const keyed = () => ({ doc: '' })
 // A diagram keeps the word its fence was opened with (`mermaid`, `Mermaid`, `pele`), and writes it back.
 export const diagramFence = /^(?:mermaid|pele)$/i
+// The blocks written from their own attributes rather than by the Markdown writer.
+const own = /^(?:diagram|mathBlock|footnoteDef|frontmatter)$/
+// A note as Markdown. A line of it typed without an indent is given one, so it stays in the note on reading.
+const noteSource = (n: Node) => `[^${String(n.attrs?.label ?? '')}]: ${String(n.attrs?.text ?? '')
+  .replace(/\r\n?/g, '\n').replace(/\n(?=[^\s])/g, '\n    ')}`.trimEnd()
 const figure = defineExtension({ name: 'diagram', node: { group: 'block', atom: true, attrs: { source: { default: '' },
   sourceIndex: hidden, fence: { default: '```', rendered: false }, language: { default: 'mermaid', rendered: false } },
   renderText: '```{language}\n{source}\n```' }, addOptions: keyed, addNodeView: () => DiagramCard })
@@ -48,6 +54,16 @@ const displayMath = defineExtension({ name: 'mathBlock', node: { group: 'block',
   addNodeView: () => MathCard })
 const inlineMath = defineExtension({ name: 'mathInline', node: { group: 'inline', inline: true, atom: true,
   attrs: { tex: { default: '' } }, renderText: '${tex}$' }, addOptions: keyed, addNodeView: () => MathInline })
+// A footnote's reference is an atom of its line, and its note one of the page, holding the note's Markdown as it
+// was read: the text after `[^label]: `, its indented lines too. Front matter keeps its whole text, fences and all.
+const noteRef = defineExtension({ name: 'footnoteRef', node: { group: 'inline', inline: true, atom: true,
+  attrs: { label: { default: '' } }, renderText: '[^{label}]' }, addOptions: keyed, addNodeView: () => NoteRef })
+const noteDef = defineExtension({ name: 'footnoteDef', node: { group: 'block', atom: true,
+  attrs: { label: { default: '' }, text: { default: '' }, sourceIndex: hidden }, renderText: '[^{label}]: {text}' },
+  addOptions: keyed, addNodeView: () => NoteDef })
+const front = defineExtension({ name: 'frontmatter', node: { group: 'block', atom: true,
+  attrs: { source: { default: '' }, format: { default: 'yaml', rendered: false }, sourceIndex: hidden },
+  renderText: '{source}' }, addOptions: keyed, addNodeView: () => FrontMatter })
 const atom = String.raw`(?:[^$\\]|\\.)`, number = String.raw`[0-9]+(?:[.,][0-9]+)*`
 const numericMath = String.raw`${number}(?:[^$0-9.,\s]|[ \t]+(?:[-+=/<>^\\]|\*[ \t]))`
 const mathBody = String.raw`(?:${number}|(?:[^$0-9\\]|\\.|${numericMath})${atom}*)?`
@@ -161,16 +177,19 @@ const isCode = (n: Node) => !!n.marks?.some(m => m.type === 'code'); function to
     } }; return content
 }; function walk(nodes: Node[], visit: (n: Node) => void) { for (const n of nodes) {
     visit(n); if (n.content) walk(n.content, visit) } }
-// The `$...$` spans the shield set aside become formula atoms. A dollar the shield let through (an escape, a
-// price, code) stays text.
+// The `$...$` spans the shield set aside become formula atoms, and the `[^label]` spans references to notes. A
+// dollar the shield let through (an escape, a price, code) stays text.
+const reference = /^\[\^([^\[\]\s]+)\]$/
 function formulas(nodes: Node[], saved: string[]) { walk(nodes, n => {
   if (n.type === 'codeBlock' || !n.content?.some(c => c.text?.includes('\ue000'))) return
   n.content = n.content.flatMap(c => { if (c.text == null || isCode(c) || !c.text.includes('\ue000')) return [c]
     const out: Node[] = [], text = c.text; let last = 0
     for (const m of text.matchAll(/\ue000(\d+)\ue001/g)) { const span = saved[+m[1]] ?? ''
-      if (span[0] !== '$' || span.startsWith('$$') || span.length < 3) continue
+      const note = reference.exec(span)?.[1], marks = c.marks ? { marks: c.marks } : {}
+      if (!note && (span[0] !== '$' || span.startsWith('$$') || span.length < 3)) continue
       if (m.index > last) out.push({ ...c, text: text.slice(last, m.index) })
-      out.push({ type: 'mathInline', attrs: { tex: span.slice(1, -1) }, ...(c.marks ? { marks: c.marks } : {}) })
+      out.push(note ? { type: 'footnoteRef', attrs: { label: note }, ...marks } :
+        { type: 'mathInline', attrs: { tex: span.slice(1, -1) }, ...marks })
       last = m.index + m[0].length
     }; if (last && last < text.length) out.push({ ...c, text: text.slice(last) }); return last ? out : [c] })
 }) }
@@ -188,9 +207,6 @@ function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) 
   superscript: false, textStyle: false, codeBlock: { enableTabIndentation: true } }
 // A table spans the text's width, its columns sharing the room. Markdown keeps no column widths, so none are dragged.
 const tables = TableKit.configure({ table: { fullWidth: true, resizable: false } })
-export const sizeOf = (n: Node): number => n.text?.length ?? (n.content ?
-  n.content.reduce((sum, c) => sum + sizeOf(c), 2) :
-    /^(?:image|hardBreak|horizontalRule|diagram|mathBlock|mathInline)$/.test(n.type) ? 1 : 2)
 // One editor without a view reads and writes Markdown for every document. Left idle for half a minute, it is let
 // go, and made again when next needed.
 let shared: Editor | undefined, idle: ReturnType<typeof setTimeout> | undefined
@@ -255,8 +271,12 @@ export function createDocument(source: string, path = '', readOnly = false) {
     const info = mark ? raw.split('\n', 1)[0].trim().slice(mark.length).trim() : ''
     // A `$$` block is a formula, and a block fenced as `mermaid` or `pele` and nothing more a diagram, up to the
     // diagrams a document may draw.
+    const note = block.literal === 'markdown' && noteStart.exec(raw)
     if (block.literal === 'latex')
       nodes = [{ type: 'mathBlock', attrs: { tex: raw.split('\n').slice(1, -1).join('\n') } }]
+    else if (block.literal === 'yaml' || block.literal === 'toml')
+      nodes = [{ type: 'frontmatter', attrs: { source: raw, format: block.literal } }]
+    else if (note) nodes = [{ type: 'footnoteDef', attrs: { label: note[1], text: raw.slice(note[0].length) } }]
     else if (one?.type === 'codeBlock' && mark && diagramFence.test(info) &&
         diagramFence.test(String(one.attrs?.language)) && figures < DIAGRAMS_PER_DOCUMENT) { figures++
       nodes = [{ type: 'diagram', attrs: { source: one.content?.[0]?.text ?? '', fence: mark,
@@ -268,17 +288,23 @@ export function createDocument(source: string, path = '', readOnly = false) {
     }; for (const n of nodes) n.attrs!.sourceIndex = index; return block.original = nodes
   }; function write(nodes: Node[], block?: Block): string { if (nodes.some(n => literalCode(n, block)))
       return nodes.map(n => literalCode(n, block) ? n.content?.[0]?.text ?? '' : write([n], block)).join('\n\n')
-    if (nodes.some(n => n.type === 'diagram' || n.type === 'mathBlock')) return nodes.map(n => n.type === 'diagram' ?
+    if (nodes.some(n => own.test(n.type))) return nodes.map(n => n.type === 'diagram' ?
       fenced(String(n.attrs?.source ?? '').replace(/\s+$/, ''), String(n.attrs?.fence || '```'),
         String(n.attrs?.language || 'mermaid')) :
-      n.type === 'mathBlock' ? `$$\n${String(n.attrs?.tex ?? '').replace(/\s+$/, '')}\n$$` : write([n], block))
-      .join('\n\n')
+      n.type === 'mathBlock' ? `$$\n${String(n.attrs?.tex ?? '').replace(/\s+$/, '')}\n$$` :
+      n.type === 'footnoteDef' ? noteSource(n) :
+      n.type === 'frontmatter' ? String(n.attrs?.source ?? '') : write([n], block)).join('\n\n')
     const { mask, restore } = tokens(); function encode(n: Node, table = false): Node {
       const text = table ? n.text?.replace(/\n/g, ' ') : n.text
       if (text != null) return isCode(n) ? n : { ...n, text: shield(text, mask, true) }
       // A formula is set aside whole, so nothing in its TeX is escaped as Markdown.
       if (n.type === 'mathInline') return { type: 'text', text: mask(`$${String(n.attrs?.tex ?? '')
         .replace(/\s*\n\s*/g, ' ')}$`), ...(n.marks?.length ? { marks: n.marks } : {}) }
+      if (n.type === 'footnoteRef') return { type: 'text', text: mask(`[^${String(n.attrs?.label ?? '')}]`),
+        ...(n.marks?.length ? { marks: n.marks } : {}) }
+      // A note or front matter moved into a list or a quote is written as the text it is made of.
+      if (n.type === 'footnoteDef' || n.type === 'frontmatter') return { type: 'paragraph',
+        content: [{ type: 'text', text: mask(n.type === 'footnoteDef' ? noteSource(n) : String(n.attrs?.source)) }] }
       // Inside a list or a quote a diagram or a formula is written as the code it is made of.
       if (n.type === 'diagram' || n.type === 'mathBlock') { const value = String(n.attrs?.source ?? n.attrs?.tex ?? '')
         const own = String(n.attrs?.language ?? ''), language = n.type === 'mathBlock' ? 'latex' :
@@ -308,7 +334,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
     if (!inline) blocks.push(...parts); return true
   }); const content = blocks.flatMap(read), tree = { type: 'doc', content }
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
-  const key = documentKey(), cards = [figure, displayMath, inlineMath].map(card => card.configure({ doc: key }))
+  const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front]
+    .map(card => card.configure({ doc: key }))
   const editor: Editor = createRichEditor({ doc: tree, editable: !readOnly,
     extensions: [typing, slash, kit, localImage, tables, origin, ...cards],
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
@@ -335,6 +362,9 @@ export function createDocument(source: string, path = '', readOnly = false) {
     if (at.start === at.end && at.depth === 1) return formulaBlockAt(at); if (origin === 'api') return
     if (at.parent === 'paragraph' && head - at.start === 4) taskAt(at, head)
     else if (head - at.start > 2 && editor.textBetween(head - 1, head) === '$') formulaAt(at, head)
+    else if (head - at.start > 3 && editor.textBetween(head - 1, head) === ']') referenceAt(at, head)
+    else if (at.depth === 1 && at.parent === 'paragraph' && editor.textBetween(head - 2, head) === ': ')
+      noteAt(at, head)
   }); function taskAt(at: Position, head: number) {
     const marker = editor.textBetween(at.start, head); if (!/^\[[ xX]\] $/.test(marker)) return
     const item = resolve(editor, at.start - 1), list = resolve(editor, item.start - 1)
@@ -359,6 +389,24 @@ export function createDocument(source: string, path = '', readOnly = false) {
       editor.run(insertContentAt({ from, to: head }, { type: 'mathInline', attrs: { tex } },
         { updateSelection: false }))
     } catch { /* The text it was typed in has changed. */ } })
+  } // `[^label]: ` typed at the start of a line becomes a note, open for its text.
+  function noteAt(at: Position, head: number) {
+    const marker = editor.textBetween(at.start, head), label = /^\[\^([^\[\]\s]+)\]: $/.exec(marker)?.[1]
+    if (!label || at.end !== head) return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
+      if (!live || now.start !== at.start || editor.textBetween(at.start, now.end) !== marker) return
+      openNext(editor, 'footnoteDef', '')
+      editor.run(insertContentAt({ from: at.start - 1, to: now.end + 1 }, { type: 'footnoteDef',
+        attrs: { label, text: '' } }))
+    })
+  } // A closed `[^label]` becomes a reference, unless it starts its line as a note's label does, or a change typed
+  // just before (a formula closing) is still to be made.
+  function referenceAt(at: Position, head: number) { if (editor.isActive('code') || pendingTask) return
+    const found = /\[\^([^\[\]\s]+)\]$/.exec(editor.textBetween(Math.max(at.start, head - 64), head))
+    const from = head - (found?.[0].length ?? 0); if (!found || from === at.start && at.depth === 1) return
+    const span = found[0]; later(() => { try {
+      if (!live || editor.composing || editor.textBetween(from, head) !== span) return
+      editor.run(insertContentAt({ from, to: head }, { type: 'footnoteRef', attrs: { label: found[1] } }))
+    } catch { /* The text it was typed in has changed. */ } })
   } function formulaBlockAt(at: Position) { if (at.parent !== 'paragraph' || at.start < 3) return
     const before = resolve(editor, at.start - 2)
     if (before.parent !== 'paragraph' || before.depth !== 1 || editor.textBetween(before.start, before.end) !== '$$')
@@ -377,7 +425,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
         attrs: { source: '', language } }))
     })
   } function serialize(content: Node[], whole = true) {
-    const added = content[0]?.attrs?.sourceIndex == null && content[0]?.attrs?.language === 'yaml'
+    const added = content[0]?.attrs?.sourceIndex == null &&
+      (content[0]?.type === 'frontmatter' || content[0]?.attrs?.language === 'yaml')
     let output = whole ? bom + (added ? '' : blocks[0].gap) : '', previous = -1, previousChanged = false
     for (let i = 0; i < content.length;) {
       const first = i, node = content[i++], id = node.attrs?.sourceIndex, text = node.content?.[0]

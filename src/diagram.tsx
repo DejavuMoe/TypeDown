@@ -1,6 +1,7 @@
 import { Image, OffscreenCanvas, Text, View, cleanup, colorScheme, computed, effect, keymap, platform, signal,
-  type CanvasRenderingContext2D as Context, type JSX } from 'nsh'
-import { Input, Popover, type RichEditorSession as Editor, type RichNodeViewProps } from 'nsh/base'
+  untracked, type CanvasRenderingContext2D as Context, type InputRef, type JSX } from 'nsh'
+import { Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
+  type RichNodeViewProps } from 'nsh/base'
 import { mono, prefs, t } from './commands'; import { icons, type IconName } from './icons'
 import { cjkFaces, renderMathSvg } from './math'
 import type { TextMeasurer } from './vendor/pele.js'
@@ -189,10 +190,15 @@ export function formula(tex: string, display: boolean, dark: boolean, size: numb
 const keys = new WeakMap<Editor, string>(); let made = 0
 export const documentKey = () => `doc-${++made}`
 export const bindDocument = (editor: Editor, key: string) => { keys.set(editor, key) }
-const keyOf = (props: RichNodeViewProps) => String((props.extension.options as { doc?: unknown })?.doc ?? '')
-// A card that is open keeps its text out of the document until it is done. A snapshot (saving, switching to
-// the source, exporting) takes that text in first, and so does a card that goes away while it is open, so
-// nothing typed there is ever left behind.
+export const editorKey = (editor?: Editor | null) => editor ? keys.get(editor) ?? '' : ''
+export const keyOf = (props: RichNodeViewProps) => String((props.extension.options as { doc?: unknown })?.doc ?? '')
+// What a node view asks of the page it is on: to glide to a place of its document, to follow a link. The
+// workspace answers; until it does, nothing happens.
+export const pageHooks = { jump: (_key: string, _pos: number, _select?: boolean) => {},
+  openLink: (_href: string) => {} }
+// What is typed in an open card goes into the document a moment later. A snapshot (saving, switching to the
+// source, exporting) takes what was typed since in first, and so does a card that goes away while it is open,
+// so nothing typed there is ever left behind.
 const drafts = new Map<string, Set<() => void>>()
 export function flushDrafts(editor: Editor) { for (const flush of drafts.get(keys.get(editor) ?? '') ?? []) flush() }
 function holdDraft(key: string, flush: () => void) {
@@ -209,9 +215,65 @@ function claim(props: RichNodeViewProps, value: string) { const o = opening
     return false; opening = undefined; return true
 }
 // The attribute as the document holds it now. A node view's props follow an update a moment later, so a second
-// commit in the same turn (a field's blur, then Done) would otherwise put the same text in again, as a change.
+// commit in the same turn (the field's blur, then Escape) would otherwise put the same text in again, as a change.
 function stored(props: RichNodeViewProps, attr: string) {
   const pos = props.getPos(); return pos == null ? undefined : String(props.editor.nodeAt(pos)?.attrs?.[attr] ?? '')
+}
+// How long typing rests before it goes into the document, and how long after opening a field ignores losing the
+// focus: the palette or the list that inserted the node gives the focus back to the page as it closes.
+export const LIVE_DELAY = 150, OPEN_GRACE = 600
+// The caret put beside a node whose source closed by the keyboard: before it, or after it in the next line, made
+// when the node ends the document. An inline node puts it right before or after itself.
+// Where the caret goes as a source closes: before or after the node, and below it on a new line when the down arrow
+// leaves the last block. Escape after the last block leaves the document as it is.
+type Exit = 'before' | 'after' | 'below'
+function leave(editor: Editor, pos: number, exit: Exit, gone: boolean, inline: boolean) {
+  try { if (inline) editor.run(setTextSelection(exit === 'before' || gone ? pos : pos + 1))
+    else if (exit === 'before') editor.run(setTextSelection(Math.max(0, pos - 1)))
+    else { const after = gone ? pos : pos + 1
+      if (editor.nodeAt(after)) editor.run(setTextSelection(after + 1))
+      else if (exit === 'below') { editor.run(insertContentAt(after, { type: 'paragraph' }))
+        editor.run(setTextSelection(after + 1)) } }
+  } catch { /* The document changed under it. */ }
+  editor.focus()
+}
+type LiveOptions = { attr: string; clean?: (draft: string) => string; toDraft?: (value: string) => string
+  keepEmpty?: boolean; inline?: boolean }
+// A node's source edited in place, as Typora edits a formula. What is typed goes into the document a moment later
+// as the node's attribute, so the page is never behind its source and a save takes what shows; leaving the
+// field, Escape or Mod+Enter show the node again. A node the keyboard selects (an arrow from the line beside it,
+// Backspace after it) opens, and the arrows leave it again from its first or last line.
+export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
+  const value = () => String(props.node.attrs[o.attr] ?? '')
+  const clean = o.clean ?? ((s: string) => s.replace(/\s+$/, '')), toDraft = o.toDraft ?? ((s: string) => s)
+  const open = signal(claim(props, value())), draft = signal(toDraft(value()))
+  let caret = 0, opened = open() ? Date.now() : 0, timer: ReturnType<typeof setTimeout> | undefined
+  cleanup(() => clearTimeout(timer))
+  // A source opened and closed again unchanged stays the bytes it was read from.
+  function keep() { clearTimeout(timer); const next = clean(draft()), now = stored(props, o.attr)
+    if (!open() || now == null || draft() === toDraft(now) || !next && !o.keepEmpty || next === now) return
+    props.updateAttributes({ [o.attr]: next }) }
+  effect(() => { draft(); if (!untracked(open)) return; clearTimeout(timer); timer = setTimeout(keep, LIVE_DELAY) })
+  function begin() { if (open()) return; draft.set(toDraft(value())); caret = 0; opened = Date.now(); open.set(true) }
+  function done(exit?: Exit) { if (!open()) return
+    const pos = props.getPos(), gone = pos != null && !clean(draft()) && !o.keepEmpty
+    if (pos != null) { if (gone) props.deleteNode(); else keep() }
+    open.set(false); if (exit && pos != null) leave(props.editor, pos, exit, gone, !!o.inline)
+  } // The field lost the focus: the source closes, unless it has only just opened and nothing is typed yet.
+  function blurred(refocus?: () => void) {
+    if (Date.now() - opened < OPEN_GRACE && draft() === toDraft(value()) && refocus) setTimeout(refocus, 0)
+    else done() }
+  let was = props.selected
+  effect(() => { const now = props.selected; if (now && !was && !untracked(open)) begin(); was = now })
+  holdDraft(keyOf(props), keep)
+  // Bound while the source shows: the keys that close it, and the arrows that leave it from its edges.
+  function bindKeys() { const options = { scope: 'app' as const, when: 'always' as const, overFocused: true }
+    keymap.bind({ escape: () => done('after'), 'mod+enter': () => done('after') }, options)
+    if (o.inline) return
+    keymap.bind({ up: () => { if (!draft().slice(0, caret).includes('\n')) done('before') },
+      down: () => { if (!draft().slice(caret).includes('\n')) done('below') } }, { ...options, passThrough: true })
+  }
+  return { open, draft, value, begin, done, keep, blurred, bindKeys, caretAt: (at: number) => { caret = at } }
 }
 const press = 'cursor-pointer rounded-lg transition duration-[130ms] focus-visible:ring-2 focus-visible:ring-primary/45'
 function Button(p: { id: string; label: string; icon?: IconName; primary?: boolean; onPress: () => void }) {
@@ -244,44 +306,40 @@ function Figure(p: { picture: Picture; room: number; id: string; dim?: boolean }
         height: (p.picture as { height: number }).height * scale(), opacity: p.dim ? 0.45 : 1 }} />
   </If>
 }
-// A diagram or a display formula as a card of the page. Pressing it opens its source in place with a preview
-// that follows the typing; Done, Escape or Mod+Enter put the source back into the document as one change.
+// What the open source of a card says about closing it.
+export const closingHint = () => t('自动保存 · 点按别处或 Esc 收起', 'Saved as you type · Click away or Esc to close')
+// A diagram or a display formula as a quiet figure of the page. Pressing it, or reaching it with the arrows,
+// opens its source in place with a preview that follows the typing.
 function SourceCard(props: RichNodeViewProps, card: Card) {
-  const source = () => String(props.node.attrs[card.attr] ?? '')
-  const dark = () => colorScheme() === 'dark', open = signal(claim(props, source()))
-  const draft = signal(source()), room = signal(0)
+  const live = useLiveSource(props, { attr: card.attr }), source = live.value
+  const dark = () => colorScheme() === 'dark', room = signal(0)
   const shown = computed(() => card.draw(source(), dark()))
   const waiting = () => { const now = shown(); return !now.ok && !!now.waiting }
   const preview = signal<Picture>(shown()), good = signal<Picture | undefined>(shown().ok ? shown() : undefined)
-  let timer: ReturnType<typeof setTimeout> | undefined, fine = true; cleanup(() => clearTimeout(timer))
+  let timer: ReturnType<typeof setTimeout> | undefined, fine = true, input: InputRef | undefined
+  cleanup(() => clearTimeout(timer))
+  // A source that opens starts from the picture the page shows.
+  effect(() => { if (live.open()) untracked(() => { const now = shown(); preview.set(now)
+    good.set(now.ok ? now : undefined) }) })
   // The preview follows the typing a moment later; while the source is broken it checks again sooner.
-  effect(() => { const text = draft(), theme = dark(); if (!open()) return; clearTimeout(timer)
+  effect(() => { const text = live.draft(), theme = dark(); if (!live.open()) return; clearTimeout(timer)
     timer = setTimeout(() => { const next = card.draw(text, theme); fine = next.ok; preview.set(next)
-      if (next.ok) good.set(next) }, fine ? 220 : 120) })
-  const clean = (text: string) => text.replace(/\s+$/, '')
-  // What is typed goes in while the card is open: on Done, and before anything reads the document.
-  function keep() { const next = clean(draft()), now = stored(props, card.attr)
-    if (open() && next && now != null && next !== now) props.updateAttributes({ [card.attr]: next }) }
-  function begin() {
-    draft.set(source()); preview.set(shown()); good.set(shown().ok ? shown() : undefined); open.set(true) }
-  function done() { if (!open()) return; const next = clean(draft())
-    if (props.getPos() != null) { if (next) keep(); else props.deleteNode() }
-    open.set(false); props.editor.focus()
-  } holdDraft(keyOf(props), keep)
-  function Editing() {
-    keymap.bind({ escape: done, 'mod+enter': done }, { scope: 'app', when: 'always', overFocused: true })
+      if (next.ok) good.set(next) }, fine ? 160 : 100) })
+  function Editing() { live.bindKeys()
     const picture = () => preview().ok ? preview() : good()
     return <View class="gap-2.5 p-3">
-      <View class="flex-row items-center justify-between px-0.5">
-        <Text class="text-[11px] text-muted-foreground">{card.title()} · {t('编辑源码', 'Source')}</Text>
-        <Text class="text-[11px] text-muted-foreground">{keymap.label('mod+enter')} {t('完成', 'Done')}</Text>
+      <View class="flex-row items-center justify-between gap-3 px-0.5">
+        <Text class="text-[11px] text-muted-foreground">{card.title()} · {t('源码', 'Source')}</Text>
+        <Text testID={card.id + '-hint'} class="shrink text-[11px] text-muted-foreground/80 line-clamp-1">
+          {closingHint()}</Text>
       </View>
-      <Input testID={card.id + '-input'} multiline autoFocus autoCorrect={false} autoCapitalize="none"
-        value={draft()} placeholder={card.empty()} accessibilityLabel={card.title()}
-        onChange={e => draft.set(e.value)} onBlur={keep}
+      <Input testID={card.id + '-input'} ref={ref => { input = ref }} multiline autoFocus autoCorrect={false}
+        autoCapitalize="none" value={live.draft()} placeholder={card.empty()} accessibilityLabel={card.title()}
+        onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
+        onBlur={() => live.blurred(() => input?.focus())}
         class="min-h-[88px] rounded-lg border border-input bg-card px-3 py-2 text-[13px] text-foreground"
         style={{ fontFamily: mono, lineHeight: 20 }} />
-      <If when={!preview().ok && draft().trim()}>
+      <If when={!preview().ok && live.draft().trim()}>
         <Text testID={card.id + '-problem'} role="alert"
           class="rounded-lg bg-warning/10 px-2.5 py-1.5 text-xs leading-5 text-warning">
           {(preview() as { error: string }).error}</Text>
@@ -290,19 +348,16 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
         <View class="items-center py-1"><Figure id={card.id + '-preview'} picture={picture()!}
           room={room() - 32} dim={!preview().ok} /></View>
       </If>
-      <View class="flex-row justify-end">
-        <Button id={card.id + '-done'} primary label={t('完成', 'Done')} onPress={done} />
-      </View>
     </View>
   }
   return <View testID={card.id + '-card'} onLayout={e => room.set(e.bounds.size.width)}
-    class={`group my-2.5 rounded-lg border transition duration-150 ${open() ? 'border-primary/50 bg-card' :
-      props.selected ? 'border-primary/40' : card.id === 'math' ? 'border-transparent hover:border-border' :
-      'border-border'}`}>
-    <If when={open()} else={<View>
+    class={`group my-2.5 rounded-lg border transition duration-150 ${live.open() ? 'border-primary/40 bg-card' :
+      props.selected ? 'border-primary/40' : 'border-transparent hover:border-border/70'}`}>
+    <If when={live.open()} else={<View>
       <View testID={card.id + '-view'} role="button"
-        accessibilityLabel={shown().ok ? (shown() as { label: string }).label : card.title()} onPress={begin}
-        class={`min-h-[44px] cursor-pointer items-center justify-center px-4
+        accessibilityLabel={shown().ok ? (shown() as { label: string }).label : card.title()}
+        accessibilityHint={t('编辑源码', 'Edit source')} onPress={live.begin}
+        class={`min-h-[44px] cursor-text items-center justify-center px-4
           ${card.id === 'math' ? 'py-2' : 'py-4'}`}>
         <If when={shown().ok} else={<If when={!waiting()} else={<Text testID={card.id + '-waiting'}
           class="text-xs text-muted-foreground">{(shown() as { error: string }).error}</Text>}>
@@ -316,34 +371,27 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
         <Text testID={card.id + '-source'} class="mx-3 mb-3 rounded-lg bg-muted px-3 py-2 text-[13px]
           text-foreground" style={{ fontFamily: mono, lineHeight: 20 }}>{source()}</Text>
       </If>
-      <View class={`absolute right-2 top-2 flex-row items-center gap-0.5 rounded-lg border border-border
+      <View class={`absolute right-2 top-2 flex-row items-center gap-0.5 rounded-lg border border-border/60
         bg-popover/90 pl-2 transition duration-150 ${props.selected ? 'opacity-100' :
         'opacity-0 group-hover:opacity-100'}`}>
         <Text class="text-[11px] text-muted-foreground">{shown().ok ? (shown() as { label: string }).label :
           card.title()}</Text>
-        <Button id={card.id + '-edit'} icon="pencil" label={t('编辑', 'Edit')} onPress={begin} />
+        <Button id={card.id + '-edit'} icon="pencil" label={t('编辑', 'Edit')} onPress={live.begin} />
       </View>
     </View>}><Editing /></If>
   </View>
 }
 export const DiagramCard = (props: RichNodeViewProps) => SourceCard(props, diagramCard)
 export const MathCard = (props: RichNodeViewProps) => SourceCard(props, mathCard)
-// A formula in a line of text, standing on the line's baseline. Pressing it opens a small editor beside it.
+// A formula in a line of text, standing on the line's baseline. Pressing it opens a small editor beside it,
+// whose typing goes into the formula as it is typed; Return, Escape or a press elsewhere close it.
 export function MathInline(props: RichNodeViewProps): JSX.Element {
-  const tex = () => String(props.node.attrs.tex ?? '')
-  const dark = () => colorScheme() === 'dark', size = () => prefs().fontSize
-  const shown = computed(() => formula(tex(), false, dark(), size()))
-  const open = signal(claim(props, tex())), draft = signal(tex())
-  const preview = computed(() => formula(draft(), false, dark(), size()))
-  const clean = (text: string) => text.replace(/\s*\n\s*/g, ' ').trim()
-  function keep() { const next = clean(draft()), now = stored(props, 'tex')
-    if (open() && next && now != null && next !== now) props.updateAttributes({ tex: next }) }
-  function done() { if (!open()) return; const next = clean(draft())
-    if (props.getPos() != null) { if (next) keep(); else props.deleteNode() }
-    open.set(false); props.editor.focus()
-  } holdDraft(keyOf(props), keep)
+  const live = useLiveSource(props, { attr: 'tex', inline: true, clean: s => s.replace(/\s*\n\s*/g, ' ').trim() })
+  const tex = live.value, dark = () => colorScheme() === 'dark', size = () => prefs().fontSize
+  const shown = computed(() => formula(tex(), false, dark(), size())); let input: InputRef | undefined
+  const preview = computed(() => formula(live.draft(), false, dark(), size()))
   const chip = <View testID="math-inline" role="button" accessibilityLabel={tex() || t('公式', 'Formula')}
-    class={`cursor-pointer rounded ${props.selected || open() ? 'bg-primary/15' : ''}`}
+    class={`cursor-text rounded ${props.selected || live.open() ? 'bg-primary/15' : ''}`}
     style={{ marginBottom: shown().ok ? -((shown() as { height: number }).height -
       (shown() as { baseline: number }).baseline) : 0 }}>
     <If when={shown().ok} else={<Text class="text-warning" style={{ fontFamily: mono, fontSize: size() - 2 }}>
@@ -352,25 +400,26 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
         width: (shown() as { width: number }).width, height: (shown() as { height: number }).height }} />
     </If>
   </View>
-  return <Popover open={open()} trigger={chip} placement="bottom" align="start" offset={6}
-    onOpenChange={e => { if (e.open) { draft.set(tex()); open.set(true) } else done() }}
+  function Keys() { live.bindKeys(); return <View /> }
+  return <Popover open={live.open()} trigger={chip} placement="bottom" align="start" offset={6}
+    onOpenChange={e => { if (e.open) live.begin(); else live.done() }}
     popupClass="w-[340px] gap-2 rounded-lg border border-border bg-popover p-2.5 shadow-lg"
     popupStartingClass="translate-y-1 opacity-0">
-    <Input testID="math-inline-input" autoFocus autoCorrect={false} autoCapitalize="none" value={draft()}
-      accessibilityLabel={t('行内公式', 'Inline formula')} placeholder={t('TeX 公式', 'TeX formula')}
-      onChange={e => draft.set(e.value)} onSubmit={done} onBlur={keep}
+    <Keys />
+    <Input testID="math-inline-input" ref={ref => { input = ref }} autoFocus autoCorrect={false}
+      autoCapitalize="none" value={live.draft()} accessibilityLabel={t('行内公式', 'Inline formula')}
+      placeholder={t('TeX 公式', 'TeX formula')} onChange={e => live.draft.set(e.value)}
+      onSubmit={() => live.done('after')} onBlur={() => live.blurred(() => input?.focus())}
       class="h-8 rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground"
       style={{ fontFamily: mono }} />
     <View class="min-h-[44px] items-center justify-center rounded-lg bg-muted/60 px-2 py-2">
       <If when={preview().ok} else={<Text testID="math-inline-problem" class="text-xs text-warning">
-        {draft().trim() ? (preview() as { error: string }).error : t('输入 TeX 公式', 'Type a TeX formula')}</Text>}>
+        {live.draft().trim() ? (preview() as { error: string }).error : t('输入 TeX 公式', 'Type a TeX formula')}</Text>}>
         <Image src={preview().ok ? svgUrl((preview() as { svg: string }).svg) : ''} style={{
           width: (preview() as { width: number }).width, height: (preview() as { height: number }).height }} />
       </If>
     </View>
-    <View class="flex-row items-center justify-between">
-      <Text class="text-[11px] text-muted-foreground">{t('回车完成', 'Enter to finish')}</Text>
-      <Button id="math-inline-done" primary label={t('完成', 'Done')} onPress={done} />
-    </View>
+    <Text class="text-[11px] text-muted-foreground">
+      {t('自动保存 · 回车或 Esc 收起', 'Saved as you type · Return or Esc to close')}</Text>
   </Popover>
 }

@@ -1,7 +1,8 @@
 import process from 'process'
 import { Storage, computed, effect, keymap, locale, platform, setColorScheme, signal } from 'nsh'
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, command, deleteColumn, deleteRange,
-  deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setTextSelection, unsetAllMarks,
+  deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setNodeSelection, setTextSelection,
+  unsetAllMarks,
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { parentPath } from './disk'; import type { IconName } from './icons'
 import { blockPlace, resolve } from './markdown'; import { lightbox } from './picture'
@@ -94,8 +95,7 @@ export function friendlyError(error: unknown): string {
     (label ? t(`（${label}）`, ` (${label})`) : '')
 }; const rich = (name: string, args?: Record<string, unknown>): Run => w => w.edit(command(name, args))
 const native = (c: RichCommand): Run => w => w.edit(c)
-const text = (value: string) => ({ type: 'text', text: value }); const code = (language: string, value: string) =>
-  ({ type: 'codeBlock', attrs: { language }, content: [text(value)] })
+const text = (value: string) => ({ type: 'text', text: value })
 const block = (node: unknown): Run => w => w.edit(insertContentAt(w.active().editor()?.selection.head, node))
 // A diagram or a formula goes in as a card of its own at the top level, open for its source. Each goes in as
 // a step of the history of its own, however soon after the last change.
@@ -111,11 +111,13 @@ const card = (type: 'diagram' | 'mathBlock', value: string): Run => w => {
   if (type !== 'text' || !editor || editor.isActive('code') || editor.isActive('codeBlock')) return
   openNext(editor, 'mathInline', tex)
   w.edit(alone(insertContentAt({ from, to }, { type: 'mathInline', attrs: { tex } })))
-}; const frontMatter: Run = w => {
-  const first = w.active().editor()?.nodeAt(0), has = first?.type === 'codeBlock' && !first.attrs?.fenced &&
-    /^(?:yaml|toml)$/.test(String(first.attrs?.language))
-  w.edit(chain([...(has ? [] : [insertContentAt(0, code('yaml', '---\ntitle: \n---'))]),
-    setTextSelection(has ? 5 : 12), scrollIntoView()]))
+}; // Front matter goes in at the head of the page, open for its fields. Metadata the file came with opens instead.
+const frontMatter: Run = w => { const editor = w.active().editor(); if (!editor || w.active().composing) return
+  const has = editor.nodeAt(0)?.type === 'frontmatter', source = '---\ntitle: \n---'
+  if (has) return w.edit(chain([setNodeSelection(0), scrollIntoView()]))
+  openNext(editor, 'frontmatter', source)
+  w.edit(alone(chain([insertContentAt(0, { type: 'frontmatter', attrs: { source, format: 'yaml' } }),
+    scrollIntoView()])))
 }; const flip = (key: 'focus' | 'typewriter'): Run => w => w[key].update(on => !on)
 export const commands: Row[] = [
   ['file', 'new', '新建', 'New', 'mod+n|mod+n mod+t', w => w.newTab()],

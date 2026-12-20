@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import { loadPele } from '../src/diagram'
 import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } from '../src/export'
-import { codeColors } from '../src/highlight'
+import { codeColors } from '../src/highlight'; import { noteContent } from '../src/notes'
 import { A4, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
   releaseAssets, type Assets } from '../src/pages'
 import { buildPdf, readPng } from '../src/pdf'
@@ -97,6 +97,30 @@ test('underline and highlight are exported as their HTML elements, and as plain 
 test('plain text keeps image labels, code examples, formulas, diagram sources and table text', () => {
   expect(renderText(snapshotNodes(source + '\n\n' + figure('graph LR\nA-->B') + '\n\nArea $r^2$ here  \nnext'))).toBe(
     'A & B\nlocal <b>picture</b> and\ndone\na\tb\n1\t2\n$$\nx^2\n$$\n<script>evil()</script>\ngraph LR\nA-->B\nArea $r^2$ here\nnext')
+})
+
+test('footnotes export as linked raised labels and notes with a way back, and metadata as its source', () => {
+  const text = '---\ntitle: 札记\ntags: [a]\n---\n\n正文[^1]与旁注[^note]。\n\n' +
+    '[^1]: 见 [PC 版](https://example.org/pc) 与 **粗体**\n    第二行\n[^note]: `代码` <b>'
+  const nodes = snapshotNodes(text), page = renderHtml(nodes, 'T')
+  expect(page).toContain('<p>正文<sup class="fn"><a href="#fn-1" id="fnref-1">1</a></sup>与旁注' +
+    '<sup class="fn"><a href="#fn-note" id="fnref-note">note</a></sup>。</p>')
+  expect(page).toContain('<div class="footnote first" id="fn-1"><b>1.</b>见 <a href="https://example.org/pc" ' +
+    'rel="noopener noreferrer">PC 版</a> 与 <strong>粗体</strong> 第二行<a class="back" href="#fnref-1">↩</a></div>')
+  expect(page).toContain('<div class="footnote" id="fn-note"><b>note.</b><code>代码</code> &lt;b&gt;')
+  expect(page).toContain('<pre class="frontmatter" data-language="YAML"><code class="language-yaml">')
+  expect(page).toContain('<span class="tk-property">title</span><span class="tk-operator">:</span> 札记')
+  expect(renderText(nodes)).toBe('---\ntitle: 札记\ntags: [a]\n---\n正文[^1]与旁注[^note]。\n' +
+    '[^1]: 见 [PC 版](https://example.org/pc) 与 **粗体**\n    第二行\n[^note]: `代码` <b>')
+  // A page to print or a long picture shows a reference as its label and a note as a row led by its label.
+  const { slabs } = layout(nodes, A4, none()), { pages } = paginate(slabs, A4)
+  const { ctx, of } = recorder(A4.width, A4.height); paint(ctx, pages[0], A4)
+  const drawn = of('fillText').map(call => String(call[0])).join('')
+  for (const part of ['title: 札记', '[1]', '[note]', '1.', 'PC 版', '粗体', '第二行', 'note.', '代码'])
+    expect(drawn.includes(part)).toBe(true)
+  expect(drawn.includes('[^1]')).toBe(false)
+  // Lines of a note run together, with no space where Chinese meets Chinese.
+  expect(noteContent('半径，\n    误差 and\n    more').map(n => n.text).join('')).toBe('半径，误差 and more')
 })
 
 test('a PDF holds one page a picture, each the PNG rows as they are, with an index a reader can follow', () => {

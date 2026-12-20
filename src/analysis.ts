@@ -33,7 +33,9 @@ function richIndex(editor: Editor): DocumentIndex {
     offsets.push(at); at += text.length + 1; pos += text.length
   }; function visit({ type, content, attrs }: Node) {
     const start = ++pos; if (type !== 'paragraph' && type !== 'heading' && type !== 'codeBlock') {
-      if (type === 'diagram' || type === 'mathBlock') atoms.push(String(attrs?.source ?? attrs?.tex ?? ''))
+      if (type === 'diagram' || type === 'mathBlock' || type === 'frontmatter')
+        atoms.push(String(attrs?.source ?? attrs?.tex ?? ''))
+      else if (type === 'footnoteDef') atoms.push(String(attrs?.text ?? ''))
       content?.forEach(visit); if (content) pos++; return
     } lines++; for (let i = 0, from = 0; content && i <= content.length; i++) {
       if (content[i]?.text != null) continue
