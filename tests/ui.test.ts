@@ -240,6 +240,35 @@ test('source edits, focus mode, Preferences and quick open use native controls',
   expect(app.shows('id:rich')).toBe(true)
 })
 
+test('the theme gallery offers four papers, and each paints its own ground on the whole window', async () => {
+  const app = await launch()
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-appearance')
+  for (const id of ['light', 'dark', 'kami', 'system']) await app.waitFor('id:theme-' + id)
+  // A miniature of each paper stands in its card: System shows the light paper it prefers beside Charcoal Ink.
+  expect([app.count('id:swatch-light'), app.count('id:swatch-dark'), app.count('id:swatch-kami')]).toEqual([2, 2, 1])
+  const ground = () => String(app.viewStyle('id:preferences')?.backgroundColor)
+  await app.press('id:theme-kami')
+  expect(app.accessibility('id:theme-kami')?.checked).toBe('true')
+  await app.waitUntil(() => /^#fbf8f1ff$/i.test(ground()))
+  await app.press('id:theme-dark')
+  await app.waitUntil(() => /^#16181cff$/i.test(ground()))
+  await app.press('id:theme-light')
+  await app.waitUntil(() => /^#faf9f5ff$/i.test(ground()))
+  // System takes the light paper chosen under the gallery: the preference is kept, and the miniature follows it.
+  await app.press('id:theme-system')
+  await app.press('id:system-light-kami')
+  await app.waitUntil(() => app.count('id:swatch-kami') === 2)
+  await app.waitUntil(() => /"appearance":"system"/.test(app.storage().preferences ?? '') &&
+    /"systemLight":"kami"/.test(app.storage().preferences ?? ''))
+  await app.press('id:theme-kami')
+  await app.waitUntil(() => /"appearance":"kami"/.test(app.storage().preferences ?? ''))
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  expect(String(app.viewStyle('id:shell')?.backgroundColor)).toMatch(/^#fbf8f1ff$/i)
+})
+
 test('caret follows duplicate lines through source, documents and rich mode', async () => {
   const app = await launch()
   await app.paste('id:rich', { text: '# 北岸\n\nSummer\n\nSummer' })
@@ -1404,7 +1433,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.9 \(10\) · NSH \d+\.\d+\.\d+$/)
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.10 \(11\) · NSH \d+\.\d+\.\d+$/)
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
   // Keys are named as the platform names them.
@@ -1520,4 +1549,20 @@ test('a PDF is drawn page by page and a long picture up to its limit, by the pla
     expect(png.data.length).toBeGreaterThan(60000)
     const long = readPng(new Uint8Array(await readFile(join(root, 'long.png'))))
     expect([long.width, long.height, result.long.truncated]).toEqual([1560, 16384, true])
-  }), 150000)
+    // Each of the four templates draws the same note as PDF pages and as a long picture of its own sheet.
+    const sizes: Record<string, number[]> = {}
+    for (const id of ['editorial', 'tech', 'social', 'minimal']) { const one = result.templates[id]
+      expect(one.pdf).toMatchObject({ truncated: false, omitted: 0 })
+      expect(one.pdf.pages).toBeGreaterThan(1)
+      const file = latin(new Uint8Array(await readFile(join(root, `doc-${id}.pdf`))))
+      expect(file.startsWith('%PDF-1.4\n') && file.endsWith('%%EOF\n')).toBe(true)
+      expect(file).toContain(`/Count ${one.pdf.pages} >>`)
+      const picture = readPng(new Uint8Array(await readFile(join(root, `doc-${id}.png`))))
+      expect([picture.width, one.png.truncated, one.png.omitted]).toEqual([id === 'tech' ? 1720 : 1560, false, 0])
+      expect(picture.height).toBe(one.png.height)
+      // Pixels were drawn, and a card on its speckled frame compresses worst of the four.
+      expect(picture.data.length).toBeGreaterThan(20000)
+      sizes[id] = [picture.height, picture.data.length] }
+    expect(sizes.social[0]).toBeGreaterThan(sizes.editorial[0])
+    expect(sizes.social[1]).toBeGreaterThan(sizes.minimal[1])
+  }), 300000)

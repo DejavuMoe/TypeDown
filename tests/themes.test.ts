@@ -1,0 +1,121 @@
+import { readFile } from 'fs/promises'; import { resolve } from 'path'
+import { colorScheme, token } from 'nsh'
+import { expect, test } from 'nsh/test'
+import { configure, look, loadPreferences, prefs } from '../src/commands'
+import { diagramPalettes, formula, loadPele, renderMermaidSvg } from '../src/diagram'
+import { codeColors, codeInk, createHighlighter, kamiColors, monoColors } from '../src/highlight'
+import { renderMathSvg } from '../src/math'
+import { looking, looks, palettes, paperOf, schemeOf, serif, swatches, themeOf, type Appearance } from '../src/themes'
+
+const channel = (hex: string, at: number) => { const v = parseInt(hex.slice(at, at + 2), 16) / 255
+  return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+const luminance = (hex: string) => 0.2126 * channel(hex, 1) + 0.7152 * channel(hex, 3) + 0.0722 * channel(hex, 5)
+const contrast = (a: string, b: string) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05) }
+const rgb = (value: string) => value.slice(0, 7).toLowerCase()
+
+test('Warm Paper and Charcoal Ink are the themes nsh.json is built with, and Kami Editorial has the same tokens', async () => {
+  const built = JSON.parse(await readFile(resolve('nsh.json'), 'utf8')).theme.cssVars
+  expect(palettes.light).toEqual(built.light)
+  expect(palettes.dark).toEqual(built.dark)
+  expect(Object.keys(palettes.kami).sort()).toEqual(Object.keys(palettes.light).sort())
+  // The signature colors of the Kami paper: parchment, deep ink, ink-blue, sand rules.
+  expect(palettes.kami).toMatchObject({ background: '#FBF8F1', foreground: '#1F2430', primary: '#2B4C7E',
+    border: '#E5DEC9', ring: '#2B4C7E' })
+  expect(serif.startsWith('"Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia')).toBe(true)
+  expect(themeOf('kami').cssVars.light).toEqual(palettes.kami)
+  expect(themeOf('light').cssVars.light).toEqual(palettes.light)
+  expect(themeOf('kami').cssVars.dark).toEqual(palettes.dark)
+})
+
+test('every paper keeps its text readable: ink, quiet ink, accent and buttons meet WCAG contrast', () => {
+  for (const [name, p] of Object.entries(palettes)) {
+    const pair = (fg: string, bg: string, least: number) =>
+      expect([name, fg, bg, contrast(p[fg], p[bg]) >= least]).toEqual([name, fg, bg, true])
+    pair('foreground', 'background', 7); pair('card-foreground', 'card', 7); pair('popover-foreground', 'popover', 7)
+    pair('muted-foreground', 'background', 4.5); pair('muted-foreground', 'muted', 4.5)
+    pair('muted-foreground', 'card', 4.5); pair('primary-foreground', 'primary', 4.5)
+    pair('primary', 'background', 4.5); pair('sidebar-foreground', 'sidebar', 7); pair('accent-foreground', 'accent', 7)
+    pair('warning', 'background', 3.5); pair('destructive', 'background', 3.5)
+  }
+})
+
+test('the paper follows the appearance, the light paper System prefers, and the system’s own scheme', () => {
+  const table: [Appearance, 'light' | 'kami', 'light' | 'dark', string][] = [
+    ['light', 'kami', 'dark', 'light'], ['dark', 'kami', 'light', 'dark'], ['kami', 'light', 'dark', 'kami'],
+    ['kami', 'light', 'light', 'kami'], ['system', 'light', 'light', 'light'], ['system', 'light', 'dark', 'dark'],
+    ['system', 'kami', 'light', 'kami'], ['system', 'kami', 'dark', 'dark']]
+  for (const [appearance, systemLight, scheme, expected] of table)
+    expect([appearance, systemLight, scheme, looking(appearance, systemLight, scheme)])
+      .toEqual([appearance, systemLight, scheme, expected])
+  expect([schemeOf('kami'), schemeOf('light'), schemeOf('dark'), schemeOf('system')])
+    .toEqual(['light', 'light', 'dark', 'system'])
+  expect([paperOf('kami', 'light'), paperOf('system', 'kami'), paperOf('system', 'light'), paperOf('dark', 'kami')])
+    .toEqual(['kami', 'kami', 'light', 'light'])
+})
+
+test('choosing a paper puts its tokens on the window, and gives the built ones back', () => {
+  const background = () => rgb(token('background')), primary = () => rgb(token('primary'))
+  configure({ appearance: 'light', systemLight: 'light' }, false)
+  expect([look(), colorScheme(), background(), primary()]).toEqual(['light', 'light', '#faf9f5', '#2563eb'])
+  configure({ appearance: 'kami' }, false)
+  expect([look(), colorScheme(), background(), primary(), rgb(token('foreground')), rgb(token('border'))])
+    .toEqual(['kami', 'light', '#fbf8f1', '#2b4c7e', '#1f2430', '#e5dec9'])
+  configure({ appearance: 'dark' }, false)
+  expect([look(), colorScheme(), background(), primary()]).toEqual(['dark', 'dark', '#16181c', '#60a5fa'])
+  // The theme of the light section is the Kami paper's while System prefers it, whatever the system shows.
+  configure({ appearance: 'system', systemLight: 'kami' }, false)
+  expect(look()).toBe(colorScheme() === 'dark' ? 'dark' : 'kami')
+  expect(background()).toBe(colorScheme() === 'dark' ? '#16181c' : '#fbf8f1')
+  configure({ appearance: 'system', systemLight: 'light' }, false)
+  expect(look()).toBe(colorScheme() === 'dark' ? 'dark' : 'light')
+  expect(background()).toBe(colorScheme() === 'dark' ? '#16181c' : '#faf9f5')
+  // Choosing the paper in Preferences is stored, and the stored choice restores it.
+  configure({ appearance: 'kami' })
+  loadPreferences(JSON.stringify(prefs()))
+  expect([prefs().appearance, look(), background()]).toEqual(['kami', 'kami', '#fbf8f1'])
+  loadPreferences('{}')
+  expect([prefs().appearance, background()]).toEqual(['system', colorScheme() === 'dark' ? '#16181c' : '#faf9f5'])
+})
+
+test('swatches show each paper as its own palette, and only the Kami paper is serif', () => {
+  expect(looks).toEqual(['light', 'dark', 'kami', 'mono'])
+  expect([swatches.light.paper, swatches.dark.paper, swatches.kami.paper]).toEqual(['#FAF9F5', '#16181C', '#FBF8F1'])
+  expect(looks.filter(name => swatches[name].serif)).toEqual(['kami'])
+  expect(swatches.kami.accent).toBe('#2B4C7E')
+})
+
+test('diagrams, formulas and code take the Kami paper’s inks, and no look leaves a variable behind', async () => {
+  await loadPele()
+  const source = 'flowchart LR\n  A[开始] --> B{判断}\n  B -->|是| C[完成]'
+  const drawn = Object.fromEntries(looks.map(name => [name, renderMermaidSvg(source, name, `k-${name}`)]))
+  for (const name of looks) { const d = drawn[name]; expect(d.ok).toBe(true)
+    if (d.ok) { expect(/var\(|<script|<foreignObject/.test(d.svg)).toBe(false)
+      // Each paper's own ink is in its drawing, and no other paper's is.
+      expect(d.svg.toUpperCase()).toContain(diagramPalettes[name]['--pele-fg'].toUpperCase())
+      for (const other of looks.filter(x => x !== name && diagramPalettes[x]['--pele-fg'] !== diagramPalettes[name]['--pele-fg']))
+        expect(d.svg.toUpperCase().includes(`"${diagramPalettes[other]['--pele-fg']}"`)).toBe(false) } }
+  expect(diagramPalettes.kami['--pele-bg']).toBe('#FBF8F1')
+  expect(diagramPalettes.kami['--pele-accent']).toBe('#2B4C7E')
+  // A boolean is still the light or dark paper.
+  const light = renderMermaidSvg(source, false, 'b-light'), dark = renderMermaidSvg(source, true, 'b-dark')
+  expect([light.ok && light.svg.includes('#25282D'), dark.ok && dark.svg.includes('#E3E5E8')]).toEqual([true, true])
+  // Formulas are set in the paper's ink.
+  for (const [name, ink] of [['light', '#25282D'], ['dark', '#E3E5E8'], ['kami', '#1F2430'], ['mono', '#111111']] as const) {
+    const m = formula('\\frac{a}{b}+\\sqrt{x}', false, name, 16)
+    expect([name, m.ok && m.svg.toUpperCase().includes(ink)]).toEqual([name, true])
+  }
+  expect(renderMathSvg('x^2', true, { ink: '#1F2430' }).ok).toBe(true)
+  // Code: Warm Paper and Charcoal Ink keep their two inks; Kami leans ink-blue; Minimal is gray only.
+  expect([codeInk('keyword', 'light'), codeInk('keyword', 'dark'), codeInk('keyword', true), codeInk('keyword', false)])
+    .toEqual([codeColors.keyword[0], codeColors.keyword[1], codeColors.keyword[1], codeColors.keyword[0]])
+  expect(codeInk('function', 'kami')).toBe(kamiColors.function)
+  expect(kamiColors.function).toBe('#2B4C7E')
+  expect(Object.values(monoColors).every(c => /^#([0-9A-F]{2})\1\1$/.test(c))).toBe(true)
+  const run = [{ pos: 0, text: 'let x = 1', language: 'js' }]
+  let kami = false; const decorate = createHighlighter(Infinity, () => kami)
+  const plain = decorate(run).map(d => d.attrs?.class)
+  kami = true; const inked = decorate(run).map(d => d.attrs?.class)
+  expect(plain[0]).toBe(`text-[${codeColors.keyword[0]}] dark:text-[${codeColors.keyword[1]}]`)
+  expect(inked[0]).toBe(`text-[${kamiColors.keyword}] dark:text-[${codeColors.keyword[1]}]`)
+})

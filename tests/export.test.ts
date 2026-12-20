@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import { loadPele } from '../src/diagram'
 import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } from '../src/export'
-import { codeColors } from '../src/highlight'; import { noteContent } from '../src/notes'
+import { codeColors, codeInk } from '../src/highlight'; import { noteContent } from '../src/notes'
 import { A4, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
   releaseAssets, type Assets } from '../src/pages'
 import { buildPdf, readPng } from '../src/pdf'
@@ -83,7 +83,8 @@ test('HTML carries each diagram and formula as SVG in the page, and colors code 
   expect(page).toContain('$$\\frac{a$$</code>')
   expect(page).toContain('<pre data-language="TypeScript"><code class="language-ts"><span class="tk-keyword">const</span> a ' +
     '<span class="tk-operator">=</span> <span class="tk-number">1</span></code></pre>')
-  expect(page).toContain(`.tk-keyword{color:${codeColors.keyword[0]}}`)
+  // The Editorial template, the default, colors code in the ink of the Kami paper.
+  expect(page).toContain(`.tk-keyword{color:${codeInk('keyword', 'kami')}}`)
   expect(page).toContain('<a href="https://example.org" rel="noopener noreferrer">site</a> <a>bad</a>')
 })
 

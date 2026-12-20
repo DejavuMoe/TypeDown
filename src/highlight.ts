@@ -1,4 +1,4 @@
-import type { RichDecoration } from 'nsh/base'
+import type { RichDecoration } from 'nsh/base'; import { lookName, type Look } from './themes'
 // Code is colored by a scanner that reads each character once: comments, strings, numbers, words that are
 // keywords, types, functions or properties, and operators. A block is scanned again only when its text or its
 // language changed, and what is too large is left plain.
@@ -12,8 +12,24 @@ export const codeColors: Record<Kind, [light: string, dark: string]> = {
   number: ['#B5562B', '#F0A070'], type: ['#22789A', '#79C0D9'], function: ['#3657A8', '#8DB2F2'],
   operator: ['#6E737B', '#A9AFB8'], property: ['#9A6A1F', '#E2B66E'], punctuation: ['#7C8088', '#9399A3'],
   added: ['#2F7D3B', '#7CC48A'], removed: ['#B23A3A', '#F08A8A'] }
+// Kami Editorial and the Minimal print wear their own inks: the first leans to ink-blue and sand, the second is
+// black and grays only, with comments and the quietest tokens set lighter.
+export const kamiColors: Record<Kind, string> = {
+  keyword: '#7A3B72', string: '#4A6B2A', comment: '#8A8678', number: '#A4502A', type: '#1F6F8B', function: '#2B4C7E',
+  operator: '#6A6759', property: '#8F6420', punctuation: '#7A776B', added: '#2F7D3B', removed: '#A63A32' }
+export const monoColors: Record<Kind, string> = {
+  keyword: '#000000', string: '#2B2B2B', comment: '#767676', number: '#1A1A1A', type: '#111111', function: '#000000',
+  operator: '#444444', property: '#222222', punctuation: '#555555', added: '#1A1A1A', removed: '#1A1A1A' }
+// The ink of a kind on a paper: Warm Paper and Charcoal Ink have one each, the others one that is the same by day.
+export const codeInk = (kind: Kind, look: Look | boolean) => { const name = lookName(look)
+  return name === 'kami' ? kamiColors[kind] : name === 'mono' ? monoColors[kind] :
+    codeColors[kind][+(name === 'dark')] }
+const italic = (kind: string) => kind === 'comment' ? ' italic' : ''
 const classes = Object.fromEntries(Object.entries(codeColors).map(([kind, [light, dark]]) =>
-  [kind, `text-[${light}] dark:text-[${dark}]${kind === 'comment' ? ' italic' : ''}`])) as Record<Kind, string>
+  [kind, `text-[${light}] dark:text-[${dark}]${italic(kind)}`])) as Record<Kind, string>
+// Kami Editorial is a light paper: its ink stands in for the light one, and the dark paper is still Charcoal Ink's.
+const kamiClasses = Object.fromEntries(Object.entries(codeColors).map(([kind, [, dark]]) =>
+  [kind, `text-[${kamiColors[kind as Kind]}] dark:text-[${dark}]${italic(kind)}`])) as Record<Kind, string>
 type Family = 'c' | 'py' | 'sh' | 'pwsh' | 'json' | 'yaml' | 'toml' | 'xml' | 'css' | 'sql' | 'md' | 'diff'
 type Language = { id: string; label: string; family: Family; keywords: Set<string>; types: Set<string>
   literals: Set<string>; capitalTypes?: boolean; hash?: boolean; backtick?: 'template' | 'raw'; jsx?: boolean
@@ -298,7 +314,7 @@ export const TOKEN_LIMIT = 600
 // plain, and so does what comes after 256 KiB of code. The tokens of the last 256 blocks colored are kept by text
 // and language, so scrolling back and recoloring after an edit scan only what changed.
 // `scans` counts the blocks it had to scan, for a check that the same blocks again are not scanned again.
-export function createHighlighter(limit = TOKEN_LIMIT) {
+export function createHighlighter(limit = TOKEN_LIMIT, kami: () => boolean = () => false) {
   const kept = new Map<string, Token[]>()
   function tokensOf(part: Part) { const key = String(part.language).toLowerCase() + '\n' + part.text
     let tokens = kept.get(key); if (tokens) kept.delete(key)
@@ -311,7 +327,9 @@ export function createHighlighter(limit = TOKEN_LIMIT) {
       const start = part.from ?? 0, end = part.to ?? part.text.length
       for (const [from, to, kind] of tokensOf(part)) { if (to > end || room <= 0) break
         if (from < start) continue
-        room--; out.push({ from: part.pos + from, to: part.pos + to, kind: 'inline', attrs: { class: classes[kind] } })
+        room--
+        out.push({ from: part.pos + from, to: part.pos + to, kind: 'inline',
+          attrs: { class: (kami() ? kamiClasses : classes)[kind] } })
       }
     }; return out.sort((a, b) => a.from! - b.from!)
   }; decorate.scans = 0; return decorate

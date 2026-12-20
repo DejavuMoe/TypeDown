@@ -317,7 +317,15 @@ test('settings are validated the same way from storage and from the panel', () =
   expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244,
     showFiles: true, showOutline: true, autoSave: true, restore: true, lineHeight: 2.2, embedImages: 'ask',
     imageTheme: 'paper', remoteImages: true, openLinks: true, showHidden: false,
-    keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' } })
+    keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
+    exportAsk: true })
+  // The new papers and templates are checked the same way: a name that is none of them falls back.
+  loadPreferences('{"appearance":"kami","systemLight":"kami","exportTemplate":"social","exportAsk":false}')
+  expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate, prefs().exportAsk]).toEqual(['kami', 'kami',
+    'social', false])
+  loadPreferences('{"appearance":"washi","systemLight":"dark","exportTemplate":"poster"}')
+  expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate, prefs().exportAsk]).toEqual(['system', 'light',
+    'editorial', true])
   // The one sidebar of 0.1.7 becomes the files', and a switch that is not a boolean keeps its default.
   loadPreferences('{"showSide":false,"remoteImages":"no","openLinks":false,"showHidden":1}')
   expect([prefs().showFiles, prefs().showOutline, prefs().remoteImages, prefs().openLinks, prefs().showHidden])
