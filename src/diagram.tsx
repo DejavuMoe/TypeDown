@@ -179,6 +179,11 @@ function claim(props: RichNodeViewProps, value: string) { const o = opening
   if (!o?.key || o.key !== keyOf(props) || o.type !== props.node.type || o.value !== value || Date.now() > o.until)
     return false; opening = undefined; return true
 }
+// The attribute as the document holds it now. A node view's props follow an update a moment later, so a second
+// commit in the same turn (a field's blur, then Done) would otherwise put the same text in again, as a change.
+function stored(props: RichNodeViewProps, attr: string) {
+  const pos = props.getPos(); return pos == null ? undefined : String(props.editor.nodeAt(pos)?.attrs?.[attr] ?? '')
+}
 const press = 'cursor-pointer rounded-lg transition duration-[130ms] focus-visible:ring-2 focus-visible:ring-primary/45'
 function Button(p: { id: string; label: string; icon?: IconName; primary?: boolean; onPress: () => void }) {
   return <View testID={p.id} role="button" accessibilityLabel={p.label} onPress={() => p.onPress()}
@@ -225,8 +230,8 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
       if (next.ok) good.set(next) }, fine ? 220 : 120) })
   const clean = (text: string) => text.replace(/\s+$/, '')
   // What is typed goes in while the card is open: on Done, and before anything reads the document.
-  function keep() { const next = clean(draft())
-    if (open() && next && next !== source() && props.getPos() != null) props.updateAttributes({ [card.attr]: next }) }
+  function keep() { const next = clean(draft()), now = stored(props, card.attr)
+    if (open() && next && now != null && next !== now) props.updateAttributes({ [card.attr]: next }) }
   function begin() { if (!editable) return showSource.update(on => !on)
     draft.set(source()); preview.set(shown()); good.set(shown().ok ? shown() : undefined); open.set(true) }
   function done() { if (!open()) return; const next = clean(draft())
@@ -301,8 +306,8 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
   const open = signal(editable && claim(props, tex())), draft = signal(tex())
   const preview = computed(() => formula(draft(), false, dark(), size()))
   const clean = (text: string) => text.replace(/\s*\n\s*/g, ' ').trim()
-  function keep() { const next = clean(draft())
-    if (open() && editable && next && next !== tex() && props.getPos() != null) props.updateAttributes({ tex: next }) }
+  function keep() { const next = clean(draft()), now = stored(props, 'tex')
+    if (open() && editable && next && now != null && next !== now) props.updateAttributes({ tex: next }) }
   function done() { if (!open()) return; const next = clean(draft())
     if (editable && props.getPos() != null) { if (next) keep(); else props.deleteNode() }
     open.set(false); if (editable) props.editor.focus()
