@@ -11,7 +11,9 @@ export type Drawn = { ok: true; svg: string; width: number; height: number; kind
   { ok: false; error: string }
 export const DIAGRAM_SOURCE_LIMIT = 32 << 10, DIAGRAM_SIZE_LIMIT = 4096, DIAGRAMS_PER_DOCUMENT = 32
 // Labels are set in a face with Chinese and Latin alike, the system's own first; one without any draws in its sans.
-const os = platform.os, svgFamily = [...cjkFaces, os === 'windows' ? 'Segoe UI' : os === 'macos' ? 'Helvetica Neue' :
+// The list is made when it is first needed: the formulas' module, which names those faces, may still be loading.
+const os = platform.os; let faces: string | undefined
+const svgFamily = () => faces ??= [...cjkFaces, os === 'windows' ? 'Segoe UI' : os === 'macos' ? 'Helvetica Neue' :
   'DejaVu Sans', 'sans-serif'].join(', ')
 const svgMono = os === 'windows' ? 'Consolas, Microsoft YaHei UI, monospace' : os === 'macos' ?
   'Menlo, PingFang SC, monospace' : 'DejaVu Sans Mono, Noto Sans CJK SC, monospace'
@@ -42,7 +44,7 @@ function measurer(): TextMeasurer | undefined {
     const z = style & 24 ? size * 0.75 : size, key = `${style}/${z}/${text}`, known = widths.get(key)
     // Measured sixteen times as large: the text engine answers in whole points.
     if (known != null) return known; ctx.font = `${style & 2 ? 'italic ' : ''}${style & 1 ? '700 ' : ''}${z * 16}px ` +
-      quoted(style & 4 ? svgMono : svgFamily); const width = ctx.measureText(text).width / 16
+      quoted(style & 4 ? svgMono : svgFamily()); const width = ctx.measureText(text).width / 16
     if (widths.size > 8192) widths.clear(); widths.set(key, width); return width
   } } : undefined
 }
@@ -83,7 +85,7 @@ export function concreteSvg(svg: string, dark: boolean, size?: { width: number; 
   for (const decl of declared.split(';')) { const at = decl.indexOf(':'); if (at < 0) continue
     const name = decl.slice(0, at).trim(), value = decl.slice(at + 1).trim()
     if (name.startsWith('--')) vars.set(name, expand(value, vars, dark)); else own[name] = value }
-  const family = expand(own['font-family'] ?? '', vars, dark) || svgFamily
+  const family = expand(own['font-family'] ?? '', vars, dark) || svgFamily()
   const px = /([\d.]+)px/.exec(own.font ?? '')?.[1] ?? '16', color = expand(own.color ?? '', vars, dark) || ink(dark)
   let root = expand(head.replace(/ style="[^"]*"/, ''), vars, dark).replace(/\s(on[\w-]*)="[^"]*"/gi, '')
     .replace(/>$/, ` font-family="${family.replace(/"/g, "'")}" font-size="${px}" color="${color}">`)
@@ -129,7 +131,7 @@ function drawDiagram(source: string, dark: boolean, idPrefix: string): Drawn {
   if (!source.trim()) return { ok: false, error: t('图表是空的', 'The diagram is empty') }
   if (bytes(source) > DIAGRAM_SOURCE_LIMIT)
     return { ok: false, error: t('图表源码超过 32 KiB', 'The diagram source is over 32 KiB') }
-  try { const out = render(source, { measurer: measurer(), fontFamily: svgFamily, fontFamilyMono: svgMono, idPrefix,
+  try { const out = render(source, { measurer: measurer(), fontFamily: svgFamily(), fontFamilyMono: svgMono, idPrefix,
       images: false, links: false, responsive: false, limit: DIAGRAM_SOURCE_LIMIT, outputLimit: 4 << 20 })
     if (!(out.width > 0 && out.height > 0) || out.width > DIAGRAM_SIZE_LIMIT || out.height > DIAGRAM_SIZE_LIMIT)
       return { ok: false, error: t('图表超过 4096 × 4096', 'The diagram is larger than 4096 × 4096') }

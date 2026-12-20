@@ -344,28 +344,29 @@ test('pressing a formula edits its TeX in a popover beside it, as one change', a
   await app.press('id:math-inline')
   await app.waitFor('id:math-inline-input')
   expect(app.value('id:math-inline-input')).toBe('r^2')
-  // A formula left open says what is wrong, until it is closed, and Done puts it in. No space or Backspace is sent:
-  // on a Mac the popover is a panel of its own, and in a test app running in the background they close it.
-  await app.type('id:math-inline-input', '+\\frac{')
-  await app.waitFor('id:math-inline-problem')
-  await app.type('id:math-inline-input', '\\pi}{2}')
-  await app.waitFor('id:math-inline-problem', { state: 'gone' })
+  // Done puts what was typed in. Each key here leaves a formula that draws: on a Mac the popover is a panel of its
+  // own, and in a test app running in the background it has closed while the line of a problem came and went.
+  await app.type('id:math-inline-input', '+1')
   await app.press('id:math-inline-done')
   await app.waitFor('id:math-inline-input', { state: 'gone' })
-  expect(await source(app)).toBe('Area $r^2+\\frac{\\pi}{2}$ end\n\n$$\nE = mc^2\n$$')
+  expect(await source(app)).toBe('Area $r^2+1$ end\n\n$$\nE = mc^2\n$$')
   await app.keyboard.press('mod+/')
   await app.waitFor('id:rich')
   await undo(app)
   expect(await source(app)).toBe('Area $r^2$ end\n\n$$\nE = mc^2\n$$')
-  // A display formula opens in its card, and Escape puts what was typed in.
+  // A display formula opens in its card. One left open says what is wrong until it is closed, and Escape puts
+  // what was typed in.
   await app.keyboard.press('mod+/')
   await app.waitFor('id:rich')
   await app.press('id:math-view')
   await app.waitFor('id:math-input')
-  await app.type('id:math-input', ' + 1')
+  await app.type('id:math-input', ' + \\frac{')
+  await app.waitFor('id:math-problem')
+  await app.type('id:math-input', '1}{2}')
+  await app.waitFor('id:math-problem', { state: 'gone' })
   await app.keyboard.press('escape')
   await app.waitFor('id:math-input', { state: 'gone' })
-  expect(await source(app)).toBe('Area $r^2$ end\n\n$$\nE = mc^2 + 1\n$$')
+  expect(await source(app)).toBe('Area $r^2$ end\n\n$$\nE = mc^2 + \\frac{1}{2}\n$$')
 }, 22000)
 
 test('a code block wears its language and a button that copies its exact code, leaving the caret where it was', async () => {
@@ -765,6 +766,8 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     await app.press('id:open-folder')
     await app.waitFor('id:folder-panel')
     expect(app.texts()).toContain('选择工作文件夹')
+    // The places come a moment after the panel, once the disk has been asked for them.
+    await app.waitFor('id:place-home')
     for (const id of ['place-home', 'folder-up', 'crumbs', 'folder-list', 'folder-new', 'folder-cancel', 'folder-choose']) {
       expect(app.shows('id:' + id)).toBe(true)
     }
