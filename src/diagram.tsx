@@ -1,116 +1,342 @@
-import { Canvas, OffscreenCanvas, Scroll, Text, colorScheme, computed, token,
-  type CanvasRenderingContext2D as Context } from 'nsh'; import { t } from './commands'
-type Point = [number, number]; type Palette = { ink: string; paper: string; line: string; hues: string[] }
-const light = '#257de0 #f47230 #00b894 #f2a600 #ee7fac #008a17 #6a4ce2 #ec4647'.split(' ')
-const dark = '#338ced #e76624 #00a888 #d28e05 #e24d8b #0aac23 #9887ef #eb6263'.split(' ')
-const id = String.raw`[\w.\p{L}]+`, label = String.raw`(?:\[([^\]]+)\]|\(([^)]+)\)|\{([^}]+)\})?`
-const step = new RegExp(String.raw`^(${id})${label}\s*(?:(-->|-\.->|==>)\s*(?:\|([^|]*)\|\s*)?|$)`, 'u')
-const actor = new RegExp(String.raw`^(?:participant|actor)\s+(${id})(?:\s+as\s+(.+))?$`, 'u')
-const message = new RegExp(String.raw`^(${id})\s*(--?)(?:>>|>|\)|x)[+-]?\s*(${id})\s*:\s*(.*)$`, 'u')
-const slice = /^"([^"]{1,160})"\s*:\s*(\d+(?:\.\d+)?)$/
-const kinds = new RegExp(String.raw`^(?:(sequenceDiagram)|(pie)(?:\s+showData)?(?:\s+title\s+(.+))?|` +
-  String.raw`(?:graph|flowchart)\s+(LR|RL|TB|TD|BT))$`, 'i')
-function stroke(ctx: Context, points: Point[], dash: number[] = []) {
-  ctx.beginPath(); points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.setLineDash(dash)
-  ctx.stroke() }; function head(ctx: Context, p: Palette, x: number, y: number, a: number) { ctx.beginPath()
-  ctx.moveTo(x, y); for (const d of [-0.42, 0.42]) ctx.lineTo(x - 10 * Math.cos(a + d), y - 10 * Math.sin(a + d))
-  ctx.fillStyle = p.line
-  ctx.fill(); ctx.fillStyle = p.ink
-}; function card(ctx: Context, p: Palette, x: number, y: number, text: string) {
-  const l = x - 55, r = x + 55, top = y - 17, bottom = y + 17
-  ctx.beginPath(); ctx.moveTo(l + 8, top)
-  for (const [a, b, c, d] of [[r, top, r, bottom], [r, bottom, l, bottom], [l, bottom, l, top], [l, top, r, top]])
-    ctx.arcTo(a, b, c, d, 8); for (const fill of [p.paper, p.line.slice(0, 7) + '1f']) { ctx.fillStyle = fill
-    ctx.fill() }; ctx.setLineDash([]); ctx.stroke(); ctx.fillStyle = p.ink
-  ctx.fillText(text, x, y + 5, 98)
-}; function start(ctx: Context, p: Palette, width: number, height: number, title = '') {
-  Object.assign(ctx, { font: '600 14px sans-serif', textAlign: 'center', lineWidth: 1.5, fillStyle: p.paper })
-  ctx.fillRect(0, 0, width, height); Object.assign(ctx, { fillStyle: p.ink, strokeStyle: p.line })
-  ctx.fillText(title, width / 2, 24, width - 32); ctx.font = '13px sans-serif'
-}; export function layoutDiagram(source: string) {
-  const [header = '', ...rows] = source.split(/[\r\n;]+/).map(s => s.trim()).filter(s => s && !s.startsWith('%%'))
-  const kind = kinds.exec(header), names: string[] = [], ids = new Map<string, number>()
-  const edges: { from: number; to: number; label: string; dashed: boolean }[] = []
-  if (source.length > 16384 || !kind || !rows.length || rows.length > 160) return
-  function node(id: string, label?: string) { const index = ids.get(id) ?? names.push(id) - 1; ids.set(id, index)
-    if (label) names[index] = label.replace(/^(?:"([^"]*)"|\(([^()]*)\)|\[([^[\]]*)\])$/, '$1$2$3'); return index
-  }; const fits = (width: number, height: number) => width <= 4096 && height <= 4096 && width * height <= 2500000
-  if (kind[2]) {
-    const title = kind[3] ?? (/^title\s/i.test(rows[0]) ? rows.shift()!.slice(6).trim() : ''), top = title ? 36 : 0
-    const parts = rows.map(row => slice.exec(row)!), total = parts.reduce((sum, m) => sum + Number(m?.[2]), 0)
-    const height = top + Math.max(200, 28 + 26 * parts.length), y = (top + height) / 2
-    if (!(total > 0) || parts.length > 8 || title.length > 160) return
-    return { width: 480, height, names: parts.map(m => m[1]), edges, draw(ctx: Context, p: Palette) {
-      start(ctx, p, 480, height, title); ctx.textAlign = 'left'; parts.reduce((from, [, name, value], i) => {
-        const to = from + +value / total * Math.PI * 2, row = y - 13 * parts.length + 26 * i
-        Object.assign(ctx, { fillStyle: p.hues[i], strokeStyle: p.paper, lineWidth: 2 }); ctx.beginPath()
-        ctx.moveTo(116, y); ctx.arc(116, y, 84, from, to); ctx.closePath()
-        ctx.fill(); if (parts.length > 1) ctx.stroke(); ctx.fillRect(236, row + 7, 12, 12); ctx.fillStyle = p.ink
-        ctx.fillText(`${name}  ${Math.round(+value / total * 1000) / 10}%`, 258, row + 18, 206); return to
-      }, -Math.PI / 2)
-    } } }; for (const row of rows) { const a = kind[1] && actor.exec(row), m = kind[1] && message.exec(row)
-    let from = -1, arrow: (string | undefined)[] = []; if (a) node(a[1], a[2])
-    else if (m) edges.push({ from: node(m[1]), to: node(m[3]), label: m[4], dashed: m[2] === '--' })
-    else if (kind[1]) return
-    else for (let rest = row, s = step.exec(rest); rest; rest = rest.slice(s![0].length), s = step.exec(rest)) {
-      if (!s) return; const to = node(s[1], s[2] ?? s[3] ?? s[4])
-      if (from >= 0) edges.push({ from, to, label: arrow[1] ?? '', dashed: arrow[0] === '-.->' }); from = to
-      arrow = [s[5], s[6]] }; if (arrow[0]) return
-  }; const labels = [...names, ...edges.map(e => e.label)]
-  if (names.length > 48 || edges.length > 80 || labels.some(s => s.length > 160)) return; if (kind[1]) {
-    const width = 160 * names.length, height = 78 + 44 * edges.length, at = (i: number) => 80 + 160 * i
-    return edges.length && fits(width, height) ? { width, height, names, edges, draw(ctx: Context, p: Palette) {
-      start(ctx, p, width, height); names.forEach((name, i) => { ctx.strokeStyle = p.ink.slice(0, 7) + '55'
-        stroke(ctx, [[at(i), 48], [at(i), height - 12]], [3, 4]); ctx.strokeStyle = p.line
-        card(ctx, p, at(i), 31, name) }); edges.forEach(({ from, to, label, dashed }, i) => {
-        const x = at(from), end = at(to), y = 88 + 44 * i, self = from === to
-        stroke(ctx, self ? [[x, y - 14], [x + 36, y - 14], [x + 36, y], [x, y]] : [[x, y], [end, y]],
-        dashed ? [5, 4] : []); head(ctx, p, end, y, end > x ? 0 : Math.PI)
-        ctx.fillText(label, self ? x + 18 : (x + end) / 2, y - (self ? 20 : 7),
-          self ? 120 : Math.abs(end - x) - 16) }) } } : undefined
-  }; const rank = names.map(() => 0); for (let pass = 0; pass < names.length; pass++)
-    for (const e of edges) if (e.from < e.to) rank[e.to] = Math.max(rank[e.to], rank[e.from] + 1)
-  const via = edges.map(({ from, to }) => { const step = Math.sign(rank[to] - rank[from]), bends: number[] = []
-    if (rank.length + Math.abs(rank[to] - rank[from]) <= 256)
-      for (let r = rank[from] + step; step && r !== rank[to]; r += step) bends.push(rank.push(r) - 1); return bends
-  }); const across = /LR|RL/i.test(kind[4]), reverse = /RL|BT/i.test(kind[4]), depth = Math.max(...rank) + 1
-  const lanes = rank.map(n => rank.filter(v => v === n).length), breadth = Math.max(...lanes)
-  const width = 160 * (across ? depth : breadth), height = 90 * (across ? breadth : depth)
-  if (!fits(width, height)) return; const positions = rank.map((n, i): Point => {
-    const lane = rank.slice(0, i).filter(v => v === n).length + (breadth - lanes[i]) / 2
-    const layer = reverse ? depth - 1 - n : n
-    return [80 + 160 * (across ? layer : lane), 45 + 90 * (across ? lane : layer)]
-  }); function draw(ctx: Context, p: Palette) {
-    start(ctx, p, width, height); edges.forEach(({ from, to, label, dashed }, i) => {
-      const [x, y] = positions[from], [u, v] = positions[to], loop = from === to
-      const bends = via[i].map(k => positions[k]), [a, b] = bends.at(-1) ?? [x, y], mid = bends[bends.length >> 1]
-      const factor = Math.max(Math.abs(u - a) / 55, Math.abs(v - b) / 17)
-      const tip: Point = loop ? [x + 20, y + 17] : [u - (u - a) / factor, v - (v - b) / factor]
-      stroke(ctx, loop ? [[x, y - 6], [x + 75, y - 6], [x + 75, y + 28], [x + 20, y + 28], tip] :
-        [[x, y], ...bends, tip], dashed ? [4, 4] : [])
-      head(ctx, p, ...tip, loop ? -Math.PI / 2 : Math.atan2(v - b, u - a))
-      const cx = loop ? x + 48 : mid?.[0] ?? (x + u) / 2
-      const cy = loop ? y + 38 : mid?.[1] ?? (v === y ? y - 28 : (y + v) / 2)
-      const patch = label && Math.min(ctx.measureText(label).width, 120) + 8
-      ctx.fillStyle = p.paper; if (patch) ctx.fillRect(cx - patch / 2, cy - 9, patch, 18); ctx.fillStyle = p.ink
-      ctx.fillText(label, cx, cy + 4.5, 120) }); names.forEach((name, i) => card(ctx, p, ...positions[i], name))
-  }; return { width, height, draw, names, edges } }; export async function diagramImage(source: string) {
-  const scene = layoutDiagram(source)
-  if (!scene || scene.width > 960 || scene.height > 1440 || scene.width * scene.height > 1e6) return
-  try { const canvas = new OffscreenCanvas(scene.width, scene.height)
-    scene.draw(canvas.getContext('2d'), { ink: '#162133', paper: '#fff', line: '#225483', hues: light })
-    const blob = await canvas.convertToBlob({ type: 'image/png', scale: 2 })
-    return blob.type === 'image/png' && blob.size <= 4 << 20 ? new Uint8Array(await blob.arrayBuffer()) : undefined
-  } catch { return } }; export function Diagram(p: { source: string; maxHeight?: number }) {
-  const scene = computed(() => layoutDiagram(p.source))
-  const paint = (ctx: Context) => scene()?.draw(ctx, { ink: token('foreground'), paper: token('background'),
-    line: token('primary'), hues: colorScheme() === 'dark' ? dark : light })
-  const kept = <Text role="status" class="text-sm text-muted-foreground">
-    {t('图表保留为源码', 'Diagram kept as source')}</Text>; return <If when={scene()} else={kept}>
-    {() => { const s = scene()!
-      return <Scroll testID="diagram-preview" class="self-stretch"
-        style={{ height: Math.min(s.height, p.maxHeight ?? 360) }}>
-        <Scroll horizontal style={{ height: s.height }}>
-          <Canvas accessible role="image" accessibilityLabel={s.names.join(', ')} testID="diagram-canvas"
-            style={{ width: s.width, height: s.height }} draw={paint} /></Scroll></Scroll>
-    }}</If> }
+import { Image, OffscreenCanvas, Text, View, cleanup, colorScheme, computed, effect, keymap, platform, signal,
+  type CanvasRenderingContext2D as Context, type JSX } from 'nsh'
+import { Input, Popover, type RichEditorSession as Editor, type RichNodeViewProps } from 'nsh/base'
+import { mono, prefs, t } from './commands'; import { icons, type IconName } from './icons'
+import { renderMathSvg } from './math'; import { PeleError, render, type TextMeasurer } from './vendor/pele.js'
+// Mermaid diagrams are drawn by pele as SVG and made concrete here: every CSS variable becomes the paper's own
+// color, and nothing that could load, link or run stays in the picture. The editor, the reader and the exports
+// all show the same picture of the same source.
+export type Drawn = { ok: true; svg: string; width: number; height: number; kind: string } |
+  { ok: false; error: string }
+export const DIAGRAM_SOURCE_LIMIT = 32 << 10, DIAGRAM_SIZE_LIMIT = 4096, DIAGRAMS_PER_DOCUMENT = 32
+const os = platform.os, svgFamily = os === 'windows' ? 'Microsoft YaHei UI, Segoe UI, sans-serif' :
+  os === 'macos' ? 'PingFang SC, Helvetica Neue, sans-serif' : 'Noto Sans CJK SC, Noto Sans SC, DejaVu Sans, sans-serif'
+const svgMono = os === 'windows' ? 'Consolas, Microsoft YaHei UI, monospace' : os === 'macos' ?
+  'Menlo, PingFang SC, monospace' : 'DejaVu Sans Mono, Noto Sans CJK SC, monospace'
+const weights = { '--pele-title-weight': '600', '--pele-heading-weight': '600', '--pele-bold-weight': '700',
+  '--pele-radius': '6px' }
+// Paper and ink of the two themes, with muted hues for the series a chart cycles through.
+export const diagramPalettes = {
+  light: { ...weights, '--pele-bg': '#FAF9F5', '--pele-fg': '#25282D', '--pele-muted': '#676C75',
+    '--pele-line': '#5C626B', '--pele-surface': '#F1EFE9', '--pele-surface-alt': '#E8E5DC',
+    '--pele-border': '#E4E1D8', '--pele-accent': '#4A6FA5', '--pele-critical': '#C0533F', '--pele-error': '#C0533F',
+    '--pele-fg-on-light': '#25282D', '--pele-fg-on-dark': '#FFFFFF', ...series(['#5B7FB0', '#C98B4A', '#6A9F72',
+      '#C46A6A', '#8C74B8', '#4E9AA3', '#B08A63', '#8E9196']) },
+  dark: { ...weights, '--pele-bg': '#16181C', '--pele-fg': '#E3E5E8', '--pele-muted': '#9AA1AB',
+    '--pele-line': '#9AA1AB', '--pele-surface': '#1E2126', '--pele-surface-alt': '#262A31',
+    '--pele-border': '#2C3038', '--pele-accent': '#7AA2F7', '--pele-critical': '#E07A66', '--pele-error': '#E07A66',
+    '--pele-fg-on-light': '#16181C', '--pele-fg-on-dark': '#F4F5F7', ...series(['#7FA3D6', '#E0A869', '#86BC8E',
+      '#E08A8A', '#A994D6', '#6FBAC2', '#CBA67F', '#A9ACB2']) } }
+function series(hues: string[]) { return Object.fromEntries(hues.map((hue, i) => [`--pele-series-${i + 1}`, hue])) }
+const ink = (dark: boolean) => dark ? '#E3E5E8' : '#25282D'
+const quoted = (family: string) => family.split(',').map(name => name.trim()).map(name =>
+  /\s/.test(name) ? `"${name}"` : name).join(', ')
+let ruler: Context | null | undefined; const widths = new Map<string, number>()
+// Labels are measured by the platform's text engine in the family the picture names, so boxes fit their words.
+function measurer(): TextMeasurer | undefined {
+  if (ruler === undefined) try { ruler = new OffscreenCanvas(4, 4).getContext('2d'); ruler.font = '16px sans-serif'
+    if (!(ruler.measureText('MMMM').width > 0)) ruler = null } catch { ruler = null }
+  const ctx = ruler; return ctx ? { width(text, size, style) {
+    const z = style & 24 ? size * 0.75 : size, key = `${style}/${z}/${text}`, known = widths.get(key)
+    // Measured sixteen times as large: the text engine answers in whole points.
+    if (known != null) return known; ctx.font = `${style & 2 ? 'italic ' : ''}${style & 1 ? '700 ' : ''}${z * 16}px ` +
+      quoted(style & 4 ? svgMono : svgFamily); const width = ctx.measureText(text).width / 16
+    if (widths.size > 8192) widths.clear(); widths.set(key, width); return width
+  } } : undefined
+}
+const bytes = (s: string) => { let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i)
+  n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c < 0xdc00 ? (i++, 4) : 3 }; return n }
+function topLevel(text: string) { const parts: string[] = []; let depth = 0, from = 0
+  for (let i = 0; i < text.length; i++) { const c = text[i]; if (c === '(') depth++; else if (c === ')') depth--
+    else if (c === ',' && !depth) { parts.push(text.slice(from, i)); from = i + 1 } }
+  parts.push(text.slice(from)); return parts.map(part => part.trim())
+}
+const hex = (c: string) => { const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c.trim()); if (!m) return
+  const h = m[1].length === 3 ? [...m[1]].map(d => d + d).join('') : m[1]
+  return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)) }
+function mix(args: string[]) { // color-mix(in srgb, A p%, B q%)
+  const [a, b] = args.slice(1).map(arg => /^(\S+)(?:\s+([\d.]+)%)?$/.exec(arg))
+  const ca = a && hex(a[1]), cb = b && hex(b[1])
+  if (!ca || !cb) return a?.[1] ?? ''; const p = a[2] != null ? +a[2] / 100 : b[2] != null ? 1 - +b[2] / 100 : 0.5
+  return '#' + ca.map((v, i) => Math.round(v * p + cb[i] * (1 - p)).toString(16).padStart(2, '0')).join('')
+}
+// CSS functions in a value, resolved: var() to the palette, light-dark() to the theme, color-mix() to a color.
+function expand(text: string, vars: Map<string, string>, dark: boolean, depth = 0): string {
+  const call = /\b(var|color-mix|light-dark)\(/g; let out = '', at = 0
+  for (let m = call.exec(text); m; m = call.exec(text)) {
+    let end = call.lastIndex, level = 1; while (end < text.length && level) { const c = text[end++]
+      if (c === '(') level++; else if (c === ')') level-- }
+    const args = topLevel(text.slice(call.lastIndex, end - 1)), deeper = (s: string) =>
+      depth > 8 ? '' : expand(s, vars, dark, depth + 1); out += text.slice(at, m.index)
+    out += m[1] === 'var' ? vars.get(args[0]) ?? deeper(args.slice(1).join(',')) : m[1] === 'light-dark' ?
+      deeper(args[dark ? 1 : 0] ?? '') : mix(args.map(deeper)); at = call.lastIndex = end
+  }; return out + text.slice(at)
+}
+// The picture pele drew, with concrete colors and nothing in it that loads, links or runs. Given a size, the
+// root is that many points wide and high, over the view box it was drawn in.
+export function concreteSvg(svg: string, dark: boolean, size?: { width: number; height: number }) {
+  const close = svg.indexOf('>'); if (!svg.startsWith('<svg') || close < 0) return
+  const head = svg.slice(0, close + 1), vars = new Map<string, string>(Object.entries(diagramPalettes[dark ?
+    'dark' : 'light'])), declared = / style="([^"]*)"/.exec(head)?.[1] ?? '', own: Record<string, string> = {}
+  for (const decl of declared.split(';')) { const at = decl.indexOf(':'); if (at < 0) continue
+    const name = decl.slice(0, at).trim(), value = decl.slice(at + 1).trim()
+    if (name.startsWith('--')) vars.set(name, expand(value, vars, dark)); else own[name] = value }
+  const family = expand(own['font-family'] ?? '', vars, dark) || svgFamily
+  const px = /([\d.]+)px/.exec(own.font ?? '')?.[1] ?? '16', color = expand(own.color ?? '', vars, dark) || ink(dark)
+  let root = expand(head.replace(/ style="[^"]*"/, ''), vars, dark).replace(/\s(on[\w-]*)="[^"]*"/gi, '')
+    .replace(/>$/, ` font-family="${family.replace(/"/g, "'")}" font-size="${px}" color="${color}">`)
+  if (size) { const box = /\sviewBox="[^"]*"/.test(root) ? '' : ` viewBox="0 0 ${size.width} ${size.height}"`
+    root = root.replace(/\s(?:width|height)="[^"]*"/g, '').replace(/^<svg\b/,
+      `<svg width="${size.width}" height="${size.height}"${box}`) }
+  let body = expand(svg.slice(close + 1), vars, dark)
+    .replace(/<(script|style|foreignObject|iframe|image|video|audio)\b[\s\S]*?(?:\/>|<\/\1\s*>)/gi, '')
+    .replace(/<a\b[^>]*>/gi, '<g>').replace(/<\/a\s*>/gi, '</g>')
+  // Attribute values only: text in labels is escaped by pele, so `="` never starts inside one.
+  body = body.replace(/\s([\w:-]+)="([^"]*)"/g, (all, name: string, value: string) => {
+    if (/^on/i.test(name) || /href$/i.test(name) && !value.startsWith('#')) return ''
+    if (/url\(\s*(?!#)/i.test(value)) value = value.replace(/url\(\s*(?!#)[^)]*\)/gi, 'none')
+    if (name !== 'style') return value === '' ? '' : ` ${name}="${value}"`
+    const corners: string[] = [], rest = value.split(';').filter(decl => {
+      const m = /^\s*(rx|ry)\s*:\s*([\d.]+)(?:px)?\s*$/.exec(decl); if (m) corners.push(` ${m[1]}="${m[2]}"`)
+      return !m && decl.trim() !== '' })
+    return corners.join('') + (rest.length ? ` style="${rest.join(';')}"` : '')
+  })
+  const result = root + body; return /\bvar\(|<script|<foreignObject/i.test(result) ? undefined : result
+}
+// Why a source was not drawn, in a line: the parser's own report names the line and what it met there.
+function problem(e: unknown) {
+  if (!(e instanceof PeleError)) return t('图表无法绘制', 'The diagram cannot be drawn')
+  if (e.code === 'unsupported-diagram') return t('不支持的图表类型', 'Unsupported diagram type')
+  if (e.code === 'limit') return t('图表超过了绘制上限', 'The diagram is over the drawing limits')
+  const first = e.message.split('\n')[0].trim(), got = /got '([^']+)'/.exec(e.message)?.[1] ?? ''
+  const near = /^(?:EOF|\$end)$/.test(got) ? t('：源码没有写完', ': the source ends too early') :
+    /^(?:NEWLINE|NL|SPACELINE)$/.test(got) ? t('：这一行没有写完', ': the line is incomplete') : ''
+  const what = /^Lexical error/i.test(first) ? t('无法识别的写法', 'Unrecognized text') :
+    /^Parse error/i.test(first) ? t('语法错误', 'Syntax error') + near : first
+  return e.line > 0 ? t(`第 ${e.line} 行：${what}`, `Line ${e.line}: ${what}`) : what
+}
+const drawn = new Map<string, Drawn>()
+// The diagram of a Mermaid source for the light or dark paper, or why there is none. Recent ones are kept.
+export function renderMermaidSvg(source: string, dark = false, idPrefix = 'pele'): Drawn {
+  const key = `${+dark}${idPrefix}\n${source}`, known = drawn.get(key)
+  if (known) { drawn.delete(key); drawn.set(key, known); return known }
+  const result = drawDiagram(source, dark, idPrefix); drawn.set(key, result)
+  if (drawn.size > 64) drawn.delete(drawn.keys().next().value!); return result
+}
+function drawDiagram(source: string, dark: boolean, idPrefix: string): Drawn {
+  if (!source.trim()) return { ok: false, error: t('图表是空的', 'The diagram is empty') }
+  if (bytes(source) > DIAGRAM_SOURCE_LIMIT)
+    return { ok: false, error: t('图表源码超过 32 KiB', 'The diagram source is over 32 KiB') }
+  try { const out = render(source, { measurer: measurer(), fontFamily: svgFamily, fontFamilyMono: svgMono, idPrefix,
+      images: false, links: false, responsive: false, limit: DIAGRAM_SOURCE_LIMIT, outputLimit: 4 << 20 })
+    if (!(out.width > 0 && out.height > 0) || out.width > DIAGRAM_SIZE_LIMIT || out.height > DIAGRAM_SIZE_LIMIT)
+      return { ok: false, error: t('图表超过 4096 × 4096', 'The diagram is larger than 4096 × 4096') }
+    const width = Math.ceil(out.width), height = Math.ceil(out.height)
+    const svg = concreteSvg(out.svg, dark, { width, height })
+    return svg ? { ok: true, svg, width, height, kind: out.type } :
+      { ok: false, error: t('图表无法绘制', 'The diagram cannot be drawn') }
+  } catch (e) { return { ok: false, error: problem(e) } }
+}
+const kinds: Record<string, [string, string]> = { flowchart: ['流程图', 'Flowchart'], sequence: ['时序图', 'Sequence'],
+  class: ['类图', 'Class'], state: ['状态图', 'State'], er: ['实体关系图', 'ER'], pie: ['饼图', 'Pie'],
+  gantt: ['甘特图', 'Gantt'], gitGraph: ['Git 图', 'Git graph'], mindmap: ['思维导图', 'Mind map'],
+  timeline: ['时间线', 'Timeline'], journey: ['用户旅程', 'Journey'], xychart: ['XY 图表', 'XY chart'],
+  quadrantChart: ['象限图', 'Quadrant'], requirement: ['需求图', 'Requirement'], c4: ['C4 图', 'C4'],
+  sankey: ['桑基图', 'Sankey'], block: ['块图', 'Block'], packet: ['数据包图', 'Packet'], kanban: ['看板', 'Kanban'],
+  architecture: ['架构图', 'Architecture'], radar: ['雷达图', 'Radar'], treemap: ['矩形树图', 'Treemap'] }
+export const kindLabel = (kind: string) => kinds[kind] ? t(...kinds[kind]) : 'Mermaid'
+export const svgUrl = (svg: string) => 'data:image/svg+xml;utf8,' + encodeURIComponent(svg)
+// Formulas for the page: the paper's ink at the size of the text around them. Recent ones are kept.
+const formulas = new Map<string, ReturnType<typeof renderMathSvg>>()
+export function formula(tex: string, display: boolean, dark: boolean, size: number) {
+  const key = `${+display}${+dark}${size}\n${tex}`, known = formulas.get(key); if (known) return known
+  const result = renderMathSvg(tex, display, { ink: ink(dark) }, size); formulas.set(key, result)
+  if (formulas.size > 512) formulas.delete(formulas.keys().next().value!); return result
+}
+// A node view is given an editor object of its own, so a document is known by a key: its session is bound to
+// it, and its cards' extensions carry it in their options.
+const keys = new WeakMap<Editor, string>(); let made = 0
+export const documentKey = () => `doc-${++made}`
+export const bindDocument = (editor: Editor, key: string) => { keys.set(editor, key) }
+const keyOf = (props: RichNodeViewProps) => String((props.extension.options as { doc?: unknown })?.doc ?? '')
+// A card that is open keeps its text out of the document until it is done. A snapshot (saving, switching to
+// the source, exporting) takes that text in first, and so does a card that goes away while it is open, so
+// nothing typed there is ever left behind.
+const drafts = new Map<string, Set<() => void>>()
+export function flushDrafts(editor: Editor) { for (const flush of drafts.get(keys.get(editor) ?? '') ?? []) flush() }
+function holdDraft(key: string, flush: () => void) {
+  let held = drafts.get(key); if (!held) drafts.set(key, held = new Set()); held.add(flush)
+  cleanup(() => { try { flush() } catch { /* The document is gone with it. */ }
+    held.delete(flush); if (!held.size && drafts.get(key) === held) drafts.delete(key) })
+}
+// A node the app just inserted opens its editor as it appears.
+let opening: { key: string; type: string; value: string; until: number } | undefined
+export function openNext(editor: Editor, type: string, value: string) {
+  opening = { key: keys.get(editor) ?? '', type, value, until: Date.now() + 2000 } }
+function claim(props: RichNodeViewProps, value: string) { const o = opening
+  if (!o?.key || o.key !== keyOf(props) || o.type !== props.node.type || o.value !== value || Date.now() > o.until)
+    return false; opening = undefined; return true
+}
+const press = 'cursor-pointer rounded-lg transition duration-[130ms] focus-visible:ring-2 focus-visible:ring-primary/45'
+function Button(p: { id: string; label: string; icon?: IconName; primary?: boolean; onPress: () => void }) {
+  return <View testID={p.id} role="button" accessibilityLabel={p.label} onPress={() => p.onPress()}
+    class={`h-7 flex-row items-center gap-1.5 px-2.5 active:scale-[0.96] ${press}
+      ${p.primary ? 'bg-foreground hover:opacity-90' : 'hover:bg-accent'}`}>
+    <If when={p.icon}><Image src={icons[p.icon!]} class={`size-3.5 ${p.primary ? 'tint-background' :
+      'tint-muted-foreground'}`} /></If>
+    <Text class={`text-xs font-medium ${p.primary ? 'text-background' : 'text-muted-foreground'}`}>{p.label}</Text>
+  </View>
+}
+type Picture = { ok: true; url: string; width: number; height: number; label: string; baseline?: number } |
+  { ok: false; error: string }
+type Card = { id: 'diagram' | 'math'; attr: 'source' | 'tex'; title: () => string; empty: () => string
+  draw: (source: string, dark: boolean) => Picture }
+const diagramCard: Card = { id: 'diagram', attr: 'source', title: () => t('图表', 'Diagram'),
+  empty: () => t('输入 Mermaid 源码，例如 flowchart LR', 'Type Mermaid source, such as flowchart LR'),
+  draw(source, dark) { const d = renderMermaidSvg(source, dark)
+    return d.ok ? { ok: true, url: svgUrl(d.svg), width: d.width, height: d.height, label: kindLabel(d.kind) } : d } }
+const mathCard: Card = { id: 'math', attr: 'tex', title: () => t('公式', 'Formula'),
+  empty: () => t('输入 TeX 公式，例如 E = mc^2', 'Type a TeX formula, such as E = mc^2'),
+  draw(tex, dark) { const m = formula(tex, true, dark, Math.round(prefs().fontSize * 1.12))
+    return m.ok ? { ok: true, url: svgUrl(m.svg), width: m.width, height: m.height, label: 'TeX' } : m } }
+function Figure(p: { picture: Picture; room: number; id: string; dim?: boolean }) {
+  const scale = () => p.picture.ok ? Math.min(1, Math.max(40, p.room) / p.picture.width) : 1
+  return <If when={p.picture.ok}>
+    <Image testID={p.id} src={(p.picture as { url: string }).url}
+      accessibilityLabel={(p.picture as { label: string }).label}
+      style={{ width: (p.picture as { width: number }).width * scale(),
+        height: (p.picture as { height: number }).height * scale(), opacity: p.dim ? 0.45 : 1 }} />
+  </If>
+}
+// A diagram or a display formula as a card of the page. Pressing it opens its source in place with a preview
+// that follows the typing; Done, Escape or Mod+Enter put the source back into the document as one change.
+function SourceCard(props: RichNodeViewProps, card: Card) {
+  const editable = props.editor.isEditable, source = () => String(props.node.attrs[card.attr] ?? '')
+  const dark = () => colorScheme() === 'dark', open = signal(editable && claim(props, source()))
+  const draft = signal(source()), room = signal(0), showSource = signal(false)
+  const shown = computed(() => card.draw(source(), dark()))
+  const preview = signal<Picture>(shown()), good = signal<Picture | undefined>(shown().ok ? shown() : undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined, fine = true; cleanup(() => clearTimeout(timer))
+  // The preview follows the typing a moment later; while the source is broken it checks again sooner.
+  effect(() => { const text = draft(), theme = dark(); if (!open()) return; clearTimeout(timer)
+    timer = setTimeout(() => { const next = card.draw(text, theme); fine = next.ok; preview.set(next)
+      if (next.ok) good.set(next) }, fine ? 220 : 120) })
+  const clean = (text: string) => text.replace(/\s+$/, '')
+  // What is typed goes in while the card is open: on Done, and before anything reads the document.
+  function keep() { const next = clean(draft())
+    if (open() && next && next !== source() && props.getPos() != null) props.updateAttributes({ [card.attr]: next }) }
+  function begin() { if (!editable) return showSource.update(on => !on)
+    draft.set(source()); preview.set(shown()); good.set(shown().ok ? shown() : undefined); open.set(true) }
+  function done() { if (!open()) return; const next = clean(draft())
+    if (props.getPos() != null) { if (next) keep(); else props.deleteNode() }
+    open.set(false); props.editor.focus()
+  } if (editable) holdDraft(keyOf(props), keep)
+  function Editing() {
+    keymap.bind({ escape: done, 'mod+enter': done }, { scope: 'app', when: 'always', overFocused: true })
+    const picture = () => preview().ok ? preview() : good()
+    return <View class="gap-2.5 p-3">
+      <View class="flex-row items-center justify-between px-0.5">
+        <Text class="text-[11px] text-muted-foreground">{card.title()} · {t('编辑源码', 'Source')}</Text>
+        <Text class="text-[11px] text-muted-foreground">{keymap.label('mod+enter')} {t('完成', 'Done')}</Text>
+      </View>
+      <Input testID={card.id + '-input'} multiline autoFocus autoCorrect={false} autoCapitalize="none"
+        value={draft()} placeholder={card.empty()} accessibilityLabel={card.title()}
+        onChange={e => draft.set(e.value)} onBlur={keep}
+        class="min-h-[88px] rounded-lg border border-input bg-card px-3 py-2 text-[13px] text-foreground"
+        style={{ fontFamily: mono, lineHeight: 20 }} />
+      <If when={!preview().ok && draft().trim()}>
+        <Text testID={card.id + '-problem'} role="alert"
+          class="rounded-lg bg-warning/10 px-2.5 py-1.5 text-xs leading-5 text-warning">
+          {(preview() as { error: string }).error}</Text>
+      </If>
+      <If when={picture()}>
+        <View class="items-center py-1"><Figure id={card.id + '-preview'} picture={picture()!}
+          room={room() - 32} dim={!preview().ok} /></View>
+      </If>
+      <View class="flex-row justify-end">
+        <Button id={card.id + '-done'} primary label={t('完成', 'Done')} onPress={done} />
+      </View>
+    </View>
+  }
+  return <View testID={card.id + '-card'} onLayout={e => room.set(e.bounds.size.width)}
+    class={`group my-2.5 rounded-lg border transition duration-150 ${open() ? 'border-primary/50 bg-card' :
+      props.selected ? 'border-primary/40' : card.id === 'math' ? 'border-transparent hover:border-border' :
+      'border-border'}`}>
+    <If when={open()} else={<View>
+      <View testID={card.id + '-view'} role={editable ? 'button' : undefined}
+        accessibilityLabel={shown().ok ? (shown() as { label: string }).label : card.title()}
+        onPress={editable ? begin : undefined}
+        class={`min-h-[44px] items-center justify-center px-4 ${card.id === 'math' ? 'py-2' : 'py-4'}
+          ${editable ? 'cursor-pointer' : ''}`}>
+        <If when={shown().ok} else={<Text testID={card.id + '-problem'} class="self-stretch rounded-lg
+          bg-warning/10 px-2.5 py-1.5 text-xs leading-5 text-warning">{source().trim() ?
+          (shown() as { error: string }).error : card.empty()}</Text>}>
+          <Figure id={card.id + '-image'} picture={shown()} room={room() - 34} />
+        </If>
+      </View>
+      <If when={showSource() || !shown().ok && source().trim()}>
+        <Text testID={card.id + '-source'} class="mx-3 mb-3 rounded-lg bg-muted px-3 py-2 text-[13px]
+          text-foreground" style={{ fontFamily: mono, lineHeight: 20 }}>{source()}</Text>
+      </If>
+      <View class={`absolute right-2 top-2 flex-row items-center gap-0.5 rounded-lg border border-border
+        bg-popover/90 pl-2 transition duration-150 ${props.selected || showSource() ? 'opacity-100' :
+        'opacity-0 group-hover:opacity-100'}`}>
+        <Text class="text-[11px] text-muted-foreground">{shown().ok ? (shown() as { label: string }).label :
+          card.title()}</Text>
+        <Button id={card.id + '-edit'} icon={editable ? 'pencil' : 'code'}
+          label={editable ? t('编辑', 'Edit') : t('源码', 'Source')} onPress={begin} />
+      </View>
+    </View>}><Editing /></If>
+  </View>
+}
+export const DiagramCard = (props: RichNodeViewProps) => SourceCard(props, diagramCard)
+export const MathCard = (props: RichNodeViewProps) => SourceCard(props, mathCard)
+// A formula in a line of text, standing on the line's baseline. Pressing it opens a small editor beside it.
+export function MathInline(props: RichNodeViewProps): JSX.Element {
+  const editable = props.editor.isEditable, tex = () => String(props.node.attrs.tex ?? '')
+  const dark = () => colorScheme() === 'dark', size = () => prefs().fontSize
+  const shown = computed(() => formula(tex(), false, dark(), size()))
+  const open = signal(editable && claim(props, tex())), draft = signal(tex())
+  const preview = computed(() => formula(draft(), false, dark(), size()))
+  const clean = (text: string) => text.replace(/\s*\n\s*/g, ' ').trim()
+  function keep() { const next = clean(draft())
+    if (open() && editable && next && next !== tex() && props.getPos() != null) props.updateAttributes({ tex: next }) }
+  function done() { if (!open()) return; const next = clean(draft())
+    if (editable && props.getPos() != null) { if (next) keep(); else props.deleteNode() }
+    open.set(false); if (editable) props.editor.focus()
+  } if (editable) holdDraft(keyOf(props), keep)
+  const chip = <View testID="math-inline" role="button" accessibilityLabel={tex() || t('公式', 'Formula')}
+    class={`cursor-pointer rounded ${props.selected || open() ? 'bg-primary/15' : ''}`}
+    style={{ marginBottom: shown().ok ? -((shown() as { height: number }).height -
+      (shown() as { baseline: number }).baseline) : 0 }}>
+    <If when={shown().ok} else={<Text class="text-warning" style={{ fontFamily: mono, fontSize: size() - 2 }}>
+      {tex() ? `$${tex()}$` : t('公式', 'Formula')}</Text>}>
+      <Image src={shown().ok ? svgUrl((shown() as { svg: string }).svg) : ''} style={{
+        width: (shown() as { width: number }).width, height: (shown() as { height: number }).height }} />
+    </If>
+  </View>
+  return <Popover open={open()} trigger={chip} placement="bottom" align="start" offset={6}
+    onOpenChange={e => { if (e.open) { draft.set(tex()); open.set(true) } else done() }}
+    popupClass="w-[340px] gap-2 rounded-lg border border-border bg-popover p-2.5 shadow-lg"
+    popupStartingClass="translate-y-1 opacity-0">
+    <If when={editable} else={<Text class="text-[13px] text-foreground"
+      style={{ fontFamily: mono }}>{tex()}</Text>}>
+      <Input testID="math-inline-input" autoFocus autoCorrect={false} autoCapitalize="none" value={draft()}
+        accessibilityLabel={t('行内公式', 'Inline formula')} placeholder={t('TeX 公式', 'TeX formula')}
+        onChange={e => draft.set(e.value)} onSubmit={done} onBlur={keep}
+        class="h-8 rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground"
+        style={{ fontFamily: mono }} />
+      <View class="min-h-[44px] items-center justify-center rounded-lg bg-muted/60 px-2 py-2">
+        <If when={preview().ok} else={<Text testID="math-inline-problem" class="text-xs text-warning">
+          {draft().trim() ? (preview() as { error: string }).error : t('输入 TeX 公式', 'Type a TeX formula')}</Text>}>
+          <Image src={preview().ok ? svgUrl((preview() as { svg: string }).svg) : ''} style={{
+            width: (preview() as { width: number }).width, height: (preview() as { height: number }).height }} />
+        </If>
+      </View>
+      <View class="flex-row items-center justify-between">
+        <Text class="text-[11px] text-muted-foreground">{t('回车完成', 'Enter to finish')}</Text>
+        <Button id="math-inline-done" primary label={t('完成', 'Done')} onPress={done} />
+      </View>
+    </If>
+  </Popover>
+}

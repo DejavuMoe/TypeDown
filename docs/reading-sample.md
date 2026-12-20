@@ -6,6 +6,18 @@
 
 圆形湖泊的面积为 $A=\pi r^2$。我们把湖岸分成三段，记录每个观测点的水位[^1]。
 
+$$
+V \approx \frac{h}{3}\left(A_1 + A_2 + \sqrt{A_1 A_2}\right)
+$$
+
+```python
+from math import pi
+
+def area(r: float) -> float:
+    # 半径以米计
+    return pi * r ** 2
+```
+
 ```mermaid
 flowchart LR
  A[采样] --> B{数据有效？}

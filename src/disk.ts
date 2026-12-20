@@ -69,21 +69,31 @@ const pending = new Map<string, Promise<void>>(); function serial<T>(path: strin
   const key = normalize(path).normalize().toLowerCase(), task = (pending.get(key) ?? Promise.resolve()).then(fn)
   const done = task.then(() => {}, () => {}).finally(() => pending.get(key) === done && pending.delete(key))
   pending.set(key, done); return task
-} async function atomic(path: string, bytes: Uint8Array, verify?: () => Promise<void>) {
-  if (bytes.length > max) fail('ERR_OUT_OF_RANGE', 'File exceeds 8 MiB.')
+} async function atomic(path: string, bytes: Uint8Array, verify?: () => Promise<void>, limit = max) {
+  if (bytes.length > limit) fail('ERR_OUT_OF_RANGE', `File exceeds ${limit >> 20} MiB.`)
   const tmp = join(dirname(path), '.typedown-' + uniqueId() + '.tmp')
   if (await lstat(tmp).catch(missing)) conflict()
   const discard = (e: unknown) => unlink(tmp).catch(() => {}).then(() => Promise.reject(e))
   await writeFile(tmp, bytes).then(() => verify?.()).then(() => rename(tmp, path)).catch(discard)
-}; export async function saveFile(path: string, text: string, expected?: Stamp, current = () => true) {
-  const bytes = utf8.encode(valid(text)); return serial(check(path), async () => {
+}; export const EXPORT_LIMIT = 64 << 20
+// Where an export's target stands before it is replaced: its size and time only, since it may be larger than
+// any document and its bytes are never read.
+export async function exportStamp(path: string): Promise<Stamp | undefined> {
+  const info = await lstat(check(path)).catch(missing); if (info && !info.isFile()) fail('EINVAL', 'Expected a file.')
+  return info && { size: info.size, mtimeMs: info.mtimeMs, digest: '' }
+} // Text is a document and is checked as one. Bytes are an export: up to 64 MiB, its target checked by size
+// and time when its stamp has no digest.
+export async function saveFile(path: string, data: string | Uint8Array, expected?: Stamp, current = () => true) {
+  const binary = typeof data !== 'string', bytes = binary ? data : utf8.encode(valid(data))
+  return serial(check(path), async () => {
     await atomic(path, bytes, async () => { const info = await lstat(path).catch(missing)
       if (info ? !expected || !info.isFile() || !sameMeta(info, expected) : expected) conflict()
       if (info && process.platform !== 'windows' && !(info.mode & 0o222)) fail('EACCES')
-      if (info && !sameStamp(expected, await documentStamp(path))) conflict()
+      if (info && expected?.digest && !sameStamp(expected, await documentStamp(path))) conflict()
       if (!current()) fail('ESTALE', 'The document changed meanwhile.')
-    }); const info = await lstat(path); if (!info.isFile() || info.size !== bytes.length) conflict()
-    return { size: bytes.length, mtimeMs: info.mtimeMs, digest: digest(bytes) } })
+    }, binary ? EXPORT_LIMIT : max); const info = await lstat(path)
+    if (!info.isFile() || info.size !== bytes.length) conflict()
+    return { size: bytes.length, mtimeMs: info.mtimeMs, digest: binary ? '' : digest(bytes) } })
 }; function store(base: string | null, section: string) {
   const dir = base && join(check(base), section), prefix = 'typedown/' + section + '/'; return {
     key: dir ?? prefix, names: async () => dir ? await readdir(dir).catch(missing) ?? [] :

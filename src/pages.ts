@@ -1,0 +1,453 @@
+import { Buffer } from 'buffer'; import { mkdir, readFile, stat, unlink, writeFile } from 'fs/promises'
+import { isAbsolute, join } from 'path'; import process from 'process'; import { fileURLToPath } from 'url'
+import { OffscreenCanvas, platform, type CanvasRenderingContext2D as Context } from 'nsh'
+import type { RichNodeJSON as Node } from 'nsh/base'; import { t } from './commands'
+import { DIAGRAMS_PER_DOCUMENT, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
+import { BLOCK_LIMIT, codeColors, languageLabel, tokenize, type Kind } from './highlight'
+import { drawMath, layoutMath, type MathBox } from './math'
+// A document laid out on paper and drawn on a canvas: the pages of a PDF, or one long picture. Text wraps by
+// the platform's own measures, CJK at any character and other scripts at spaces, with punctuation kept off the
+// edge it may not stand at. A heading stays with what follows it, and a paragraph leaves no single line alone
+// at the foot of a page or the top of the next.
+export type Sheet = { width: number; height: number; top: number; right: number; bottom: number; left: number
+  size: number; paper: string }
+export const A4: Sheet = { width: 595, height: 842, top: 62, right: 64, bottom: 64, left: 64, size: 10.5,
+  paper: '#FFFFFF' }
+export const LONG: Sheet = { width: 780, height: 8192, top: 54, right: 58, bottom: 54, left: 58, size: 14.5,
+  paper: '#FAF9F5' }
+export const PAGE_LIMIT = 60, IMAGE_LIMIT = 16 << 20, IMAGES_LIMIT = 64 << 20, IMAGES_PER_DOCUMENT = 32
+const ink = '#25282D', muted = '#676C75', quiet = '#565B63', soft = '#F1EFE9', chip = '#ECE9E1', border = '#DDD9CF'
+const rule = '#D6D2C7', link = '#3B62A3', marker = '#F3E4A4', warning = '#B86E12', box = '#A3A7AD'
+const os = platform.os
+const sans = os === 'windows' ? '"Segoe UI", "Microsoft YaHei UI", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif' :
+  os === 'macos' ? '"PingFang SC", "Helvetica Neue", "Apple Color Emoji", sans-serif' :
+  '"Noto Sans CJK SC", "Noto Sans SC", "DejaVu Sans", "Noto Color Emoji", sans-serif'
+const fixed = os === 'windows' ? 'Consolas, "Microsoft YaHei UI", "Segoe UI Emoji", monospace' : os === 'macos' ?
+  'Menlo, "PingFang SC", "Apple Color Emoji", monospace' : '"DejaVu Sans Mono", "Noto Sans CJK SC", monospace'
+type Face = { size: number; weight?: number; italic?: boolean; mono?: boolean }
+const fontOf = (f: Face) => `${f.italic ? 'italic ' : ''}${f.weight ? f.weight + ' ' : ''}${+f.size.toFixed(2)}px ` +
+  (f.mono ? fixed : sans)
+const wide = (c: number) => c >= 0x1100 && (c <= 0x115f || c >= 0x2e80 && c <= 0xa4cf || c >= 0xac00 &&
+  c <= 0xd7a3 || c >= 0xf900 && c <= 0xfaff || c >= 0xfe30 && c <= 0xfe4f || c >= 0xff00 && c <= 0xff60 ||
+  c >= 0xffe0 && c <= 0xffe6 || c >= 0x1f000 && c <= 0x1faff || c >= 0x20000 && c <= 0x3fffd)
+function guess(text: string, f: Face) { let w = 0
+  for (const ch of text) w += f.size * (wide(ch.codePointAt(0)!) ? 1 : f.mono ? 0.55 : ch === ' ' ? 0.27 :
+    /[A-Z]/.test(ch) ? 0.64 : /[mwMW]/.test(ch) ? 0.8 : /[ilj.,;:!'|]/.test(ch) ? 0.26 : 0.52)
+  return w * (f.weight ? 1.04 : 1) }
+let ruler: Context | null | undefined; const widths = new Map<string, number>()
+// Advances come from the platform's text engine, so lines break where the drawn text ends. It answers in whole
+// points, so text is measured sixteen times as large. Without one (a headless test) advances are estimated
+// from the kinds of characters.
+export function measure(text: string, f: Face) {
+  const font = fontOf(f), key = font + '\u0000' + text, known = widths.get(key); if (known != null) return known
+  if (ruler === undefined) try { ruler = new OffscreenCanvas(4, 4).getContext('2d'); ruler.font = '16px sans-serif'
+    if (!(ruler.measureText('MMMM').width > 0)) ruler = null } catch { ruler = null }
+  let w = 0; if (ruler) { ruler.font = fontOf({ ...f, size: f.size * 16 }); w = ruler.measureText(text).width / 16 }
+  if (!(w > 0) && text) w = guess(text, f); if (widths.size > 40000) widths.clear(); widths.set(key, w); return w
+}
+type Style = { face: Face; color: string; back?: string; under?: boolean; strike?: boolean }
+type Atom = { w: number; text?: string; style?: Style; math?: MathBox; ink?: string; space?: boolean; wide?: boolean
+  brk?: boolean; hard?: boolean; lead?: number }
+type Line = { atoms: Atom[]; w: number; above: number; below: number }
+export type Frame = { id: number; kind: 'quote' | 'code'; left: number; width: number; label?: string }
+export type Slab = { h: number; gap: number; frames: Frame[]; keep?: boolean; starts?: number[]; ends?: number[]
+  header?: Slab; paint: (ctx: Context, x: number, y: number) => void }
+type Marker = (ctx: Context, x: number, baseline: number) => void
+type Env = { left: number; width: number; frames: Frame[]; color: string; depth: number; tight?: boolean
+  marker?: Marker }
+export type Figure = { path: string; width: number; height: number }
+export type Picture = Figure & { mime: string; bytes: Uint8Array }
+export type Assets = { diagrams: Map<string, Figure | string>; images: Map<string, Picture>; files: string[]
+  skipped: number }
+const noStart = new Set([...'，。、；：！？）」』》】〕〉’”…—·%,.;:!?)]}'])
+const noEnd = new Set([...'（「『《【〔〈‘“([{'])
+const cjk = '\\u1100-\\u115f\\u2e80-\\ua4cf\\uac00-\\ud7a3\\uf900-\\ufaff\\ufe30-\\ufe4f\\uff00-\\uff60\\uffe0-\\uffe6'
+const pict = '\\u{1F000}-\\u{1FAFF}\\u2600-\\u27bf\\u2b00-\\u2bff', tone = '(?:\\ufe0f|[\\u{1F3FB}-\\u{1F3FF}])?'
+const glyph = new RegExp(`(\\s+)|([${cjk}\\u{20000}-\\u{3FFFD}]|[\\u{1F1E6}-\\u{1F1FF}]{2}|[${pict}]${tone}` +
+  `(?:\\u200d[${pict}]${tone})*)|([^\\s${cjk}${pict}\\u{1F1E6}-\\u{1F1FF}\\u{20000}-\\u{3FFFD}]+)|([\\s\\S])`, 'gu')
+const sum = (list: number[]) => list.reduce((a, b) => a + b, 0)
+const kinds = Object.keys(codeColors) as Kind[]
+// Where a local picture is: a path, or a file URL. Network and shared-drive places are none.
+export function picturePath(src: string) {
+  if (/^file:/i.test(src)) try { const path = fileURLToPath(src); return local(path) ? path : undefined } catch {
+    return undefined }; return isAbsolute(src) && local(src) ? src : undefined
+}
+export function pictureSize(b: Uint8Array) {
+  if (b[0] === 0x89 && b[1] === 0x50 && b.length > 24) return { mime: 'image/png',
+    width: (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0,
+    height: (b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]) >>> 0 }
+  if (b[0] !== 0xff || b[1] !== 0xd8) return
+  for (let at = 2; at + 9 < b.length;) { if (b[at] !== 0xff) { at++; continue }; const m = b[at + 1]
+    if (m === 0xff) { at++; continue }; if (m === 0xda || m === 0xd9) return
+    if (m === 0xd8 || m === 0x01 || m >= 0xd0 && m <= 0xd7) { at += 2; continue }
+    const size = b[at + 2] << 8 | b[at + 3]
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc)
+      return { mime: 'image/jpeg', height: b[at + 5] << 8 | b[at + 6], width: b[at + 7] << 8 | b[at + 8] }
+    at += 2 + size }
+}
+function walk(nodes: Node[] | undefined, visit: (n: Node) => void) { for (const n of nodes ?? []) {
+  visit(n); walk(n.content, visit) } }
+// The local pictures a document shows that an export could carry, counted before anything is read.
+export function localPictures(nodes: Node[]) { const found = new Set<string>()
+  walk(nodes, n => { const src = String(n.attrs?.src ?? ''); if (n.type === 'image' &&
+    (picturePath(src) || /^data:image\/(?:png|jpe?g);base64,/i.test(src))) found.add(src) }); return found
+}
+// What the pages draw besides text: each diagram as a picture file, and the local pictures when they are to
+// be carried. Files written here go when the export is done (`releaseAssets`).
+export async function prepareAssets(nodes: Node[], embed: boolean, files = true): Promise<Assets> {
+  const assets: Assets = { diagrams: new Map(), images: new Map(), files: [], skipped: 0 }
+  const base = process.cacheDir ?? process.dataDir, dir = files && base ? join(base, 'export') : '', run = uniqueId()
+  if (dir) await mkdir(dir, { recursive: true }).catch(() => {}); let n = 0
+  const keep = async (data: string | Uint8Array, kind: string) => { if (!dir) return ''
+    const path = join(dir, `${run}-${n++}.${kind}`); await writeFile(path, data); assets.files.push(path); return path }
+  const sources: string[] = []; walk(nodes, node => { const s = String(node.attrs?.source ?? '')
+    if (node.type === 'diagram' && !sources.includes(s)) sources.push(s) })
+  for (const [i, source] of sources.entries()) { const drawn = i < DIAGRAMS_PER_DOCUMENT ?
+      renderMermaidSvg(source, false, 'pele') : { ok: false as const, error: t('超出每篇 32 张图表的上限',
+        'Over the 32 diagrams a document may draw') }
+    if (!drawn.ok) { assets.diagrams.set(source, drawn.error); continue }
+    const path = await keep(drawn.svg, 'svg').catch(() => '')
+    assets.diagrams.set(source, path ? { path, width: drawn.width, height: drawn.height } :
+      t('无法写入临时图片', 'Cannot write a temporary picture')) }
+  if (!embed) return assets; let budget = IMAGES_LIMIT
+  for (const src of localPictures(nodes)) {
+    if (assets.images.size >= IMAGES_PER_DOCUMENT) { assets.skipped++; continue }
+    try { const path = picturePath(src), data = /^data:/i.test(src) ? src.slice(src.indexOf(',') + 1) : ''
+      const size = path ? (await stat(path)).size : data.length * 0.75
+      if (size > IMAGE_LIMIT || size > budget) { assets.skipped++; continue }
+      const bytes = path ? new Uint8Array(await readFile(path)) : new Uint8Array(Buffer.from(data, 'base64'))
+      const found = pictureSize(bytes); if (!found || !found.width || !found.height) { assets.skipped++; continue }
+      budget -= bytes.length; const file = path ?? await keep(bytes, found.mime === 'image/png' ? 'png' : 'jpg')
+      assets.images.set(src, { ...found, path: file, bytes })
+    } catch { assets.skipped++ } }
+  return assets
+}
+export const releaseAssets = (assets: Assets) => Promise.all(assets.files.map(path => unlink(path).catch(() => {})))
+export function layout(nodes: Node[], sheet: Sheet, assets: Assets) {
+  const S = sheet.size, room = sheet.height - sheet.top - sheet.bottom, slabs: Slab[] = []
+  let pending = 0, frames = 0, omitted = 0; const styles = new Map<string, Style>()
+  function add(slab: Omit<Slab, 'gap'>, top: number) {
+    slabs.push({ ...slab, gap: slabs.length ? Math.max(pending, top) : 0 }); pending = 0; return slabs.at(-1)!
+  } const after = (bottom: number) => { pending = Math.max(pending, bottom) }
+  function styleOf(marks: Node['marks'], face: Face, color: string): Style {
+    const on = (type: string) => marks?.some(m => m.type === type), code = on('code')
+    const key = `${face.size}/${face.weight}/${color}/` + (marks ?? []).map(m => m.type).sort().join()
+    let style = styles.get(key); if (style) return style
+    style = { face: { size: code ? face.size * 0.88 : face.size, weight: on('bold') ? 700 : face.weight,
+      italic: on('italic') || face.italic, mono: code }, color: on('link') ? link : code ? '#3A3F47' : color,
+      back: code ? chip : on('highlight') ? marker : undefined, under: on('underline') || on('link'),
+      strike: on('strike') }; styles.set(key, style); return style
+  }
+  // Inline content as atoms, each a run of text that may not be broken, with the places a line may end.
+  function atoms(content: Node[], face: Face, color: string): Atom[] {
+    const out: Atom[] = []
+    for (let n of content) { if (n.type === 'hardBreak') { out.push({ w: 0, hard: true }); continue }
+      if (n.type === 'mathInline') { const tex = String(n.attrs?.tex ?? ''), set = layoutMath(tex, false, face.size)
+        if (set.ok) { out.push({ w: set.box.w + 2, math: set.box, ink: color, lead: 1 }); continue }
+        n = { type: 'text', text: `$${tex}$`, marks: [...n.marks ?? [], { type: 'code' }] } }
+      if (n.type === 'image') { const alt = String(n.attrs?.alt ?? '') || t('图片', 'Image')
+        const style = styleOf([], { ...face, italic: true }, muted)
+        out.push({ w: measure(`▧ ${alt}`, style.face), text: `▧ ${alt}`, style }); continue }
+      if (n.text == null) continue; const style = styleOf(n.marks, face, color), pad = style.face.mono ? 2.2 : 0
+      const first = out.length
+      for (const [all, space, broad, word] of n.text.matchAll(glyph)) {
+        if (space) { const text = space.replace(/[\t\r\n]/g, ' '); out.push({ w: measure(text, style.face), text,
+          style, space: true }); continue }
+        out.push({ w: measure(all, style.face), text: all, style, wide: !!broad || !word && !space }) }
+      if (pad && out.length > first) { out[first].lead = pad; out[first].w += pad; out[out.length - 1].w += pad }
+    }
+    for (let i = 1; i < out.length; i++) { const a = out[i], p = out[i - 1]
+      a.brk = !a.space && !a.hard && (p.space || p.hard || (a.wide || p.wide || !!a.math || !!p.math) &&
+        !noStart.has(a.text?.[0] ?? '') && !noEnd.has(p.text?.at(-1) ?? '')) }
+    return out
+  }
+  // A run too wide for any line is cut where it reaches the edge.
+  function fit(list: Atom[], avail: number) { return list.flatMap(a => {
+    if (a.w <= avail || !a.text || a.space) return [a]; const parts: Atom[] = []; let text = '', w = 0
+    for (const ch of a.text) { const step = measure(ch, a.style!.face)
+      if (text && w + step > avail) {
+        parts.push({ ...a, text, w, brk: parts.length ? true : a.brk }); text = ''; w = 0 }
+      text += ch; w += step }; parts.push({ ...a, text, w, brk: parts.length ? true : a.brk })
+    return parts }) }
+  function lines(list: Atom[], avail: number, face: Face, lh: number): Line[] {
+    const out: Line[] = []; let cur: Atom[] = [], x = 0
+    const close = (row: Atom[]) => { while (row.length && row.at(-1)!.space) row.pop()
+      const above0 = lh / 2 + face.size * 0.34, below0 = lh - above0
+      let above = above0, below = below0; for (const a of row) if (a.math) {
+        above = Math.max(above, a.math.h + 2); below = Math.max(below, a.math.d + 2) }
+      out.push({ atoms: row, w: sum(row.map(a => a.w)), above, below }) }
+    for (const atom of fit(list, avail)) {
+      if (atom.hard) { close(cur); cur = []; x = 0; continue }; if (atom.space && !cur.length) continue
+      if (!atom.space && cur.length && x + atom.w > avail + 0.01) {
+        let k = cur.length
+        if (!atom.brk) { k = cur.length - 1; while (k > 0 && !cur[k].brk) k--; if (k <= 0) k = cur.length }
+        const rest = cur.slice(k); close(cur.slice(0, k)); cur = rest; while (cur[0]?.space) cur.shift()
+        x = sum(cur.map(a => a.w))
+      }; cur.push(atom); x += atom.w
+    }; if (cur.length || !out.length) close(cur); return out
+  }
+  function drawLine(ctx: Context, line: Line, x: number, base: number) {
+    let at = x; for (let i = 0; i < line.atoms.length;) { const a = line.atoms[i]
+      if (a.math) { drawMath(ctx, a.math, at + (a.lead ?? 0), base, a.ink ?? ink); at += a.w; i++; continue }
+      let j = i + 1, text = a.text ?? '', w = a.w
+      while (j < line.atoms.length && line.atoms[j].style === a.style && !line.atoms[j].lead) {
+        text += line.atoms[j].text ?? ''; w += line.atoms[j++].w }
+      const s = a.style!, z = s.face.size; if (s.back) { ctx.fillStyle = s.back; ctx.beginPath()
+        ctx.roundRect(at, base - z * 0.98, w, z * 1.3, 2.5); ctx.fill() }
+      ctx.font = fontOf(s.face); ctx.fillStyle = s.color; ctx.fillText(text, at + (a.lead ?? 0), base)
+      if (s.under) ctx.fillRect(at, base + z * 0.14, w, Math.max(0.5, z * 0.06))
+      if (s.strike) ctx.fillRect(at, base - z * 0.3, w, Math.max(0.5, z * 0.06))
+      at += w; i = j }
+  }
+  const take = (env: Env) => { const m = env.marker; env.marker = undefined; return m }
+  type TextOptions = { face: Face; color: string; lh: number; align?: unknown; top: number; bottom: number
+    heading?: number }
+  function text(content: Node[] | undefined, env: Env, o: TextOptions) {
+    const segments: Node[][] = [[]]
+    for (const n of content ?? []) if (n.type === 'image' && assets.images.has(String(n.attrs?.src ?? '')))
+      segments.push([n], []); else segments.at(-1)!.push(n)
+    let first = true; for (const part of segments) {
+      if (part.length === 1 && part[0].type === 'image' && assets.images.has(String(part[0].attrs?.src))) {
+        picture(part[0], env, first ? o.top : S * 0.3); first = false; continue }
+      const list = atoms(part, o.face, o.color); if (!list.length && (!first || !env.marker)) continue
+      const rows = lines(list, env.width, o.face, o.lh), made: Slab[] = [], mark = take(env)
+      rows.forEach((row, i) => { const ruled = o.heading && o.heading <= 2 && i === rows.length - 1
+        const offset = o.align === 'center' ? (env.width - row.w) / 2 : o.align === 'right' ? env.width - row.w : 0
+        made.push(add({ h: row.above + row.below + (ruled ? S * 0.55 : 0), frames: env.frames,
+          keep: !!o.heading, paint(ctx, x, y) { const base = y + row.above
+            if (i === 0 && mark) mark(ctx, x, base); drawLine(ctx, row, x + env.left + offset, base)
+            if (ruled) { ctx.fillStyle = border; ctx.fillRect(x + env.left, y + row.above + row.below + S * 0.5 - 0.4,
+              env.width, 0.8) } } }, first && i === 0 ? o.top : 0)) })
+      if (!o.heading && made.length >= 2) made[0].keep = true
+      if (!o.heading && made.length >= 3) made[made.length - 2].keep = true; first = false }
+    after(o.bottom)
+  }
+  function picture(n: Node, env: Env, top: number) {
+    const pic = assets.images.get(String(n.attrs?.src ?? ''))!, mark = take(env)
+    const k = Math.min(1, env.width / pic.width, room * 0.72 / pic.height), w = pic.width * k, h = pic.height * k
+    add({ h: h + 4, frames: env.frames, paint(ctx, x, y) { if (mark) mark(ctx, x, y + S)
+      ctx.drawImage(pic.path, x + env.left + (env.width - w) / 2, y + 2, w, h) } }, top); after(S * 0.6)
+  }
+  function code(value: string, language: unknown, env: Env, label = '', note = '') {
+    const face: Face = { size: S * 0.86, mono: true }, lh = face.size * 1.55, padX = S * 1.05, padY = S * 0.8
+    const frame: Frame = { id: ++frames, kind: 'code', left: env.left, width: env.width, label }
+    const src = value.replace(/\t/g, '    '), avail = env.width - 2 * padX, mark = take(env)
+    const tone = new Uint8Array(src.length); if (src.length <= BLOCK_LIMIT)
+      for (const [from, to, kind] of tokenize(src, language)) tone.fill(kinds.indexOf(kind) + 1, from, to)
+    type Seg = { text: string; tone: number; x: number }; const rows: Seg[][] = []
+    for (let at = 0, start = 0; at <= src.length; at++) { if (at < src.length && src[at] !== '\n') continue
+      let row: Seg[] = [], x = 0
+      for (let i = start; i < at;) { const c = src.codePointAt(i)!, ch = String.fromCodePoint(c)
+        const w = measure(ch, face), k = tone[i]; if (x + w > avail && row.length) { rows.push(row); row = []; x = 0 }
+        const last = row.at(-1); if (last && last.tone === k) last.text += ch; else row.push({ text: ch, tone: k, x })
+        x += w; i += ch.length }
+      rows.push(row); start = at + 1 }
+    const top = label ? S * 1.35 : padY, plain = fontOf(face), slant = fontOf({ ...face, italic: true })
+    rows.forEach((row, i) => { const head = i === 0, foot = i === rows.length - 1
+      const slab = add({ h: lh + (head ? top : 0) + (foot ? padY : 0), frames: [...env.frames, frame],
+        starts: head ? [frame.id] : [], ends: foot ? [frame.id] : [], paint(ctx, x, y) {
+          const base = y + (head ? top : 0) + lh / 2 + face.size * 0.34; if (head && mark) mark(ctx, x, base)
+          for (const seg of row) { const kind = kinds[seg.tone - 1]
+            ctx.font = kind === 'comment' ? slant : plain; ctx.fillStyle = kind ? codeColors[kind][0] : '#33383F'
+            ctx.fillText(seg.text, x + env.left + padX + seg.x, base) } } }, head ? S * 0.45 : 0)
+      if (rows.length >= 2 && (head || i === rows.length - 2)) slab.keep = true })
+    if (note) { const style = styleOf([], { size: S * 0.82 }, warning), row = lines(atoms([{ type: 'text',
+      text: note }], style.face, warning), env.width, style.face, S * 1.3)
+      row.forEach(line => add({ h: line.above + line.below, frames: env.frames, paint: (ctx, x, y) =>
+        drawLine(ctx, line, x + env.left, y + line.above) }, S * 0.3)) }
+    after(S * 0.9)
+  }
+  function list(n: Node, env: Env) {
+    const ordered = n.type === 'orderedList', task = n.type === 'taskList', start = Number(n.attrs?.start ?? 1) || 1
+    const items = n.content ?? [], number: Face = { size: S }
+    const indent = task ? S * 1.7 : ordered ? Math.max(S * 1.75, measure(`${start + items.length - 1}.`, number) +
+      S * 0.7) : S * 1.5, depth = env.depth
+    items.forEach((item, i) => { const outer = take(env)
+      const mark: Marker = (ctx, x, base) => { outer?.(ctx, x, base); const left = x + env.left
+        if (task) return checkbox(ctx, left + S * 0.1, base, !!item.attrs?.checked)
+        if (ordered) { ctx.font = fontOf(number); ctx.fillStyle = muted; ctx.textAlign = 'right'
+          ctx.fillText(`${start + i}.`, left + indent - S * 0.5, base); ctx.textAlign = 'left'; return }
+        const cx = left + indent * 0.42, cy = base - S * 0.32, r = S * 0.17; ctx.beginPath()
+        if (depth % 3 === 2) { ctx.fillStyle = muted; ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r); return }
+        ctx.arc(cx, cy, r, 0, Math.PI * 2); if (depth % 3 === 1) { ctx.strokeStyle = muted; ctx.lineWidth = 0.8
+          ctx.stroke() } else { ctx.fillStyle = muted; ctx.fill() } }
+      blocks(item.content, { ...env, left: env.left + indent, width: env.width - indent, depth: depth + 1,
+        tight: true, marker: mark }) })
+    after(env.tight ? S * 0.35 : S * 0.78)
+  }
+  function checkbox(ctx: Context, x: number, base: number, on: boolean) {
+    const s = S * 0.9, top = base - S * 0.8; ctx.beginPath(); ctx.roundRect(x, top, s, s, 2.2)
+    if (!on) { ctx.strokeStyle = box; ctx.lineWidth = 0.9; ctx.stroke(); return }
+    ctx.fillStyle = '#4A6FA5'; ctx.fill(); ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = S * 0.12; ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(x + s * 0.24, top + s * 0.53)
+    ctx.lineTo(x + s * 0.43, top + s * 0.71); ctx.lineTo(x + s * 0.77, top + s * 0.31); ctx.stroke()
+  }
+  function table(n: Node, env: Env) {
+    const rows = (n.content ?? []).map(r => r.content ?? []), cols = Math.max(1, ...rows.map(r => r.length))
+    const face: Face = { size: S * 0.94 }, lh = face.size * 1.55, padX = S * 0.7, padY = S * 0.42
+    const cells = rows.map(r => r.map(cell => { const header = cell.type === 'tableHeader'
+      const content = (cell.content ?? []).flatMap((p, i) => [...i ? [{ type: 'hardBreak' }] : [], ...p.content ?? []])
+      return { atoms: atoms(content, header ? { ...face, weight: 600 } : face, env.color), header,
+        align: cell.attrs?.textAlign } }))
+    const natural = Array<number>(cols).fill(0), least = Array<number>(cols).fill(0)
+    for (const r of cells) r.forEach((cell, c) => { let line = 0
+      for (const a of cell.atoms) if (a.hard) { natural[c] = Math.max(natural[c], line); line = 0 } else {
+        line += a.w; if (!a.space) least[c] = Math.max(least[c], Math.min(a.w, env.width / cols)) }
+      natural[c] = Math.max(natural[c], line) })
+    let widths = natural.map(w => w + 2 * padX + 1); if (sum(widths) > env.width) {
+      const mins = least.map(w => w + 2 * padX + 1), spare = env.width - sum(mins)
+      if (spare <= 0) widths = mins.map(w => w * env.width / sum(mins))
+      else { const grow = widths.map((w, i) => Math.max(0, w - mins[i])), total = sum(grow)
+        widths = mins.map((m, i) => m + (total ? spare * grow[i] / total : spare / cols)) } }
+    const lefts = widths.map((_, i) => sum(widths.slice(0, i))), full = sum(widths), mark = take(env)
+    let header: Slab | undefined
+    cells.forEach((r, ri) => { const laid = r.map((cell, c) => lines(cell.atoms, widths[c] - 2 * padX, face, lh))
+      const h = Math.max(lh, ...laid.map(ls => sum(ls.map(l => l.above + l.below)))) + 2 * padY
+      const shaded = r.length > 0 && r.every(cell => cell.header)
+      const slab = add({ h, frames: env.frames, header, keep: shaded && ri === 0, paint(ctx, x, y) {
+        const left = x + env.left; if (ri === 0 && mark) mark(ctx, x, y + padY + lh / 2 + face.size * 0.34)
+        if (shaded) { ctx.fillStyle = soft; ctx.fillRect(left, y, full, h) }
+        ctx.fillStyle = border; ctx.fillRect(left, y, full, 0.75); ctx.fillRect(left, y + h - 0.75, full, 0.75)
+        for (let c = 0; c <= cols; c++)
+          ctx.fillRect(left + Math.min(full - 0.75, c < cols ? lefts[c] : full), y, 0.75, h)
+        laid.forEach((ls, c) => { let top = y + padY
+          for (const line of ls) { const space = widths[c] - 2 * padX, align = r[c].align
+            const shift = align === 'center' ? (space - line.w) / 2 : align === 'right' ? space - line.w : 0
+            drawLine(ctx, line, left + lefts[c] + padX + shift, top + line.above); top += line.above + line.below } })
+      } }, ri === 0 ? S * 0.45 : 0); if (ri === 0 && shaded) header = slab })
+    after(S * 0.95)
+  }
+  function diagram(n: Node, env: Env) {
+    const source = String(n.attrs?.source ?? ''), fig = assets.diagrams.get(source)
+    if (!fig || typeof fig === 'string') { omitted++
+      return code(source, 'mermaid', env, 'Mermaid', t('图表无法绘制：', 'The diagram cannot be drawn: ') +
+        (fig ?? t('图表是空的', 'The diagram is empty'))) }
+    const unit = S * 1.06 / 16, k = Math.min(unit, env.width / fig.width, room * 0.9 / fig.height)
+    const w = fig.width * k, h = fig.height * k, mark = take(env)
+    add({ h: h + 8, frames: env.frames, paint(ctx, x, y) { if (mark) mark(ctx, x, y + S)
+      ctx.drawImage(fig.path, x + env.left + (env.width - w) / 2, y + 4, w, h) } }, S * 0.6); after(S)
+  }
+  function display(n: Node, env: Env) {
+    const tex = String(n.attrs?.tex ?? ''), set = layoutMath(tex, true, S * 1.15)
+    if (!set.ok) return code(`$$\n${tex}\n$$`, '', env, 'TeX', set.error)
+    const { box: b } = set, k = Math.min(1, env.width / b.w), color = env.color, mark = take(env)
+    add({ h: (b.h + b.d) * k + S * 0.7, frames: env.frames, paint(ctx, x, y) { if (mark) mark(ctx, x, y + S)
+      ctx.save(); ctx.translate(x + env.left + (env.width - b.w * k) / 2, y + S * 0.35 + b.h * k); ctx.scale(k, k)
+      drawMath(ctx, b, 0, 0, color); ctx.restore() } }, S * 0.5); after(S * 0.8)
+  }
+  function block(n: Node, env: Env) {
+    const level = Math.min(6, Math.max(1, Number(n.attrs?.level ?? 1) || 1))
+    switch (n.type) {
+      case 'paragraph': return text(n.content, env, { face: { size: S }, color: env.color, lh: S * 1.7,
+        align: n.attrs?.textAlign, top: 0, bottom: env.tight ? S * 0.3 : S * 0.8 })
+      case 'heading': { const z = S * [1.85, 1.5, 1.25, 1.1, 1, 0.95][level - 1]
+        return text(n.content, env, { face: { size: z, weight: 700 }, color: level === 6 ? muted : ink, lh: z * 1.34,
+          align: n.attrs?.textAlign, top: S * (level <= 2 ? 1.55 : 1.2), bottom: S * (level <= 2 ? 0.8 : 0.5),
+          heading: level }) }
+      case 'blockquote': { const frame: Frame = { id: ++frames, kind: 'quote', left: env.left, width: env.width }
+        const from = slabs.length; after(S * 0.2)
+        blocks(n.content, { ...env, left: env.left + S * 1.15, width: env.width - S * 1.15, color: quiet,
+          frames: [...env.frames, frame], marker: take(env) })
+        if (slabs.length > from) {
+          (slabs[from].starts ??= []).push(frame.id); (slabs.at(-1)!.ends ??= []).push(frame.id) }
+        return after(S * 0.8) }
+      case 'bulletList': case 'orderedList': case 'taskList': return list(n, env)
+      case 'codeBlock': return code((n.content ?? []).map(c => c.text ?? '').join(''), n.attrs?.language, env,
+        n.attrs?.language ? languageLabel(n.attrs.language) : '')
+      case 'table': return table(n, env)
+      case 'horizontalRule': { const mark = take(env); add({ h: 1, frames: env.frames, paint(ctx, x, y) {
+        if (mark) mark(ctx, x, y); ctx.fillStyle = rule; ctx.fillRect(x + env.left, y, env.width, 0.8) } }, S * 1.2)
+        return after(S * 1.2) }
+      case 'diagram': return diagram(n, env)
+      case 'mathBlock': return display(n, env)
+      case 'image': return assets.images.has(String(n.attrs?.src ?? '')) ? picture(n, env, S * 0.5) :
+        text([n], env, { face: { size: S }, color: env.color, lh: S * 1.7, top: 0, bottom: S * 0.8 })
+      default: if (n.content) blocks(n.content, env); else if (n.text) text([n], env, { face: { size: S },
+        color: env.color, lh: S * 1.7, top: 0, bottom: S * 0.8 })
+    }
+  }
+  function blocks(list: Node[] | undefined, env: Env) { for (const n of list ?? []) block(n, env)
+    if (env.marker) { const mark = take(env)!; add({ h: S * 1.7, frames: env.frames, paint: (ctx, x, y) =>
+      mark(ctx, x, y + S * 1.2) }, 0) } }
+  blocks(nodes, { left: 0, width: sheet.width - sheet.left - sheet.right, frames: [], color: ink, depth: 0 })
+  return { slabs, omitted }
+}
+export type Placed = { slab: Slab; y: number }
+// Pages of the slabs: a heading or a line that keeps with the next moves on when the next would not fit, and
+// a table carries its header row onto each page it continues on.
+export function paginate(slabs: Slab[], sheet: Sheet, limit = PAGE_LIMIT) {
+  const top = sheet.top, bottom = sheet.height - sheet.bottom, room = bottom - top, pages: Placed[][] = [[]]
+  let y = top, truncated = false; for (let i = 0; i < slabs.length; i++) {
+    const s = slabs[i]; let page = pages.at(-1)!, need = (page.length ? s.gap : 0) + s.h
+    if (s.keep && page.length) { let chain = need
+      for (let j = i; slabs[j].keep && j + 1 < slabs.length && j < i + 4; j++)
+        chain += slabs[j + 1].gap + slabs[j + 1].h
+      if (chain <= room) need = chain }
+    if (page.length && y + need > bottom + 0.01) {
+      if (pages.length >= limit) { truncated = true; break }; pages.push(page = []); y = top
+      if (s.header) { page.push({ slab: s.header, y }); y += s.header.h } }
+    if (page.length) y += s.gap; page.push({ slab: s, y }); y += s.h
+  }; return { pages, truncated }
+}
+// One column for a long picture, cut where it would pass `limit` points.
+export function column(slabs: Slab[], sheet: Sheet, limit = LONG.height) {
+  const placed: Placed[] = [], note = sheet.size * 3; let y = sheet.top, truncated = false
+  for (const s of slabs) { const at = placed.length ? y + s.gap : y
+    if (at + s.h > limit - sheet.bottom - note) { truncated = true; break }
+    placed.push({ slab: s, y: at }); y = at + s.h }
+  if (!truncated) return { placed, height: Math.ceil(y + sheet.bottom), truncated }
+  return { placed, height: limit, truncated }
+}
+function frame(ctx: Context, placed: Placed[], sheet: Sheet) {
+  type Span = { frame: Frame; top: number; bottom: number; start: boolean; end: boolean; depth: number }
+  const spans = new Map<number, Span>()
+  for (const { slab, y } of placed) slab.frames.forEach((f, depth) => {
+    const s = spans.get(f.id) ?? { frame: f, top: y, bottom: y + slab.h, start: false, end: false, depth }
+    s.top = Math.min(s.top, y); s.bottom = Math.max(s.bottom, y + slab.h); s.start ||= !!slab.starts?.includes(f.id)
+    s.end ||= !!slab.ends?.includes(f.id); spans.set(f.id, s) })
+  for (const s of [...spans.values()].sort((a, b) => a.depth - b.depth)) {
+    const x = sheet.left + s.frame.left, w = s.frame.width
+    if (s.frame.kind === 'quote') { ctx.fillStyle = 'rgba(74, 111, 165, 0.5)'
+      ctx.fillRect(x, s.top, 2.6, s.bottom - s.top); continue }
+    const top = s.start ? s.top : s.top - 5, bottom = s.end ? s.bottom : s.bottom + 5, r = 6
+    ctx.beginPath(); ctx.roundRect(x, top, w, bottom - top, [s.start ? r : 0, s.start ? r : 0, s.end ? r : 0,
+      s.end ? r : 0]); ctx.fillStyle = soft; ctx.fill()
+    if (s.start && s.frame.label) { const face = { size: sheet.size * 0.72 }, label = s.frame.label
+      ctx.font = fontOf(face); ctx.fillStyle = muted
+      ctx.fillText(label, x + w - measure(label, face) - sheet.size * 0.9, top + sheet.size * 1.05) }
+  }
+}
+// What a page or the long picture paints: paper, the frames under the text, the text, the page's number.
+export function paint(ctx: Context, placed: Placed[], sheet: Sheet, footer?: { text: string; warn?: boolean }) {
+  const { width, height } = ctx.canvas; ctx.fillStyle = sheet.paper; ctx.fillRect(0, 0, width, height)
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; frame(ctx, placed, sheet)
+  for (const { slab, y } of placed) slab.paint(ctx, sheet.left, y)
+  if (footer) {
+    ctx.font = fontOf({ size: Math.max(8, sheet.size * 0.76) }); ctx.fillStyle = footer.warn ? warning : muted
+    ctx.textAlign = 'center'; ctx.fillText(footer.text, width / 2, height - sheet.bottom / 2 + 3)
+    ctx.textAlign = 'left' }
+}
+async function render(draw: (ctx: Context) => void, width: number, height: number, scale: number) {
+  const canvas = new OffscreenCanvas(width, height); draw(canvas.getContext('2d'))
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png', scale })).arrayBuffer())
+}
+export class Cancelled extends Error {}
+// The PNG of each page, drawn at twice the resolution of the paper, a few pages at a time.
+export async function drawPages(nodes: Node[], assets: Assets, alive = () => true, sheet = A4, limit = PAGE_LIMIT) {
+  const { slabs, omitted } = layout(nodes, sheet, assets), { pages, truncated } = paginate(slabs, sheet, limit)
+  const total = pages.length, pictures: Uint8Array[] = []
+  for (let i = 0; i < total; i += 4) { if (!alive()) throw new Cancelled()
+    pictures.push(...await Promise.all(pages.slice(i, i + 4).map((placed, k) => render(ctx => paint(ctx, placed, sheet,
+      truncated && i + k === total - 1 ? { text: t(`${i + k + 1} / ${total} · 仅导出前 ${limit} 页`,
+        `${i + k + 1} / ${total} · first ${limit} pages only`), warn: true } : { text: `${i + k + 1} / ${total}` }),
+      sheet.width, sheet.height, 2)))) }
+  return { pictures, truncated, omitted, pages: total }
+}
+// The document as one picture on warm paper, cut with a note when it is longer than a picture may be.
+export async function drawLong(nodes: Node[], assets: Assets, sheet = LONG) {
+  const { slabs, omitted } = layout(nodes, sheet, assets), { placed, height, truncated } = column(slabs, sheet)
+  const note = truncated ? { text: t('⋯ 内容过长，长图在此截断', '⋯ Too long for one picture: cut here'), warn: true } :
+    undefined
+  const bytes = await render(ctx => paint(ctx, placed, sheet, note), sheet.width, height, 2)
+  return { bytes, truncated, omitted, width: sheet.width * 2, height: height * 2 }
+}

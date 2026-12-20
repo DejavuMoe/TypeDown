@@ -1,7 +1,7 @@
 import { cleanup, mount } from 'nsh'; import { Application, Window } from 'nsh/desktop'
 import { installCommands, mac } from './src/commands'; import { Shell } from './src/shell'
 import { w } from './src/workspace'; import './LICENSE?url'; import './resources/LICENSE-NSH?url'
-import './resources/kubai/LICENSE?url'
+import './resources/kubai/LICENSE?url'; import './resources/pele/LICENSE?url'
 mount(() => { const started = w.start(), launch = Application.launch()
   const receive = (paths: string[], cwd?: string) => started.then(() => w.receive(paths, cwd)); installCommands(w)
   receive(launch.args, launch.cwd); cleanup(Application.on('secondInstance', e => receive(e.args, e.cwd)))

@@ -1,11 +1,11 @@
-import { Image, Scroll, Text, View, cleanup, computed, effect, reduceMotion, signal, token, type ScrollRef,
-  type ViewRef } from 'nsh'
-import { Editor, Popover, RichEditor, Tab, Tabs, TitleBar, type RichEditorRef,
-  type RichEditorStyles } from 'nsh/base'
-import { buildIndex, cancelReach, gliding, jumpTo, type DocumentIndex, type Extent } from './analysis'
+import { Image, Scroll, Text, View, cleanup, computed, effect, reduceMotion, signal, token, untracked,
+  type ScrollRef, type ViewRef } from 'nsh'
+import { Editor, Popover, RichEditor, Tab, Tabs, TitleBar, type RichDecoration, type RichEditorRef,
+  type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
+import { buildIndex, cancelReach, gliding, jumpTo, type Extent, type Run } from './analysis'
 import { configure, mac, mono, prefs, t } from './commands'
-import { Diagram } from './diagram'; import { icons } from './icons'
-import { activePreview, createDocument, type Preview } from './markdown'
+import { createHighlighter, languageLabel, type Part } from './highlight'; import { icons } from './icons'
+import { createDocument } from './markdown'
 import { Action, Do, FindBar, LinkCard, Panels, Rise, Segments, Sidebar, Stats, Tool, card, ring } from './panels'
 import { Confirm, FolderDialog, PaperMenu } from './paper'
 import { w, type Mode, type Tab as Doc } from './workspace'
@@ -51,8 +51,76 @@ const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary
       highlight: { backgroundColor: token('warning').slice(0, 7) + '59', borderRadius: 3 },
       code: { ...fixed, backgroundColor: soft, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1.5 },
       link: { color: accent, textDecorationLine: 'underline' } }, }
+}; type Box = { x: number; y: number; width: number; height?: number }
+type Badge = Box & { pos: number; label: string }
+// The code of a document is colored where its index finds code blocks, and each block wears a badge with its
+// language and a button that copies the code. Both follow the index, rebuilt a moment after the text changes:
+// colors that are set move with the text on their own. Only the code in and around the view is colored, the
+// nearest first, and what scrolls into view is colored once the scrolling rests. The badges are measured again
+// whenever the laid-out document changes size.
+function useCode(editor: Session, runs: () => Run[] | undefined) {
+  const paint = createHighlighter(), badges = signal<Badge[]>([]), copied = signal(-1)
+  let frame = 0, timer: ReturnType<typeof setTimeout> | undefined, rest: ReturnType<typeof setTimeout> | undefined
+  let last: Run[] = [], behind = false, view = { top: 0, height: 900 }, shown: RichDecoration[] = []
+  const rect = (run: Run) => { try { return editor.nodeRect(run.pos - 1) as Box | null } catch { return null } }
+  // Once the text changes, the places the index found are behind it until it is made again. The caret moving
+  // changes nothing. The colors already set move with the text meanwhile.
+  cleanup(editor.on('update', () => { behind = true }))
+  function color() { if (behind) return
+    const top = view.top - view.height, bottom = view.top + 2 * view.height, middle = view.top + view.height / 2
+    const near: (Part & { distance: number })[] = []
+    for (const run of last) { const box = rect(run), y = box?.y ?? 0, h = box?.height ?? 0
+      if (!box || y > bottom || y + h < top) continue
+      const part: Part & { distance: number } = { ...run, distance: Math.max(0, y - middle, middle - y - h) }
+      // A block taller than the reach is colored in its lines near the view.
+      if (h > bottom - top) { const starts = [0]
+        for (let i = run.text.indexOf('\n'); i >= 0; i = run.text.indexOf('\n', i + 1)) starts.push(i + 1)
+        const line = (at: number) => Math.min(starts.length, Math.max(0, Math.floor(starts.length * (at - y) / h)))
+        part.from = starts[line(top)] ?? 0; part.to = starts[line(bottom) + 1] ?? run.text.length }
+      near.push(part) }
+    const next = paint(near.sort((a, b) => a.distance - b.distance))
+    if (next.length === shown.length && next.every((d, i) => d.from === shown[i].from && d.to === shown[i].to &&
+      d.attrs?.class === shown[i].attrs?.class)) return
+    shown = next; try { editor.setDecorations('code-highlight', next) } catch { /* Gone. */ }
+  }
+  const measure = () => { frame ||= requestAnimationFrame(() => { const list: Badge[] = []; frame = 0
+    for (const run of last.slice(0, 200)) { const box = rect(run)
+      if (box) list.push({ pos: run.pos, x: box.x, y: box.y, width: box.width, label: languageLabel(run.language) })
+    }; const old = badges()
+    if (list.length !== old.length || list.some((b, i) => b.pos !== old[i].pos || b.x !== old[i].x ||
+      b.y !== old[i].y || b.width !== old[i].width || b.label !== old[i].label)) badges.set(list)
+    color() }) }
+  const scrolled = (top: number, height: number) => { view = { top, height: height || view.height }
+    clearTimeout(rest); rest = setTimeout(color, 120) }
+  effect(() => { const list = runs()?.filter(run => run.code) ?? []; untracked(() => {
+    last = list; behind = false; color(); measure() }) })
+  cleanup(() => { cancelAnimationFrame(frame); clearTimeout(timer); clearTimeout(rest) })
+  // What is copied is the block's code as it is now, which the badge was measured for.
+  async function copy(pos: number) { let code: string | undefined
+    try { const at = editor.resolve(pos) as { parent: string; start: number; end: number }
+      if (at.parent === 'codeBlock') code = editor.textBetween(at.start, at.end) } catch { /* Gone. */ }
+    if (code == null) return; await w.copy(code); copied.set(pos); clearTimeout(timer)
+    timer = setTimeout(() => copied.set(-1), 1500)
+  }; const layer = <If when={!w.focus()}><Each of={badges()}>{(b, i) => <View class="flex-row justify-end pr-1.5"
+    style={{ position: 'absolute', left: b().x, top: b().y + 6, width: b().width, pointerEvents: 'box-none' }}>
+    <View testID={`code-badge-${i()}`} style={{ backdropFilter: 'blur(12px)' }} class="h-6 flex-row items-center
+      rounded-lg border border-border/70 bg-background/80 opacity-70 transition duration-150 hover:opacity-100
+      focus-within:opacity-100">
+      <Text testID={`code-language-${i()}`} class="pl-2 pr-1.5 text-[11px] text-muted-foreground">{b().label}</Text>
+      <View class="h-3 w-px bg-border" />
+      <View testID={`code-copy-${i()}`} role="button" accessibilityLabel={copied() === b().pos ?
+        t('已复制', 'Copied') : t('复制代码', 'Copy code')} onPress={() => w.invoke(() => copy(b().pos))}
+        class={`group h-6 cursor-pointer flex-row items-center gap-1 rounded-r-lg pl-1.5 pr-2 hover:bg-accent
+          ${ring}`}>
+        <Image src={copied() === b().pos ? icons.check : icons.copy} class="size-3 tint-muted-foreground
+          group-hover:tint-foreground" />
+        <Text class="text-[11px] text-muted-foreground group-hover:text-foreground">
+          {copied() === b().pos ? t('已复制', 'Copied') : t('复制', 'Copy')}</Text>
+      </View>
+    </View>
+  </View>}</Each></If>; return { layer, measure, scrolled }
 }; function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
-  const { tab, view } = p, f = w.finder, preview = signal<Preview | null>(null), on = signal<string[]>([])
+  const { tab, view } = p, f = w.finder, on = signal<string[]>([])
   const selected = signal(false); let frame = 0, restore = tab.offset, positioned = false
   function scrolled(y: number) { const [from, to] = tab.reveal ?? []; tab.reveal = undefined
     if (from != null && view.ref) tab.jump(from, to, false)
@@ -73,60 +141,52 @@ const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary
         view.selections = selections
         if (head) tab.select((tab.index()?.lineStarts?.[head.line] ?? 0) + head.column) }} />
   </View>; const editor = view.doc.editor; const inspect = () => { frame ||= requestAnimationFrame(() => {
-      const { head, anchor } = editor.selection, next = activePreview(editor)
+      const { head, anchor } = editor.selection
       frame = 0; if (tab.composing || tab.closed || view !== tab.view() || w.active() !== tab) return
-      if (JSON.stringify(next) !== JSON.stringify(preview())) preview.set(next)
       on.set(head === anchor ? [] : marks.filter(mark => editor.isActive(mark)))
       // A jump from the outline glides to its heading. Centering the caret waits until it has landed.
       if (w.typewriter() && !gliding() && !f.visible() && head != null && head === anchor)
         view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
   }; cleanup(editor.on('update', () => { w.changed(tab, view); inspect() }))
   effect(() => { if (w.typewriter()) inspect() })
-  const kind = () => preview()?.kind, formula = () => kind() === 'math' ? preview()!.text : ''
-  const tools = <View class={card + ' flex-row gap-0.5 p-1'}>
-    {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
-  </View>; return <View class="flex-1">
+  const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined)
+  return <View class="flex-1">
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
       accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={t('开始写作…', 'Start writing…')}
       class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() ? 'shallowest' : undefined}
       pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
       onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
-      bubbleMenu={<If when={!f.visible() && !w.panel() && !w.menuState() && (formula() || selected())}>
-        <If when={formula()} else={tools}>
-          <Text testID="formula-preview" class={card + ' max-w-[360px] px-3 py-2 text-[13px] text-foreground'}
-            style={{ fontFamily: mono }}>{formula()}</Text>
-        </If>
+      contentLayer={code.layer} onContentSizeChange={code.measure}
+      bubbleMenu={<If when={!f.visible() && !w.panel() && !w.menuState() && selected()}>
+        <View class={card + ' flex-row gap-0.5 p-1'}>
+          {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
+        </View>
       </If>} onLayout={() => { if (!w.held()) view.ref?.focus() }}
       onFocus={() => { w.editing.set(true); inspect() }} onBlur={() => w.editing.set(false)}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
         selected.set(selection.kind === 'text' && !selection.empty); tab.select(selection.head); inspect()
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
         view.extent = { content: e.contentSize.height, height: e.size.height, top: e.offset.y }
-        scrolled(e.offset.y)
+        scrolled(e.offset.y); code.scrolled(e.offset.y, e.size.height)
       }} onTableMenu={({ bounds }) => w.showMenu({ kind: 'table', at: bounds })} />
-    <If when={kind() === 'diagram' && !w.focus()}>
-      <View class="items-center border-t border-border py-2">
-        <Diagram source={preview()?.text ?? ''} maxHeight={p.pane().height * 0.4} />
-      </View>
-    </If>
   </View>
 }; function Reader(p: { tab: Doc; pane: () => Size }) {
-  const { tab } = p, copy = createDocument(tab.snapshot(), tab.path(), true)
-  let ref: RichEditorRef | undefined, extent: Extent | undefined, heads: DocumentIndex['headings'] | undefined
-  // What is read is a copy with places of its own, where a diagram stands for its code. A row of the outline
-  // scrolls the copy to the heading of its title, counted from the top as the outline counts it, and takes
-  // the mark. The document under it keeps its caret, and the mark goes back to the caret's section when the
-  // reading ends.
+  const { tab } = p, copy = createDocument(tab.snapshot(), tab.path(), true), index = buildIndex(copy.editor)
+  let ref: RichEditorRef | undefined, extent: Extent | undefined
+  // What is read is a copy with places of its own. A row of the outline scrolls the copy to the heading of its
+  // title, counted from the top as the outline counts it, and takes the mark. The document under it keeps its
+  // caret, and the mark goes back to the caret's section when the reading ends.
   tab.reader = row => { const all = tab.index()?.headings ?? [], at = all[row]; if (!at) return
     const like = (h: typeof at) => h.title === at.title && h.level === at.level
-    heads ??= buildIndex(copy.editor).headings
-    const pos = heads.filter(like)[all.slice(0, row).filter(like).length]?.pos; if (pos == null) return
+    const pos = index.headings.filter(like)[all.slice(0, row).filter(like).length]?.pos; if (pos == null) return
     jumpTo(copy.editor, pos, pos, ref, () => extent, 'start'); tab.outlineRow.set(row) }
+  const code = useCode(copy.editor, () => index.runs)
   cleanup(() => { tab.reader = ref = undefined; cancelReach(); copy.dispose(); tab.select(tab.position) })
   return <RichEditor testID="reader" ref={node => { ref = node }} editor={copy.editor} editable={false}
     accessibilityLabel={t('阅读视图', 'Reading view')} class="flex-1" styles={pageStyles(p.pane(), true)}
-    classes={boxes} onScroll={e => {
-      extent = { content: e.contentSize.height, height: e.size.height, top: e.offset.y } }} />
+    classes={boxes} contentLayer={code.layer} onContentSizeChange={code.measure} onScroll={e => {
+      extent = { content: e.contentSize.height, height: e.size.height, top: e.offset.y }
+      code.scrolled(e.offset.y, e.size.height) }} />
 } // Tabs keep their width and the strip scrolls sideways under them, so a title never runs into its close button.
 function Header() { const one = () => w.tabs().length === 1, span = signal(0)
   let strip: ScrollRef | undefined, more: ViewRef | undefined, x = 0, max = Infinity, aim = 0, last = 0

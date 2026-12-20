@@ -296,6 +296,12 @@ test('spacing keeps to a selection, and leaves a read-only copy and text without
   expect(spaceCjk(mixed.editor)).toBe(3)
   expect(mixed.editor.selection).toEqual({ type: 'node', anchor: 24 })
   expect(mixed.snapshot()).toBe('中文 A\n\nTitle\n=====\n\n* item  \n\n![图](a.png)\n\n中文 B 尾\n')
+  // A formula reads as Latin text wherever it stands, and a space beside it keeps the marks around both.
+  const formulas = createDocument('$x$开头，**粗$y$体**，两式$a$$b$之间，`c`$d$，$e$。\n')
+  expect(formulas.editor.doc.content?.[0].content?.filter(n => n.type === 'mathInline')).toHaveLength(6)
+  expect(spaceCjk(formulas.editor)).toBe(5)
+  expect(formulas.snapshot()).toBe('$x$ 开头，**粗 $y$ 体**，两式 $a$$b$ 之间，`c`$d$，$e$。\n')
+  expect(spaceCjk(formulas.editor)).toBe(0)
   const copy = createDocument('中文English', '', true)
   expect(spaceCjk(copy.editor)).toBe(0)
   expect(copy.snapshot()).toBe('中文English')

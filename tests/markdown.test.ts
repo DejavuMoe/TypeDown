@@ -1,4 +1,4 @@
-import { command, insertContentAt, insertText, setTextSelection, undo } from "nsh/base";
+import { command, insertContentAt, insertText, setNodeAttribute, setTextSelection, undo } from "nsh/base";
 import { expect, open, test } from "nsh/test";
 import { buildIndex, findMatches } from "../src/analysis";
 import { createDocument } from "../src/markdown";
@@ -223,19 +223,20 @@ test("footnote definitions keep labels, continued paragraphs and adjacent defini
   expect(doc.snapshot()).toBe(source);
 });
 
-test("inline TeX and footnotes stay ordinary text through rich edits and reload", () => {
-  const tex = "$x_1^2 * x_2^2 + \\sqrt{a_b} \\, \\$5 + **x** + H~2~O + ==x==$";
-  const source = `A ${tex} [^Foo_a*b*] $$ [^Foo]`;
+test("inline TeX is one formula through rich edits and reload, and footnotes stay ordinary text", () => {
+  const tex = "x_1^2 * x_2^2 + \\sqrt{a_b} \\, \\$5 + **x** + H~2~O + ==x==";
+  const source = `A $${tex}$ [^Foo_a*b*] $$ [^Foo]`;
   const doc = createDocument(source);
-  expect(doc.editor.doc.content?.[0].content).toEqual([{ type: "text", text: source }]);
+  expect(doc.editor.doc.content?.[0].content).toEqual([{ type: "text", text: "A " },
+    { type: "mathInline", attrs: { tex } }, { type: "text", text: " [^Foo_a*b*] $$ [^Foo]" }]);
   doc.editor.run(setTextSelection(1, 2));
   doc.editor.run(command("toggleBold"));
   expect(doc.snapshot()).toBe("**A**" + source.slice(1));
-  expect(createDocument(doc.snapshot()).editor.getText()).toBe(source);
-  const i = source.indexOf("sqrt") + 1;
-  doc.editor.run(setTextSelection(i, i + 4));
-  doc.editor.run(insertText("sin"));
-  expect(createDocument(doc.snapshot()).editor.getText()).toBe(source.replace("sqrt", "sin"));
+  expect(createDocument(doc.snapshot()).editor.doc.content).toEqual(doc.editor.doc.content);
+  doc.editor.run(setNodeAttribute(3, "tex", tex.replace("sqrt", "sin")));
+  expect(doc.snapshot()).toBe("**A**" + source.slice(1).replace("sqrt", "sin"));
+  expect(createDocument(doc.snapshot()).editor.doc.content?.[0].content?.[2])
+    .toEqual({ type: "mathInline", attrs: { tex: tex.replace("sqrt", "sin") } });
 });
 
 test("new inline draft delimiters, footnote labels and TOC are never backslash escaped", () => {
@@ -253,13 +254,16 @@ test("new inline draft delimiters, footnote labels and TOC are never backslash e
   expect(doc.snapshot()).toBe(source.replace("TOC", "ToC"));
 });
 
-test("a formatting range around a whole expression leaves its source intact", () => {
+test("a formatting range around a whole formula leaves its source intact", () => {
   const source = "A $x_1 * x_2 \\pi$ [^Long_name]";
   const doc = createDocument(source);
-  doc.editor.run(setTextSelection(3, 19));
+  doc.editor.run(setTextSelection(3, 4));
   doc.editor.run(command("toggleBold"));
   expect(doc.snapshot()).toBe("A **$x_1 * x_2 \\pi$** [^Long_name]");
-  expect(createDocument(doc.snapshot()).editor.getText()).toBe(source);
+  const back = createDocument(doc.snapshot());
+  expect(back.editor.doc.content?.[0].content?.[1])
+    .toEqual({ type: "mathInline", attrs: { tex: "x_1 * x_2 \\pi" }, marks: [{ type: "bold" }] });
+  expect(back.snapshot()).toBe(doc.snapshot());
 });
 
 test("Typora scripts, highlight and GFM strikethrough remain distinct after a style edit", () => {
@@ -316,7 +320,8 @@ test("new literal blocks, original formulae and actual code fences coexist", () 
   const saved = [yaml, "[ToC]", note, formula, raw].join("\n\n");
   expect(doc.snapshot()).toBe(saved);
   const back = createDocument(saved);
-  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["yaml", "paragraph", "markdown", "latex", "latex", "latex"]);
+  // Both `$$` blocks read as formulas now, and the fenced block stays the code it is.
+  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["yaml", "paragraph", "markdown", "mathBlock", "mathBlock", "latex"]);
   doc.editor.run(undo());
   expect(doc.snapshot()).toBe(raw);
 });
@@ -343,8 +348,9 @@ test("pasting extended Markdown into the native editor round trips through sourc
   await app.keyboard.press("mod+/");
   expect(app.value("id:source")).toBe(raw.trimEnd());
   const back = createDocument(app.value("id:source")!);
-  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["yaml", "paragraph", "paragraph", "markdown", "latex"]);
-  expect(back.editor.getText()).toContain("H~2~O x^2^ note $a_1 * b_2 \\pi$ [^Foo]");
+  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["yaml", "paragraph", "paragraph", "markdown", "mathBlock"]);
+  expect(back.editor.getText()).toContain("H~2~O x^2^ note ");
+  expect(back.editor.doc.content?.[2].content?.filter(n => n.type === "mathInline")).toEqual([{ type: "mathInline", attrs: { tex: "a_1 * b_2 \\pi" } }]);
   expect(back.snapshot()).toBe(raw.trimEnd());
   expect(app.requests().length).toBe(0);
 });
@@ -357,7 +363,9 @@ test("unmarked literal text stays unmarked when it resembles an extension", () =
   expect(doc.snapshot()).toBe(value.replace(/<\/?u>|(?<=\S)==|==(?=\S|$)/g, "\\$&"));
   const reopened = createDocument(doc.snapshot());
   expect(reopened.editor.doc.content?.[0].content).toEqual([{ type: "text", text: value }]);
-  for (const text of ["\\==a\\==", "\\=x ==", "=== a ==b== ===", "$a==b$ c==d== `e==f==`", "==", "a==", "<u>", "x</u>"]) {
+  // Text that reads as a formula has its dollars escaped, and a closing one too when it would open another.
+  for (const text of ["\\==a\\==", "\\=x ==", "=== a ==b== ===", "$a==b$ c==d== `e==f==`", "==", "a==", "<u>", "x</u>",
+    "$a$ and $b$", "$x$$y$", "价格 $5 与 $x$ 元", "**$x$**"]) {
     const typed = createDocument("");
     typed.editor.run(insertText(text));
     expect(createDocument(typed.snapshot()).editor.doc.content?.[0].content).toEqual([{ type: "text", text }]);
@@ -393,6 +401,9 @@ test("typing literal math and footnotes preserves asterisks alongside native Mar
   const app = await open("../App.tsx", { platform: "linux", reducedMotion: true });
   const raw = "A $x_1 * y * z^2 + \\pi + \\$5 + **b**$ [^A_b*c*] **bold** H~2~O x^2^ ~~old~~ ==yes==";
   await app.type("id:rich", raw);
+  // The formula turns as its dollar closes it, though the typing goes on at once.
+  await app.waitFor("id:math-inline");
+  expect(app.count("id:math-inline")).toBe(1);
   await app.keyboard.press("mod+/");
   expect(app.value("id:source")).toBe(raw);
   const doc = createDocument(raw);
@@ -423,8 +434,17 @@ test("prices allow ordinary emphasis while spaced math keeps its delimiters", as
   await app.keyboard.press("mod+n");
   const more = "Some $5 and **bold** $x *foo* y$ `H~2~O x^2^` **end**";
   await app.type("id:rich", more);
+  await app.waitFor("id:math-inline");
+  expect(app.count("id:math-inline")).toBe(1);
   await app.keyboard.press("mod+/");
   expect(app.value("id:source")).toBe(more);
+  // A digit right after the closing dollar makes a range of prices, which stays text.
+  await app.keyboard.press("mod+n");
+  await app.type("id:rich", "From $5-$10 a day");
+  await app.wait(80);
+  expect(app.count("id:math-inline")).toBe(0);
+  await app.keyboard.press("mod+/");
+  expect(app.value("id:source")).toBe("From $5-$10 a day");
 });
 
 test("pasting plain paragraphs retains blank lines and the final caret", async () => {

@@ -2,7 +2,7 @@ import { readFile, readdir } from 'fs/promises'
 import { join, resolve } from 'path'
 import process from 'process'
 import { keymap } from 'nsh'
-import { command, setTextSelection, undo } from 'nsh/base'
+import { command, setNodeAttribute, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
 import { commands, configure, fileMenu, friendlyError, keysOf, loadPreferences, mac, menu, menuGroups, menus, palette,
   paperMenu, prefs, rowOf, run, t, windows, type Item } from '../src/commands'
@@ -173,19 +173,25 @@ test('marks wrap the selection, a link is checked before it is set, and reading 
   expect(tab.snapshot()).toBe('文档[notes/next.md](notes/next.md)')
 })
 
-test('inline math goes around the selection, and clearing takes every mark off it in one step', () => {
+test('inline math turns the selection into a formula, and clearing takes every mark off it in one step', () => {
   const { tab, editor, press } = editing('文档 x^2 尾', 7, 4)
   press('math')
   expect(tab.snapshot()).toBe('文档 $x^2$ 尾')
-  expect(editor.selection).toMatchObject({ anchor: 5, head: 8 })
+  expect(editor.nodeAt(4)).toMatchObject({ type: 'mathInline', attrs: { tex: 'x^2' } })
+  expect(editor.selection).toMatchObject({ anchor: 5, head: 5 })
   editor.run(undo())
   expect(tab.snapshot()).toBe('文档 x^2 尾')
+  // Without a selection the formula goes in empty, and its TeX is written in the editor it opens.
   const empty = editing('文档', 3)
   empty.press('math')
-  expect(empty.tab.snapshot()).toBe('文档$$')
-  expect(empty.editor.selection.head).toBe(4)
-  empty.editor.insertContent('a_1')
+  expect(empty.editor.nodeAt(3)).toMatchObject({ type: 'mathInline', attrs: { tex: '' } })
+  // Until it has TeX it writes nothing, and nothing turns into text when the file is read again.
+  expect(empty.tab.snapshot()).toBe('文档')
+  empty.editor.run(setNodeAttribute(3, 'tex', 'a_1'))
   expect(empty.tab.snapshot()).toBe('文档$a_1$')
+  const code = editing('`x^2`', 2, 4)
+  code.press('math')
+  expect(code.tab.snapshot()).toBe('`x^2`')
   const styled = editing('**粗*斜* ==亮==** <u>线</u> `码` [链](https://example.com) 尾')
   styled.editor.run(command('selectAll'))
   styled.press('clearFormat')
@@ -266,11 +272,21 @@ test('column alignment is written in the delimiter row, for every cell of the co
 })
 
 test('inserted blocks are isolated, and table commands act on the row and column of the caret', () => {
-  const { tab, editor, press } = editing('文档', 2)
+  // A card goes in after the block of the caret, which keeps its text whole, or in place of an empty line.
+  const { tab, editor, press } = editing('文档\n\n尾', 2)
   press('mathBlock')
-  expect(tab.snapshot()).toBe('文\n\n$$\nE = mc^2\n$$\n\n档')
+  expect(tab.snapshot()).toBe('文档\n\n$$\nE = mc^2\n$$\n\n尾')
+  editor.run(setTextSelection(2))
   press('mermaid')
-  expect(tab.snapshot()).toContain('$$\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```\n\n档')
+  expect(tab.snapshot()).toBe('文档\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```\n\n$$\nE = mc^2\n$$\n\n尾')
+  editor.run(undo())
+  expect(tab.snapshot()).toBe('文档\n\n$$\nE = mc^2\n$$\n\n尾')
+  const blank = editing('文档\n\n尾', 3)
+  blank.editor.run(command('splitBlock'))
+  expect(blank.editor.doc.content!.map(n => n.type)).toEqual(['paragraph', 'paragraph', 'paragraph'])
+  blank.press('mathBlock')
+  expect(blank.editor.doc.content!.map(n => n.type)).toEqual(['paragraph', 'mathBlock', 'paragraph'])
+  expect(blank.tab.snapshot()).toBe('文档\n\n$$\nE = mc^2\n$$\n\n尾')
   const grid = editing(table, 4)
   for (const id of ['heading2', 'quote', 'bulletList', 'codeBlock', 'mathBlock', 'mermaid', 'rule', 'table']) grid.press(id)
   expect(grid.tab.snapshot()).toBe(table)

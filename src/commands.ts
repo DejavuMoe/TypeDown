@@ -1,10 +1,10 @@
 import process from 'process'
 import { Storage, computed, effect, keymap, locale, platform, setColorScheme, signal } from 'nsh'
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, command, deleteColumn, deleteRow,
-  deleteTable, insertContentAt, insertTable, scrollIntoView, setTextSelection, unsetAllMarks, type CommandItem,
-  type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
-import { parentPath } from './disk'; import type { IconName } from './icons'
-import type { EditRole, Workspace } from './workspace'
+  deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setTextSelection, unsetAllMarks,
+  type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
+import { openNext } from './diagram'; import { parentPath } from './disk'; import type { IconName } from './icons'
+import { blockPlace } from './markdown'; import type { EditRole, Workspace } from './workspace'
 type Run<T = unknown> = (w: Workspace) => T
 type Row = [group: string, id: string, zh: string, en: string, keys: string, run: Run, on?: Run<boolean>]
 // A row of a menu TypeDown draws itself. A gap between two groups of rows is null.
@@ -80,10 +80,20 @@ const native = (c: RichCommand): Run => w => w.edit(c)
 const text = (value: string) => ({ type: 'text', text: value }); const code = (language: string, value: string) =>
   ({ type: 'codeBlock', attrs: { language }, content: [text(value)] })
 const block = (node: unknown): Run => w => w.edit(insertContentAt(w.active().editor()?.selection.head, node))
-const math: Run = w => {
-  const { type, anchor = 0, head = 0 } = w.active().editor()?.selection ?? {}, from = Math.min(anchor, head)
-  const to = Math.max(anchor, head), marks = [insertContentAt(to, text('$')), insertContentAt(from, text('$'))]
-  if (type === 'text') w.edit(chain([...marks, setTextSelection(from + 1, to + 1)]))
+// A diagram or a formula goes in as a card of its own at the top level, open for its source. Each goes in as
+// a step of the history of its own, however soon after the last change.
+const alone = (c: RichCommand) => chain([setMeta('closeHistory$', true), c])
+const card = (type: 'diagram' | 'mathBlock', value: string): Run => w => {
+  const editor = w.active().editor(); if (!editor || w.reading() || w.active().composing) return
+  openNext(editor, type, value); w.edit(alone(insertContentAt(blockPlace(editor, editor.selection.head ?? 0),
+    { type, attrs: type === 'diagram' ? { source: value } : { tex: value } })))
+}; const math: Run = w => {
+  const editor = w.active().editor(), { type, anchor = 0, head = 0 } = editor?.selection ?? {}
+  const from = Math.min(anchor, head), to = Math.max(anchor, head)
+  const tex = from < to ? editor!.textBetween(from, to).replace(/\s*\n\s*/g, ' ').trim() : ''
+  if (type !== 'text' || !editor || editor.isActive('code') || editor.isActive('codeBlock')) return
+  openNext(editor, 'mathInline', tex)
+  w.edit(alone(insertContentAt({ from, to }, { type: 'mathInline', attrs: { tex } })))
 }; const frontMatter: Run = w => {
   const first = w.active().editor()?.nodeAt(0), has = first?.type === 'codeBlock' && !first.attrs?.fenced &&
     /^(?:yaml|toml)$/.test(String(first.attrs?.language))
@@ -100,6 +110,9 @@ export const commands: Row[] = [
   ['file', 'versions', '本地版本…', 'Local Versions…', '', w => w.showPanel('versions')],
   ['file', 'compare', '与磁盘文件比较…', 'Compare with Disk…', '', w => w.compare()],
   ['file', 'reload', '从磁盘重新载入', 'Reload from Disk', '', w => w.reload()],
+  // Ctrl+Alt+E types € or ę on many keyboards, so outside the Mac the PDF is exported from the menu.
+  ['file', 'exportPdf', '导出 PDF…', 'Export PDF…', '|mod+alt+e', w => w.exportFile('pdf')],
+  ['file', 'exportPng', '导出长图 PNG…', 'Export Long Image (PNG)…', '', w => w.exportFile('png')],
   ['file', 'exportHtml', '导出可打印 HTML…', 'Export Printable HTML…', 'mod+alt+p', w => w.exportFile('html')],
   ['file', 'exportText', '导出纯文本…', 'Export Plain Text…', '', w => w.exportFile('txt')],
   ['file', 'close', '关闭标签页', 'Close Tab', 'mod+w', w => w.close()],
@@ -125,9 +138,9 @@ export const commands: Row[] = [
   ['paragraph', 'bulletList', '无序列表', 'Unordered List', 'mod+shift+]|mod+alt+u', rich('toggleBulletList')],
   ['paragraph', 'taskList', '任务列表', 'Task List', 'mod+shift+x', rich('toggleTaskList')],
   ['paragraph', 'codeBlock', '代码块', 'Code Fences', 'mod+shift+k|mod+alt+c', rich('toggleCodeBlock')],
-  ['paragraph', 'mathBlock', '公式块', 'Math Block', 'mod+shift+m|mod+alt+b',
-    block(code('latex', '$$\nE = mc^2\n$$'))], ['paragraph', 'mermaid', 'Mermaid 图表', 'Mermaid Diagram', '',
-    block(code('mermaid', 'flowchart LR\n  A[Start] --> B[Finish]'))],
+  ['paragraph', 'mathBlock', '公式块', 'Math Block', 'mod+shift+m|mod+alt+b', card('mathBlock', 'E = mc^2')],
+  ['paragraph', 'mermaid', '插入图表 (Mermaid)', 'Insert Diagram (Mermaid)', '',
+    card('diagram', 'flowchart LR\n  A[Start] --> B[Finish]')],
   ['paragraph', 'footnote', '插入脚注', 'Insert Footnote', 'mod+alt+n', w => w.footnote()],
   ['paragraph', 'toc', '插入目录 [TOC]', 'Table of Contents', '',
     block({ type: 'paragraph', content: [text('[TOC]')] })],

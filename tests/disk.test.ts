@@ -8,6 +8,7 @@ import {
   listRecoveries, listVersions, parentPath, readDocument, readVersion, recordVersion,
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
   collectMarkdown, createEntry, entryName, exists, isMissing, listPlaces, moveVersions, nameOf, renameEntry,
+  EXPORT_LIMIT, exportStamp,
 } from "../src/disk";
 
 let root: string;
@@ -327,6 +328,27 @@ test("an edit during export rejects the pending rename and cleans the temporary"
     .rejects.toMatchObject({ code: "ESTALE" });
   expect(await readFile(output, "utf8")).toBe("first");
   expect(await readdir(root)).toEqual(["user.txt"]);
+});
+
+test("a binary export is written whole, its target checked by size and time, and never over a file that changed", async () => {
+  const output = join(root, "导出.pdf"), bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0, 1, 0x1b, 0xff]);
+  expect(await exportStamp(output)).toBeUndefined();
+  // Control bytes and invalid UTF-8 are what a picture or a PDF is made of: no text check applies to them.
+  const saved = await saveFile(output, bytes);
+  expect([saved.size, saved.digest]).toEqual([8, ""]);
+  expect(Array.from(new Uint8Array(await readFile(output)))).toEqual(Array.from(bytes));
+  const stamp = await exportStamp(output);
+  expect(stamp).toEqual({ size: 8, mtimeMs: saved.mtimeMs, digest: "" });
+  await saveFile(output, bytes.subarray(0, 4), stamp);
+  // Replaced since the overwrite was confirmed: the export stops and what is there stays.
+  await expect(saveFile(output, bytes, stamp)).rejects.toMatchObject({ code: "ERR_CONFLICT" });
+  await expect(saveFile(output, bytes)).rejects.toMatchObject({ code: "ERR_CONFLICT" });
+  await expect(saveFile(output, new Uint8Array(EXPORT_LIMIT + 1), await exportStamp(output)))
+    .rejects.toMatchObject({ code: "ERR_OUT_OF_RANGE" });
+  expect((await readFile(output)).length).toBe(4);
+  await expect(exportStamp(root)).rejects.toMatchObject({ code: "EINVAL" });
+  await expect(saveFile(join(root, "notes.md"), "\u0000")).rejects.toMatchObject({ code: "ERR_BINARY" });
+  expect(await readdir(root)).toEqual(["导出.pdf"]);
 });
 
 test("a typed name is one visible path segment that every desktop file system takes", () => {

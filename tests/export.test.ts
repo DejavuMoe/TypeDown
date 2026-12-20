@@ -1,47 +1,213 @@
+import { randomUUID } from 'crypto'
+import { lstat, mkdir, readdir, rmdir, unlink, writeFile } from 'fs/promises'
+import { basename, dirname, join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
-import { contextBundle, exportDocument, renderExport } from '../src/export'
+import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } from '../src/export'
+import { codeColors } from '../src/highlight'
+import { A4, LONG, PAGE_LIMIT, column, layout, localPictures, paginate, paint, prepareAssets, releaseAssets,
+  type Assets } from '../src/pages'
+import { buildPdf, readPng } from '../src/pdf'
 import { createTab } from '../src/workspace'
 
-const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
 const figure = (code: string) => '```mermaid\n' + code + '\n```'
 const source = '# A & B\n\n![local <b>picture</b>](https://invalid.test/a.png) and ![](b.png)\n\n- [x] done\n\n' +
   '| a | b |\n| --- | --- |\n| 1 | 2 |\n\n$$\nx^2\n$$\n\n```js\n<script>evil()</script>\n```'
+const none = (): Assets => ({ diagrams: new Map(), images: new Map(), files: [], skipped: 0 })
+const gone = (path: string) => lstat(path).then(() => false, () => true)
+// A small PNG with stored (uncompressed) rows, as any reader takes it.
+const table = Array.from({ length: 256 }, (_, n) => { let c = n
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
+const crc = (b: Uint8Array) => { let c = 0xffffffff; for (const x of b) c = table[(c ^ x) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0 }
+function png(width: number, height: number, kind: number, { depth = 8, laced = 0, pixels = true } = {}) {
+  const channels = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[kind], row = 1 + width * channels
+  const raw = Uint8Array.from({ length: row * height }, (_, i) => i % row ? i * 37 & 0xff : 0)
+  let a = 1, b = 0; for (const x of raw) { a = (a + x) % 65521; b = (b + a) % 65521 }
+  const zlib = [0x78, 0x01, 1, raw.length & 0xff, raw.length >> 8, ~raw.length & 0xff, ~raw.length >> 8 & 0xff, ...raw,
+    b >> 8, b & 0xff, a >> 8, a & 0xff]
+  const u32 = (n: number) => [n >>> 24, n >> 16 & 0xff, n >> 8 & 0xff, n & 0xff]
+  const chunk = (type: string, data: number[]) => { const body = Uint8Array.from([...type].map(c => c.charCodeAt(0))
+    .concat(data)); return [...u32(data.length), ...body, ...u32(crc(body))] }
+  return Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ...chunk('IHDR', [...u32(width), ...u32(height), depth, kind, 0, 0, laced]),
+    ...pixels ? chunk('IDAT', zlib) : [], ...chunk('IEND', [])])
+}
+const latin = (bytes: Uint8Array) => Array.from(bytes, b => String.fromCharCode(b)).join('')
+// Paints on a context that records every call and every property it is given, in order.
+function recorder(width: number, height: number) {
+  const calls: unknown[][] = []
+  const ctx = new Proxy({ canvas: { width, height } } as Record<string, unknown>, {
+    get: (own, key: string) => own[key] ?? ((...args: unknown[]) => { calls.push([key, ...args]) }),
+    set: (_, key: string, value) => !!calls.push([key, value]),
+  })
+  return { ctx: ctx as never, of: (name: string) => calls.filter(c => c[0] === name).map(c => c.slice(1)) }
+}
+async function inFolder(body: (root: string) => Promise<void>) {
+  const root = resolve(`.typedown-export-${randomUUID()}`); await mkdir(root, { mode: 0o700 })
+  try { await body(root) } finally {
+    if (dirname(root) !== resolve('.') || !basename(root).startsWith('.typedown-export-')) throw Error('Bad test directory')
+    for (const name of await readdir(root)) await unlink(join(root, name))
+    await rmdir(root)
+  }
+}
 
-test('print HTML is offline, escaped and made for A4 paper', async () => {
-  const { text, kept } = await renderExport(source, '</title><script>')
-  for (const part of ['<!doctype html>', "default-src 'none'", 'img-src data:', "form-action 'none'", '@media print',
-    '@page { size: A4; margin: 18mm }', '<h1>A &amp; B</h1>', 'local &lt;b&gt;picture&lt;/b&gt; and', '<th><p>a</p></th>',
-    'x^2', '&lt;script&gt;evil()', '<title>&#60;/title&#62;&#60;script&#62;</title>']) expect(text).toContain(part)
-  for (const part of ['<script', '<img', 'invalid.test', 'b.png', 'http-equiv="refresh"']) expect(text.includes(part)).toBe(false)
-  expect(kept).toBe(0)
+test('print HTML is offline, escaped and made for A4 paper', () => {
+  const text = renderHtml(snapshotNodes(source), '</title><script>')
+  for (const part of ['<!doctype html>', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; " +
+    "form-action 'none'", '@media print', '@page { size: A4; margin: 18mm }', '<h1>A &amp; B</h1>',
+    'local &lt;b&gt;picture&lt;/b&gt; and', '<th><p>a</p></th>', '<title>x^2</title>', 'evil',
+    '<title>&#60;/title&#62;&#60;script&#62;</title>', '<ul class="tasks"><li><input type="checkbox" disabled checked>'])
+    expect(text).toContain(part)
+  for (const part of ['<script', '<img', 'invalid.test', 'b.png', 'http-equiv="refresh"', 'var(', '<foreignObject'])
+    expect(text.includes(part)).toBe(false)
 })
-test('underline and highlight are exported as their HTML elements, and as plain words in text', async () => {
-  const marked = '甲 ==高 *亮*== 与 <u>下划线</u>，\\==字面\\== 和 <mark>原样</mark>'
-  const { text } = await renderExport(marked, 'T')
-  expect(text).toContain('<p>甲 <mark>高 </mark><em><mark>亮</mark></em> 与 <u>下划线</u>，==字面== 和 &lt;mark&gt;原样&lt;/mark&gt;</p>')
-  expect((await renderExport(marked, 'T', true)).text).toBe('甲 高 亮 与 下划线，==字面== 和 <mark>原样</mark>')
+
+test('HTML carries each diagram and formula as SVG in the page, and colors code with the editor\'s scanner', () => {
+  const page = renderHtml(snapshotNodes(['Area $A = \\pi r^2$ m²', figure('flowchart LR\n  A --> B'),
+    figure('sequenceDiagram\n  A->>B: hi'), figure('not a diagram <b>'), '$$\n\\sqrt{x}\n$$', '$$\n\\frac{a\n$$',
+    '```ts\nconst a = 1\n```', '[site](https://example.org) [bad](javascript:alert(1))'].join('\n\n')), 'T')
+  expect(page).toContain('<p>Area <span class="math"><svg style="vertical-align:-')
+  expect(page).toContain('<div class="math-display"><svg style="vertical-align:middle" ')
+  expect(page.split('<figure class="diagram"><svg ').length - 1).toBe(2)
+  // Two drawings never share an id, so the markers of one never point into the other.
+  const ids = [...page.matchAll(/\sid="([^"]+)"/g)].map(m => m[1])
+  expect(new Set(ids).size).toBe(ids.length)
+  expect(ids.every(id => /^d[01]-/.test(id))).toBe(true)
+  expect(page).toContain('<pre data-language="mermaid"><code class="language-mermaid">not a diagram &lt;b&gt;</code></pre>')
+  expect(page).toContain('<code class="failed" title="')
+  expect(page).toContain('$$\\frac{a$$</code>')
+  expect(page).toContain('<pre data-language="TypeScript"><code class="language-ts"><span class="tk-keyword">const</span> a ' +
+    '<span class="tk-operator">=</span> <span class="tk-number">1</span></code></pre>')
+  expect(page).toContain(`.tk-keyword{color:${codeColors.keyword[0]}}`)
+  expect(page).toContain('<a href="https://example.org" rel="noopener noreferrer">site</a> <a>bad</a>')
 })
-test('plain text keeps image labels, code examples and table text', async () => {
-  const { text, kept } = await renderExport(source + '\n\n' + figure('graph LR\nA-->B'), 'Title', true, async () => png)
-  expect(text).toBe('A & B\nlocal <b>picture</b> and\ndone\na\tb\n1\t2\n$$\nx^2\n$$\n<script>evil()</script>\ngraph LR\nA-->B')
-  expect(kept).toBe(0)
+
+test('underline and highlight are exported as their HTML elements, and as plain words in text', () => {
+  const nodes = snapshotNodes('甲 ==高 *亮*== 与 <u>下划线</u>，\\==字面\\== 和 <mark>原样</mark>')
+  expect(renderHtml(nodes, 'T')).toContain(
+    '<p>甲 <mark>高 </mark><em><mark>亮</mark></em> 与 <u>下划线</u>，==字面== 和 &lt;mark&gt;原样&lt;/mark&gt;</p>')
+  expect(renderText(nodes)).toBe('甲 高 亮 与 下划线，==字面== 和 <mark>原样</mark>')
 })
-test('Mermaid drawings are drawn once, bounded in number and size, and otherwise stay readable source', async () => {
-  let calls = 0
-  const draw = async (code: string) => (calls++, code.startsWith('graph') ? png : undefined)
-  const page = await renderExport([figure('graph LR\nA-->B'), figure('graph LR\nA-->B'), figure('unknown "x" & <b>')].join('\n\n'),
-    'Title', false, draw)
-  expect(calls).toBe(2)
-  expect(page.kept).toBe(1)
-  expect(page.text.split('<img alt="Mermaid" src="data:image/png;base64,iVBORw==">').length).toBe(3)
-  expect(page.text).toContain('<pre><code class="language-mermaid">unknown "x" &amp; &lt;b&gt;</code></pre>')
-  const many = Array.from({ length: 18 }, (_, i) => figure('graph LR\nA-->B' + i)).join('\n\n')
-  expect((await renderExport(many, 'Title', false, draw)).kept).toBe(2)
-  const large = await renderExport(figure('graph LR\nA-->B') + '\n\n' + figure('graph TD\nA-->B'), 'Title', false,
-    async code => new Uint8Array(code.includes('LR') ? 3 << 20 : (1 << 20) + 1))
-  expect(large.kept).toBe(1)
-  expect(large.text).toContain('<pre><code class="language-mermaid">graph TD')
+
+test('plain text keeps image labels, code examples, formulas, diagram sources and table text', () => {
+  expect(renderText(snapshotNodes(source + '\n\n' + figure('graph LR\nA-->B') + '\n\nArea $r^2$ here  \nnext'))).toBe(
+    'A & B\nlocal <b>picture</b> and\ndone\na\tb\n1\t2\n$$\nx^2\n$$\n<script>evil()</script>\ngraph LR\nA-->B\nArea $r^2$ here\nnext')
 })
+
+test('a PDF holds one page a picture, each the PNG rows as they are, with an index a reader can follow', () => {
+  const pictures = [png(4, 3, 6), png(2, 2, 2), png(3, 1, 0), png(1, 1, 4)]
+  const bytes = buildPdf(pictures, { title: 'TypeDown 展示稿', width: A4.width, height: A4.height,
+    date: new Date(Date.UTC(2026, 11, 20, 8, 5, 9)) }), text = latin(bytes)
+  expect(text.startsWith('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n')).toBe(true)
+  const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)?.[1])
+  expect(text.slice(xref, xref + 5)).toBe('xref\n')
+  const offsets = [...text.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map(m => Number(m[1]))
+  expect(offsets.length).toBe(5 + 3 * pictures.length)
+  offsets.forEach((offset, i) => expect(text.startsWith(`${i + 1} 0 obj\n`, offset)).toBe(true))
+  expect(text).toContain(`trailer\n<< /Size ${offsets.length + 1} /Root 1 0 R /Info 3 0 R >>`)
+  expect(text).toContain('<< /Type /Pages /Kids [6 0 R 9 0 R 12 0 R 15 0 R] /Count 4 >>')
+  expect(text.split('/Type /Page /Parent 2 0 R /MediaBox [0 0 595 842]').length - 1).toBe(4)
+  expect(text).toContain('<< /Title <FEFF00540079007000650044006F0077006E00205C55793A7A3F> /Creator (TypeDown) ' +
+    '/Producer (TypeDown) /CreationDate (D:20261220080509Z) >>')
+  expect(text).toContain('/Width 4 /Height 3 /ColorSpace [/DeviceN [/R /G /B /A] /DeviceRGB 4 0 R]')
+  expect(text).toContain('/Width 2 /Height 2 /ColorSpace /DeviceRGB ')
+  expect(text).toContain('/Width 3 /Height 1 /ColorSpace /DeviceGray ')
+  expect(text).toContain('/Width 1 /Height 1 /ColorSpace [/DeviceN [/L /A] /DeviceGray 5 0 R]')
+  expect(text).toContain('/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 4 /BitsPerComponent 8 /Columns 4 >>')
+  expect(text).toContain('q 595 0 0 842 0 0 cm /P Do Q')
+  // Each picture's compressed rows go in as they are, as long as its stream says.
+  const rows = readPng(pictures[0]).data, head = text.indexOf('/Width 4 /Height 3')
+  const length = Number(/\/Length (\d+) >>\nstream\n/.exec(text.slice(head))?.[1])
+  const start = text.indexOf('stream\n', head) + 7
+  expect(length).toBe(rows.length)
+  expect(Array.from(bytes.subarray(start, start + length))).toEqual(Array.from(rows))
+  expect(latin(buildPdf([png(1, 1, 6)], { title: 'Plain (1)', width: 10, height: 20 }))).toContain('/Title (Plain \\(1\\))')
+})
+
+test('a page is only taken from an 8-bit, non-interlaced PNG with pixels', () => {
+  const cut = png(2, 2, 6).subarray(0, 50)
+  for (const [bytes, message] of [[new Uint8Array([1, 2, 3]), 'Not a PNG image.'], [png(2, 2, 6, { depth: 16 }),
+    'Unsupported PNG layout.'], [png(2, 2, 6, { laced: 1 }), 'Unsupported PNG layout.'], [png(2, 2, 3),
+    'Unsupported PNG layout.'], [cut, 'The PNG image is cut short.'], [png(2, 2, 6, { pixels: false }),
+    'The PNG image has no pixels.']] as const) expect(() => readPng(bytes)).toThrow(message)
+  expect(readPng(png(5, 4, 2))).toMatchObject({ width: 5, height: 4, colors: 3 })
+})
+
+test('pages keep a heading with what follows, leave no line alone, and stop at 60', () => {
+  const words = '春江潮水连海平，海上明月共潮生。滟滟随波千万里，何处春江无月明！'.repeat(6)
+  const text = Array.from({ length: 90 }, (_, i) => `## 第 ${i + 1} 节\n\n${words}\n\nShort line ${i}.`).join('\n\n')
+  const { pages, truncated } = paginate(layout(snapshotNodes(text), A4, none()).slabs, A4)
+  expect([pages.length > 10, truncated]).toEqual([true, false])
+  for (const [i, page] of pages.entries()) {
+    const last = page.at(-1)!
+    // A heading, a first line or the line before a last one never ends a page: what keeps with it moves on too.
+    if (i < pages.length - 1) expect(last.slab.keep ?? false).toBe(false)
+    expect([page[0].y, last.y + last.slab.h <= A4.height - A4.bottom + 0.01]).toEqual([A4.top, true])
+  }
+  const many = paginate(layout(snapshotNodes(Array.from({ length: 3000 }, (_, i) => `Paragraph ${i}`).join('\n\n')),
+    A4, none()).slabs, A4)
+  expect([many.pages.length, many.truncated]).toEqual([PAGE_LIMIT, true])
+})
+
+test('a long table carries its header row onto each page it continues on', () => {
+  const rows = Array.from({ length: 150 }, (_, i) => `| ${i} | 第 ${i} 行 |`).join('\n')
+  const { slabs } = layout(snapshotNodes(`| 编号 | 内容 |\n| --- | --- |\n${rows}`), A4, none())
+  const { pages } = paginate(slabs, A4)
+  expect([pages.length > 2, slabs[0].keep]).toEqual([true, true])
+  for (const page of pages) expect(page[0].slab).toBe(slabs[0])
+})
+
+test('the long picture is one column, cut with room for its note where it would pass 8192 points', () => {
+  const one = column(layout(snapshotNodes('# 标题\n\n一段文字。'), LONG, none()).slabs, LONG)
+  expect([one.truncated, one.height < 400, one.placed.length]).toEqual([false, true, 2])
+  const cut = column(layout(snapshotNodes(Array.from({ length: 900 }, (_, i) => `段落 ${i}`).join('\n\n')), LONG,
+    none()).slabs, LONG)
+  expect([cut.truncated, cut.height, cut.height * 2]).toEqual([true, LONG.height, 16384])
+  const last = cut.placed.at(-1)!
+  expect(last.y + last.slab.h <= LONG.height - LONG.bottom - LONG.size * 3).toBe(true)
+})
+
+test('a page paints its paper, the frames under its text, colored code, checkboxes and its number', () => {
+  const text = '# 标题\n\n> 引用的话\n\n- [x] 完成\n- [ ] 待办\n\n1. 一\n2. 二\n\n```ts\nconst a = 1 // 注释\n```\n\n' +
+    '中文标点不在行首，也不在行尾（括号）。'.repeat(30) + '\n\n**粗体** *斜体* `代码` ==高亮== ~~删除~~ [链接](https://example.org)'
+  const { slabs } = layout(snapshotNodes(text), A4, none()), { pages } = paginate(slabs, A4)
+  const { ctx, of } = recorder(A4.width, A4.height)
+  paint(ctx, pages[0], A4, { text: '1 / 1' })
+  expect(of('fillRect')[0]).toEqual([0, 0, A4.width, A4.height])
+  const texts = of('fillText').map(call => String(call[0])), fills = of('fillStyle').map(call => call[0])
+  for (const part of ['1 / 1', 'TypeScript', '标题', 'const', '// 注释', '1.', '2.', '粗体', '代码'])
+    expect(texts.some(s => s.includes(part))).toBe(true)
+  // No drawn line starts with closing punctuation or ends with an opening one.
+  expect(texts.filter(s => /^[，。、；：！？）」』》】]|[（「『《【]$/.test(s))).toEqual([])
+  for (const color of [codeColors.keyword[0], codeColors.comment[0], '#4A6FA5', 'rgba(74, 111, 165, 0.5)', '#F3E4A4',
+    '#3B62A3', '#FFFFFF']) expect(fills).toContain(color)
+})
+
+test('local pictures are carried only when asked, within their limits, and temporary files go when done', async () => {
+  await inFolder(async root => {
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, ...Array(14).fill(0), 0xff, 0xc0, 0, 17, 8, 0, 5, 0, 7, 3,
+      ...Array(9).fill(0), 0xff, 0xd9])
+    await writeFile(join(root, 'a.png'), png(3, 2, 6))
+    await writeFile(join(root, 'b.jpg'), jpeg)
+    await writeFile(join(root, 'c.png'), new Uint8Array([1, 2, 3]))
+    const nodes = snapshotNodes('![A](a.png) ![B](b.jpg) ![C](c.png) ![R](https://invalid.test/r.png) ![S](//server/s.png) ' +
+      '![D](missing.png)\n\n' + figure('flowchart LR\n  A --> B'), join(root, 'doc.md'))
+    expect([...localPictures(nodes)].map(path => basename(path))).toEqual(['a.png', 'b.jpg', 'c.png', 'missing.png'])
+    const plain = await prepareAssets(nodes, false), carried = await prepareAssets(nodes, true)
+    expect([plain.images.size, plain.diagrams.size, plain.skipped]).toEqual([0, 1, 0])
+    expect([...carried.images.values()].map(p => [p.mime, p.width, p.height])).toEqual([['image/png', 3, 2],
+      ['image/jpeg', 7, 5]])
+    expect(carried.skipped).toBe(2)
+    const page = renderHtml(nodes, 'T', carried.images)
+    expect([page.split('<img ').length - 1, page.includes('src="data:image/png;base64,iVBORw0KGgo'),
+      page.includes('src="data:image/jpeg;base64,/9j/'), page.includes('invalid.test')]).toEqual([2, true, true, false])
+    expect(renderHtml(nodes, 'T').includes('<img')).toBe(false)
+    await Promise.all([releaseAssets(plain), releaseAssets(carried)])
+    for (const path of [...plain.files, ...carried.files]) expect(await gone(path)).toBe(true)
+    expect((await readdir(root)).sort()).toEqual(['a.png', 'b.jpg', 'c.png'])
+  })
+})
+
 test('a context bundle names each file over its Markdown, in a fence that its own backticks cannot close', () => {
   expect(contextBundle([{ name: '周报.md', text: '# 周报\n\n本周完成。\n' }])).toBe(
     '# Context Bundle\n\n## File: 周报.md\n```markdown\n# 周报\n\n本周完成。\n```\n')
@@ -52,11 +218,12 @@ test('a context bundle names each file over its Markdown, in a fence that its ow
     '# Context Bundle\n\n## File: code.md\n``````markdown\n```js\nlet a\n```\n\n`````\nfive\n`````\n``````\n')
   expect(contextBundle([])).toBe('# Context Bundle\n\n')
 })
+
 test('a closed or composing tab is not exported and asks for no path', async () => {
-  const tab = createTab('text')
+  const tab = createTab('text'), asking = { overwrite: async () => true, embed: async () => true }
   tab.composing = true
-  expect(await exportDocument(tab, 'html', async () => true)).toBeUndefined()
+  expect(await exportDocument(tab, 'pdf', asking)).toBeUndefined()
   tab.composing = false
   tab.dispose()
-  expect(await exportDocument(tab, 'txt', async () => true)).toBeUndefined()
+  for (const format of ['png', 'html', 'txt'] as const) expect(await exportDocument(tab, format, asking)).toBeUndefined()
 })
