@@ -4,8 +4,9 @@ import process from 'process'
 import { keymap } from 'nsh'
 import { command, setNodeAttribute, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
-import { commands, configure, fileMenu, friendlyError, keysOf, loadPreferences, mac, menu, menuGroups, menus, palette,
-  paperMenu, prefs, rowOf, run, t, windows, type Item } from '../src/commands'
+import { NSH_VERSION, canonical, commands, configure, fileMenu, friendlyError, insertBlock, keysOf, loadPreferences,
+  mac, menu, menuGroups, menus, ownerOf, palette, paperMenu, prefs, reserved, resetShortcut, rowOf, run, setShortcut,
+  slashMatches, t, tableMenu, windows, type Item } from '../src/commands'
 import { removeRecovery } from '../src/disk'
 import { icons } from '../src/icons'
 import { createDocument } from '../src/markdown'
@@ -51,6 +52,7 @@ test('commands have unique ids, unique bindable shortcuts on every platform and 
     expect(key('findNext')).toEqual([apple ? 'mod+g' : 'f3'])
     expect(key('replace')).toEqual([apple ? 'mod+alt+f' : 'mod+h'])
     expect(key('reopen')).toEqual(['mod+shift+t'])
+    expect([key('settings'), key('close'), key('nextTab')]).toEqual([['mod+,'], ['mod+w'], ['ctrl+tab']])
     expect(key('outline')).toEqual([apple ? 'mod+ctrl+1' : 'mod+shift+1'])
     expect(key('files')).toEqual([apple ? 'mod+ctrl+2' : 'mod+shift+2'])
     expect(key('zoomIn')).toEqual(['mod+shift+='])
@@ -147,7 +149,7 @@ test('paragraph movement and duplication keep the caret and use one undo step', 
   expect(tab.snapshot()).toBe('one\n\ntwo\n\nthree')
 })
 
-test('marks wrap the selection, a link is checked before it is set, and reading changes nothing', () => {
+test('marks wrap the selection, and a link is checked before it is set', () => {
   for (const [id, source] of Object.entries({ bold: '**文**档', italic: '*文*档', strike: '~~文~~档', code: '`文`档',
     underline: '<u>文</u>档', highlight: '==文==档' })) {
     const { tab, press } = editing('文档', 2, 1)
@@ -156,7 +158,7 @@ test('marks wrap the selection, a link is checked before it is set, and reading 
     press(id)
     expect(tab.snapshot()).toBe('文档')
   }
-  const { w, tab, editor, press } = editing('文档', 1, 2)
+  const { w, tab, editor } = editing('文档', 1, 2)
   expect(() => w.link('javascript:alert(1)')).toThrow()
   expect(() => w.link('file:///etc/passwd')).toThrow()
   w.link(' https://example.org/a b ')
@@ -166,10 +168,6 @@ test('marks wrap the selection, a link is checked before it is set, and reading 
   expect(tab.snapshot()).toBe('文档')
   editor.run(setTextSelection(3))
   w.link('notes/next.md')
-  expect(tab.snapshot()).toBe('文档[notes/next.md](notes/next.md)')
-  w.read()
-  press('bold')
-  press('heading1')
   expect(tab.snapshot()).toBe('文档[notes/next.md](notes/next.md)')
 })
 
@@ -305,15 +303,69 @@ test('inserted blocks are isolated, and table commands act on the row and column
 })
 
 test('settings are validated the same way from storage and from the panel', () => {
-  loadPreferences('{"fontSize":99,"width":100,"sideWidth":"wide","appearance":"neon","language":"en","autoSave":true}')
+  loadPreferences('{"fontSize":99,"width":100,"sideWidth":"wide","appearance":"neon","language":"en","autoSave":true,' +
+    '"lineHeight":3,"embedImages":"maybe","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
+    '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"}}')
   expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244, showSide: true,
-    autoSave: true, restore: true })
-  configure({ sideWidth: 9999, fontSize: 1, width: 5000, language: 'tlh' as 'en' }, false)
-  expect(prefs()).toMatchObject({ sideWidth: 390, fontSize: 13, width: 1040, language: 'system' })
-  for (const damaged of ['{', 'null', '[]', '']) {
+    autoSave: true, restore: true, lineHeight: 2.2, embedImages: 'ask', imageTheme: 'paper',
+    keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' } })
+  configure({ sideWidth: 9999, fontSize: 1, width: 5000, language: 'tlh' as 'en', lineHeight: 1.234,
+    imageTheme: 'sepia' as 'paper', keymap: [] as unknown as Record<string, string> }, false)
+  expect(prefs()).toMatchObject({ sideWidth: 390, fontSize: 13, width: 1040, language: 'system', lineHeight: 1.4,
+    imageTheme: 'editor', keymap: {} })
+  configure({ lineHeight: 1.904 }, false)
+  expect(prefs().lineHeight).toBe(1.9)
+  for (const damaged of ['{', 'null', '[]', '', '{"keymap":"mod+b"}']) {
     loadPreferences(damaged)
-    expect(prefs()).toMatchObject({ fontSize: 17, width: 668, sideWidth: 244, autoSave: false, restore: true })
+    expect(prefs()).toMatchObject({ fontSize: 17, width: 668, sideWidth: 244, autoSave: false, restore: true,
+      lineHeight: 1.72, embedImages: 'ask', imageTheme: 'editor', keymap: {} })
   }
+})
+
+test('a shortcut chosen in Preferences stands in for the default, takes its key from whoever had it, and resets', () => {
+  const { w } = editing('文档', 2)
+  configure({ language: 'en' }, false)
+  const keys = (id: string) => keysOf(rowOf(id))
+  // One spelling for each keystroke: the same keys named another way compare equal.
+  expect(['Cmd+Shift+K', 'shift+command+k', 'Meta+Shift+k', 'mod+shift+k'].map(canonical))
+    .toEqual(Array(4).fill('mod+shift+k'))
+  expect([canonical('Shift+Ctrl+Option+Plus'), canonical('alt+esc'), canonical('ctrl+tab')]).toEqual([
+    mac ? 'ctrl+alt+shift+=' : 'mod+alt+shift+=', 'alt+escape', mac ? 'ctrl+tab' : 'mod+tab'])
+  // Who holds a keystroke: a command, which can give it up, or the system, which keeps it.
+  expect(ownerOf('mod+b')).toEqual({ id: 'bold', label: 'Bold' })
+  expect(ownerOf('mod+b', 'bold')).toBeUndefined()
+  expect(ownerOf('mod+shift+p')).toEqual({ id: 'palette', label: 'Command Palette' })
+  expect(ownerOf('mod+z')).toEqual({ id: 'undo', label: 'Undo', fixed: true })
+  expect(reserved.map(key => ownerOf(key)?.fixed)).toEqual(reserved.map(() => true))
+  expect(ownerOf('mod+shift+j')).toBeUndefined()
+  // A new key frees the old one, and a key taken from italic leaves italic with none.
+  setShortcut('bold', 'Mod+Shift+J')
+  expect([keys('bold'), prefs().keymap, ownerOf('mod+b')]).toEqual([['mod+shift+j'], { bold: 'mod+shift+j' }, undefined])
+  setShortcut('bold', 'mod+i')
+  expect([keys('bold'), keys('italic'), prefs().keymap]).toEqual([['mod+i'], [], { bold: 'mod+i', italic: '' }])
+  // The menus, the palette and the menu bar say the keys in effect.
+  w.editing.set(true)
+  const format = paperMenu(w, 'format').filter(Boolean) as NonNullable<Item>[]
+  expect([format[0].keys, format.find(item => item.id === 'italic')!.keys]).toEqual(['mod+i', undefined])
+  expect(palette(w).find(item => item.id === 'bold')!.shortcut).toBe('mod+i')
+  expect(entries(w, 'format')[0].shortcut).toBe('mod+i')
+  // A command with several keys keeps the others when one is taken.
+  setShortcut('palette', 'mod+o')
+  expect([keys('open'), keys('palette')]).toEqual([['mod+p'], ['mod+o']])
+  // A cleared command has no key. Choosing the default again is no choice at all.
+  setShortcut('find', '')
+  expect([keys('find'), prefs().keymap.find]).toEqual([[], ''])
+  setShortcut('find', 'mod+f')
+  expect('find' in prefs().keymap).toBe(false)
+  // Reset gives a command its own keys back, taken from whoever had them since.
+  resetShortcut('italic')
+  expect([keys('italic'), keys('bold')]).toEqual([['mod+i'], []])
+  resetShortcut()
+  expect([prefs().keymap, keys('bold'), keys('italic'), keys('open'), keys('palette')]).toEqual([{}, ['mod+b'],
+    ['mod+i'], ['mod+p', 'mod+o'], ['mod+shift+p']])
+  // The keys of the other system are its own business.
+  setShortcut('bold', 'mod+shift+j')
+  expect(keysOf(rowOf('bold'), !mac)).toEqual(['mod+b'])
 })
 
 const own = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']
@@ -325,9 +377,12 @@ test('the menu TypeDown draws shows every command with its key, and dims what ca
   const rows = (group: string) => paperMenu(w, group).filter(Boolean) as NonNullable<Item>[]
   const row = (group: string, id: string) => rows(group).find(item => item.id === id)!
   const off = (group: string) => rows(group).filter(item => item.disabled).map(item => item.id)
+  // The commands of a group as the menu draws them: those with keys, then the others.
+  const drawn = (group: string) => { const mine = commands.filter(c => c[0] === group)
+    return [...mine.filter(c => keysOf(c).length), ...mine.filter(c => !keysOf(c).length)].map(c => c[1]) }
   // Every command is drawn once, in its group, with the first key of this platform beside it.
   expect(menuGroups().flatMap(g => rows(g.id).map(item => item.id)).filter(id => !own.includes(id)))
-    .toEqual(commands.map(c => c[1]))
+    .toEqual(menuGroups().flatMap(g => drawn(g.id)))
   for (const c of commands) expect([row(c[0], c[1]).label, row(c[0], c[1]).keys]).toEqual([c[3], keysOf(c)[0]])
   // The system's own edits lead the edit group, and a gap parts them from the commands.
   const edit = paperMenu(w, 'edit')
@@ -335,34 +390,106 @@ test('the menu TypeDown draws shows every command with its key, and dims what ca
   expect(edit.slice(0, 6).map(item => [item!.label, item!.keys])).toEqual([['Undo', 'mod+z'],
     ['Redo', mac ? 'mod+shift+z' : 'mod+y'], ['Cut', 'mod+x'], ['Copy', 'mod+c'], ['Paste', 'mod+v'],
     ['Select All', 'mod+a']])
-  expect(menuGroups().filter(g => g.id !== 'edit').every(g => !paperMenu(w, g.id).includes(null))).toBe(true)
+  // The column of keys runs unbroken: one gap at most parts the commands with keys from those without.
+  for (const g of menuGroups()) {
+    const list = paperMenu(w, g.id).slice(g.id === 'edit' ? 7 : 0), gap = list.indexOf(null)
+    const keyed = list.filter(item => item?.keys).length, bare = list.filter(item => item && !item.keys).length
+    expect([list.filter(item => item === null).length, gap]).toEqual(keyed && bare ? [1, keyed] : [0, -1])
+  }
+  expect(menuGroups().filter(g => paperMenu(w, g.id).includes(null)).map(g => g.id)).toEqual(['file', 'edit',
+    'paragraph', 'table', 'view'])
   // An untitled document has no versions and no disk to compare with, and no folder is open to leave.
   expect(off('file')).toEqual(['closeFolder', 'versions', 'compare', 'reload'])
   w.folder.set(resolve('.'))
   w.active().path.set(join(resolve('.'), 'nowhere.md'))
   expect(off('file')).toEqual([])
   expect([off('edit'), off('paragraph'), off('format')]).toEqual([[], [], []])
-  expect(off('table')).toEqual(commands.filter(c => c[0] === 'table').map(c => c[1]))
+  expect(off('table')).toEqual(drawn('table'))
   // Only what is on or off carries a mark.
   expect(menuGroups().flatMap(g => rows(g.id)).filter(item => item.checked != null).map(item => [item.id,
-    item.checked])).toEqual([['source', false], ['read', false], ['focus', false], ['typewriter', false]])
+    item.checked])).toEqual([['source', false], ['focus', false], ['typewriter', false]])
   row('view', 'typewriter').run()
   expect(row('view', 'typewriter').checked).toBe(true)
   // In a table the paragraph commands are out of reach and the table's own come alive.
   editor.run(setTextSelection(8))
   expect(editor.isActive('table')).toBe(true)
-  expect(off('paragraph')).toEqual(commands.filter(c => c[0] === 'paragraph').map(c => c[1]))
+  expect(off('paragraph')).toEqual(drawn('paragraph'))
   expect([off('table'), off('format')]).toEqual([[], []])
-  // Reading changes nothing, so every edit is dimmed. The source is plain text: only a plain paste goes in.
-  w.read()
-  expect(off('edit')).toEqual([...own, 'pastePlain'])
-  for (const group of ['paragraph', 'format', 'table']) expect(off(group).length).toBe(rows(group).length)
-  expect(row('view', 'read').checked).toBe(true)
-  w.read()
+  // The source is plain text: the edits go in, the rest waits for the live view.
   w.toggleSource()
   expect(row('view', 'source').checked).toBe(true)
   expect(off('edit')).toEqual([])
   for (const group of ['paragraph', 'format', 'table']) expect(off(group).length).toBe(rows(group).length)
+})
+
+test('a table’s handle lines its column up from a row of icons, then adds and takes away rows and columns', () => {
+  const { w, tab, editor } = editing(table, 4)
+  configure({ language: 'zh' }, false)
+  const list = tableMenu(w), items = list.filter(Boolean) as NonNullable<Item>[]
+  const sides = () => tableMenu(w).filter(item => item?.segment).map(item => [item!.icon, item!.checked])
+  expect(list.map(item => item?.id ?? null)).toEqual(['alignLeft', 'alignCenter', 'alignRight', 'addRowBefore',
+    'addRowAfter', 'addColumnBefore', 'addColumnAfter', null, 'deleteRow', 'deleteColumn', 'deleteTable'])
+  expect(items.filter(item => !item.segment).map(item => item.label)).toEqual(['上方插入行', '下方插入行', '左侧插入列',
+    '右侧插入列', '删除行', '删除列', '删除表格'])
+  // No key is drawn here, and the icons say which way the column runs now.
+  expect(items.every(item => item.keys == null && (item.segment ? item.icon! in icons : !item.icon))).toBe(true)
+  expect(sides()).toEqual([['alignLeft', true], ['alignCenter', false], ['alignRight', false]])
+  items[1].run()
+  expect(tab.snapshot()).toBe('| A | B |\n| :---: | --- |\n| a | b |')
+  expect(sides()).toEqual([['alignLeft', false], ['alignCenter', true], ['alignRight', false]])
+  tableMenu(w)[2]!.run()
+  expect([tab.snapshot(), sides()[2][1]]).toEqual(['| A | B |\n| ---: | --- |\n| a | b |', true])
+  items.find(item => item.id === 'addRowAfter')!.run()
+  expect(tab.snapshot()).toBe('| A | B |\n| ---: | --- |\n|  |  |\n| a | b |')
+  items.find(item => item.id === 'deleteTable')!.run()
+  expect(tab.snapshot()).toBe('')
+  while (editor.undoDepth) editor.run(undo())
+  expect(tab.snapshot()).toBe(table)
+})
+
+test('a slash at the start of a line offers blocks by either name, and the one chosen replaces it in one step', () => {
+  const ids = (query: string) => slashMatches(query).map(block => block.id)
+  expect(ids('')).toEqual(['heading1', 'heading2', 'heading3', 'taskList', 'bulletList', 'orderedList', 'quote',
+    'codeBlock', 'mathBlock', 'mermaid', 'table', 'rule'])
+  expect([ids('table'), ids('TAB'), ids('表格'), ids('表')[0]]).toEqual([['table'], ['table'], ['table'], 'table'])
+  expect([ids('math'), ids('公式'), ids('$$'), ids('mermaid'), ids('图')]).toEqual([['mathBlock'], ['mathBlock'],
+    ['mathBlock'], ['mermaid'], ['mermaid']])
+  // What a name starts with comes before what it merely holds.
+  expect([ids('list'), ids('h2'), ids('分隔'), ids('nothing')]).toEqual([['bulletList', 'orderedList', 'taskList'],
+    ['heading2'], ['rule'], []])
+  // The trigger and its query go, and the block comes, as one step of the history.
+  // A line that held only the query becomes the block; a rule leaves a line after it to write on.
+  const cells = '|  |  |  |', cases: [string, string, string][] = [
+    ['table', '/tab', `${cells}\n| --- | --- | --- |\n${cells}\n${cells}`], ['heading2', '/h2', '## '],
+    ['quote', '/引用', '>'], ['taskList', '/todo', '- [ ] '], ['codeBlock', '/code', '```\n\n```'],
+    ['mathBlock', '/公式', '$$\nE = mc^2\n$$'], ['mermaid', '/图', '```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```'],
+    ['rule', '/hr', '---\n\n']]
+  const got = cases.map(([id, typed]) => {
+    // The caret may be anywhere: the block goes where the query was.
+    const { w, tab, editor } = editing('前文\n\n' + typed, 1)
+    const done = insertBlock(w, id, { from: 5, to: 5 + typed.length }), made = tab.snapshot(), depth = editor.undoDepth
+    editor.run(undo())
+    return [done, made, depth, tab.snapshot()]
+  })
+  expect(got).toEqual(cases.map(([, typed, made]) => [true, '前文\n\n' + made, 1, '前文\n\n' + typed]))
+  // Text after the query stays, in the block a toggle makes; a card goes in after the line.
+  const kept = editing('/h1 标题')
+  insertBlock(kept.w, 'heading1', { from: 1, to: 4 })
+  expect(kept.tab.snapshot()).toBe('#  标题')
+  const beside = editing('/公式 后文')
+  insertBlock(beside.w, 'mathBlock', { from: 1, to: 4 })
+  expect(beside.tab.snapshot()).toBe(' 后文\n\n$$\nE = mc^2\n$$')
+  // Nothing is chosen while a word is being composed, or for a block that is not offered.
+  const { w, tab } = editing('/tab')
+  expect(insertBlock(w, 'video', { from: 1, to: 5 })).toBe(false)
+  tab.composing = true
+  expect(insertBlock(w, 'table', { from: 1, to: 5 })).toBe(false)
+  expect(tab.snapshot()).toBe('/tab')
+})
+
+test('About names the NSH release the build is pinned to', async () => {
+  const pinned = JSON.parse(await readFile(resolve('scripts/nsh-release.json'), 'utf8')) as { version: string }
+  expect(NSH_VERSION).toBe(pinned.version)
 })
 
 test('a row of the files can make, rename, bin, copy and reveal, and the folder that is open keeps its name', async () => {
@@ -376,8 +503,11 @@ test('a row of the files can make, rename, bin, copy and reveal, and the folder 
   const ids = (list: Item[]) => list.map(item => item?.id ?? null)
   expect(ids(fileMenu(shown, note))).toEqual(['newNote', 'newFolder', null, 'rename', 'trash', null, 'copyPath',
     'copyAiContext', 'reveal'])
+  // The folder that is open can give way to the one around it, which the files' header no longer shows a button for.
   expect(ids(fileMenu(shown, { path: dir, directory: true, root: true }))).toEqual(['newNote', 'newFolder', null,
-    'copyPath', 'copyAiContext', 'reveal'])
+    'parent', null, 'copyPath', 'copyAiContext', 'reveal'])
+  const top = resolve('/')
+  expect(ids(fileMenu(shown, { path: top, directory: true, root: true }))).not.toContain('parent')
   const items = fileMenu(shown, note).filter(Boolean) as NonNullable<Item>[]
   expect(items.map(item => item.label)).toEqual(['New Note…', 'New Folder…', 'Rename…',
     windows ? 'Move to Recycle Bin' : 'Move to Trash', 'Copy Path', 'Copy for AI Context',
@@ -453,8 +583,8 @@ test('every Kubai icon in the resources is imported once, and every imported ico
   expect(Object.keys(icons).length).toBe(files.length)
   expect(await readdir(resolve('resources/kubai'))).toContain('LICENSE')
   // An icon is drawn by a view that names it, or by a row of the files' menu.
-  const views = (await Promise.all(['diagram', 'panels', 'paper', 'shell'].map(name => read(`src/${name}.tsx`))))
-    .join('\n'), model = await read('src/commands.ts')
+  const views = (await Promise.all(['diagram', 'panels', 'paper', 'preferences', 'shell']
+    .map(name => read(`src/${name}.tsx`)))).join('\n'), model = await read('src/commands.ts')
   const drawn = (name: string) => new RegExp(`icons\\.${name}\\b|['"]${name}['"]`).test(views) ||
     model.includes(`icon: '${name}'`)
   expect(Object.keys(icons).filter(name => !drawn(name))).toEqual([])

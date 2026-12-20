@@ -100,12 +100,12 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
     expect(app.texts().some(text => text.includes(root))).toBe(true)
     await app.type('label:在文件夹的 Markdown 文稿中查找', 'needle')
     await app.waitFor('text:63  深处的 Needle 在此')
-    // The edited tab is searched as it stands, and the text file is not searched at all.
+    // The edited document is searched as it stands, and the text file is not searched at all.
     expect(app.texts().filter(text => /^\d+  /.test(text))).toEqual(['3  这里有 needle 一处。', '63  深处的 Needle 在此'])
     expect(app.texts().includes(join('sub', 'b.md'))).toBe(true)
     await app.keyboard.press('down')
     await app.keyboard.press('enter')
-    await app.waitFor('id:tab-1')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'b.md')
     expect(app.shows('id:panel')).toBe(false)
     await app.waitUntil(() => app.texts().includes('深处的 Needle 在此'))
     // The match is selected, so what is typed next takes its place.
@@ -118,7 +118,10 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
     await app.keyboard.press('enter')
     await app.waitUntil(() => !app.shows('id:panel'))
     // The first file was open already, with its unsaved words: it is shown again, not read again.
-    expect(app.count('id:tab-2')).toBe(0)
+    expect([app.accessibility('id:doc-title')?.label, app.count('id:file-mark')]).toEqual(['a.md', 1])
+    await app.keyboard.press('ctrl+tab')
+    await app.keyboard.press('ctrl+tab')
+    expect(app.accessibility('id:doc-title')?.label).toBe('a.md')
     expect(await source(app)).toBe('# 未保存 A\n\n这里有 needle 一处。\n')
   })
 }, 30000)
@@ -227,7 +230,7 @@ test('a footnote, a contents marker, metadata, inline math and spacing come from
   expect(text.includes('\n\n[TOC]\n\n')).toBe(true)
 }, 25000)
 
-test('a table column is aligned from the table commands, and drawings follow the appearance', async () => {
+test('a table column is aligned from the table commands, and the drawings in the page follow the appearance', async () => {
   const app = await open('../App.tsx', { ...size, colorScheme: 'dark' })
   await command(app, 'Insert Table')
   await app.type('id:rich', '名称')
@@ -240,8 +243,7 @@ test('a table column is aligned from the table commands, and drawings follow the
   await app.keyboard.press('mod+n')
   await app.paste('id:rich', { text: ['sequenceDiagram\nA->>B: 你好\nB-->>A: 收到', 'pie title 占比\n"甲": 2\n"乙": 1',
     'flowchart TD\nA --> B', 'gantt\ntitle 不支持'].map(code => '```mermaid\n' + code + '\n```').join('\n\n') })
-  await app.keyboard.press('mod+shift+r')
-  await app.waitFor('id:reader')
+  await app.waitUntil(() => app.count('id:diagram-image') === 4)
   // Each kind is drawn and named on its card, in the dark as in the light.
   expect(app.count('id:diagram-image')).toBe(4)
   expect(['时序图', '饼图', '流程图', '甘特图'].every(label => app.texts().includes(label))).toBe(true)
@@ -269,7 +271,7 @@ test('documents are copied for an assistant: the selection or the document, a fi
       await app.press('id:menu-tab-edit')
       await app.press('id:menu-copyAiContext')
     }
-    // The document as it stands, unsaved words included, from the ⋯ menu and from the palette.
+    // The document as it stands, unsaved words included, from the ≡ menu and from the palette.
     await fromMenu()
     await copied(1, bundle(['a.md', '# 新A\n\n甲 text']))
     await command(app, '复制为 AI 上下文')
@@ -278,7 +280,7 @@ test('documents are copied for an assistant: the selection or the document, a fi
     await app.keyboard.press('shift+left')
     await fromMenu()
     await copied(1, bundle(['a.md（选区）', '新']))
-    // A file of the tree, as it is open: the edited tab stands in for what the disk still holds.
+    // A file of the tree, as it is open: the edited document stands in for what the disk still holds.
     await app.press('id:side-files')
     await app.press('id:open-beside')
     await app.waitFor('id:file-a.md')
@@ -301,11 +303,11 @@ test('documents are copied for an assistant: the selection or the document, a fi
   })
 }, 30000)
 
-test('a session whose files went away starts clean: no dead tab, no warning, and unsaved words stay as an untitled draft', async () => {
+test('a session whose files went away starts clean: no dead document, no warning, and unsaved words stay as a draft', async () => {
   await inFolder({ 'gone.md': '# Gone\n', 'kept.md': '# Kept\n', 'lost.md': '# Lost\n' }, async root => {
     const app = await open('../App.tsx', { ...size, modules: { 'nsh/desktop': {
       'Application.launch': { args: ['gone.md', 'kept.md', 'lost.md'], cwd: root } } } })
-    await app.waitFor('id:tab-2')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'lost.md')
     await app.waitUntil(() => app.texts().includes('Lost'))
     await app.type('id:rich', '没存的 ')
     await app.waitFor('id:dirty')
@@ -313,51 +315,24 @@ test('a session whose files went away starts clean: no dead tab, no warning, and
     expect(app.quit()).toBe(true)
     await unlink(join(root, 'gone.md'))
     await unlink(join(root, 'lost.md'))
-    // The file that is gone has no tab, and nothing warns about it. The one with unsaved words is a draft now.
+    // The file that is gone is not listed, and nothing warns about it. The one with unsaved words is a draft now.
     const raw = (texts: string[]) => texts.filter(text => /os error|ENOENT|cannot stat|No such file|磁盘上的文件/i.test(text))
     const next = await open('../App.tsx', { ...size, storage: app.storage() })
     await next.waitFor('text:原文件已移动或删除，已为你保留未保存草稿')
-    expect([0, 1, 2].map(i => next.accessibility(`id:tab-${i}`)?.label)).toEqual(['未命名', 'kept.md', undefined])
+    await next.press('id:side-files')
+    expect([0, 1, 2].map(i => next.accessibility(`id:doc-${i}`)?.label)).toEqual(['未命名', 'kept.md', undefined])
     expect([next.shows('id:conflict'), next.shows('id:dirty'), raw(next.texts())]).toEqual([false, true, []])
     expect(next.texts().some(text => text.includes('没存的'))).toBe(true)
-    // Quick Open offers what is still there: the file that is left, beside its tab, and neither of the others.
+    // Quick Open offers what is still there: the file that is left, as an open document, and neither of the others.
     await next.keyboard.press('mod+p')
     await next.waitFor('id:chooser')
-    expect(['gone.md', 'kept.md', 'lost.md'].map(name => next.texts().filter(text => text.includes(name)).length)).toEqual([0, 2, 0])
+    expect(['gone.md', 'lost.md'].map(name => next.texts().filter(text => text.includes(name)).length)).toEqual([0, 0])
+    expect(next.texts().filter(text => text.includes('kept.md')).length).toBeGreaterThan(0)
     await next.keyboard.press('escape')
     await next.quitRequest()
     // Started once more, the draft is an untitled one like any other: nothing is said about a file.
     const third = await open('../App.tsx', { ...size, storage: next.storage() })
     await third.waitFor('text:已恢复上次未保存的编辑')
-    expect([third.shows('id:conflict'), third.accessibility('id:tab-0')?.label, raw(third.texts())]).toEqual([false, '未命名', []])
-  })
-}, 30000)
-
-test('a wheel over the tab strip moves it sideways, and a tab that becomes the active one comes back into view', async () => {
-  const names = ['一份标题很长很长的中文文稿用来占满标签栏.md', 'quarterly-planning-notes-2026-final.md', '另一份同样很长的文稿标题与路径.md',
-    'A long English document title that ends early.md', '最后一份很长很长的文稿标题在这里.md']
-  await inFolder(Object.fromEntries(names.map(name => [name, '# ' + name])), async root => {
-    const app = await open('../App.tsx', { ...size, reducedMotion: true, modules: { 'nsh/desktop': {
-      'Application.launch': { args: names, cwd: root } } } })
-    await app.waitFor('id:tab-4')
-    const strip = app.layout('id:tab-strip')!, at = (i: number) => app.layout(`id:tab-box-${i}`)!
-    const shown = (i: number) => at(i).x > strip.x - 0.5 && at(i).x + at(i).width < strip.x + strip.width + 0.5
-    // More tabs than the strip has room for: the last one, which is active, is in view and the first is not.
-    await app.waitUntil(() => shown(4))
-    expect(shown(0)).toBe(false)
-    const before = at(0).x
-    await app.wheel('id:tab-strip', { y: -160 })
-    await app.waitUntil(() => Math.abs(at(0).x - before - 160) < 1)
-    // The strip stops at its ends however far the wheel turns.
-    await app.wheel('id:tab-strip', { y: -9000 })
-    await app.waitUntil(() => shown(0))
-    expect(at(0).x - strip.x).toBeLessThan(6)
-    expect(shown(4)).toBe(false)
-    await app.wheel('id:tab-strip', { y: 9000 })
-    await app.waitUntil(() => shown(4))
-    // The wheel moved the strip only: the active tab is the same, and choosing the first one brings it in.
-    expect(app.accessibility('id:tab-4')?.selected).toBe(true)
-    await app.keyboard.press('ctrl+tab')
-    await app.waitUntil(() => app.accessibility('id:tab-0')?.selected === true && shown(0))
+    expect([third.shows('id:conflict'), third.accessibility('id:doc-title')?.label, raw(third.texts())]).toEqual([false, '未命名', []])
   })
 }, 30000)

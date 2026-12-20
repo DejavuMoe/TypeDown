@@ -1,15 +1,15 @@
-import { Image, Scroll, Text, View, cleanup, computed, effect, reduceMotion, signal, token, untracked,
-  type ScrollRef, type ViewRef } from 'nsh'
-import { Editor, Popover, RichEditor, Tab, Tabs, TitleBar, type RichDecoration, type RichEditorRef,
+import { Image, Scroll, Text, View, cleanup, computed, effect, signal, token, untracked, type ViewRef } from 'nsh'
+import { Editor, Popover, RichEditor, Tab, Tabs, TitleBar, setSuggestionOpen, type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
-import { buildIndex, cancelReach, gliding, jumpTo, type Extent, type Run } from './analysis'
-import { configure, mac, mono, prefs, t } from './commands'
-import { createHighlighter, languageLabel, type Part } from './highlight'; import { icons } from './icons'
-import { createDocument } from './markdown'
-import { Action, Do, FindBar, LinkCard, Panels, Rise, Segments, Sidebar, Stats, Tool, card, ring } from './panels'
-import { Confirm, FolderDialog, PaperMenu } from './paper'
+import { titleBar } from 'nsh/desktop'; import { gliding, type Run } from './analysis'
+import { configure, insertBlock, keysOf, mono, prefs, rowOf, slashMatches, t } from './commands'
+import { createHighlighter, languageLabel, type Part } from './highlight'
+import { icons, type IconName } from './icons'
+import { Action, Do, Dot, FindBar, LinkCard, Panels, Rise, Sidebar, Stats, Tool, bar, card, figure, minutesOf, ring,
+  tip } from './panels'
+import { Confirm, FolderDialog, PaperMenu } from './paper'; import { Preferences } from './preferences'
 import { w, type Mode, type Tab as Doc } from './workspace'
-type Size = { width: number; height: number }; const bar = 'items-center ' + (mac ? 'h-10' : 'h-9')
+type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
 const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary checked:bg-primary',
   taskCheckmark: 'text-primary-foreground' }; function insets(pane: number) {
@@ -17,10 +17,11 @@ const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary
   const side = prefs().showSide && !w.focus() ? prefs().sideWidth : 0
   const bias = Math.max(0, Math.min(38, Math.round(side * 0.22), inset - edge))
   return { paddingLeft: inset + bias, paddingRight: inset - bias }
-}; function pageStyles(pane: Size, reading = false): RichEditorStyles {
+}; function pageStyles(pane: Size): RichEditorStyles {
   const f = prefs().fontSize, ink = token('foreground'), quiet = token('muted-foreground'), rule = token('border')
-  const accent = token('primary'), soft = token('muted'), base = { fontSize: f, lineHeight: Math.round(f * 1.72) }
-  const dim = w.focus() && !reading, middle = w.typewriter() && !reading ? Math.round(pane.height / 2) : 0
+  const accent = token('primary'), soft = token('muted'), lead = prefs().lineHeight
+  const base = { fontSize: f, lineHeight: Math.round(f * lead) }
+  const dim = w.focus(), middle = w.typewriter() ? Math.round(pane.height / 2) : 0
   const fixed = { fontFamily: mono, fontSize: f - 2, lineHeight: Math.round(f * 1.5) }
   const cell = { paddingHorizontal: 14, paddingVertical: 9, borderColor: rule }
   const heading = (scale: number, ruled = false) => ({ fontSize: Math.round(f * scale), fontWeight: '700' as const,
@@ -31,8 +32,9 @@ const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary
     caret: { backgroundColor: accent, width: 2 }, placeholder: { ...base, color: quiet },
     selection: { backgroundColor: accent.slice(0, 7) + '40' }, focusedNode: dim ? { color: ink } : {},
     bulletMarker: { color: quiet }, orderedMarker: { color: quiet },
-    taskCheckbox: { width: f, height: f, alignSelf: 'flex-start', marginTop: Math.round(f * 0.36), marginRight: 9,
-      alignItems: 'center', justifyContent: 'center', borderWidth: 1.4, borderRadius: 4, cursor: 'pointer' },
+    taskCheckbox: { width: f, height: f, alignSelf: 'flex-start', marginTop: Math.round(f * (lead - 1) / 2),
+      marginRight: 9, alignItems: 'center', justifyContent: 'center', borderWidth: 1.4, borderRadius: 4,
+      cursor: 'pointer' },
     taskCheckmark: { fontWeight: '700', fontSize: f - 4, lineHeight: f - 2 },
     tableGrip: { backgroundColor: rule }, tableResizeHandle: { backgroundColor: accent }, nodes: {
       paragraph: { ...base, marginBottom: 10 }, heading: heading(1.12), 'heading[level=1]': heading(2, true),
@@ -119,7 +121,47 @@ function useCode(editor: Session, runs: () => Run[] | undefined) {
       </View>
     </View>
   </View>}</Each></If>; return { layer, measure, scrolled }
-}; function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
+} // A `/` at the start of a line offers blocks under the caret, filtered by what follows it. The arrows walk
+// them and Return puts the chosen one in; Escape, a space or nothing matching leaves the text as typed. The
+// list stays away from code, tables and what an input method is still composing.
+function useSlash(tab: Doc, view: Mode & { kind: 'rich' }) {
+  // The keys the list has seen. It counts from the moment it opens: a key before that, such as the Return that
+  // chose a block which an undo then took back, is not pressed again.
+  const editor = view.doc.editor, at = signal(0), refs: (ViewRef | undefined)[] = []; let seen = -1
+  const list = computed(() => { const s = w.slash(); return s ? slashMatches(s.query) : [] })
+  function choose(id?: string) { const s = w.slash(); if (!id || !s) return
+    w.slash.set(undefined); w.invoke(() => insertBlock(w, id, s)) }
+  function show(i: number) { at.set(i); refs[i]?.reveal({ vertical: 'nearest', horizontal: 'nearest', animated: false })
+  } function follow() { if (tab.closed || view !== tab.view() || w.active() !== tab) return
+    const s = editor.suggestion('slash'), usable = !!s?.active && !editor.composing && !tab.composing &&
+      !editor.isActive('codeBlock') && !editor.isActive('table')
+    const found = usable ? slashMatches(s!.query ?? '') : [], open = found.length > 0
+    if (s?.active && s.open !== open) try { editor.run(setSuggestionOpen(open, 'slash')) } catch { /* Gone. */ }
+    if (!open) { seen = -1; if (w.slash()) w.slash.set(undefined); return }
+    const next = { query: s!.query ?? '', from: s!.range.from, to: s!.range.to }, last = w.slash()
+    if (last?.query !== next.query) at.set(0)
+    if (last?.query !== next.query || last.from !== next.from || last.to !== next.to) w.slash.set(next)
+    if (seen < 0 || s!.keyCount < seen) seen = s!.keyCount; if (s!.keyCount === seen) return; seen = s!.keyCount
+    if (s!.lastKey === 'ArrowDown' || s!.lastKey === 'ArrowUp')
+      show((at() + (s!.lastKey === 'ArrowDown' ? 1 : -1) + found.length) % found.length)
+    else if (s!.lastKey === 'Enter') choose(found[Math.min(at(), found.length - 1)]?.id)
+  } cleanup(editor.on('transaction', follow)); cleanup(() => { if (w.slash()) w.slash.set(undefined) })
+  const menu = <View testID="slash-menu" role="menu" accessibilityLabel={t('插入块', 'Insert Block')}
+    class={card + ' w-[248px] overflow-hidden'}>
+    <Scroll style={{ height: Math.min(list().length * 32 + 8, 296) }} contentClass="p-1">
+      <Each of={list()}>{(b, i) => <View testID={'slash-' + b().id} ref={node => { refs[i()] = node }}
+        role="menuitem" accessibilityLabel={t(b().zh, b().en)} accessibilityState={{ selected: at() === i() }}
+        focusable={false} onPress={() => choose(b().id)} onMouseEnter={() => at.set(i())}
+        class={`h-8 cursor-pointer flex-row items-center gap-2.5 rounded-lg px-1.5
+          ${at() === i() ? 'bg-accent' : ''}`}>
+        <View class="size-6 items-center justify-center rounded-md border border-border bg-background">
+          <Image src={icons[b().icon]} class="size-3.5 tint-muted-foreground" />
+        </View>
+        <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{t(b().zh, b().en)}</Text>
+      </View>}</Each>
+    </Scroll>
+  </View>; return { menu, shown: () => !!w.slash() && list().length > 0 }
+} function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const { tab, view } = p, f = w.finder, on = signal<string[]>([])
   const selected = signal(false); let frame = 0, restore = tab.offset, positioned = false
   function scrolled(y: number) { const [from, to] = tab.reveal ?? []; tab.reveal = undefined
@@ -149,18 +191,21 @@ function useCode(editor: Session, runs: () => Run[] | undefined) {
         view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
   }; cleanup(editor.on('update', () => { w.changed(tab, view); inspect() }))
   effect(() => { if (w.typewriter()) inspect() })
-  const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined)
+  const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined), slash = useSlash(tab, view)
+  const quiet = () => !f.visible() && !w.panel() && !w.menuState() && !w.settings()
   return <View class="flex-1">
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
-      accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={t('开始写作…', 'Start writing…')}
+      accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={t('开始写作，或输入 / 插入块…',
+        'Start writing, or type / for blocks…')}
       class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() ? 'shallowest' : undefined}
       pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
       onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
       contentLayer={code.layer} onContentSizeChange={code.measure}
-      bubbleMenu={<If when={!f.visible() && !w.panel() && !w.menuState() && selected()}>
-        <View class={card + ' flex-row gap-0.5 p-1'}>
+      bubbleMenuPlacement={slash.shown() ? 'bottom' : 'top'} bubbleMenuOffset={slash.shown() ? 6 : 8}
+      bubbleMenu={<If when={quiet() && (slash.shown() || selected())}>
+        <If when={slash.shown()} else={<View class={card + ' flex-row gap-0.5 p-1'}>
           {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
-        </View>
+        </View>}>{slash.menu}</If>
       </If>} onLayout={() => { if (!w.held()) view.ref?.focus() }}
       onFocus={() => { w.editing.set(true); inspect() }} onBlur={() => w.editing.set(false)}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
@@ -170,82 +215,43 @@ function useCode(editor: Session, runs: () => Run[] | undefined) {
         scrolled(e.offset.y); code.scrolled(e.offset.y, e.size.height)
       }} onTableMenu={({ bounds }) => w.showMenu({ kind: 'table', at: bounds })} />
   </View>
-}; function Reader(p: { tab: Doc; pane: () => Size }) {
-  const { tab } = p, copy = createDocument(tab.snapshot(), tab.path(), true), index = buildIndex(copy.editor)
-  let ref: RichEditorRef | undefined, extent: Extent | undefined
-  // What is read is a copy with places of its own. A row of the outline scrolls the copy to the heading of its
-  // title, counted from the top as the outline counts it, and takes the mark. The document under it keeps its
-  // caret, and the mark goes back to the caret's section when the reading ends.
-  tab.reader = row => { const all = tab.index()?.headings ?? [], at = all[row]; if (!at) return
-    const like = (h: typeof at) => h.title === at.title && h.level === at.level
-    const pos = index.headings.filter(like)[all.slice(0, row).filter(like).length]?.pos; if (pos == null) return
-    jumpTo(copy.editor, pos, pos, ref, () => extent, 'start'); tab.outlineRow.set(row) }
-  const code = useCode(copy.editor, () => index.runs)
-  cleanup(() => { tab.reader = ref = undefined; cancelReach(); copy.dispose(); tab.select(tab.position) })
-  return <RichEditor testID="reader" ref={node => { ref = node }} editor={copy.editor} editable={false}
-    accessibilityLabel={t('阅读视图', 'Reading view')} class="flex-1" styles={pageStyles(p.pane(), true)}
-    classes={boxes} contentLayer={code.layer} onContentSizeChange={code.measure} onScroll={e => {
-      extent = { content: e.contentSize.height, height: e.size.height, top: e.offset.y }
-      code.scrolled(e.offset.y, e.size.height) }} />
-} // Tabs keep their width and the strip scrolls sideways under them, so a title never runs into its close button.
-function Header() { const one = () => w.tabs().length === 1, span = signal(0)
-  let strip: ScrollRef | undefined, more: ViewRef | undefined, x = 0, max = Infinity, aim = 0, last = 0
-  function wheel(e: { delta: { x: number; y: number }; deltaMode: 'points' | 'lines' }) {
-    const now = Date.now(), by = e.delta.y * (e.deltaMode === 'lines' ? 48 : 1)
-    if (Math.abs(e.delta.y) <= Math.abs(e.delta.x) || max <= 0) return
-    aim = Math.max(0, Math.min(max, (now - last > 320 ? x : aim) + by)); last = now
-    strip?.scrollTo({ x: aim, animated: e.deltaMode === 'lines' && !reduceMotion() })
-  }; return <TitleBar class={bar}>
-    <View class="flex-1 flex-row items-center gap-1 px-2">
-      <Do id="sidebar" icon="sidebar" on={prefs().showSide && !w.focus()} />
-      <Do id="new" icon="filePlus" />
-      <If when={one()}><View class="flex-1" /></If>
-      <Scroll testID="tab-strip" horizontal scrollbar={false} bounces={false} class="min-w-0 shrink"
-        ref={node => { strip = node }} onWheel={wheel} onLayout={e => span.set(e.bounds.size.width)}
-        onScroll={e => { x = e.offset.x; max = Math.max(0, e.contentSize.width - e.size.width) }}>
-        <Tabs class="flex-row items-center gap-0.5 px-1" accessibilityLabel={t('标签页', 'Tabs')}>
-          <Each of={w.tabs()}>{(doc, i) => { let box: ViewRef | undefined, wide = 0
-            // The active tab stays in view: when it becomes the active one, when its title or its dot changes
-            // its width, and when the strip gets narrower. The strip has to have laid it out first. A strip
-            // narrower than the tab shows the start of its title.
-            const live = () => doc() === w.active(), bring = () => requestAnimationFrame(() => {
-              if (live() && wide && !doc().closed) box?.reveal({ vertical: 'nearest',
-                horizontal: wide > span() ? 'start' : 'nearest', animated: !reduceMotion() }) })
-            effect(() => { if (w.tabs() && span() >= 0 && live()) bring() })
-            return <View testID={`tab-box-${i()}`} ref={node => { box = node }}
-              onLayout={e => { wide = e.bounds.size.width; bring() }}
-              class={`group h-7 min-w-[112px] max-w-[210px] shrink-0 flex-row items-center rounded-lg
-                transition duration-[130ms] ${live() && !one() ? 'bg-accent' : 'hover:bg-accent/60'}`}>
-              <Tab testID={`tab-${i()}`} selected={live()} accessibilityLabel={doc().title()}
-                onPress={() => live() ? w.showPanel('open') : w.activate(doc())}
-                class={`h-7 min-w-0 flex-1 cursor-pointer flex-row items-center justify-center gap-1.5 rounded-lg
-                  pl-3 ${one() ? 'pr-3' : 'pr-1'} ${ring}`}>
-                <Text testID={`tab-title-${i()}`} class={`min-w-0 shrink text-[13px] line-clamp-1
-                  ${live() ? 'text-foreground' : 'text-muted-foreground'}`}>{doc().title()}</Text>
-                <If when={doc().dirty() || doc().conflict()}>
-                  <View testID="dirty" class={`${doc().conflict() ? 'bg-warning' : 'bg-muted-foreground'}
-                    size-1.5 shrink-0 rounded-full ${doc().saving() ? 'motion-safe:animate-pulse' : ''}`} />
-                </If>
-              </Tab>
-              <If when={!one()}>
-                <View class={`shrink-0 pr-0.5 transition duration-[130ms] ${live() ? '' :
-                  'opacity-0 group-hover:opacity-100'}`}>
-                  <Tool icon="x" id={`close-${i()}`} label={t('关闭标签页', 'Close Tab')}
-                    onPress={() => w.invoke(() => w.close(doc()))} />
-                </View>
-              </If>
-            </View> }}</Each>
-        </Tabs>
-      </Scroll>
-      <View class="min-w-4 flex-1" />
-      <Do id="source" icon="code" on={!w.active().editor()} />
-      <Tool icon="more" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
-        view={node => { more = node }} onPress={() => w.showMenu({ kind: 'main', at: more! })} />
+} // The bar over the page. At the left the sidebar's switch, while the sidebar is away, and the menu; in the
+// middle the document's name, a press on which switches documents; at the right finding and the source.
+// The name is centered on the page, not on what the system's window buttons leave of the bar: the space
+// beside the name on their side is that much narrower, and gives way first when the bar is short.
+function Header() { let menu: ViewRef | undefined; const doc = () => w.active()
+  const bare = () => !prefs().showSide || w.focus(), where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
+  const lean = () => titleBar().right - (bare() ? titleBar().left : 0)
+  const space = (by: () => number) => <View style={{ flexGrow: 1, flexShrink: 1000, flexBasis: Math.max(0, by()),
+    minWidth: 6 }} />
+  return <TitleBar class={bar}>
+    <View class="flex-1 flex-row items-center px-2">
+      <View class="w-[60px] flex-row items-center gap-1">
+        <If when={bare()}><Do id="sidebar" icon="sidebar" /></If>
+        <Tool icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
+          view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
+      </View>
+      {space(lean)}
+      <View testID="doc-title" role="button" accessibilityLabel={doc().title()}
+        accessibilityHint={t('切换文稿', 'Switch documents')} tooltip={tip(where(), keysOf(rowOf('open'))[0])}
+        onPress={() => w.showPanel('open')} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
+          at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
+        class={`h-7 min-w-0 max-w-[58%] shrink cursor-pointer flex-row items-center justify-center gap-2 rounded-lg
+          px-3 transition duration-[130ms] hover:bg-accent/70 ${ring}`}>
+        <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
+          {doc().title()}</Text>
+        <Dot doc={doc()} id="dirty" />
+      </View>
+      {space(() => -lean())}
+      <View class="w-[60px] flex-row items-center justify-end gap-1">
+        <Do id="find" icon="search" on={w.finder.visible()} />
+        <Do id="source" icon="code" on={!doc().editor()} />
+      </View>
     </View>
   </TitleBar>
-} // The only thing in the corner: the count, which opens the numbers and the three ways to see the page.
+} // The only thing in the corner: the count, which opens the numbers and the ways to see the page.
 function Status() {
-  const words = () => w.active().index()?.words ?? 0, minutes = () => Math.max(1, Math.round(words() / 300))
+  const words = () => w.active().index()?.words ?? 0
   return <View testID="status" style={{ backdropFilter: 'blur(18px)' }} class={`absolute right-[18px] bottom-3
     rounded-full border border-border bg-popover/85 shadow-sm transition duration-150 hover:opacity-100
     ${w.focus() ? 'opacity-0' : 'opacity-[0.68]'}`}>
@@ -254,13 +260,26 @@ function Status() {
       popupStartingClass="translate-y-1 opacity-0"
       trigger={<View testID="stats" role="button" accessibilityLabel={t('字数统计', 'Word Count')}
         class={`h-7 cursor-pointer justify-center rounded-full px-3 ${ring}`}>
-        <Text class="text-[11px] text-muted-foreground">
-          {words() ? t(`${words()} 词 · ${minutes()} 分钟`, `${words()} words · ${minutes()} min`) :
-            t('0 词', '0 words')}</Text>
+        <Text class="text-[11px] tabular-nums text-muted-foreground">{words() ?
+          t(`${figure(words())} 字 · ${minutesOf(words())} 分钟`, `${figure(words())} words · ${minutesOf(words())} min`) :
+          t('0 字', '0 words')}</Text>
       </View>}><Stats /></Popover>
-  </View> }; export function Shell() {
+  </View>
+} // Outline and Files, as two icons; the indicator slides between them.
+function Switcher() {
+  const options: ['outline' | 'files', IconName, string, string][] = [['outline', 'outline', t('大纲', 'Outline'),
+    'outline'], ['files', 'files', t('文件', 'Files'), 'files']]
+  return <Tabs class="flex-row rounded-lg bg-secondary p-0.5" accessibilityLabel={t('侧栏', 'Sidebar')}
+    indicatorClass="inset-y-0.5 rounded-md bg-background shadow-sm">
+    {options.map(([value, icon, name, id]) => <Tab testID={'side-' + value} selected={w.side() === value}
+      accessibilityLabel={name} tooltip={tip(name, keysOf(rowOf(id))[0])} onPress={() => w.showSide(value)}
+      class={`group h-6 w-9 cursor-pointer items-center justify-center rounded-md ${ring}`}>
+      <Image src={icons[icon]} class="size-[15px] tint-muted-foreground group-selected:tint-foreground" />
+    </Tab>)}
+  </Tabs>
+}; export function Shell() {
   const pane = signal<Size>({ width: 850, height: 550 }), side = computed(() => prefs().showSide && !w.focus())
-  const shown = computed(() => w.reading() ? w.active() : w.active().view())
+  const shown = computed(() => w.active().view())
   const dialog = computed(() => ['link', 'stats', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
@@ -269,9 +288,10 @@ function Status() {
     <If when={side()}>
       <View testID="side" class="bg-sidebar/90" style={{ width: prefs().sideWidth }}>
         <TitleBar class={bar}>
-          <View class="flex-1 px-3">
-            <Segments id="side" value={w.side()} change={next => w.showSide(next)}
-              options={[['outline', t('大纲', 'Outline')], ['files', t('文件', 'Files')]]} />
+          <View class="flex-1 flex-row items-center gap-1.5 px-2.5">
+            <Switcher />
+            <View class="flex-1" />
+            <Do id="sidebar" icon="sidebar" on />
           </View>
         </TitleBar>
         <Sidebar />
@@ -303,19 +323,22 @@ function Status() {
       </If>
       <View class="flex-1" onLayout={e => pane.set(e.bounds.size)}
         onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
-        <Each of={[shown()]}>{v => 'kind' in v() ? <Surface tab={w.active()} view={v() as Mode} pane={pane} /> :
-          <Reader tab={v() as Doc} pane={pane} />}</Each>
+        <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
         <If when={w.finder.visible()}><FindBar /></If>
         <If when={w.panel() === 'link'}><LinkCard /></If>
         <Status />
-        <If when={w.toast()}>{toast => <Rise id="toast" class={'absolute bottom-14 self-center flex-row ' +
-          'items-center gap-2 rounded-lg border border-border bg-popover px-3.5 py-2 shadow-md'}>
-          <If when={!toast().warning}><Image src={icons.check} class="size-4 tint-muted-foreground" /></If>
-          <Text role="status" class={`max-w-[420px] text-xs
-            ${toast().warning ? 'text-destructive' : 'text-foreground'}`}>{toast().text}</Text>
-        </Rise>}</If>
       </View>
     </View>
+    <If when={w.settings()}><Preferences /></If>
+    <If when={w.toast()}>{toast => <View class="absolute right-0 bottom-14 items-center" style={{
+      left: side() && !w.settings() ? prefs().sideWidth : 0, pointerEvents: 'box-none' }}>
+      <Rise id="toast" class="flex-row items-center gap-2 rounded-lg border border-border bg-popover px-3.5 py-2
+        shadow-md">
+        <If when={!toast().warning}><Image src={icons.check} class="size-4 tint-muted-foreground" /></If>
+        <Text role="status" class={`max-w-[420px] text-xs
+          ${toast().warning ? 'text-destructive' : 'text-foreground'}`}>{toast().text}</Text>
+      </Rise>
+    </View>}</If>
     <Each of={dialog()}>{kind => kind() === 'folder' ? <FolderDialog /> : <Panels />}</Each>
     <Each of={asked()}>{() => <Confirm />}</Each>
     <Each of={menu()}>{() => <PaperMenu />}</Each>

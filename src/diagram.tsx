@@ -5,8 +5,8 @@ import { mono, prefs, t } from './commands'; import { icons, type IconName } fro
 import { cjkFaces, renderMathSvg } from './math'
 import { PeleError, render, type TextMeasurer } from './vendor/pele.js'
 // Mermaid diagrams are drawn by pele as SVG and made concrete here: every CSS variable becomes the paper's own
-// color, and nothing that could load, link or run stays in the picture. The editor, the reader and the exports
-// all show the same picture of the same source.
+// color, and nothing that could load, link or run stays in the picture. The editor and the exports show the
+// same picture of the same source.
 export type Drawn = { ok: true; svg: string; width: number; height: number; kind: string } |
   { ok: false; error: string }
 export const DIAGRAM_SOURCE_LIMIT = 32 << 10, DIAGRAM_SIZE_LIMIT = 4096, DIAGRAMS_PER_DOCUMENT = 32
@@ -220,9 +220,9 @@ function Figure(p: { picture: Picture; room: number; id: string; dim?: boolean }
 // A diagram or a display formula as a card of the page. Pressing it opens its source in place with a preview
 // that follows the typing; Done, Escape or Mod+Enter put the source back into the document as one change.
 function SourceCard(props: RichNodeViewProps, card: Card) {
-  const editable = props.editor.isEditable, source = () => String(props.node.attrs[card.attr] ?? '')
-  const dark = () => colorScheme() === 'dark', open = signal(editable && claim(props, source()))
-  const draft = signal(source()), room = signal(0), showSource = signal(false)
+  const source = () => String(props.node.attrs[card.attr] ?? '')
+  const dark = () => colorScheme() === 'dark', open = signal(claim(props, source()))
+  const draft = signal(source()), room = signal(0)
   const shown = computed(() => card.draw(source(), dark()))
   const preview = signal<Picture>(shown()), good = signal<Picture | undefined>(shown().ok ? shown() : undefined)
   let timer: ReturnType<typeof setTimeout> | undefined, fine = true; cleanup(() => clearTimeout(timer))
@@ -234,12 +234,12 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
   // What is typed goes in while the card is open: on Done, and before anything reads the document.
   function keep() { const next = clean(draft()), now = stored(props, card.attr)
     if (open() && next && now != null && next !== now) props.updateAttributes({ [card.attr]: next }) }
-  function begin() { if (!editable) return showSource.update(on => !on)
+  function begin() {
     draft.set(source()); preview.set(shown()); good.set(shown().ok ? shown() : undefined); open.set(true) }
   function done() { if (!open()) return; const next = clean(draft())
     if (props.getPos() != null) { if (next) keep(); else props.deleteNode() }
     open.set(false); props.editor.focus()
-  } if (editable) holdDraft(keyOf(props), keep)
+  } holdDraft(keyOf(props), keep)
   function Editing() {
     keymap.bind({ escape: done, 'mod+enter': done }, { scope: 'app', when: 'always', overFocused: true })
     const picture = () => preview().ok ? preview() : good()
@@ -272,28 +272,26 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
       props.selected ? 'border-primary/40' : card.id === 'math' ? 'border-transparent hover:border-border' :
       'border-border'}`}>
     <If when={open()} else={<View>
-      <View testID={card.id + '-view'} role={editable ? 'button' : undefined}
-        accessibilityLabel={shown().ok ? (shown() as { label: string }).label : card.title()}
-        onPress={editable ? begin : undefined}
-        class={`min-h-[44px] items-center justify-center px-4 ${card.id === 'math' ? 'py-2' : 'py-4'}
-          ${editable ? 'cursor-pointer' : ''}`}>
+      <View testID={card.id + '-view'} role="button"
+        accessibilityLabel={shown().ok ? (shown() as { label: string }).label : card.title()} onPress={begin}
+        class={`min-h-[44px] cursor-pointer items-center justify-center px-4
+          ${card.id === 'math' ? 'py-2' : 'py-4'}`}>
         <If when={shown().ok} else={<Text testID={card.id + '-problem'} class="self-stretch rounded-lg
           bg-warning/10 px-2.5 py-1.5 text-xs leading-5 text-warning">{source().trim() ?
           (shown() as { error: string }).error : card.empty()}</Text>}>
           <Figure id={card.id + '-image'} picture={shown()} room={room() - 34} />
         </If>
       </View>
-      <If when={showSource() || !shown().ok && source().trim()}>
+      <If when={!shown().ok && source().trim()}>
         <Text testID={card.id + '-source'} class="mx-3 mb-3 rounded-lg bg-muted px-3 py-2 text-[13px]
           text-foreground" style={{ fontFamily: mono, lineHeight: 20 }}>{source()}</Text>
       </If>
       <View class={`absolute right-2 top-2 flex-row items-center gap-0.5 rounded-lg border border-border
-        bg-popover/90 pl-2 transition duration-150 ${props.selected || showSource() ? 'opacity-100' :
+        bg-popover/90 pl-2 transition duration-150 ${props.selected ? 'opacity-100' :
         'opacity-0 group-hover:opacity-100'}`}>
         <Text class="text-[11px] text-muted-foreground">{shown().ok ? (shown() as { label: string }).label :
           card.title()}</Text>
-        <Button id={card.id + '-edit'} icon={editable ? 'pencil' : 'code'}
-          label={editable ? t('编辑', 'Edit') : t('源码', 'Source')} onPress={begin} />
+        <Button id={card.id + '-edit'} icon="pencil" label={t('编辑', 'Edit')} onPress={begin} />
       </View>
     </View>}><Editing /></If>
   </View>
@@ -302,18 +300,18 @@ export const DiagramCard = (props: RichNodeViewProps) => SourceCard(props, diagr
 export const MathCard = (props: RichNodeViewProps) => SourceCard(props, mathCard)
 // A formula in a line of text, standing on the line's baseline. Pressing it opens a small editor beside it.
 export function MathInline(props: RichNodeViewProps): JSX.Element {
-  const editable = props.editor.isEditable, tex = () => String(props.node.attrs.tex ?? '')
+  const tex = () => String(props.node.attrs.tex ?? '')
   const dark = () => colorScheme() === 'dark', size = () => prefs().fontSize
   const shown = computed(() => formula(tex(), false, dark(), size()))
-  const open = signal(editable && claim(props, tex())), draft = signal(tex())
+  const open = signal(claim(props, tex())), draft = signal(tex())
   const preview = computed(() => formula(draft(), false, dark(), size()))
   const clean = (text: string) => text.replace(/\s*\n\s*/g, ' ').trim()
   function keep() { const next = clean(draft()), now = stored(props, 'tex')
-    if (open() && editable && next && now != null && next !== now) props.updateAttributes({ tex: next }) }
+    if (open() && next && now != null && next !== now) props.updateAttributes({ tex: next }) }
   function done() { if (!open()) return; const next = clean(draft())
-    if (editable && props.getPos() != null) { if (next) keep(); else props.deleteNode() }
-    open.set(false); if (editable) props.editor.focus()
-  } if (editable) holdDraft(keyOf(props), keep)
+    if (props.getPos() != null) { if (next) keep(); else props.deleteNode() }
+    open.set(false); props.editor.focus()
+  } holdDraft(keyOf(props), keep)
   const chip = <View testID="math-inline" role="button" accessibilityLabel={tex() || t('公式', 'Formula')}
     class={`cursor-pointer rounded ${props.selected || open() ? 'bg-primary/15' : ''}`}
     style={{ marginBottom: shown().ok ? -((shown() as { height: number }).height -
@@ -328,24 +326,21 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
     onOpenChange={e => { if (e.open) { draft.set(tex()); open.set(true) } else done() }}
     popupClass="w-[340px] gap-2 rounded-lg border border-border bg-popover p-2.5 shadow-lg"
     popupStartingClass="translate-y-1 opacity-0">
-    <If when={editable} else={<Text class="text-[13px] text-foreground"
-      style={{ fontFamily: mono }}>{tex()}</Text>}>
-      <Input testID="math-inline-input" autoFocus autoCorrect={false} autoCapitalize="none" value={draft()}
-        accessibilityLabel={t('行内公式', 'Inline formula')} placeholder={t('TeX 公式', 'TeX formula')}
-        onChange={e => draft.set(e.value)} onSubmit={done} onBlur={keep}
-        class="h-8 rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground"
-        style={{ fontFamily: mono }} />
-      <View class="min-h-[44px] items-center justify-center rounded-lg bg-muted/60 px-2 py-2">
-        <If when={preview().ok} else={<Text testID="math-inline-problem" class="text-xs text-warning">
-          {draft().trim() ? (preview() as { error: string }).error : t('输入 TeX 公式', 'Type a TeX formula')}</Text>}>
-          <Image src={preview().ok ? svgUrl((preview() as { svg: string }).svg) : ''} style={{
-            width: (preview() as { width: number }).width, height: (preview() as { height: number }).height }} />
-        </If>
-      </View>
-      <View class="flex-row items-center justify-between">
-        <Text class="text-[11px] text-muted-foreground">{t('回车完成', 'Enter to finish')}</Text>
-        <Button id="math-inline-done" primary label={t('完成', 'Done')} onPress={done} />
-      </View>
-    </If>
+    <Input testID="math-inline-input" autoFocus autoCorrect={false} autoCapitalize="none" value={draft()}
+      accessibilityLabel={t('行内公式', 'Inline formula')} placeholder={t('TeX 公式', 'TeX formula')}
+      onChange={e => draft.set(e.value)} onSubmit={done} onBlur={keep}
+      class="h-8 rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground"
+      style={{ fontFamily: mono }} />
+    <View class="min-h-[44px] items-center justify-center rounded-lg bg-muted/60 px-2 py-2">
+      <If when={preview().ok} else={<Text testID="math-inline-problem" class="text-xs text-warning">
+        {draft().trim() ? (preview() as { error: string }).error : t('输入 TeX 公式', 'Type a TeX formula')}</Text>}>
+        <Image src={preview().ok ? svgUrl((preview() as { svg: string }).svg) : ''} style={{
+          width: (preview() as { width: number }).width, height: (preview() as { height: number }).height }} />
+      </If>
+    </View>
+    <View class="flex-row items-center justify-between">
+      <Text class="text-[11px] text-muted-foreground">{t('回车完成', 'Enter to finish')}</Text>
+      <Button id="math-inline-done" primary label={t('完成', 'Done')} onPress={done} />
+    </View>
   </Popover>
 }

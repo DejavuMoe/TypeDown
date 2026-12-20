@@ -1,7 +1,7 @@
 import { dirname, join } from 'path'; import { Image, signal, Text } from 'nsh'
 import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteRange, first, goToNextCell,
-  insertContentAt, liftListItem, markdown, markRule, RichEditorPlugin, RichImage, StarterKit, TableKit, textRule,
-  updateAttributes, type RichEditorSession as Editor, type RichNodeJSON as Node, type RichSliceJSON,
+  insertContentAt, liftListItem, markdown, markRule, RichEditorPlugin, RichImage, StarterKit, suggestion, TableKit,
+  textRule, updateAttributes, type RichEditorSession as Editor, type RichNodeJSON as Node, type RichSliceJSON,
   type RichTransactionJSON } from 'nsh/base'
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
   openNext } from './diagram'
@@ -56,6 +56,11 @@ const typing = defineExtension({ name: 'markdownLiterals', priority: 2000,
   addInputRules: () => [...['*', '_', '~', '=', '`'].map(char => textRule((char === '`' ? literalPrefix :
     `(?:${literalPrefix}|${codePrefix})`) + `(${char === '*' ? '\\' : ''}${char})$`, char)),
     markRule(String.raw`==([^\s=](?:[^=]*[^\s=])?)==$`, 'highlight')] })
+// A `/` that starts a line offers blocks to put there. Its keys come before the editor's own, so Return picks
+// a block instead of breaking the line while the list shows.
+const slash = defineExtension({ name: 'slashCommand', priority: 1000, addProseMirrorPlugins: () =>
+  [suggestion({ key: 'slash', char: '/', startOfLine: true, captureKeys: ['ArrowUp', 'ArrowDown', 'Enter', 'Escape'],
+    decorationClass: 'text-muted-foreground' })] })
 const fence = /^ {0,3}(\x60{3,}|~{3,})/, heading = /^ {0,3}#{1,6}(?:[ \t]|$)/, toc = /^ {0,3}\[toc\][ \t]*$/i
 const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/, noteStart = /^ {0,3}\[\^([^\]\r\n]+)\]:[ \t]*/
 const indented = /^(?: {4}|\t)/, rule = /^ {0,3}([-_*])(?: *\1){2,}\s*$/
@@ -205,7 +210,7 @@ function fenced(source: string, mark = '```') { const char = mark[0] === '~' ? '
   const runs = source.match(char === '~' ? /^ {0,3}~{3,}/gm : /^ {0,3}`{3,}/gm) ?? []
   const fence = char.repeat(Math.max(3, mark.length, ...runs.map(run => run.trim().length + 1)))
   return `${fence}mermaid\n${source}\n${fence}` }
-export function createDocument(source: string, path = '', reading = false) {
+export function createDocument(source: string, path = '', readOnly = false) {
   const bom = source.startsWith('\ufeff') ? '\ufeff' : '', eol = /\r\n?|\n/.exec(source)?.[0] ?? '\n'
   const { blocks, tail } = splitSource(source.slice(bom.length)), location = signal(path); let figures = 0
   function imageAttrs(src: string) { const url = src.trim(), base = location().replace(/\\/g, '/')
@@ -291,8 +296,8 @@ export function createDocument(source: string, path = '', reading = false) {
   }); const content = blocks.flatMap(read), tree = { type: 'doc', content }
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
   const key = documentKey(), cards = [figure, displayMath, inlineMath].map(card => card.configure({ doc: key }))
-  const editor: Editor = createRichEditor({ doc: tree, editable: !reading,
-    extensions: [typing, kit, localImage, TableKit, origin, ...cards],
+  const editor: Editor = createRichEditor({ doc: tree, editable: !readOnly,
+    extensions: [typing, slash, kit, localImage, TableKit, origin, ...cards],
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
       new RichEditorPlugin('typedown-find').filterTransaction(tr => observe(editor, tr)),
       new RichEditorPlugin('code-highlight')] })

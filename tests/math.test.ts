@@ -83,11 +83,11 @@ test('$...$ in a line is a formula, while prices, code and escapes stay text', (
   }
 })
 
-test('$$ blocks are display formulas in writing and reading, written back byte for byte until edited', () => {
+test('$$ blocks are display formulas in a document and its export copy, written back byte for byte until edited', () => {
   for (const eol of ['\n', '\r\n']) {
     const source = ('Intro\n\n$$\n\\int_0^1 x\\,dx = \\frac12\n$$\n\n$$  \nE = mc^2\n  $$\n\nEnd\n').replace(/\n/g, eol)
-    for (const reading of [false, true]) {
-      const d = createDocument(source, '', reading)
+    for (const readOnly of [false, true]) {
+      const d = createDocument(source, '', readOnly)
       expect(d.editor.doc.content!.filter(n => n.type === 'mathBlock').map(n => n.attrs!.tex))
         .toEqual(['\\int_0^1 x\\,dx = \\frac12', 'E = mc^2'])
       expect(d.snapshot()).toBe(source)

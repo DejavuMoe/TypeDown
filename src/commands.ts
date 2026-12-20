@@ -1,20 +1,26 @@
 import process from 'process'
 import { Storage, computed, effect, keymap, locale, platform, setColorScheme, signal } from 'nsh'
-import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, command, deleteColumn, deleteRow,
-  deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setTextSelection, unsetAllMarks,
+import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, command, deleteColumn, deleteRange,
+  deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setTextSelection, unsetAllMarks,
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { parentPath } from './disk'; import type { IconName } from './icons'
-import { blockPlace } from './markdown'; import type { EditRole, Workspace } from './workspace'
+import { blockPlace, resolve } from './markdown'; import type { EditRole, Workspace } from './workspace'
 type Run<T = unknown> = (w: Workspace) => T
 type Row = [group: string, id: string, zh: string, en: string, keys: string, run: Run, on?: Run<boolean>]
-// A row of a menu TypeDown draws itself. A gap between two groups of rows is null.
+// A row of a menu TypeDown draws itself. A gap between two groups of rows is null. The rows of a `segment` sit
+// side by side as icons, the one `checked` the one in effect.
 export type Item = { id: string; label: string; keys?: string; checked?: boolean; disabled?: boolean
-  icon?: IconName; run: () => void } | null
+  icon?: IconName; segment?: boolean; run: () => void } | null
 export type Target = { path: string; directory: boolean; root?: boolean }
 export const mac = platform.os === 'macos', windows = platform.os === 'windows'
 export const mono = mac ? 'Menlo' : windows ? 'Consolas' : 'monospace'
+// The NSH release TypeDown is built with, as `scripts/nsh-release.json` pins it.
+export const NSH_VERSION = '0.10.1'
 const defaults = { appearance: 'system' as 'system' | 'light' | 'dark', fontSize: 17, width: 668, sideWidth: 244,
-  language: 'system' as 'system' | 'zh' | 'en', showSide: true, autoSave: false, restore: true }
+  language: 'system' as 'system' | 'zh' | 'en', showSide: true, autoSave: false, restore: true, lineHeight: 1.72,
+  embedImages: 'ask' as 'ask' | 'always' | 'never', imageTheme: 'editor' as 'editor' | 'paper',
+  keymap: {} as Record<string, string> }
+export type Preferences = typeof defaults
 export const prefs = signal(defaults)
 const chinese = computed(() => /^zh\b/i.test(prefs().language === 'system' ? locale() : prefs().language))
 export const t = (zh: string, en: string) => chinese() ? zh : en
@@ -22,11 +28,16 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 let timer: ReturnType<typeof setTimeout> | undefined
 export function persistPreferences() {
   clearTimeout(timer); return Storage.setItem('preferences', JSON.stringify(prefs()))
-}; export function configure(patch: Partial<typeof defaults>, persist = true) { const p = { ...prefs(), ...patch }
+}; export function configure(patch: Partial<Preferences>, persist = true) { const p = { ...prefs(), ...patch }
   if (!['system', 'light', 'dark'].includes(p.appearance)) p.appearance = 'system'
   if (!['system', 'zh', 'en'].includes(p.language)) p.language = 'system'
+  if (!['ask', 'always', 'never'].includes(p.embedImages)) p.embedImages = 'ask'
+  if (!['editor', 'paper'].includes(p.imageTheme)) p.imageTheme = 'editor'
+  // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
+  if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
-    sideWidth: clamp(p.sideWidth, 188, 390) }); prefs.set(p); setColorScheme(p.appearance)
+    sideWidth: clamp(p.sideWidth, 188, 390), lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
+  prefs.set(p); setColorScheme(p.appearance)
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
 }; export function loadPreferences(raw: string | null) {
   const p: Record<string, unknown> = { ...defaults }; let saved: Record<string, unknown> = {}
@@ -84,7 +95,7 @@ const block = (node: unknown): Run => w => w.edit(insertContentAt(w.active().edi
 // a step of the history of its own, however soon after the last change.
 const alone = (c: RichCommand) => chain([setMeta('closeHistory$', true), c])
 const card = (type: 'diagram' | 'mathBlock', value: string): Run => w => {
-  const editor = w.active().editor(); if (!editor || w.reading() || w.active().composing) return
+  const editor = w.active().editor(); if (!editor || w.active().composing) return
   openNext(editor, type, value); w.edit(alone(insertContentAt(blockPlace(editor, editor.selection.head ?? 0),
     { type, attrs: type === 'diagram' ? { source: value } : { tex: value } })))
 }; const math: Run = w => {
@@ -115,9 +126,9 @@ export const commands: Row[] = [
   ['file', 'exportPng', '导出长图 PNG…', 'Export Long Image (PNG)…', '', w => w.exportFile('png')],
   ['file', 'exportHtml', '导出可打印 HTML…', 'Export Printable HTML…', 'mod+alt+p', w => w.exportFile('html')],
   ['file', 'exportText', '导出纯文本…', 'Export Plain Text…', '', w => w.exportFile('txt')],
-  ['file', 'close', '关闭标签页', 'Close Tab', 'mod+w', w => w.close()],
-  ['file', 'reopen', '重新打开已关闭文件', 'Reopen Closed File', 'mod+shift+t', w => w.reopen()],
-  ['file', 'settings', '设置…', 'Settings…', 'mod+,', w => w.showPanel('settings')],
+  ['file', 'close', '关闭文稿', 'Close Document', 'mod+w', w => w.close()],
+  ['file', 'reopen', '重新打开已关闭文稿', 'Reopen Closed Document', 'mod+shift+t', w => w.reopen()],
+  ['file', 'settings', '偏好设置…', 'Preferences…', 'mod+,', w => w.showSettings()],
   ['edit', 'copyMarkdown', '复制为 Markdown', 'Copy as Markdown', 'mod+shift+c', w => w.copyMarkdown()],
   ['edit', 'copyAiContext', '复制为 AI 上下文', 'Copy for AI Context', '', w => w.copyAiContext()],
   ['edit', 'pastePlain', '粘贴为纯文本', 'Paste as Plain Text', 'mod+shift+v', w => w.pastePlain()],
@@ -174,12 +185,11 @@ export const commands: Row[] = [
   ['view', 'outline', '显示大纲', 'Show Outline', 'mod+shift+1|mod+ctrl+1', w => w.showSide('outline')],
   ['view', 'files', '显示文件', 'Show Files', 'mod+shift+2|mod+ctrl+2', w => w.showSide('files')],
   ['view', 'source', '源码模式', 'Source Code Mode', 'mod+/', w => w.toggleSource(), w => !w.active().editor()],
-  ['view', 'read', '阅读模式', 'Read Mode', 'mod+shift+r', w => w.read(), w => w.reading()],
   ['view', 'focus', '专注模式', 'Focus Mode', 'f8', flip('focus'), w => w.focus()],
   ['view', 'typewriter', '打字机模式', 'Typewriter Mode', 'f9', flip('typewriter'), w => w.typewriter()],
   ['view', 'stats', '字数统计', 'Word Count', '', w => w.showPanel('stats')],
-  ['view', 'nextTab', '下一个标签页', 'Next Tab', 'ctrl+tab', w => w.cycle(1)],
-  ['view', 'previousTab', '上一个标签页', 'Previous Tab', 'ctrl+shift+tab', w => w.cycle(-1)],
+  ['view', 'nextTab', '下一个文稿', 'Next Document', 'ctrl+tab', w => w.cycle(1)],
+  ['view', 'previousTab', '上一个文稿', 'Previous Document', 'ctrl+shift+tab', w => w.cycle(-1)],
   ['view', 'zoomIn', '放大字号', 'Zoom In', 'mod+shift+=', w => w.zoomIn()],
   ['view', 'zoomOut', '缩小字号', 'Zoom Out', 'mod+shift+-', w => w.zoomOut()],
   ['view', 'zoomReset', '重置字号', 'Reset Font Size', 'mod+shift+0', w => w.zoomReset()], ]
@@ -193,10 +203,63 @@ const roles = (...names: string[]) => names.map(role => (role ? { role } : divid
 const edits: [role: EditRole, zh: string, en: string, keys: string][] = [['undo', '撤销', 'Undo', 'mod+z'],
   ['redo', '重做', 'Redo', mac ? 'mod+shift+z' : 'mod+y'], ['cut', '剪切', 'Cut', 'mod+x'],
   ['copy', '复制', 'Copy', 'mod+c'], ['paste', '粘贴', 'Paste', 'mod+v'], ['selectAll', '全选', 'Select All', 'mod+a']]
-export const keysOf = (row: Row, apple = mac) =>
+// The keys a command has out of the box: before the bar for every system but the Mac's, after it for the Mac's.
+export const defaultKeys = (row: Row, apple = mac) =>
   (row[4].split('|')[+apple] ?? row[4].split('|')[0]).split(' ').filter(Boolean)
+// The keys a person chose in Preferences stand in for the defaults on this system. An empty choice clears them.
+const custom = computed(() => prefs().keymap)
+export function keysOf(row: Row, apple = mac) { const own = apple === mac ? custom()[row[1]] : undefined
+  return own == null ? defaultKeys(row, apple) : own.split(' ').filter(Boolean) }
 export const rowOf = (id: string) => commands.find(row => row[1] === id)!
+// One spelling for each keystroke, so two names of the same keys compare equal: Ctrl is Mod outside the Mac,
+// the modifiers come in one order, and a key has one name.
+const order = ['mod', 'ctrl', 'alt', 'shift'], names: Record<string, string> = { cmd: 'mod', command: 'mod',
+  meta: 'mod', control: mac ? 'ctrl' : 'mod', ctrl: mac ? 'ctrl' : 'mod', option: 'alt', opt: 'alt', plus: '=',
+  minus: '-', esc: 'escape', return: 'enter', del: 'delete', arrowup: 'up', arrowdown: 'down', arrowleft: 'left',
+  arrowright: 'right' }
+export function canonical(keys: string) {
+  const parts = keys.toLowerCase().split('+').map(part => names[part.trim()] ?? part.trim()), key = parts.pop() ?? ''
+  return [...order.filter(m => parts.includes(m)), ...parts.filter(m => !order.includes(m)), key].join('+')
+} // What the system keeps for itself, and the shape of a key TypeDown can be given.
+export const reserved = mac ? ['mod+q', 'mod+h', 'mod+alt+h', 'mod+m', 'mod+ctrl+f'] : ['mod+q', 'alt+f4', 'f11']
+const keyName = String.raw`(?:[a-z0-9]|f(?:[1-9]|1\d|2[0-4])|[-=[\]\\;',./\x60]|space|enter|escape|tab|backspace|` +
+  'delete|insert|up|down|left|right|home|end|pageup|pagedown)'
+const shape = new RegExp(`^(?:(?:mod|ctrl|alt|shift)\\+)*${keyName}$`)
+// A key held with ⌘, Ctrl or Alt, or a function key, so typing is never taken; and none the system keeps.
+export const bindable = (key: string) => shape.test(key) && !reserved.includes(key) &&
+  /^(?:(?:mod|ctrl|alt)\+|(?:shift\+)?f\d+$)/.test(key)
+// An empty choice clears a command's keys. One with nothing usable left in it is no choice at all.
+function ownKeys(value: unknown) { const out: Record<string, string> = {}
+  if (value && typeof value === 'object' && !Array.isArray(value)) for (const [id, keys] of Object.entries(value)) {
+    if (typeof keys !== 'string' || !commands.some(row => row[1] === id)) continue
+    const list = keys.split(' ').filter(Boolean).map(canonical).filter(bindable)
+    if (list.length || !keys.trim()) out[id] = list.join(' ')
+  } return out
+} // Who has a keystroke already: a command of TypeDown's, which can give it up, or an edit of the system's.
+export function ownerOf(keys: string, except = ''): { id: string; label: string; fixed?: boolean } | undefined {
+  const key = canonical(keys), edit = edits.find(e => canonical(e[3]) === key)
+  if (reserved.includes(key)) return { id: '', label: t('系统', 'the system'), fixed: true }
+  if (edit) return { id: edit[0], label: t(edit[1], edit[2]), fixed: true }
+  const row = commands.find(r => r[1] !== except && keysOf(r).some(k => canonical(k) === key))
+  return row && { id: row[1], label: t(row[2], row[3]).replace(/…$/, '') }
+} // A command takes its keystrokes, none for an empty list, and whoever had one of them gives it up. What
+// matches the defaults again is no choice of the person's any more.
+function assign(next: Record<string, string>, id: string, list: string[]) { const taken = new Set(list.map(canonical))
+  const has = (row: Row) => next[row[1]] != null ? next[row[1]].split(' ').filter(Boolean) : defaultKeys(row)
+  const store = (row: Row, keys: string[]) => { const value = keys.join(' ')
+    if (value === defaultKeys(row).join(' ')) delete next[row[1]]; else next[row[1]] = value }
+  for (const row of commands) if (row[1] !== id && has(row).some(k => taken.has(canonical(k))))
+    store(row, has(row).filter(k => !taken.has(canonical(k))))
+  store(rowOf(id), list); configure({ keymap: next })
+} export const setShortcut = (id: string, keys: string) =>
+  assign({ ...prefs().keymap }, id, keys ? [canonical(keys)] : [])
+// One command gets its own keys back, taking them from whoever had them since. Without one, every command does.
+export const resetShortcut = (id?: string) => id ? assign({ ...prefs().keymap }, id, defaultKeys(rowOf(id))) :
+  configure({ keymap: {} })
+// The keystroke being recorded in Preferences, if any: meanwhile no command takes a key.
+export const recording = signal('')
 export function run(w: Workspace, id: string) { const row = rowOf(id)
+  if (w.settings() && id !== 'settings') w.showSettings(null)
   if (row[0] !== 'paragraph' || !w.active().editor()?.isActive('table')) w.invoke(() => row[5](w))
 }; export function menu(w: Workspace, group: string): MenuItem[] {
   return commands.filter(row => row[0] === group).map(row => ({ label: t(row[2], row[3]), when: 'always',
@@ -207,43 +270,101 @@ export function run(w: Workspace, id: string) { const row = rowOf(id)
   const list = Object.keys(groups).map(group => ({ label: t(...groups[group]),
     submenu: group === 'edit' ? [...edit, ...menu(w, group)] : menu(w, group) }))
   return application && mac ? [app, ...list] : list
-} // The rows of one group as TypeDown draws them: every shortcut shows, and what cannot act here is dimmed.
+} // The rows of one group as TypeDown draws them, those with keys first and the others after a gap, so the
+// column of keys runs unbroken. What cannot act here is dimmed.
 export function paperMenu(w: Workspace, group: string): Item[] {
-  const editor = w.reading() ? null : w.active().editor(), inTable = !!editor?.isActive('table')
-  const off = (row: Row) => row[1] === 'pastePlain' ? w.reading() : editing.includes(row[0]) && !editor ||
+  const editor = w.active().editor(), inTable = !!editor?.isActive('table')
+  const off = (row: Row) => row[1] !== 'pastePlain' && (editing.includes(row[0]) && !editor ||
     row[0] === (inTable ? 'paragraph' : 'table') || row[1] === 'closeFolder' && !w.folder() ||
-    ['versions', 'compare', 'reload'].includes(row[1]) && !w.active().path()
+    ['versions', 'compare', 'reload'].includes(row[1]) && !w.active().path())
   const own = edits.map(([role, zh, en, keys]): Item => ({ id: role, label: t(zh, en), keys,
-    disabled: w.reading(), run: () => w.perform(role) }))
-  return [...(group === 'edit' ? [...own, null] : []), ...commands.filter(row => row[0] === group)
-    .map((row): Item => ({ id: row[1], label: t(row[2], row[3]), keys: keysOf(row)[0], checked: row[6]?.(w),
-      disabled: off(row), run: () => run(w, row[1]) }))]
+    run: () => w.perform(role) }))
+  const rows = commands.filter(row => row[0] === group).map((row): NonNullable<Item> => ({ id: row[1],
+    label: t(row[2], row[3]), keys: keysOf(row)[0], checked: row[6]?.(w), disabled: off(row),
+    run: () => run(w, row[1]) })), sections = [group === 'edit' ? own : [], rows.filter(row => row.keys),
+    rows.filter(row => !row.keys)].filter(list => list.length)
+  return sections.flatMap((list, i) => i ? [null, ...list] : list)
+} // A table's handle: how the column's text lines up, then the rows and columns to add or take away.
+export function tableMenu(w: Workspace): Item[] {
+  const align = w.alignment(), row = (id: string, zh: string, en: string) => ({ id, label: t(zh, en),
+    run: () => run(w, id) }), side = (value: string) => ({ segment: true, checked: align === value })
+  return [{ ...row('alignLeft', '左对齐', 'Align Left'), ...side('left'), icon: 'alignLeft' },
+    { ...row('alignCenter', '居中', 'Align Center'), ...side('center'), icon: 'alignCenter' },
+    { ...row('alignRight', '右对齐', 'Align Right'), ...side('right'), icon: 'alignRight' },
+    row('addRowBefore', '上方插入行', 'Insert Row Above'), row('addRowAfter', '下方插入行', 'Insert Row Below'),
+    row('addColumnBefore', '左侧插入列', 'Insert Column Left'),
+    row('addColumnAfter', '右侧插入列', 'Insert Column Right'), null, row('deleteRow', '删除行', 'Delete Row'),
+    row('deleteColumn', '删除列', 'Delete Column'), row('deleteTable', '删除表格', 'Delete Table')]
 } // What can be done with a file or a folder of the tree. The folder that is open cannot rename or bin itself.
 export function fileMenu(w: Workspace, target: Target): Item[] {
-  const { path, directory, root } = target, dir = directory ? path : parentPath(path)
+  const { path, directory, root } = target, dir = directory ? path : parentPath(path), up = parentPath(path)
   const shown = mac ? t('在访达中显示', 'Reveal in Finder') : windows ?
     t('在资源管理器中显示', 'Reveal in Explorer') : t('在文件管理器中显示', 'Reveal in File Manager')
   const bin = mac ? t('移到废纸篓', 'Move to Trash') : windows ? t('移到回收站', 'Move to Recycle Bin') :
     t('移到回收站', 'Move to Trash')
   return [{ id: 'newNote', icon: 'filePlus', label: t('新建文稿…', 'New Note…'), run: () => w.createIn(dir) },
     { id: 'newFolder', icon: 'folderPlus', label: t('新建文件夹…', 'New Folder…'), run: () => w.createIn(dir, true) },
-    ...(root ? [] : [null, { id: 'rename', icon: 'pencil' as const, label: t('重命名…', 'Rename…'),
-      run: () => w.rename(target) }, { id: 'trash', icon: 'trash' as const, label: bin,
-      run: () => w.trash(target) }]), null,
+    ...(root ? up !== path ? [null, { id: 'parent', icon: 'arrowUp' as const, label: t('打开上级文件夹',
+      'Open Parent Folder'), run: () => w.browse(up, true) }] : [] : [null, { id: 'rename', icon: 'pencil' as const,
+      label: t('重命名…', 'Rename…'), run: () => w.rename(target) }, { id: 'trash', icon: 'trash' as const,
+      label: bin, run: () => w.trash(target) }]), null,
     { id: 'copyPath', icon: 'copy', label: t('复制路径', 'Copy Path'), run: () => w.copyPath(path) },
     { id: 'copyAiContext', icon: 'sparkles', label: t('复制为 AI 上下文', 'Copy for AI Context'),
       run: () => w.copyAiContext(target) },
     { id: 'reveal', icon: 'externalLink', label: shown, run: () => w.revealInFolder(path) }]
 }; export const palette = (w: Workspace): CommandItem[] => commands.map(row => ({ id: row[1], keywords: [row[3]],
   label: t(row[2], row[3]), group: t(...groups[row[0]]), checked: row[6]?.(w), shortcut: keysOf(row)[0] }))
-export function installCommands(w: Workspace) {
+// The blocks a `/` at the start of a line offers, found by their names in either language.
+export const slashBlocks: { id: string; icon: IconName; zh: string; en: string; words: string }[] = [
+  { id: 'heading1', icon: 'heading1', zh: '标题 1', en: 'Heading 1', words: 'h1 heading title biaoti 标题 一级' },
+  { id: 'heading2', icon: 'heading2', zh: '标题 2', en: 'Heading 2', words: 'h2 heading title biaoti 标题 二级' },
+  { id: 'heading3', icon: 'heading3', zh: '标题 3', en: 'Heading 3', words: 'h3 heading title biaoti 标题 三级' },
+  { id: 'taskList', icon: 'taskList', zh: '任务列表', en: 'Task List', words: 'todo task checklist 待办 任务 清单 列表' },
+  { id: 'bulletList', icon: 'bulletList', zh: '无序列表', en: 'Bulleted List', words: 'ul bullet unordered list 列表' },
+  { id: 'orderedList', icon: 'orderedList', zh: '有序列表', en: 'Numbered List', words: 'ol ordered number list 编号' },
+  { id: 'quote', icon: 'quote', zh: '引用', en: 'Quote', words: 'blockquote quote 引用 引言' },
+  { id: 'codeBlock', icon: 'codeBlock', zh: '代码块', en: 'Code Block', words: 'code fence pre 代码' },
+  { id: 'mathBlock', icon: 'sigma', zh: '公式块 ($$)', en: 'Math Block ($$)',
+    words: 'math latex tex formula equation $$ 公式 数学' },
+  { id: 'mermaid', icon: 'workflow', zh: 'Mermaid 图表', en: 'Mermaid Diagram',
+    words: 'mermaid diagram chart flowchart graph 图 图表 流程图' },
+  { id: 'table', icon: 'table', zh: '表格', en: 'Table', words: 'table grid 表格 表' },
+  { id: 'rule', icon: 'rule', zh: '分隔线', en: 'Divider', words: 'hr rule divider separator line 分隔线 分割线' }]
+export function slashMatches(query: string) { const q = query.trim().toLowerCase()
+  const score = (b: typeof slashBlocks[number]) => { const all = [b.zh, b.en, ...b.words.split(' ')]
+    .map(s => s.toLowerCase()); return all.some(s => s.startsWith(q)) ? 0 : all.some(s => s.includes(q)) ? 1 : 2 }
+  return slashBlocks.map(b => [b, score(b)] as const).filter(([, s]) => s < 2).sort((a, b) => a[1] - b[1])
+    .map(([b]) => b)
+} // A block chosen after `/`: the trigger and the query go, and the block comes, as one step of the history.
+// Text after the query stays in the block a toggle makes; a card goes in beside it, or in place of the line.
+const toggles: Record<string, string> = { taskList: 'toggleTaskList', bulletList: 'toggleBulletList',
+  orderedList: 'toggleOrderedList', quote: 'toggleBlockquote', codeBlock: 'toggleCodeBlock' }
+export function insertBlock(w: Workspace, id: string, range: { from: number; to: number }) {
+  const tab = w.active(), editor = tab.editor(); if (!editor || tab.composing) return false
+  const at = resolve(editor, range.from), size = range.to - range.from, after = blockPlace(editor, range.to)
+  const alone = at.depth === 1 && at.start === range.from && at.end === range.to
+  const place = alone ? { from: at.start - 1, to: at.start + 1 } : { from: after.from - size, to: after.to - size }
+  const node = id === 'mathBlock' ? { type: 'mathBlock' as const, attrs: { tex: 'E = mc^2' } } : id === 'mermaid' ?
+    { type: 'diagram' as const, attrs: { source: 'flowchart LR\n  A[Start] --> B[Finish]' } } : undefined
+  const step = id.startsWith('heading') ? command('toggleHeading', { level: +id.slice(7) }) :
+    node ? insertContentAt(place, node) : id === 'table' ? insertTable({ rows: 3, cols: 3, withHeaderRow: true }) :
+    id === 'rule' ? command('setHorizontalRule') : toggles[id] ? command(toggles[id]) : undefined
+  if (!step) return false
+  if (node) openNext(editor, node.type, node.type === 'mathBlock' ? node.attrs.tex : node.attrs.source)
+  const done = editor.run(chain([setMeta('closeHistory$', true), deleteRange(range), setTextSelection(range.from),
+    step]))
+  if (done) editor.focus(); return done
+} export function installCommands(w: Workspace) {
   const options = { scope: 'app', when: 'always', overFocused: true } as const
-  // Only the Mac has a menu bar of the system's. Elsewhere every menu is one TypeDown draws.
+  // Only the Mac has a menu bar of the system's. Elsewhere every menu is one TypeDown draws. Preferences keep
+  // only the key that opened them, which closes them.
   const layered = () => !!(w.menuState() || w.confirmDialog())
   effect(() => { if (mac && w.ready()) Menu.setApplicationMenu(menus(w, true)) }); effect(() => {
-    const active = commands.filter(row => held(w, row)); if (!w.ready() || w.panel() || layered()) return
+    const active = commands.filter(row => w.settings() ? row[1] === 'settings' : held(w, row))
+    if (!w.ready() || w.panel() || layered() || recording()) return
     const keys = active.flatMap(row => keysOf(row).map(key => [key, () => run(w, row[1])]))
     return keymap.bind(Object.fromEntries(keys), options)
-  }); effect(() => { const back = layered() ? undefined : w.panel() === 'link' ? () => w.showPanel(null) :
-      w.panel() ? undefined : w.finder.visible() ? () => w.finder.close() : w.reading() ? () => w.read() :
-      w.focus() ? () => w.focus.set(false) : undefined; if (back) return keymap.bind('escape', back, options) }) }
+  }); effect(() => { const back = layered() || recording() ? undefined : w.panel() === 'link' ?
+      () => w.showPanel(null) : w.panel() ? undefined : w.settings() ? () => w.showSettings(null) :
+      w.finder.visible() ? () => w.finder.close() : w.slash() ? undefined : w.focus() ? () => w.focus.set(false) :
+      undefined; if (back) return keymap.bind('escape', back, options) }) }
