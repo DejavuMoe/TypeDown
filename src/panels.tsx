@@ -81,24 +81,24 @@ export const tip = (text: string, keys?: string) => <Tooltip class="rounded-lg b
 // transition stands down with `motion-reduce`, and the interface then moves at once.
 export const glide = 'transition duration-[130ms] motion-reduce:transition-none'
 export const settle = 'transition duration-150 motion-reduce:transition-none'
-// `turn` lets the icon rotate a little under the pointer and the press, as the settings gear does.
+// `plain` is for the dock: a switch that is on is told by its ink alone, and the tile comes with the pointer.
 export function Tool(p: { icon: IconName; label: string; id?: string; keys?: string; on?: boolean; class?: string
-  text?: string; turn?: boolean; small?: boolean; view?: (node: ViewRef) => void; onPress: () => void }) {
+  text?: string; plain?: boolean; small?: boolean; view?: (node: ViewRef) => void; onPress: () => void }) {
   return <View testID={p.id} ref={p.view} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
     onPress={() => p.onPress()} class={`group cursor-pointer flex-row items-center justify-center gap-1.5
       rounded-lg ${glide} active:scale-[0.95] ${ring}
-      ${p.small ? 'size-6' : p.text ? 'h-7 px-2' : 'h-7 w-7'} ${p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
+      ${p.small ? 'size-6' : p.text ? 'h-7 px-2' : 'h-7 w-7'} ${p.on && !p.plain ? 'bg-accent' : 'hover:bg-accent'}`}>
     <Image src={icons[p.icon]} class={`${p.small ? 'size-3.5' : 'size-4'} transition duration-[160ms]
       motion-reduce:transition-none
-      ${p.turn ? 'group-hover:rotate-[30deg] group-active:rotate-[30deg]' : ''}
       ${p.class ?? ''} ${p.on ? 'tint-foreground' : 'tint-muted-foreground group-hover:tint-foreground'}`} />
     <If when={p.text}>
       <Text class="text-xs text-muted-foreground group-hover:text-foreground">{p.text}</Text>
     </If>
   </View>
-}; export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean; label?: string; turn?: boolean }) {
+}; export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean; label?: string
+  plain?: boolean }) {
   const command = rowOf(p.id), name = () => p.label ?? t(command[2], command[3]).replace(/…$/, '')
-  return <Tool icon={p.icon} id={'do-' + p.id} label={name()} keys={keysOf(command)[0]} on={p.on} turn={p.turn}
+  return <Tool icon={p.icon} id={'do-' + p.id} label={name()} keys={keysOf(command)[0]} on={p.on} plain={p.plain}
     text={p.text ? name() : undefined} onPress={() => run(w, p.id)} />
 }; export function Action(p: { label: string; id?: string; primary?: boolean; danger?: boolean; class?: string
   disabled?: boolean; compact?: boolean; name?: string; onPress: () => void }) {
@@ -196,8 +196,7 @@ export function Outline() {
   </View>
 } // A small dot for unsaved edits, warm amber; a file changed on disk as well shows it red.
 export const Dot = (p: { doc: Doc; id?: string }) => <If when={p.doc.dirty() || p.doc.conflict()}>
-  <View testID={p.id} class={`size-1.5 shrink-0 rounded-full ${p.doc.conflict() ? 'bg-destructive' : 'bg-warning'}
-    ${p.doc.saving() ? 'motion-safe:animate-pulse' : ''}`} />
+  <View testID={p.id} class={`size-1.5 shrink-0 rounded-full ${p.doc.conflict() ? 'bg-destructive' : 'bg-warning'}`} />
 </If>
 // The documents open in the window that the folder's tree does not show: drafts, and files from elsewhere.
 function Documents() {
@@ -383,16 +382,15 @@ function Files() {
       </View>
     </If>
   </View>
-} // The window's five quiet tools, in the corner where the files are: the files' switch, the outline's, find and
-// the source at the left, and Preferences at the other end. They sit in the foot of the sidebar; once the sidebar
+} // The window's four quiet tools, in the corner where the files are: the files' switch, the outline's and the
+// source's at the left, and Preferences at the other end. They sit in the foot of the sidebar; once the sidebar
 // is folded away they rest as a small floating bar in the window's corner, so none of them moves or goes.
 export function Dock(p: { floating?: boolean }) {
-  const tools = <View class="flex-row items-center gap-0.5">
-    <Do id="sidebar" icon="sidebar" on={w.filesShown()} />
-    <Do id="outline" icon="indent" on={w.outlineShown()} />
-    <Do id="find" icon="search" on={w.finder.visible()} />
-    <Do id="source" icon="code" on={!w.active().editor()} />
-  </View>, gear = <Do id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()} turn />
+  const tools = <View class="flex-row items-center">
+    <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} />
+    <Do plain id="outline" icon="indent" on={w.outlineShown()} />
+    <Do plain id="source" icon="code" on={!w.active().editor()} />
+  </View>, gear = <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()} />
   return p.floating ? <View testID="dock" role="toolbar" accessibilityLabel={t('工具', 'Tools')}
     style={{ backdropFilter: 'blur(14px)' }} class={`absolute bottom-3 left-3 flex-row items-center gap-1.5
       rounded-lg border border-border/60 bg-popover/80 p-0.5 opacity-75 ${settle} hover:opacity-100`}>

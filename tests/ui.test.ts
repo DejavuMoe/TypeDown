@@ -1064,7 +1064,7 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
   expect([app.dialogs().length, app.menu()]).toEqual([0, null])
 }, 30000)
 
-test('the window is quiet: the menu and the title above, nothing at the top right, five tools at the bottom left, the count at the bottom right',
+test('the window is quiet: the menu and the title above, nothing at the top right, four tools at the bottom left, the count at the bottom right',
   async () => {
   // The system's frame, as a native Linux host would otherwise draw its own.
   const app = await framedApp('macos', 'native')
@@ -1090,15 +1090,20 @@ test('the window is quiet: the menu and the title above, nothing at the top righ
   expect(app.viewStyle('id:outline-rail')?.backgroundColor).toBe(app.viewStyle('id:shell')?.backgroundColor)
   expect(['tab-strip', 'do-new', 'do-more'].map(id => app.shows('id:' + id))).toEqual([false, false, false])
   expect([app.accessibility('id:doc-title')?.label, app.accessibility('id:menu')?.label]).toEqual(['未命名', '菜单'])
-  // Bottom left: five calm icons in one row at the foot of the files, Preferences last, all below the top bar.
-  const tools = ['do-sidebar', 'do-outline', 'do-find', 'do-source', 'do-settings'], boxes = tools.map(id => box(app, id))
+  // Bottom left: four calm icons in one row at the foot of the files, Preferences last, all below the top bar.
+  const tools = ['do-sidebar', 'do-outline', 'do-source', 'do-settings'], boxes = tools.map(id => box(app, id))
   expect(boxes.every((b, i) => b.y + b.height > height - 48 && b.x >= side.x && b.x + b.width <= side.x + side.width &&
     (!i || b.x > boxes[i - 1].x + boxes[i - 1].width - 0.5))).toBe(true)
   expect(boxes.every(b => Math.abs(b.y - boxes[0].y) < 0.5 && b.width === 28 && b.height === 28)).toBe(true)
-  expect(tools.map(id => app.accessibility('id:' + id)?.label)).toEqual(['文件侧栏', '大纲', '查找', '源码模式', '设置'])
-  // Outline is the Kubai indent icon, and nothing else is drawn on the top right of the page.
-  expect(await readFile(resolve('src/icons.ts'), 'utf8')).toContain("indent from '../resources/kubai/indent.svg'")
-  expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain('<Do id="outline" icon="indent"')
+  expect(tools.map(id => app.accessibility('id:' + id)?.label)).toEqual(['文件侧栏', '大纲', '源码模式', '设置'])
+  // A wheel over the page ends a jump that is on its way.
+  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onLayout={relayout} onWheel={cancelReach}>')
+  // The three switches stand side by side with no gap, find is not among them, and one that is on wears no tile.
+  expect([boxes[1].x - boxes[0].x, boxes[2].x - boxes[1].x, app.shows('id:do-find')]).toEqual([28, 28, false])
+  expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain("p.on && !p.plain ? 'bg-accent'")
+  // Outline is the Lucide indent icon, and nothing else is drawn on the top right of the page.
+  expect(await readFile(resolve('src/icons.ts'), 'utf8')).toContain("indent from '../resources/lucide/indent.svg'")
+  expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain('<Do plain id="outline" icon="indent"')
   // Bottom right of the window: the count's capsule alone, on one line, at the foot of the rail, clear of the text.
   const status = box(app, 'status'), stats = box(app, 'stats')
   expect(app.texts().some(text => /^\d+ 字 · \d+ 分钟$/.test(text))).toBe(true)
@@ -1130,11 +1135,7 @@ test('the window is quiet: the menu and the title above, nothing at the top righ
   expect(app.texts().filter(text => /^(专注模式|打字机模式|阅读模式)  \S+$/.test(text))).toEqual(['专注模式  F8',
     '打字机模式  F9'])
   await app.keyboard.press('escape')
-  // The tools work from their corner: find opens its bar, the source switch turns the page to Markdown and back.
-  await app.press('id:do-find')
-  await app.waitFor('id:query')
-  expect(app.accessibility('id:do-find')?.label).toBe('查找')
-  await app.keyboard.press('escape')
+  // The tools work from their corner: the source switch turns the page to Markdown and back.
   await app.press('id:do-source')
   await app.waitFor('id:source')
   await app.press('id:do-source')
@@ -1168,7 +1169,7 @@ test('folded away, the files leave a small floating bar of the same five tools i
   await app.waitFor('id:side', { state: 'gone' })
   const { width, height } = box(app, 'shell'), dock = box(app, 'dock')
   expect([dock.x < 24, height - (dock.y + dock.height) < 24, dock.x + dock.width < width / 2]).toEqual([true, true, true])
-  for (const id of ['do-sidebar', 'do-outline', 'do-find', 'do-source', 'do-settings']) {
+  for (const id of ['do-sidebar', 'do-outline', 'do-source', 'do-settings']) {
     const tool = box(app, id)
     expect([id, tool.x >= dock.x - 0.5 && tool.x + tool.width <= dock.x + dock.width + 0.5 && tool.y >= dock.y - 0.5]).toEqual([id, true])
   }
@@ -1756,7 +1757,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.14 \(15\) · NSH \d+\.\d+\.\d+$/)
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.15 \(16\) · NSH \d+\.\d+\.\d+$/)
   expect(app.shows('id:about-link')).toBe(true)
   expect(app.accessibility('id:about-link')?.label).toBe('https://github.com/DejavuMoe/TypeDown')
   await app.press('id:prefs-shortcuts')
