@@ -376,7 +376,9 @@ test("unmarked literal text stays unmarked when it resembles an extension", () =
   // Only the delimiters TypeDown reads as underline and highlight need an escape to stay text.
   expect(doc.snapshot()).toBe(value.replace(/<\/?u>|(?<=\S)==|==(?=\S|$)/g, "\\$&"));
   const reopened = createDocument(doc.snapshot());
-  expect(reopened.editor.doc.content?.[0].content).toEqual([{ type: "text", text: value }]);
+  // A pair of other tags is read as a style on its text, and is written back as it was.
+  expect(reopened.editor.doc.content?.[0].content?.map(n => n.text).join("")).toBe(value.replace(/<\/?(sup|sub|mark|U)>/g, ""));
+  expect(reopened.snapshot()).toBe(doc.snapshot());
   // Text that reads as a formula has its dollars escaped, and a closing one too when it would open another.
   for (const text of ["\\==a\\==", "\\=x ==", "=== a ==b== ===", "$a==b$ c==d== `e==f==`", "==", "a==", "<u>", "x</u>",
     "$a$ and $b$", "$x$$y$", "价格 $5 与 $x$ 元", "**$x$**"]) {
@@ -614,4 +616,30 @@ test("a selection is copied as Markdown in the file's spelling, and a cut block 
   expect(copy("two", "let a")).toBe("- two\n\n```js\nlet a\n```");
   expect(doc.slice(0, 1e9)).toBe(source.trimEnd());
   expect(doc.snapshot()).toBe(source);
+});
+
+test("a pair of HTML tags in a line is a style on its text, and is written back as it was", () => {
+  const lines = ['写于 <abbr title="网名 &amp; 笔名">**Dejavu Moe**</abbr> 之手', "按 <kbd>Ctrl</kbd>+<kbd>K</kbd>",
+    '**<span class="x">in</span> bold** H<sub>2</sub>O x<sup>2</sup>', "一行<br>两行 <b>没有结尾", "空的 <a></a> 与 </i> 孤尾",
+    '<span style="color:red">红 *斜* $x<y$</span>', "<u>线</u> ==亮== <mark>m & *</mark>"];
+  const text = lines.join("\n\n") + "\n", doc = createDocument(text);
+  const content = (block: number) => doc.editor.doc.content![block].content!;
+  const tagged = (block: number) => content(block).filter(node => node.marks?.some(mark => mark.type === "htmlSpan"))
+    .map(node => node.text ?? node.type);
+  expect(content(0).map(node => node.text).join("")).toBe("写于 Dejavu Moe 之手");
+  expect(content(0)[1].marks?.map(mark => mark.type + (mark.attrs?.tag ?? "")).sort()).toEqual(["bold", "htmlSpanabbr"]);
+  expect([tagged(1), tagged(2), tagged(5)]).toEqual([["Ctrl", "K"], ["in", "2", "2"], ["红 ", "斜", " ", "mathInline"]]);
+  // A tag that stands alone, one with no end, an end with no start and a pair with nothing in it stay text.
+  expect([tagged(3), tagged(4)]).toEqual([[], []]);
+  expect(content(3).map(node => node.text ?? "").join("")).toContain("<b>没有结尾");
+  expect(doc.snapshot()).toBe(text);
+  // Edited, every line is written again with its tags where they stood and nothing in them escaped.
+  for (let block = lines.length - 1; block >= 0; block--) {
+    let pos = 1; for (let i = 0; i < block; i++) pos += doc.editor.doc.content![i].content!.reduce(
+      (sum, node) => sum + (node.text?.length ?? 1), 0) + 2;
+    doc.editor.run(insertContentAt(pos, [{ type: "text", text: "改" }]));
+  }
+  // A letter typed before bold or underlined text joins it; one before a pair of tags stays outside them.
+  expect(doc.snapshot()).toBe(lines.map(line => /^(\*\*|<u>)/.test(line) ? line.replace(/^(\*\*|<u>)/, "$1改") :
+    "改" + line).join("\n\n") + "\n");
 });

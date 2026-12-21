@@ -1056,8 +1056,6 @@ test('folders opened before leave the list one at a time or all but the open one
   await w.browse(a, true)
   await w.browse(b, true)
   expect(w.recentFolders()).toEqual([b, a])
-  w.forgetFolder(a)
-  expect(w.recentFolders()).toEqual([b])
   w.clearRecentFolders()
   expect([w.recentFolders(), w.folder()]).toEqual([[b], b])
   w.closeFolder()

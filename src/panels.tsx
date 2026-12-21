@@ -68,11 +68,11 @@ export function ResizeEdges() {
   </If>
 }
 const float = card + ' absolute top-2 right-4 max-w-[94%] p-1.5'
-// Rows of the sidebar: the one open in the window is filled and marked at its left edge, the others only
-// tinted under the pointer.
-const entry = 'group h-[30px] cursor-pointer flex-row items-center rounded-lg hover:bg-sidebar-accent/45 ' +
-  'selected:bg-sidebar-accent/45 ' + ring
-const bookmark = 'absolute left-0 top-[7px] bottom-[7px] w-[2px] rounded-full bg-foreground'
+// Rows of the sidebar: the one open in the window is filled, its name in the text's ink; the others are only
+// tinted under the pointer. No bar stands at a row's edge, which a row deep in a folder would leave far behind.
+// A row of the tree is 30 points of room around 28 of fill, so the row that is open and the one under the pointer
+// never touch.
+const entry = 'group h-[30px] cursor-pointer flex-row items-center rounded-lg ' + ring
 export const tip = (text: string, keys?: string) => <Tooltip class="rounded-lg border border-border bg-popover px-2
   py-1 shadow-md"><Text class="text-xs text-popover-foreground">{text}{keys ? '  ' + keymap.label(keys) : ''}</Text>
 </Tooltip>
@@ -124,11 +124,11 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
     <Text class={label}>{p.label}</Text>
   </Switch>
 }; export function Segments<T extends string>(p: { id: string; value: T; options: [T, string][]
-  change: (v: T) => void }) { return <Tabs class="h-[30px] flex-1 flex-row rounded-[7px] bg-secondary p-0.5"
-    indicatorClass="inset-y-0.5 rounded-[5px] bg-background shadow-sm">
+  change: (v: T) => void }) { return <Tabs class="h-[30px] flex-1 flex-row rounded-lg bg-secondary p-[3px]"
+    indicatorClass="inset-y-[3px] rounded-[5px] bg-background shadow-sm">
     {p.options.map(([value, name]) => <Tab testID={`${p.id}-${value}`} selected={p.value === value}
       onPress={() => p.change(value)}
-      class="group h-[26px] flex-1 cursor-pointer items-center justify-center rounded-[5px] px-1">
+      class="group h-6 flex-1 cursor-pointer items-center justify-center rounded-[5px] px-1">
       <Text class="text-xs font-medium text-muted-foreground group-selected:text-foreground">{name}</Text>
     </Tab>)}
   </Tabs> }; export function Rise(p: { id?: string; class: string; children: JSX.Element }) {
@@ -140,8 +140,11 @@ const folds = new WeakMap<Doc, Signal<string[]>>()
 const foldsOf = (doc: Doc) => { let own = folds.get(doc); if (!own) folds.set(doc, own = signal<string[]>([]))
   return own }
 // The outline is a column of headings with no rule beside it: the section being read or written sits on a soft
-// rounded pill in bold ink, which glides between rows unless motion is reduced. A heading with headings under it
-// folds them away with its chevron; a section folded away is marked on the heading that holds it.
+// rounded pill in bold ink. The pill is one view at the head of the list, which glides from row to row unless
+// motion is reduced. Rows stand two points apart, so the pill and the tint under the pointer never touch. A heading
+// with headings under it folds them away with its chevron; a section folded away is marked on the heading that
+// holds it.
+const PITCH = 32
 export function Outline() {
   const doc = () => w.active(), visible = signal<[number, number]>([0, -1]), ready = signal(false)
   let ref: ListRef | undefined
@@ -161,7 +164,10 @@ export function Outline() {
     if (ready() && first <= last && row >= 0 && (row < first || row > last))
       ref?.scrollToIndex({ index: row, viewPosition: 0.5, animated: false })
   }); return <View class="flex-1"><List testID="outline" ref={node => { ref = node }} onLayout={() => ready.set(true)}
-    each={rows()} estimatedItemSize={30} keyExtractor={r => r ? `${r.h.pos}:${r.key}` : ''}
+    header={<View class="h-0"><View testID="outline-pill" class={`absolute left-3 right-2 top-0 h-[30px] rounded-lg
+      bg-accent/65 transition duration-200 motion-reduce:transition-none ${marked() < 0 ? 'opacity-0' : ''}`}
+      style={{ translate: [0, Math.max(0, marked()) * PITCH] }} /></View>}
+    each={rows()} estimatedItemSize={PITCH} keyExtractor={r => r ? `${r.h.pos}:${r.key}` : ''}
     onViewableItemsChange={({ viewableItems }) => { const indexes = viewableItems.map(item => item.index)
       if (indexes.length) visible.set([Math.min(...indexes), Math.max(...indexes)])
     }} class="flex-1" contentClass="py-1">
@@ -170,9 +176,9 @@ export function Outline() {
         accessibilityState={{ selected: at(), ...r()!.parent ? { expanded: !r()!.folded } : {} }}
         onPress={() => {
           const pos = r()!.h.pos; doc().jump(pos, pos, true, w.typewriter() ? 'center' : 'start') }}
-        class={`group relative ml-3 mr-2 h-[30px] cursor-pointer justify-center rounded-lg pr-2 transition
-          duration-[130ms] motion-reduce:transition-none ${at() ? 'bg-accent/65' : 'hover:bg-accent/30'} ${ring}`}>
-        {/* The section read wears a soft pill, its title in bold ink; no rule runs down the list. */}
+        class={`group relative mb-0.5 ml-3 mr-2 h-[30px] cursor-pointer justify-center rounded-lg pr-2 transition
+          duration-[130ms] motion-reduce:transition-none ${at() ? '' : 'hover:bg-accent/30'} ${ring}`}>
+        {/* The section read lies on the pill, its title in bold ink; no rule runs down the list. */}
         <Text testID={at() ? 'outline-mark' : undefined} style={{ paddingLeft: 14 + indent() }} class={`line-clamp-1
           ${r()!.h.level > 2 ? 'text-[12px]' : 'text-[13px]'} ${at() ? 'font-bold text-foreground' :
           'text-muted-foreground group-hover:text-foreground'}`}>{r()!.h.title}</Text>
@@ -222,7 +228,6 @@ function Documents() {
           onPress={() => w.activate(doc())} onContextMenu={e => menu(doc(), e.pagePosition)}
           class={`group relative h-[30px] cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-2.5 pr-0.5
             ${live() ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
-          <If when={live()}><View testID="doc-mark" class={bookmark} /></If>
           <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
           <Text testID={`doc-title-${i()}`} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
             'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
@@ -233,37 +238,6 @@ function Documents() {
               keys={live() ? keysOf(rowOf('close'))[0] : undefined} onPress={() => w.invoke(() => w.close(doc()))} />
           </View>
         </View> }}</Each>
-    </View>
-  </If>
-} // The folders opened before, the open one left out. A press opens one again, its menu or the × lets the list
-// forget it, and Clear empties the list. No folder or file is ever touched.
-function Recent(p: { limit: number }) {
-  const list = () => w.recentFolders().filter(path => path !== w.folder()).slice(0, p.limit)
-  return <If when={list().length}>
-    <View testID="recent-folders" class="gap-0.5 px-2 pb-1.5">
-      <View class="h-7 flex-row items-center pl-2">
-        <Text class="flex-1 text-[11px] font-medium text-muted-foreground">{t('最近的文件夹', 'Recent Folders')}</Text>
-        <View testID="recent-clear" role="button" accessibilityLabel={t('清空最近的文件夹', 'Clear Recent Folders')}
-          tooltip={tip(t('只清空这个列表，不会删除任何文件', 'Clears this list only. No file is deleted.'))}
-          onPress={() => w.clearRecentFolders()} class={`h-6 cursor-pointer justify-center rounded-md px-1.5
-            transition duration-[130ms] motion-reduce:transition-none hover:bg-sidebar-accent/60 ${ring}`}>
-          <Text class="text-[11px] text-muted-foreground">{t('清空', 'Clear')}</Text>
-        </View>
-      </View>
-      <Each of={list()}>{(path, i) => <View testID={`recent-folder-${i()}`} role="button"
-        accessibilityLabel={path()} tooltip={tip(path())} onPress={() => w.chooseFolder(path())}
-        onContextMenu={e => w.showMenu({ kind: 'recent', at: e.pagePosition, target: { path: path(),
-          directory: true } })}
-        class={`group h-[30px] cursor-pointer flex-row items-center gap-2 rounded-lg pl-2 pr-0.5
-          hover:bg-sidebar-accent/45 ${ring}`}>
-        <Image src={icons.folder} class="size-4 tint-folder" />
-        <Text class="flex-1 text-[13px] text-sidebar-foreground line-clamp-1">{nameOf(path())}</Text>
-        <View class="opacity-0 transition duration-[130ms]
-          motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
-          <Tool icon="x" id={`recent-forget-${i()}`} label={t('从历史移除', 'Remove from History')}
-            onPress={() => w.forgetFolder(path())} />
-        </View>
-      </View>}</Each>
     </View>
   </If>
 } // The name of a new note or folder, typed in its row. What is typed outlives the row being drawn again.
@@ -288,8 +262,8 @@ function NameRow(p: { depth: number; width: number }) { const at = w.naming()!, 
       class="mr-1 h-6 min-w-0 flex-1 rounded-md border border-primary/60 bg-card px-1.5 text-[13px]
         text-foreground" />
   </View>
-} // The files of the open folder. Without one the pane offers to open one, and the folders opened before. A
-// press on a note opens it; a press on a folder opens or closes it.
+} // The files of the open folder. Without one the pane offers to open one. A press on a note opens it; a press on
+// a folder opens or closes it, and a second press does no more: the folder shown stays the one that was opened.
 function Files() {
   const ready = signal(false), root = (): Target => ({ path: w.folder(), directory: true, root: true })
   // A row is as wide as the pane, whatever its name: the name ends in an ellipsis before the button at its end.
@@ -298,20 +272,15 @@ function Files() {
   const entryOf = (id: string | null) => [...w.folders().values()].flat().find(e => e.path === id)
   let tree: TreeRef | undefined; effect(() => { const id = w.revealed()
     if (id && ready() && has(w.tree(), id)) { tree?.revealItem(id); w.revealed.set('') } })
-  // With no folder open the sidebar holds the open documents and the folders opened before; one quiet row offers
-  // to open a folder only while there is no list of them to pick from.
-  const empty = <View class="flex-1">
-    <Recent limit={8} />
-    <If when={!w.recentFolders().some(path => path !== w.folder())}>
-      <View class="px-2">
-        <View testID="open-folder-row" role="button" accessibilityLabel={t('打开文件夹…', 'Open Folder…')}
-          onPress={() => w.openFolder()} class={`h-[30px] cursor-pointer flex-row items-center gap-2 rounded-lg px-2
-            hover:bg-sidebar-accent/45 ${ring}`}>
-          <Image src={icons.folderOpen} class="size-4 tint-folder" />
-          <Text class="text-[13px] text-sidebar-foreground">{t('打开文件夹…', 'Open Folder…')}</Text>
-        </View>
-      </View>
-    </If>
+  // With no folder open the sidebar holds the open documents and one quiet row that opens a folder: the folders
+  // opened before are offered where a folder is chosen.
+  const empty = <View class="flex-1 px-2">
+    <View testID="open-folder-row" role="button" accessibilityLabel={t('打开文件夹…', 'Open Folder…')}
+      onPress={() => w.openFolder()} class={`h-[30px] cursor-pointer flex-row items-center gap-2 rounded-lg px-2
+        hover:bg-sidebar-accent/45 ${ring}`}>
+      <Image src={icons.folderOpen} class="size-4 tint-folder" />
+      <Text class="text-[13px] text-sidebar-foreground">{t('打开文件夹…', 'Open Folder…')}</Text>
+    </View>
   </View>
   return <View class="flex-1">
     <Documents />
@@ -324,7 +293,7 @@ function Files() {
           <Image src={icons.folderOpen} class="mr-1 size-3.5 tint-folder" />
           <Text testID="folder-name" class="flex-1 text-xs font-semibold text-muted-foreground line-clamp-1">
             {nameOf(w.folder())}</Text>
-          <Tool small icon="filePlus" id="new-note" label={t('新建文稿', 'New Note')}
+          <Tool small icon="squarePen" id="new-note" label={t('新建文稿', 'New Note')}
             onPress={() => w.invoke(() => w.startNaming(w.folder()))} />
           <Tool small icon="folderPlus" id="new-folder" label={t('新建文件夹', 'New Folder')}
             onPress={() => w.invoke(() => w.startNaming(w.folder(), true))} />
@@ -347,7 +316,7 @@ function Files() {
             {prefs().showAllFiles ? t('这个文件夹是空的。', 'This folder is empty.') :
               t('这个文件夹里没有 Markdown 文件。', 'No Markdown files in this folder.')}</Text>}
           onExpand={({ id }) => w.invoke(() => w.browse(id))} onAction={({ id }) => {
-            if (!id.includes('\0')) w.invoke(() => w.open(id)) }}
+            if (!id.includes('\0') && entryOf(id)?.directory === false) w.invoke(() => w.open(id)) }}
           renderItem={e => { if (e.id.endsWith('\0naming')) return <NameRow depth={e.depth}
               width={Math.max(0, span() - 16)} />
             const target = { path: e.id, directory: e.folder }; let more: ViewRef | undefined
@@ -356,11 +325,10 @@ function Files() {
             const live = () => !e.folder && e.id === w.active().path(), doc = () => open(e.id)
             const pick = e.folder || e.disabled ? undefined : () => { w.chosen.set(e.id); w.invoke(() => w.open(e.id)) }
             return <View testID={'file-' + e.label} accessibilityState={{ selected: live() }} focusable={false}
-              class={`relative h-[30px] flex-row items-center gap-1.5 rounded-lg
-                ${live() ? 'bg-sidebar-accent' : ''}`} onPress={pick}
+              class={`relative h-7 flex-row items-center gap-1.5 rounded-lg ${live() ? 'bg-sidebar-accent' :
+                'group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45'}`} onPress={pick}
               style={{ paddingLeft: 6 + e.depth * 14, width: Math.max(0, span() - 16) }}
               onContextMenu={at => menu(at.pagePosition)}>
-              <If when={live()}><View testID="file-mark" class={bookmark} /></If>
               <Image src={icons.chevronRight} class={`size-3 tint-muted-foreground transition duration-[160ms]
                 motion-reduce:transition-none ${e.folder ? 'group-aria-expanded:rotate-90' : 'opacity-0'}`} />
               <Image src={e.folder ? icons.folder : isMarkdownFile(e.id) ? icons.fileText : icons.code}
@@ -380,11 +348,10 @@ function Files() {
                 </View>
               </If>
             </View> }} />
-        <Recent limit={3} />
       </View>
     </If>
   </View>
-} // The left sidebar holds the files. Its foot is left clear for the count, which rests in the window's corner.
+} // The left sidebar holds the files. Its foot is left clear for the tools that float in the window's corner.
 export function Sidebar() {
   return <View class="flex-1">
     <Files />
@@ -497,8 +464,7 @@ export function Stats() {
     [t('行数', 'Lines'), figure(data.lines)], ...anchor === head ? [] : [[t('选区', 'Selection'), chosen]],
     [t('预计阅读', 'Reading Time'), data.words ? t(`${minutesOf(data.words)} 分钟`, `${minutesOf(data.words)} min`) :
       '—']]
-  const named = (id: string) => { const command = rowOf(id), keys = keysOf(command)[0]
-    return t(command[2], command[3]) + (keys ? '  ' + keymap.label(keys) : '') }
+  const named = (id: string) => { const command = rowOf(id); return t(command[2], command[3]) }
   return <View testID="word-count" class="gap-1.5">
     {rows.map(([name, value]) => <View class={row}>
       <Text class="text-xs text-muted-foreground">{name}</Text>

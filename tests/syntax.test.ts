@@ -1,4 +1,4 @@
-import { insertText, redo, setTextSelection, undo } from "nsh/base";
+import { command, insertText, redo, setTextSelection, undo } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { createDocument } from "../src/markdown";
 import { QUIET } from "../src/syntax";
@@ -65,6 +65,41 @@ test("the caret keeps its place among the letters while their Markdown comes and
   caret(doc, 12);
   expect(e.selection.head).toBe(8);
   expect(shown(doc)).toBe("a bold z");
+  doc.dispose();
+});
+
+test("typing at the end of a run goes on in its style, before the Markdown that closes it", () => {
+  const doc = createDocument("a **bold** z\n"), e = doc.editor;
+  caret(doc, 7);
+  expect(shown(doc)).toBe("a **bold** z");
+  expect(e.selection.head).toBe(9);
+  e.run(insertText("er"));
+  doc.syntax.sync();
+  expect(shown(doc)).toBe("a **bolder** z");
+  caret(doc, 1);
+  expect(doc.snapshot()).toBe("a **bolder** z\n");
+  // Before the run, the caret stays outside it.
+  caret(doc, 3);
+  expect(e.selection.head).toBe(3);
+  e.run(insertText("x"));
+  doc.syntax.sync();
+  caret(doc, 1);
+  expect(doc.snapshot()).toBe("a x**bolder** z\n");
+  doc.dispose();
+});
+
+test("a line broken at the end of an open run leaves both lines as they read, with no Markdown left over", () => {
+  const doc = createDocument("a **bold**\n"), e = doc.editor;
+  caret(doc, 7);
+  expect(shown(doc)).toBe("a **bold**");
+  e.run(command("splitBlock"));
+  doc.syntax.sync();
+  e.run(insertText("next"));
+  doc.syntax.sync();
+  caret(doc, 1);
+  expect([shown(doc, 0), shown(doc, 1).replace(/\*/g, "?")]).toEqual(["a bold", "next"]);
+  expect(doc.snapshot().startsWith("a **bold**\n\n")).toBe(true);
+  expect(doc.snapshot().includes("\\*")).toBe(false);
   doc.dispose();
 });
 
@@ -215,4 +250,19 @@ test("showing and putting away go under an origin of their own, and a run that w
   expect(seen.length).toBe(5);
   expect(seen[4]).not.toBe(QUIET);
   doc.dispose();
+});
+
+test("a pair of HTML tags shows itself around its text at the caret, and what is typed there is read again", () => {
+  const text = 'a <kbd>Ctrl</kbd> <abbr title="T">**名**</abbr> z\n', doc = createDocument(text);
+  expect([shown(doc), markers(doc)]).toEqual(["a Ctrl 名 z", ""]);
+  caret(doc, at(doc, "trl"));
+  expect([shown(doc), markers(doc)]).toEqual(["a <kbd>Ctrl</kbd> 名 z", "<kbd>|</kbd>"]);
+  doc.editor.run(insertText("X")); doc.syntax.sync();
+  expect(shown(doc)).toBe("a <kbd>CXtrl</kbd> 名 z");
+  // The inner pair shows inside the outer one, each as it was written.
+  caret(doc, at(doc, "名"));
+  expect(shown(doc)).toBe('a CXtrl <abbr title="T">**名**</abbr> z');
+  caret(doc, at(doc, "z"));
+  expect([shown(doc), markers(doc), doc.snapshot()]).toEqual(["a CXtrl 名 z", "",
+    'a <kbd>CXtrl</kbd> <abbr title="T">**名**</abbr> z\n']);
 });

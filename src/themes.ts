@@ -11,21 +11,21 @@ export const lookName = (look: Look | boolean): Look => look === true ? 'dark' :
 type Tokens = Record<string, string>
 const light: Tokens = {
   background: '#FAF9F5', foreground: '#25282D', card: '#FFFFFF', 'card-foreground': '#25282D',
-  popover: '#FAF9F5', 'popover-foreground': '#25282D', primary: '#2563EB', 'primary-foreground': '#FFFFFF',
+  popover: '#FAF9F5', 'popover-foreground': '#25282D', primary: '#3A62A8', 'primary-foreground': '#FFFFFF',
   secondary: '#EFEDE6', 'secondary-foreground': '#25282D', muted: '#F1EFE9', 'muted-foreground': '#676C75',
   accent: '#EBE9E1', 'accent-foreground': '#25282D', destructive: '#CC3D31', border: '#E4E1D8',
-  input: '#DCD8CE', ring: '#2563EB', sidebar: '#F2F1EC', 'sidebar-foreground': '#3B3F46',
-  'sidebar-primary': '#2563EB', 'sidebar-primary-foreground': '#FFFFFF', 'sidebar-accent': '#E6E4DC',
-  'sidebar-accent-foreground': '#25282D', 'sidebar-border': '#E4E1D8', 'sidebar-ring': '#2563EB',
+  input: '#DCD8CE', ring: '#3A62A8', sidebar: '#F2F1EC', 'sidebar-foreground': '#3B3F46',
+  'sidebar-primary': '#3A62A8', 'sidebar-primary-foreground': '#FFFFFF', 'sidebar-accent': '#E6E4DC',
+  'sidebar-accent-foreground': '#25282D', 'sidebar-border': '#E4E1D8', 'sidebar-ring': '#3A62A8',
   folder: '#C07D28', warning: '#B86E12' }
 const dark: Tokens = {
   background: '#16181C', foreground: '#E3E5E8', card: '#1E2126', 'card-foreground': '#E3E5E8',
-  popover: '#181A1F', 'popover-foreground': '#E3E5E8', primary: '#60A5FA', 'primary-foreground': '#0B1220',
+  popover: '#181A1F', 'popover-foreground': '#E3E5E8', primary: '#8FB4E8', 'primary-foreground': '#0B1220',
   secondary: '#23262C', 'secondary-foreground': '#E3E5E8', muted: '#1F2227', 'muted-foreground': '#9AA1AB',
   accent: '#282C33', 'accent-foreground': '#E3E5E8', destructive: '#FF8A7A', border: '#2B2F36',
-  input: '#343943', ring: '#60A5FA', sidebar: '#121417', 'sidebar-foreground': '#C9CDD3',
-  'sidebar-primary': '#60A5FA', 'sidebar-primary-foreground': '#0B1220', 'sidebar-accent': '#1E2126',
-  'sidebar-accent-foreground': '#E3E5E8', 'sidebar-border': '#22252B', 'sidebar-ring': '#60A5FA',
+  input: '#343943', ring: '#8FB4E8', sidebar: '#121417', 'sidebar-foreground': '#C9CDD3',
+  'sidebar-primary': '#8FB4E8', 'sidebar-primary-foreground': '#0B1220', 'sidebar-accent': '#1E2126',
+  'sidebar-accent-foreground': '#E3E5E8', 'sidebar-border': '#22252B', 'sidebar-ring': '#8FB4E8',
   folder: '#E5A94C', warning: '#F0B45A' }
 // Kami Editorial: parchment #FBF8F1, ink #1F2430, the ink-blue accent #2B4C7E and the sand rule #E5DEC9.
 const kami: Tokens = {

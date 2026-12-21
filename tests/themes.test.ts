@@ -78,12 +78,12 @@ test('the paper follows the appearance, the light paper System prefers, and the 
 test('choosing a paper puts its tokens on the window, and gives the built ones back', () => {
   const background = () => rgb(token('background')), primary = () => rgb(token('primary'))
   configure({ appearance: 'light', systemLight: 'light' }, false)
-  expect([look(), colorScheme(), background(), primary()]).toEqual(['light', 'light', '#faf9f5', '#2563eb'])
+  expect([look(), colorScheme(), background(), primary()]).toEqual(['light', 'light', '#faf9f5', '#3a62a8'])
   configure({ appearance: 'kami' }, false)
   expect([look(), colorScheme(), background(), primary(), rgb(token('foreground')), rgb(token('border'))])
     .toEqual(['kami', 'light', '#fbf8f1', '#2b4c7e', '#1f2430', '#e5dec9'])
   configure({ appearance: 'dark' }, false)
-  expect([look(), colorScheme(), background(), primary()]).toEqual(['dark', 'dark', '#16181c', '#60a5fa'])
+  expect([look(), colorScheme(), background(), primary()]).toEqual(['dark', 'dark', '#16181c', '#8fb4e8'])
   // The theme of the light section is the Kami paper's while System prefers it, whatever the system shows.
   configure({ appearance: 'system', systemLight: 'kami' }, false)
   expect(look()).toBe(colorScheme() === 'dark' ? 'dark' : 'kami')

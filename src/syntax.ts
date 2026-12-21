@@ -9,8 +9,13 @@ export const MARKER = 'mdMarker'
 // Showing and putting away go under this origin: the page tells them from the writer's changes by it.
 export const QUIET = 'plugin:typedown-syntax'
 export const syntaxMarks = defineExtension({ name: MARKER, mark: { inclusive: false, excludes: '' } })
-// From the outside in: a link holds the rest, code holds nothing.
-const TYPES = ['link', 'bold', 'italic', 'strike', 'highlight', 'underline', 'code']
+// A pair of HTML tags in a line, such as `<abbr title="…">` and `</abbr>`, is a style on the text between them
+// that keeps both tags as they were written. The page shows the text; the tags show at the caret, as Markdown does.
+export const HTML = 'htmlSpan'
+export const htmlMarks = defineExtension({ name: HTML, mark: { inclusive: false, excludes: '',
+  attrs: { open: { default: '' }, close: { default: '' }, tag: { default: '' } } } })
+// From the outside in: tags hold a link, a link holds the rest, code holds nothing.
+const TYPES = [HTML, 'link', 'bold', 'italic', 'strike', 'highlight', 'underline', 'code']
 type Flavor = { bold: string; italic: string }
 const flavors: Flavor[] = [{ bold: '**', italic: '*' }, { bold: '__', italic: '_' }, { bold: '**', italic: '_' },
   { bold: '__', italic: '*' }]
@@ -20,6 +25,7 @@ function delimiter(mark: Mark, close: boolean, flavor: Flavor) {
   switch (mark.type) {
     case 'bold': return flavor.bold; case 'italic': return flavor.italic; case 'strike': return '~~'
     case 'highlight': return '=='; case 'code': return '`'; case 'underline': return close ? '</u>' : '<u>'
+    case HTML: return String((close ? mark.attrs?.close : mark.attrs?.open) ?? '')
     default: return close ? target(mark.attrs?.href ?? '', mark.attrs?.title) : '['
   }
 }
@@ -121,9 +127,12 @@ export function createSyntax(editor: Editor, inline: Inline,
   // Puts away what is shown at `pos`. Only taking its delimiters out again stays outside the history; a run the
   // writer changed (a delimiter taken away, an address typed over) becomes its new styles as a step undo can take
   // back, which shows the delimiters again.
-  function collapse(pos: number) { const at = block(pos), run = at && region(at.list); open = undefined
-    if (!at || !run) return false
-    const read = reading(run, inline), base = at.start + run[0].from, steps: Step[] = []; let pure = true
+  // `broken`: the run lost its end to a new line and is not read again, it only loses what was shown.
+  function collapse(pos: number, broken = false) { const at = block(pos), run = at && region(at.list)
+    open = undefined; if (!at || !run) return false
+    const bare = () => run.flatMap(piece => Array(size(piece.node)).fill(!marked(piece.node)) as boolean[])
+    const read = broken ? { nodes: undefined, keep: bare() } : reading(run, inline)
+    const base = at.start + run[0].from, steps: Step[] = []; let pure = true
     // What goes, from the end: runs of characters that do not stay.
     const chars: { marker: boolean; marks: Mark[] }[] = run.flatMap(piece =>
       Array(size(piece.node)).fill({ marker: marked(piece.node), marks: styled(piece.node) }))
@@ -155,11 +164,23 @@ export function createSyntax(editor: Editor, inline: Inline,
       return { puts, text: written(run, puts) } })
     const { puts: chosen, text: literal } = raw && spelled.find(way => raw.includes(way.text)) || spelled[0]
     const read = inline(literal); if (!read || flat(read) !== now) return false
-    const marks = [{ type: MARKER }], first = at.start + run[0].from; hold(at.start, at.list, run)
-    // A caret before the run stays before its Markdown, as one after it stays after.
+    const marks = [{ type: MARKER }], first = at.start + run[0].from, last = run.at(-1)!.to
+    // A caret before the run stays before its Markdown. One at its end stays where what is typed next would go
+    // before any showed: at the end of the run's words, before the Markdown that closes it, while the run's style
+    // is still on there (a caret moved to its end, a style just switched on), and after that Markdown once the
+    // style is off, as it is when the closing Markdown was typed by hand.
+    const inner = at.start + last + chosen.reduce((n, put) => put.at < last ? n + put.text.length : n, 0)
+    const going = (run.at(-1)!.node.marks ?? []).some(mark => mark.type !== MARKER && editor.isActive(mark.type))
+    const caret = head === first ? first : head === at.start + last && going ? inner : undefined
+    hold(at.start, at.list, run)
     send(chosen.map(put => ({ stepType: 'replace', from: at.start + put.at, to: at.start + put.at,
       slice: { content: [{ type: 'text', text: put.text, marks }] } })), false,
-      head === first ? { anchor: first, head: first } : undefined); return true }
+      caret == null ? undefined : { anchor: caret, head: caret }); return true }
+  // A line broken inside an open run carries the Markdown that closed it into the new line, where it closes
+  // nothing: there it only goes, and the words on both lines keep the style they had.
+  function sweep(pos: number) { const at = block(pos); if (!at) return
+    send(at.list.filter(piece => marked(piece.node)).reverse().map(piece => ({ stepType: 'replace',
+      from: at.start + piece.from, to: at.start + piece.to }))) }
   // Follows the caret: called when the selection or the document changed. Nothing happens while an input method
   // composes, and nothing is shown for a selection, which would shift under the pointer that drags it.
   function sync(allowed = true) { if (busy || editor.composing) return; adopt()
@@ -168,7 +189,10 @@ export function createSyntax(editor: Editor, inline: Inline,
       const inside = (pos?: number | null) => pos != null && !!at && !!run && pos >= at.start + run[0].from &&
         pos <= at.start + run.at(-1)!.to
       if (allowed && inside(head) && inside(anchor)) return hold(at!.start, at!.list, run!)
-      collapse(open.start) }
+      const from = open.start, there = block(head)
+      const broken = !!there && there.start !== from && there.list.some(piece => marked(piece.node))
+      collapse(from, broken); const moved = (editor.selection as Caret).head
+      if (broken && moved != null) sweep(moved) }
     if (!allowed) return
     const now = editor.selection as Caret; if (now.head != null && now.head === now.anchor) reveal(now.head) }
   // A change that came back through undo may bring delimiters with it: the run they stand in is shown again, and

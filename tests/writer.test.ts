@@ -134,7 +134,7 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
     await app.keyboard.press('enter')
     await app.waitUntil(() => !app.shows('id:panel'))
     // The first file was open already, with its unsaved words: it is shown again, not read again.
-    expect([app.accessibility('id:doc-title')?.label, app.count('id:file-mark')]).toEqual(['a.md', 1])
+    expect(app.accessibility('id:doc-title')?.label).toBe('a.md')
     await app.keyboard.press('ctrl+tab')
     await app.keyboard.press('ctrl+tab')
     expect(app.accessibility('id:doc-title')?.label).toBe('a.md')
@@ -202,8 +202,6 @@ test('underline, highlight and clearing act from the keyboard and the selection 
   // The host's own editor decides what Ctrl+A does, so the words are selected with the arrow keys.
   await app.keyboard.press('mod+/')
   await app.keyboard.press('right')
-  // The caret after the word stands after its Markdown, which shows there: past it, the word is selected.
-  for (let i = 0; i < 6; i++) await app.keyboard.press('left')
   for (let i = 0; i < 4; i++) await app.keyboard.press('shift+left')
   await app.keyboard.press('mod+\\')
   expect(await source(app)).toBe('重点 word')

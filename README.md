@@ -26,14 +26,14 @@
 
 | | |
 | --- | --- |
-| **Quiet window** | One seamless, full-height sidebar on the left has one row of five icons at the top left (the `≡` menu, outline, source, preferences and, at the sidebar's right edge, the sidebar toggle) above a file tree that lists only Markdown notes and the folders holding them until you ask for every file; find opens with Ctrl+F / ⌘F or from the `≡` menu and its bar stays at the top right of the page. The title bar keeps only the document name and the window buttons: macOS and Windows 11 supply them, while on Windows 10 and Linux TypeDown draws a frameless, rounded window with its own minimize, maximize and close buttons and resizable edges. The word count is plain text at the bottom left, on the sidebar's foot. On the right, an outline set off by a hairline marks the section you are reading with a soft rounded pill, and says a quiet "No outline" when there are no headings. Each side opens and closes on its own, the same five icons sit at the top left of the page when the sidebar is closed (Focus Mode keeps only `≡`), and the text column stays centred either way. |
+| **Quiet window** | One seamless, full-height sidebar on the left has only the `≡` menu at the top left, above a file tree that lists only Markdown notes and the folders holding them until you ask for every file; find opens with Ctrl+F / ⌘F or from the `≡` menu and its bar stays at the top right of the page. The title bar keeps only the document name and the window buttons: macOS and Windows 11 supply them, while on Windows 10 and Linux TypeDown draws a frameless, rounded window with its own minimize, maximize and close buttons and resizable edges. Four tools, the files sidebar, outline, source and preferences, float side by side in a small glass capsule at the bottom left, and the word count sits in a matching capsule at the bottom right (60% opacity until the pointer or keyboard focus comes to it; Focus Mode hides both). On the right, an outline set off by a hairline marks the section you are reading with a soft rounded pill, and says a quiet "No outline" when there are no headings. Each side opens and closes on its own, Focus Mode keeps only `≡`, and the text column stays centred either way. |
 | **Safe HTML** | The HTML that READMEs are made of (tables, centred pictures and badges, `<details>` disclosures, links) is drawn natively, with no WebView and no script ever run; `<script>`, event attributes and `javascript:` links are dropped. Click it to edit the source in place with a live preview. |
 | **Diagrams** | Mermaid and Pele diagrams drawn in place by the bundled [pele](https://github.com/obsidianmd/pele) engine, which loads only when the first diagram appears. Click a diagram to edit its source with a live preview. |
 | **Math** | TeX formulas typeset offline, inline and as blocks, with matrices, cases and aligned environments. |
-| **Footnotes and metadata** | Real footnotes (hover to preview, click to jump, `↩` to return; press a definition to edit it in place). YAML or TOML front matter is a quiet block of monospaced text with tinted keys, edited in place. |
-| **Inline syntax reveal** | With the caret in or against bold, italic, strikethrough, highlight, underline, inline code or a link, its Markdown delimiters appear in place in a quiet ink and are real characters while shown: edit a link's address, delete the stars to drop the style. Showing them is not an edit, and saving, copying and exporting still give the document. |
-| **Pictures** | Paste a screenshot without saving first: loose notes keep it in a TypeDown temp folder, notes in an open folder put it in `assets/`, beside the note or leave it where it is, as you choose. |
-| **Code** | Local syntax colours for 24 languages, a one-click copy button and a small language chip at the block's foot while the caret is in it. The source view draws Markdown markers (`#`, fences, bullets, `>`, `**`, backticks, link brackets and addresses) in the secondary ink and headings in bold. |
+| **Footnotes and metadata** | Real footnotes (hover to preview, click to jump, `↩` to return; press a definition to edit it in place; links inside it open only with Ctrl/⌘ held). YAML or TOML front matter is a quiet block of monospaced text with tinted keys, edited in place. |
+| **Inline syntax reveal** | With the caret in or against bold, italic, strikethrough, highlight, underline, inline code or a link, its Markdown delimiters appear in place in a quiet ink and are real characters while shown: edit a link's address, delete the stars to drop the style. At the end of a run the caret stays before the closing marker while that style is still on (after `Ctrl+B`, or when the caret was moved there), so typing continues in it; after a closing marker typed by hand, such as the second `**`, it stays after the marker and what follows is plain. A pair of HTML tags inside a line (`<kbd>Ctrl</kbd>`, `<abbr title="…">text</abbr>`, `<sub>`, `<sup>`, `<small>`, `<span>`) is read as a style on the text between them and shown around it the same way; lone, unpaired, empty and self-closing tags stay text. Showing them is not an edit, and saving, copying and exporting still give the document. |
+| **Pictures** | Paste a screenshot without saving first: loose notes keep it in a TypeDown temp folder, notes in an open folder put it in `assets/`, beside the note or leave it where it is, as you choose. Press a picture to see its Markdown on a small card under it and type over it; nothing on the page moves. |
+| **Code** | Local syntax colours for 24 languages, a one-click copy button (the icon changes once copied) and a small language chip at the block's foot while the caret is in it. The source view draws Markdown markers (`#`, fences, bullets, `>`, `**`, backticks, link brackets and addresses) in the secondary ink and headings in bold. |
 | **Themes and fonts** | Warm Paper, Charcoal Ink and Kami Editorial, or follow the system. Body and code faces are chosen separately, exports use the same faces, and no bitmap Song face is ever used. |
 | **Export** | Four templates (Editorial, Technical, Share, Minimal) for PDF, 2× long-image PNG, printable A4 HTML, plus plain text. |
 | **Keyboard first** | `/` slash commands, a command palette, folder-wide search, find and replace with regex, and every shortcut remappable. |
@@ -80,14 +80,14 @@ Numbers are for `v0.1.16`, release-mode benchmarks on a Windows 11 workstation, 
 
 | Measure | Result |
 | --- | --- |
-| `TypeDown.exe` (Windows) | 19,590,656 bytes; `TypeDown.zip` 9,615,503 bytes |
+| `TypeDown.exe` (Windows) | 19,590,656 bytes; `TypeDown.zip` 9,619,298 bytes |
 | Typing in a 100k-word document | P50 0.178 ms, P95 0.457 ms |
 | Parse that document | 144 ms |
 | Rebuild index, find, jump | 21 ms, 34 ms, 2.2 ms |
 | Search a folder of 400 notes | 252 ms |
 | Typing inside a highlighted code block | P50 0.272 ms, P95 0.692 ms |
 | Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.25 ms, P95 0.66 ms; typing in an open run P50 0.08 ms, P95 0.10 ms |
-| Tests | 340 headless, 51 native UI, 4 benchmarks |
+| Tests | 345 headless, 52 native UI, 4 benchmarks |
 
 How it stays small and quiet:
 

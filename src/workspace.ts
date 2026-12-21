@@ -36,7 +36,7 @@ export type Slash = { query: string; from: number; to: number }
 // value the one chosen.
 export type Ask = { title: string; description?: string; primary: string; discard?: string; input?: string
   placeholder?: string; stem?: number; template?: TemplateId; act?: (value: string) => unknown }
-export type MenuState = { kind: 'main' | 'table' | 'file' | 'recent'; at: ViewRef | Point | Bounds; target?: Target }
+export type MenuState = { kind: 'main' | 'table' | 'file'; at: ViewRef | Point | Bounds; target?: Target }
 // A note or a folder being named in its row of the tree, before it exists, with the name it is offered.
 export type Naming = { dir: string; directory: boolean; name: string }
 // A link shown under the pointer, to be copied or opened, when it is not followed at once.
@@ -322,12 +322,20 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list))
       if (root) naming.set(undefined)
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
-    remember() } // The tree lists again what it shows, once Preferences changed which folders it keeps out.
+    remember(); ahead(list, request).catch(() => {}) }
+  // The folders just listed are read one level on, so a folder shows its rows the moment it is opened and no
+  // empty row stands there first: at most 48 of them, one after another, and none that is already known.
+  async function ahead(list: Entry[], request: number) { const found = new Map<string, Entry[]>()
+    for (const e of list.filter(e => e.directory && !folders().has(e.path)).slice(0, 48)) {
+      if (request !== rootRequest) return
+      try { found.set(e.path, await listFolder(e.path, 1000, prefs().showHidden, prefs().showAllFiles, madeFolders))
+      } catch { /* Gone or closed to us: it is read when it is opened. */ } }
+    if (request === rootRequest && found.size) folders.set(new Map([...found, ...folders()])) }
+  // The tree lists again what it shows, once Preferences changed which folders it keeps out.
   function rescan() { for (const dir of folders().keys()) invoke(() => browse(dir)) }
   // Text files other than Markdown, and folders without Markdown, join the tree or leave it.
   function toggleAllFiles() { configure({ showAllFiles: !prefs().showAllFiles }); rescan() }
   // A folder opened before leaves the list, or every one but the folder open now does. No folder is touched.
-  function forgetFolder(path: string) { recentFolders.update(all => all.filter(p => p !== path)); remember() }
   function clearRecentFolders() { recentFolders.set(folder() ? [folder()] : []); remember() }
   function showPanel(next: Panel) {
     const tab = active(), path = tab.path(), page = tab.editor(); if (next === 'link' && !page) return
@@ -723,7 +731,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start, newTab: () => add(createTab(), false),
     activate, cycle,
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFolder, closeFolder, chooseFolder,
-    showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, forgetFolder, clearRecentFolders, showMenu,
+    showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, toggleSource, toggleAllFiles, checkDisk, reload, save, saveName, openCopy, compare,
     exportFile, close, quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext,
     copyPath, perform,
