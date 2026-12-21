@@ -1,8 +1,9 @@
 import { homedir } from 'os'; import { extname, isAbsolute, normalize } from 'path'
-import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotion, effect, keymap, signal,
+import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotion, effect, keymap, signal, token,
   windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
-import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, Tooltip, Tree, type DiffLayout,
+import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'; import { count } from './analysis'
+import { chrome, framed } from './chrome'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Target } from './commands'
 import { isMarkdownFile, nameOf, parentPath, searchFolder, type Hit } from './disk'
 import { icons, type IconName } from './icons'; import { under, w, type Naming, type Tab as Doc } from './workspace'
@@ -13,6 +14,59 @@ export const card = 'rounded-lg border border-border bg-popover shadow-lg'
 export const ring = 'focus-visible:ring-2 focus-visible:ring-primary/45'
 // The window's own title bar: as tall as the system's, so the bars of the sidebar and the page share a midline.
 export const bar = 'items-center ' + (mac ? 'h-10' : 'h-9')
+// The bar of a column of the window. With the system's frame (macOS, Windows 11) it is the system's title bar: it
+// moves the window, and keeps clear of the traffic lights and caption buttons. In the frame the app draws (an older
+// Windows 10, Linux) it is a row of the app's own that moves the window as a title bar does: a double press maximizes
+// it, and the controls and fields inside it stay pressable.
+export function ChromeBar(p: { children?: JSX.Element }) {
+  return chrome.custom() ? <View desktop={{ windowDrag: true }} class={'flex-row ' + bar}>{p.children}</View> :
+    <TitleBar class={bar}>{p.children}</TitleBar>
+}
+// The window's buttons, drawn by the app in a frame of its own: three squares as tall as the bar, which the platform
+// hit-tests and carries out as its own minimize, maximize and close buttons.
+export const CONTROLS = 120
+function Control(p: { kind: 'minimize' | 'maximize' | 'close'; icon: IconName; label: string }) {
+  const close = p.kind === 'close'
+  return <View testID={'window-' + p.kind} role="button" accessibilityLabel={p.label} tooltip={tip(p.label)}
+    desktop={{ windowControl: p.kind }} class={`group h-9 w-10 items-center justify-center transition duration-[130ms]
+      motion-reduce:transition-none ${close ? 'hover:bg-destructive' : 'hover:bg-accent'}`}>
+    {/* The × turns to the ink laid on the red as the pointer comes: one picture fades out, the other in. */}
+    <View class="size-3.5">
+      <Image src={icons[p.icon]} class={`absolute size-3.5 tint-muted-foreground transition duration-[130ms]
+        motion-reduce:transition-none ${close ? 'group-hover:opacity-0' : 'group-hover:tint-foreground'}`} />
+      <If when={close}>
+        <Image src={icons[p.icon]} style={{ tintColor: token('primary-foreground') }} class="absolute size-3.5
+          opacity-0 transition duration-[130ms] motion-reduce:transition-none group-hover:opacity-100" />
+      </If>
+    </View>
+  </View>
+}
+export const WindowControls = () => <View testID="window-controls" role="toolbar" style={{ width: CONTROLS }}
+  accessibilityLabel={t('窗口按钮', 'Window controls')} class="flex-row">
+  <Control kind="minimize" icon="minimize" label={t('最小化', 'Minimize')} />
+  <Control kind="maximize" icon={chrome.mode() === 'maximized' ? 'restore' : 'maximize'}
+    label={chrome.mode() === 'maximized' ? t('还原', 'Restore') : t('最大化', 'Maximize')} />
+  <Control kind="close" icon="x" label={t('关闭', 'Close')} />
+</View>
+// The edges and corners of a frameless window that resize it: thin and unseen, over the border, 5 points on a side
+// and 10 at a corner. A window that fills the screen has none.
+export function ResizeEdges() {
+  const EDGE = 5, CORNER = 10
+  const zone = (edge: 'top' | 'bottom' | 'left' | 'right' | 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight',
+    cursor: 'ns-resize' | 'ew-resize' | 'nwse-resize' | 'nesw-resize', place: Record<string, number>) =>
+    <View testID={'resize-' + edge} desktop={{ windowResize: edge }} class="absolute z-40"
+      style={{ ...place, cursor }} />
+  return <If when={framed()}>
+    {zone('top', 'ns-resize', { top: 0, left: CORNER, right: CORNER, height: EDGE })}
+    {zone('bottom', 'ns-resize', { bottom: 0, left: CORNER, right: CORNER, height: EDGE })}
+    {zone('left', 'ew-resize', { left: 0, top: CORNER, bottom: CORNER, width: EDGE })}
+    {zone('right', 'ew-resize', { right: 0, top: CORNER, bottom: CORNER, width: EDGE })}
+    {zone('topLeft', 'nwse-resize', { top: 0, left: 0, width: CORNER, height: CORNER })}
+    {zone('topRight', 'nesw-resize', { top: 0, right: 0, width: CORNER, height: CORNER })}
+    {zone('bottomLeft', 'nesw-resize', { bottom: 0, left: 0, width: CORNER, height: CORNER })}
+    {zone('bottomRight', 'nwse-resize', { bottom: 0, right: 0, width: CORNER, height: CORNER })}
+  </If>
+}
 const float = card + ' absolute top-2 right-4 max-w-[94%] p-1.5'
 // Rows of the sidebar: the one open in the window is filled and marked at its left edge, the others only
 // tinted under the pointer.
@@ -104,13 +158,11 @@ export function Outline() {
   effect(() => { const row = marked(), [first, last] = visible()
     if (ready() && first <= last && row >= 0 && (row < first || row > last))
       ref?.scrollToIndex({ index: row, viewPosition: 0.5, animated: false })
-  }); return <List testID="outline" ref={node => { ref = node }} onLayout={() => ready.set(true)}
+  }); return <View class="flex-1"><List testID="outline" ref={node => { ref = node }} onLayout={() => ready.set(true)}
     each={rows()} estimatedItemSize={30} keyExtractor={r => r ? `${r.h.pos}:${r.key}` : ''}
     onViewableItemsChange={({ viewableItems }) => { const indexes = viewableItems.map(item => item.index)
       if (indexes.length) visible.set([Math.min(...indexes), Math.max(...indexes)])
-    }} class="flex-1" contentClass="py-1" empty={<Text class="px-5 py-3 text-xs leading-5 text-muted-foreground">
-      {doc().plain() ? t('纯文本文件没有大纲。', 'Plain text has no outline.') :
-        t('输入 # 和空格即可创建标题。', 'Type # and a space to add a heading.')}</Text>}>
+    }} class="flex-1" contentClass="py-1">
     {(r, n) => { const at = () => marked() === n(), indent = () => (r()!.h.level - 1) * 12
       return <View testID={`heading-${r()!.i}`} role="button" accessibilityLabel={r()!.h.title}
         accessibilityState={{ selected: at(), ...r()!.parent ? { expanded: !r()!.folded } : {} }}
@@ -135,6 +187,13 @@ export function Outline() {
         </If>
       </View> }}
   </List>
+  {/* A document with no headings leaves the rail calm: a whisper in its middle, and no lesson. */}
+  <If when={!rows().length}>
+    <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: 'none' }}>
+      <Text testID="outline-empty" class="text-xs text-muted-foreground opacity-60">{t('暂无大纲', 'No outline')}</Text>
+    </View>
+  </If>
+  </View>
 } // A small dot for unsaved edits, warm amber; a file changed on disk as well shows it red.
 export const Dot = (p: { doc: Doc; id?: string }) => <If when={p.doc.dirty() || p.doc.conflict()}>
   <View testID={p.id} class={`size-1.5 shrink-0 rounded-full ${p.doc.conflict() ? 'bg-destructive' : 'bg-warning'}
@@ -339,7 +398,7 @@ export function Dock(p: { floating?: boolean }) {
       rounded-lg border border-border/60 bg-popover/80 p-0.5 opacity-75 ${settle} hover:opacity-100`}>
     {tools}{gear}
   </View> : <View testID="dock" role="toolbar" accessibilityLabel={t('工具', 'Tools')}
-    class="flex-row items-center justify-between px-2.5 py-2">{tools}{gear}</View>
+    class="flex-row items-center justify-between px-2.5 pb-3 pt-2">{tools}{gear}</View>
 } // The left sidebar holds the files, and the five tools at its foot.
 export function Sidebar() {
   return <View class="flex-1">

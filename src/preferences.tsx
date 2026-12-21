@@ -1,10 +1,10 @@
 import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, type JSX } from 'nsh'
-import { Input, Switch, TitleBar } from 'nsh/base'
+import { Input, Switch } from 'nsh/base'
 import mark from '../resources/icon.png'
 import { NSH_VERSION, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { icons, type IconName } from './icons'
-import { Action, Segments, Tool, bar, glide, ring, settle } from './panels'
+import { chrome } from './chrome'; import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
 import { Paper } from './templates'; import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
 import { w, type Section } from './workspace'
 type Command = typeof commands[number]
@@ -304,7 +304,7 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
   const title = () => { const [, , zh, en] = sections.find(([id]) => id === section())!; return t(zh, en) }
   return <View testID="preferences" class="absolute inset-0 z-30 flex-row bg-background">
     <View class="w-[216px] border-r border-sidebar-border bg-sidebar">
-      <TitleBar class={bar}>
+      <ChromeBar>
         <View class="flex-1 flex-row items-center px-2.5">
           <View testID="prefs-back" role="button" accessibilityLabel={t('返回写作', 'Back to Writing')}
             onPress={() => w.showSettings(null)}
@@ -315,7 +315,7 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
               {t('返回写作', 'Back to Writing')}</Text>
           </View>
         </View>
-      </TitleBar>
+      </ChromeBar>
       <View role="tablist" accessibilityLabel={t('偏好设置', 'Preferences')} class="gap-0.5 px-2.5 pt-2">
         {sections.map(([id, icon, zh, en]) => { const on = () => section() === id
           return <View testID={'prefs-' + id} role="tab" accessibilityLabel={t(zh, en)}
@@ -331,7 +331,7 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
       </View>
     </View>
     <View class="flex-1">
-      <TitleBar class={bar}><View class="flex-1" /></TitleBar>
+      <ChromeBar><View class="flex-1" /><If when={chrome.custom()}><WindowControls /></If></ChromeBar>
       <Each of={[section()]}>{page => <Scroll testID="preferences-content" class="flex-1"
         contentClass="items-center px-8 pb-16 pt-2">
         <View class="w-full max-w-[620px] gap-6">
