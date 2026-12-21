@@ -194,7 +194,9 @@ test("links are written with what would end them encoded, and a picture that is 
 test("a screenshot that belongs to no folder is kept in TypeDown's own, under a name that carries the time", async () => {
   const png = (fill: number) => Uint8Array.from({ length: 48 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill);
   expect(tempImages("/data")).toBe(join("/data", "temp-images"));
-  const first = await stashImage(png(1), "Screen Shot.png", root);
+  // The name carries the second it was pasted in: one pasted as the second turns is taken again.
+  let first = await stashImage(png(1), "Screen Shot.png", root);
+  for (let again = ""; (again = await stashImage(png(1), "Screen Shot.png", root)) !== first;) first = again;
   expect(first.startsWith(join(root, "temp-images").replace(/\\/g, "/") + "/Screen-Shot-")).toBe(true);
   expect(first).toMatch(/Screen-Shot-\d{8}-\d{6}(?:-\d+)?\.png$/);
   expect(first).not.toContain("\\");
