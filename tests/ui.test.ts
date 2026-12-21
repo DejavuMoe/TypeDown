@@ -1026,10 +1026,10 @@ test('the window is quiet: the menu and the title above, nothing at the top righ
     true, true])
   for (const id of ['side', 'outline-rail']) expect(app.viewStyle('id:' + id)?.borderWidths ?? [0, 0, 0, 0])
     .toEqual([0, 0, 0, 0])
-  // Top left: the menu, in the files' column, and the title in the middle of the page with nothing beside it. The
+  // Top left: the menu, in the files' column (past the traffic lights on macOS), and the title in the middle of the page with nothing beside it. The
   // top right is the system's window buttons alone: no find, no source, no outline switch, no name for the rail.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
-  expect([menu.x - side.x < 16, menu.y < 24, menu.x + menu.width < side.x + side.width]).toEqual([true, true, true])
+  expect([menu.x - side.x < 96, menu.y < 24, menu.x + menu.width < side.x + side.width]).toEqual([true, true, true])
   expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
   expect([Math.abs(title.y + title.height / 2 - (menu.y + menu.height / 2)) < 1, title.x > page.x]).toEqual([true, true])
   expect(app.texts()).not.toContain('大纲')
@@ -1115,7 +1115,7 @@ test('folded away, the files leave a small floating bar of the same five tools i
   }
   // The menu moves to the top left of the page when the files are away, and the title stays centered on the page.
   const menu = box(app, 'menu'), page = box(app, 'rich'), title = box(app, 'doc-title')
-  expect([menu.x - page.x < 16, menu.y < 24]).toEqual([true, true])
+  expect([menu.x - page.x < 96, menu.y < 24]).toEqual([true, true])
   expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
   // Closing the outline too leaves the count at the very corner, and every tool where it was.
   await app.press('id:do-outline')

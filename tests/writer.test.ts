@@ -213,6 +213,8 @@ test('a footnote, a contents marker, metadata, inline math and spacing come from
   await app.waitFor('id:note-input')
   await app.type('id:note-input', '注释Note')
   await app.press('id:note-back')
+  // Some hosts keep the field focused after the press, so it is closed with Escape as well.
+  await app.keyboard.press('escape')
   await app.waitFor('id:note-input', { state: 'gone' })
   await app.type('id:rich', '续')
   await command(app, '添加中西文间距')
