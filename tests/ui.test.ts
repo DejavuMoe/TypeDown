@@ -10,7 +10,11 @@ import { readPng } from '../src/pdf'
 
 // Without --target this requests the simulated desktop. A native --target
 // uses its own OS, regardless of the desktop platform chosen here.
-const launch = () => open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN' })
+// The window opens once its chrome is known, a moment after the app starts, so a test waits for the shell first.
+const launch = async () => {
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN' })
+  await app.waitFor('id:shell'); return app
+}
 type App = Awaited<ReturnType<typeof launch>>
 // The Markdown of the document, read in source mode and left there.
 async function source(app: App) {
@@ -1891,8 +1895,10 @@ test('a PDF is drawn page by page and a long picture up to its limit, by the pla
 // The window of an older Windows 10 and of Linux has no frame of the system's: the app draws a rounded border, its
 // own window buttons and the edges to resize by. `frame` in storage chooses the look on any machine, as the native
 // target runs on its own OS whatever platform the test asks for.
-const framedApp = (platform: 'linux' | 'windows' | 'macos' = 'linux', frame: 'custom' | 'native' = 'custom') =>
-  open('../App.tsx', { platform, width: 1090, height: 750, locale: 'zh-CN', storage: { frame } })
+const framedApp = async (platform: 'linux' | 'windows' | 'macos' = 'linux', frame: 'custom' | 'native' = 'custom') => {
+  const app = await open('../App.tsx', { platform, width: 1090, height: 750, locale: 'zh-CN', storage: { frame } })
+  await app.waitFor('id:shell'); return app
+}
 test('a frame the app draws has one soft border round rounded corners, its own window buttons in the top right corner, and eight edges to resize by', async () => {
   const app = await framedApp()
   await app.paste('id:rich', { text: '# 雪山\n\ntext\n\n## 山脚' })
@@ -1905,7 +1911,8 @@ test('a frame the app draws has one soft border round rounded corners, its own w
   // Three buttons as tall as the bar at the top right of the outline's rail, the close button last in the corner.
   const buttons = ['minimize', 'maximize', 'close'].map(kind => box(app, 'window-' + kind))
   expect(buttons.map(b => [b.width, b.height])).toEqual([[40, 36], [40, 36], [40, 36]])
-  expect(buttons.map(b => b.y - shell.y <= 1)).toEqual([true, true, true])
+  // A bar of the Mac's height (40) centres the 36 point buttons two points down.
+  expect(buttons.map(b => b.y - shell.y <= 2)).toEqual([true, true, true])
   expect([buttons[1].x - buttons[0].x, buttons[2].x - buttons[1].x]).toEqual([40, 40])
   expect(shell.x + shell.width - (buttons[2].x + buttons[2].width)).toBeLessThanOrEqual(1)
   expect(buttons[0].x).toBeGreaterThanOrEqual(rail.x)
