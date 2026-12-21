@@ -23,17 +23,15 @@ export const mono = MONO
 export const NSH_VERSION = '0.10.1'
 // The files sidebar at the left and the outline rail at the right open and close on their own. Remote pictures
 // and opening links in the browser are on until Preferences turn them off; build and hidden folders stay out of
-// the tree until asked for.
+// the tree until asked for. The last session always comes back, and the Export sheet always asks.
 const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668, sideWidth: 244,
-  language: 'system' as 'system' | 'zh' | 'en', showFiles: true, showOutline: true, autoSave: false, restore: true,
-  lineHeight: 1.72, embedImages: 'ask' as 'ask' | 'always' | 'never', imageTheme: 'editor' as 'editor' | 'paper',
-  remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
-  // The light paper System pairs with Charcoal Ink, the template exports start from, and whether the Export
-  // sheet asks for one each time.
-  systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId, exportAsk: true,
-  // The faces of the body, the headings and the code, empty for the defaults; and whether the files sidebar lists
-  // text files other than Markdown, and folders without any Markdown.
-  bodyFont: '', headingFont: '', monoFont: '', showAllFiles: false }
+  language: 'system' as 'system' | 'zh' | 'en', showFiles: true, showOutline: true, autoSave: false,
+  lineHeight: 1.72, remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
+  // The light paper System pairs with Charcoal Ink, and the template exports start from: the last one chosen.
+  systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId,
+  // The faces of the body and the code, empty for the defaults (headings follow the body); and whether the files
+  // sidebar lists text files other than Markdown, and folders without any Markdown.
+  bodyFont: '', monoFont: '', showAllFiles: false }
 export type Preferences = typeof defaults
 export const prefs = signal(defaults)
 const chinese = computed(() => /^zh\b/i.test(prefs().language === 'system' ? locale() : prefs().language))
@@ -41,9 +39,9 @@ export const t = (zh: string, en: string) => chinese() ? zh : en
 // The paper the editor wears now. It decides what diagrams, formulas and code are drawn in, and what the editor's
 // own serif headings and callouts look like.
 export const look = computed<Look>(() => looking(prefs().appearance, prefs().systemLight, colorScheme()))
-// The faces the document is set in, as Preferences choose them.
+// The faces the document is set in, as Preferences choose them. Headings are set in the body's face.
 export const bodyFont = computed(() => fontFor('body', prefs()))
-export const headingFont = computed(() => fontFor('heading', prefs()))
+export const headingFont = bodyFont
 export const monoFont = computed(() => fontFor('mono', prefs()))
 let dressed = ''
 // Kami Editorial lives in the light section of the theme, put on while the app runs, and the faces chosen are the
@@ -59,15 +57,13 @@ export function persistPreferences() {
 }; export function configure(patch: Partial<Preferences>, persist = true) { const p = { ...prefs(), ...patch }
   if (!['system', 'light', 'dark', 'kami'].includes(p.appearance)) p.appearance = 'system'
   if (!['system', 'zh', 'en'].includes(p.language)) p.language = 'system'
-  if (!['ask', 'always', 'never'].includes(p.embedImages)) p.embedImages = 'ask'
-  if (!['editor', 'paper'].includes(p.imageTheme)) p.imageTheme = 'editor'
   if (!['light', 'kami'].includes(p.systemLight)) p.systemLight = 'light'
   if (!isTemplate(p.exportTemplate)) p.exportTemplate = 'editorial'
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
   if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
     sideWidth: clamp(p.sideWidth, 188, 390), lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
-  for (const key of ['bodyFont', 'headingFont', 'monoFont'] as const) p[key] = cleanFont(p[key])
+  for (const key of ['bodyFont', 'monoFont'] as const) p[key] = cleanFont(p[key])
   dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance))
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
 }; export function loadPreferences(raw: string | null) {
@@ -155,15 +151,14 @@ export const commands: Row[] = [
   ['file', 'versions', '本地版本…', 'Local Versions…', '', w => w.showPanel('versions')],
   ['file', 'compare', '与磁盘文件比较…', 'Compare with Disk…', '', w => w.compare()],
   ['file', 'reload', '从磁盘重新载入', 'Reload from Disk', '', w => w.reload()],
-  // Ctrl+Alt+E types € or ę on many keyboards, so outside the Mac the PDF is exported from the menu.
-  ['file', 'exportPdf', '导出 PDF…', 'Export PDF…', '|mod+alt+e', w => w.exportFile('pdf')],
+  ['file', 'exportPdf', '导出 PDF…', 'Export PDF…', '', w => w.exportFile('pdf')],
   ['file', 'exportPng', '导出长图 PNG…', 'Export Long Image (PNG)…', '', w => w.exportFile('png')],
-  ['file', 'exportHtml', '导出可打印 HTML…', 'Export Printable HTML…', 'mod+alt+p', w => w.exportFile('html')],
+  ['file', 'exportHtml', '导出可打印 HTML…', 'Export Printable HTML…', '', w => w.exportFile('html')],
   ['file', 'exportText', '导出纯文本…', 'Export Plain Text…', '', w => w.exportFile('txt')],
   ['file', 'close', '关闭文稿', 'Close Document', 'mod+w', w => w.close()],
-  ['file', 'reopen', '重新打开已关闭文稿', 'Reopen Closed Document', 'mod+shift+t', w => w.reopen()],
+  ['file', 'reopen', '重新打开已关闭文稿', 'Reopen Closed Document', '', w => w.reopen()],
   ['file', 'settings', '偏好设置…', 'Preferences…', 'mod+,', w => w.showSettings()],
-  ['edit', 'copyMarkdown', '复制为 Markdown', 'Copy as Markdown', 'mod+shift+c', w => w.copyMarkdown()],
+  ['edit', 'copyMarkdown', '复制为 Markdown', 'Copy as Markdown', '', w => w.copyMarkdown()],
   ['edit', 'copyAiContext', '复制为 AI 上下文', 'Copy for AI Context', '', w => w.copyAiContext()],
   ['edit', 'pastePlain', '粘贴为纯文本', 'Paste as Plain Text', 'mod+shift+v', w => w.pastePlain()],
   ['edit', 'find', '查找', 'Find', 'mod+f', w => w.finder.open()],
@@ -175,8 +170,8 @@ export const commands: Row[] = [
   ['paragraph', 'moveParagraphUp', '上移段落', 'Move Paragraph Up', 'alt+up|mod+alt+up', w => w.moveParagraph(-1)],
   ['paragraph', 'moveParagraphDown', '下移段落', 'Move Paragraph Down', 'alt+down|mod+alt+down',
     w => w.moveParagraph(1)],
-  ['paragraph', 'duplicateParagraph', '复制段落', 'Duplicate Paragraph', 'alt+shift+down|mod+alt+shift+down',
-    w => w.duplicateParagraph()], ...[1, 2, 3, 4, 5, 6].map((n): Row =>
+  ['paragraph', 'duplicateParagraph', '复制段落', 'Duplicate Paragraph', '', w => w.duplicateParagraph()],
+  ...[1, 2, 3, 4, 5, 6].map((n): Row =>
     ['paragraph', 'heading' + n, '标题 ' + n, 'Heading ' + n, 'mod+' + n, rich('toggleHeading', { level: n })]),
   ['paragraph', 'quote', '引用', 'Quote', 'mod+shift+q|mod+alt+q', rich('toggleBlockquote')],
   ['paragraph', 'orderedList', '有序列表', 'Ordered List', 'mod+shift+[|mod+alt+o', rich('toggleOrderedList')],
@@ -186,7 +181,7 @@ export const commands: Row[] = [
   ['paragraph', 'mathBlock', '公式块', 'Math Block', 'mod+shift+m|mod+alt+b', card('mathBlock', 'E = mc^2')],
   ['paragraph', 'mermaid', '插入图表 (Mermaid / Pele)', 'Insert Diagram (Mermaid / Pele)', '',
     card('diagram', 'flowchart LR\n  A[Start] --> B[Finish]')],
-  ['paragraph', 'footnote', '插入脚注', 'Insert Footnote', 'mod+alt+n', w => w.footnote()],
+  ['paragraph', 'footnote', '插入脚注', 'Insert Footnote', '', w => w.footnote()],
   ['paragraph', 'toc', '插入目录 [TOC]', 'Table of Contents', '',
     block({ type: 'paragraph', content: [text('[TOC]')] })],
   ['paragraph', 'frontMatter', '文稿元数据', 'Front Matter', '', frontMatter],
@@ -199,11 +194,11 @@ export const commands: Row[] = [
   ['format', 'strike', '删除线', 'Strikethrough', 'alt+shift+5|ctrl+shift+`', rich('toggleStrike')],
   ['format', 'highlight', '高亮', 'Highlight', 'mod+shift+h', rich('toggleHighlight')],
   ['format', 'code', '行内代码', 'Inline Code', 'mod+shift+`', rich('toggleCode')],
-  ['format', 'math', '行内公式', 'Inline Math', 'mod+alt+m|ctrl+m', math],
+  ['format', 'math', '行内公式', 'Inline Math', '', math],
   ['format', 'link', '链接…', 'Link…', 'mod+k', w => w.showPanel('link')],
   ['format', 'image', '插入图片…', 'Insert Image…', 'mod+shift+i|mod+ctrl+i', w => w.image()],
   ['format', 'clearFormat', '清除格式', 'Clear Formatting', 'mod+\\', native(unsetAllMarks())],
-  ['format', 'spacing', '添加中西文间距', 'Add CJK-Latin Spacing', 'mod+alt+s', w => w.spacing()],
+  ['format', 'spacing', '添加中西文间距', 'Add CJK-Latin Spacing', '', w => w.spacing()],
   ['table', 'addRowBefore', '在上方插入行', 'Insert Row Above', '', native(addRowBefore())],
   ['table', 'addRowAfter', '在下方插入行', 'Insert Row Below', 'mod+enter', native(addRowAfter())],
   ['table', 'deleteRow', '删除行', 'Delete Row', 'mod+shift+backspace', native(deleteRow())],
@@ -225,7 +220,7 @@ export const commands: Row[] = [
   ['view', 'previousTab', '上一个文稿', 'Previous Document', 'ctrl+shift+tab', w => w.cycle(-1)],
   ['view', 'zoomIn', '放大字号', 'Zoom In', 'mod+shift+=', w => w.zoomIn()],
   ['view', 'zoomOut', '缩小字号', 'Zoom Out', 'mod+shift+-', w => w.zoomOut()],
-  ['view', 'zoomReset', '重置字号', 'Reset Font Size', 'mod+shift+0', w => w.zoomReset()], ]
+  ['view', 'zoomReset', '重置字号', 'Reset Font Size', '', w => w.zoomReset()], ]
 const groups: Record<string, [string, string]> = { file: ['文件', 'File'], edit: ['编辑', 'Edit'],
   paragraph: ['段落', 'Paragraph'], format: ['格式', 'Format'], table: ['表格', 'Table'], view: ['视图', 'View'] }
 export const menuGroups = () => Object.keys(groups).map(id => ({ id, label: t(...groups[id]) }))
@@ -337,10 +332,12 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
     t('移到回收站', 'Move to Trash')
   return [{ id: 'newNote', icon: 'filePlus', label: t('新建文稿', 'New Note'), run: () => w.startNaming(dir) },
     { id: 'newFolder', icon: 'folderPlus', label: t('新建文件夹', 'New Folder'), run: () => w.startNaming(dir, true) },
-    ...(root ? up !== path ? [null, { id: 'parent', icon: 'arrowUp' as const, label: t('打开上级文件夹',
-      'Open Parent Folder'), run: () => w.browse(up, true) }] : [] : [null, { id: 'rename', icon: 'pencil' as const,
-      label: t('重命名…', 'Rename…'), run: () => w.rename(target) }, { id: 'trash', icon: 'trash' as const,
-      label: bin, run: () => w.trash(target) }]), null,
+    ...(root ? [...up !== path ? [null, { id: 'parent', icon: 'arrowUp' as const, label: t('打开上级文件夹',
+      'Open Parent Folder'), run: () => w.browse(up, true) }] : [], null, { id: 'showHidden',
+      label: t('显示隐藏与构建目录', 'Show Hidden and Build Folders'), checked: prefs().showHidden,
+      run: () => { configure({ showHidden: !prefs().showHidden }); w.rescan() } }] : [null,
+      { id: 'rename', icon: 'pencil' as const, label: t('重命名…', 'Rename…'), run: () => w.rename(target) },
+      { id: 'trash', icon: 'trash' as const, label: bin, run: () => w.trash(target) }]), null,
     { id: 'copyPath', icon: 'copy', label: t('复制路径', 'Copy Path'), run: () => w.copyPath(path) },
     { id: 'copyAiContext', icon: 'sparkles', label: t('复制为 AI 上下文', 'Copy for AI Context'),
       run: () => w.copyAiContext(target) },

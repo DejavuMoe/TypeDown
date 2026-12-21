@@ -52,16 +52,16 @@ test('a selection is copied as Markdown, the whole document without one, and cli
   await app.keyboard.press('mod+/')
   await app.keyboard.press('mod+n')
   await app.paste('id:rich', { text: '# 标题\n\n一段 **粗体** 与 ==高亮==。\n\n* 甲\n* 乙' })
-  await app.keyboard.press('mod+shift+c')
+  await command(app, '复制为 Markdown')
   await app.waitFor('text:已复制为 Markdown')
   expect(app.clipboard()).toBe('# 标题\n\n一段 **粗体** 与 ==高亮==。\n\n* 甲\n* 乙')
   // The caret stands after 乙. Three characters back the selection crosses into the item before it.
   for (let i = 0; i < 3; i++) await app.keyboard.press('shift+left')
-  await app.keyboard.press('mod+shift+c')
+  await command(app, '复制为 Markdown')
   await app.waitUntil(() => app.clipboard() === '* 甲\n* 乙')
   await app.keyboard.press('mod+/')
   await app.waitFor('id:source')
-  await app.keyboard.press('mod+shift+c')
+  await command(app, '复制为 Markdown')
   await app.waitUntil(() => app.clipboard()?.startsWith('# 标题') === true)
   // In the source the clipboard goes in at the caret, as the text it is.
   await command(app, '粘贴为纯文本')
@@ -208,18 +208,18 @@ test('underline, highlight and clearing act from the keyboard and the selection 
 test('a footnote, a contents marker, metadata, inline math and spacing come from their commands', async () => {
   const app = await open('../App.tsx', size)
   await app.type('id:rich', '正文English')
-  await app.keyboard.press('mod+alt+n')
+  await command(app, '插入脚注')
   // The note goes in at the end of the page, open for its text; its arrow leads back to the mark.
   await app.waitFor('id:note-input')
   await app.type('id:note-input', '注释Note')
   await app.press('id:note-back')
   await app.waitFor('id:note-input', { state: 'gone' })
   await app.type('id:rich', '续')
-  await app.keyboard.press('mod+alt+s')
+  await command(app, '添加中西文间距')
   // The mark and its note keep their spelling: only the seam in the sentence is spaced.
   await app.waitFor('text:已添加 1 处间距')
   // The formula goes in empty, with its editor open beside it for the TeX.
-  await app.keyboard.press('mod+alt+m')
+  await command(app, '行内公式')
   await app.waitFor('id:math-inline-input')
   await app.type('id:math-inline-input', 'x^2')
   await app.keyboard.press('enter')

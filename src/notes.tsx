@@ -129,6 +129,7 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
       style={{ fontSize: small(), lineHeight: lead() }} />
   }
   return <View testID="note-def" class={`group flex-row items-start gap-2 rounded-lg px-1.5 transition duration-300
+    motion-reduce:transition-none
     ${shown() || props.selected ? 'bg-primary/10' : ''}`} style={{ marginTop: 2, marginBottom: 2 }}>
     <Text testID="note-label" class="tabular-nums text-muted-foreground" style={{ fontSize: small(),
       lineHeight: lead(), minWidth: Math.round(small() * 1.1) }}>{label()}.</Text>
@@ -147,7 +148,7 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
     </View>
     <View testID="note-back" role="button" accessibilityLabel={t('回到引用处', 'Back to the reference')}
       onPress={back} class="h-6 cursor-pointer items-center justify-center rounded-md px-1.5 opacity-50
-        transition duration-150 hover:bg-accent hover:opacity-100 group-hover:opacity-80">
+        transition duration-150 motion-reduce:transition-none hover:bg-accent hover:opacity-100 group-hover:opacity-80">
       <Text class="text-muted-foreground" style={{ fontSize: small(), lineHeight: lead() }}>↩</Text>
     </View>
   </View>
@@ -211,6 +212,7 @@ export function FrontMatter(props: RichNodeViewProps): JSX.Element {
   const tint = { key: 'text-primary', mark: 'text-muted-foreground', value: 'text-foreground/85',
     comment: 'italic text-muted-foreground' }
   return <View testID="frontmatter" class={`my-1.5 gap-1.5 rounded-lg border px-3 py-2 transition duration-150
+    motion-reduce:transition-none
     ${live.open() || props.selected ? 'border-primary/30 bg-muted/70' : 'border-border/60 bg-muted/45'}`}>
     <View testID="frontmatter-head" class="flex-row items-center gap-2">
       <Text class="text-[10px] font-semibold tracking-wider text-muted-foreground">{name()}</Text>

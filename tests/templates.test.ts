@@ -66,7 +66,7 @@ test('there are four templates, each with a sheet and a skin for PDF pages and f
     .toEqual([true, ''])
 })
 
-test('Editorial sets headings in the heading face over ink-blue rules, a running header from the second page, and the page number', () => {
+test('Editorial sets headings in the body face over ink-blue rules, a running header from the second page, and the page number', () => {
   const print = printOf('editorial', 'pdf', { title: '季度笔记' }), first = drawn(print, 0), second = drawn(print, 1, sample, '2 / 3')
   expect(first.pages).toBeGreaterThan(1)
   expect(first.fonts.some(f => /songti|simsun/i.test(f))).toBe(false)
@@ -76,12 +76,11 @@ test('Editorial sets headings in the heading face over ink-blue rules, a running
   expect(first.fills).toContain('#E5E3DC'); expect(first.fills).toContain('#FFFFFF')
   expect(first.texts).toContain('1 / 1'); expect(first.texts).not.toContain('季度笔记')
   expect(second.texts).toContain('季度笔记'); expect(second.texts).toContain('2 / 3')
-  // A heading face chosen in Preferences draws the headings, and the body keeps its own.
-  configure({ headingFont: 'Georgia, serif' })
+  // Headings follow the body's face, whichever Preferences choose for it.
+  configure({ bodyFont: 'Georgia, serif' })
   const chosen = drawn(printOf('editorial', 'pdf', { title: 'T' }))
   expect(chosen.fonts.some(f => f.startsWith('700 ') && f.includes('Georgia'))).toBe(true)
-  expect(chosen.fonts.some(f => !f.includes('Georgia') && f.includes('Inter'))).toBe(true)
-  configure({ headingFont: '' })
+  configure({ bodyFont: '' })
   const png = drawn(printOf('editorial', 'png', { title: 'T' }))
   expect([png.fills[0], png.fonts.some(f => /songti|simsun/i.test(f))]).toEqual(['#FDFCF9', false])
   // The note ends in a return arrow drawn in strokes, never the emoji-prone character.

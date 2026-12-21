@@ -23,45 +23,54 @@ export const tip = (text: string, keys?: string) => <Tooltip class="rounded-lg b
   py-1 shadow-md"><Text class="text-xs text-popover-foreground">{text}{keys ? '  ' + keymap.label(keys) : ''}</Text>
 </Tooltip>
 // An icon button, with its name beside the icon when `text` is given.
+// The motion of the interface is short and quiet: a press gives a little, a switch settles in 130 to 160 ms. Every
+// transition stands down with `motion-reduce`, and the interface then moves at once.
+export const glide = 'transition duration-[130ms] motion-reduce:transition-none'
+export const settle = 'transition duration-150 motion-reduce:transition-none'
+// `turn` lets the icon rotate a little under the pointer and the press, as the settings gear does.
 export function Tool(p: { icon: IconName; label: string; id?: string; keys?: string; on?: boolean; class?: string
-  text?: string; view?: (node: ViewRef) => void; onPress: () => void }) {
+  text?: string; turn?: boolean; view?: (node: ViewRef) => void; onPress: () => void }) {
   return <View testID={p.id} ref={p.view} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
     onPress={() => p.onPress()} class={`group h-7 cursor-pointer flex-row items-center justify-center gap-1.5
-      rounded-lg transition duration-[130ms] active:scale-[0.92] motion-reduce:transition-none ${ring}
+      rounded-lg ${glide} active:scale-[0.95] ${ring}
       ${p.text ? 'px-2' : 'w-7'} ${p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
-    <Image src={icons[p.icon]} class={`size-4 transition duration-150 motion-reduce:transition-none
+    <Image src={icons[p.icon]} class={`size-4 transition duration-[160ms] motion-reduce:transition-none
+      ${p.turn ? 'group-hover:rotate-[30deg] group-active:rotate-[30deg]' : ''}
       ${p.class ?? ''} ${p.on ? 'tint-foreground' : 'tint-muted-foreground group-hover:tint-foreground'}`} />
     <If when={p.text}>
       <Text class="text-xs text-muted-foreground group-hover:text-foreground">{p.text}</Text>
     </If>
   </View>
-}; export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean; label?: string }) {
+}; export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean; label?: string; turn?: boolean }) {
   const command = rowOf(p.id), name = () => p.label ?? t(command[2], command[3]).replace(/…$/, '')
-  return <Tool icon={p.icon} id={'do-' + p.id} label={name()} keys={keysOf(command)[0]} on={p.on}
+  return <Tool icon={p.icon} id={'do-' + p.id} label={name()} keys={keysOf(command)[0]} on={p.on} turn={p.turn}
     text={p.text ? name() : undefined} onPress={() => run(w, p.id)} />
 }; export function Action(p: { label: string; id?: string; primary?: boolean; danger?: boolean; class?: string
   disabled?: boolean; onPress: () => void }) {
   return <View testID={p.id} role="button" accessibilityLabel={p.label} disabled={p.disabled}
-    onPress={() => p.onPress()} class={`h-7 cursor-pointer items-center justify-center rounded-lg px-2.5
-      transition duration-[130ms] active:scale-[0.96] disabled:opacity-40 ${ring} ${p.class ?? ''}
-      ${p.primary ? 'bg-foreground hover:opacity-90' : p.danger ? 'bg-destructive/12 hover:bg-destructive/20' :
-      'bg-secondary hover:bg-accent'}`}>
+    onPress={() => p.onPress()} class={`h-[30px] cursor-pointer items-center justify-center rounded-[7px] px-3
+      ${glide} active:scale-[0.96] disabled:opacity-40 ${ring} ${p.class ?? ''}
+      ${p.primary ? 'border border-foreground bg-foreground hover:opacity-90' : p.danger ?
+      'border border-destructive/25 bg-destructive/10 hover:bg-destructive/20' :
+      'border border-border bg-card hover:bg-accent/50'}`}>
     <Text class={`text-xs font-medium ${p.primary ? 'text-background' : p.danger ? 'text-destructive' :
       'text-foreground'}`}>{p.label}</Text>
   </View>
 }; export function Check(p: { id: string; label: string; on: boolean; change: () => void }) {
   return <Switch testID={p.id} checked={p.on} onChange={() => p.change()}
     class={row + ' cursor-pointer flex-row-reverse py-0.5'}
-    trackClass="h-5 w-9 rounded-full bg-input p-0.5 transition duration-150 checked:bg-primary"
-    thumbClass="size-4 rounded-full bg-white shadow-sm transition duration-150 checked:translate-x-4">
+    trackClass="h-5 w-9 rounded-full bg-input p-0.5 transition duration-150
+      motion-reduce:transition-none checked:bg-primary"
+    thumbClass="size-4 rounded-full bg-white shadow-sm transition duration-150
+      motion-reduce:transition-none checked:translate-x-4">
     <Text class={label}>{p.label}</Text>
   </Switch>
 }; export function Segments<T extends string>(p: { id: string; value: T; options: [T, string][]
-  change: (v: T) => void }) { return <Tabs class="flex-1 flex-row rounded-lg bg-secondary p-0.5"
-    indicatorClass="inset-y-0.5 rounded-lg bg-background shadow-sm">
+  change: (v: T) => void }) { return <Tabs class="h-[30px] flex-1 flex-row rounded-[7px] bg-secondary p-0.5"
+    indicatorClass="inset-y-0.5 rounded-[5px] bg-background shadow-sm">
     {p.options.map(([value, name]) => <Tab testID={`${p.id}-${value}`} selected={p.value === value}
       onPress={() => p.change(value)}
-      class="group h-6 flex-1 cursor-pointer items-center justify-center rounded-lg px-3">
+      class="group h-[26px] flex-1 cursor-pointer items-center justify-center rounded-[5px] px-1">
       <Text class="text-xs font-medium text-muted-foreground group-selected:text-foreground">{name}</Text>
     </Tab>)}
   </Tabs> }; export function Rise(p: { id?: string; class: string; children: JSX.Element }) {
@@ -152,7 +161,8 @@ function Documents() {
           <Text testID={`doc-title-${i()}`} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
             'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
           <Dot doc={doc()} id={`doc-dirty-${i()}`} />
-          <View class="opacity-0 transition duration-[130ms] group-hover:opacity-100 group-focus-within:opacity-100">
+          <View class="opacity-0 transition duration-[130ms]
+            motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
             <Tool icon="x" id={`doc-close-${i()}`} label={t('关闭文稿', 'Close Document')}
               keys={live() ? keysOf(rowOf('close'))[0] : undefined} onPress={() => w.invoke(() => w.close(doc()))} />
           </View>
@@ -170,7 +180,7 @@ function Recent(p: { limit: number }) {
         <View testID="recent-clear" role="button" accessibilityLabel={t('清空最近的文件夹', 'Clear Recent Folders')}
           tooltip={tip(t('只清空这个列表，不会删除任何文件', 'Clears this list only. No file is deleted.'))}
           onPress={() => w.clearRecentFolders()} class={`h-6 cursor-pointer justify-center rounded-md px-1.5
-            transition duration-[130ms] hover:bg-sidebar-accent/60 ${ring}`}>
+            transition duration-[130ms] motion-reduce:transition-none hover:bg-sidebar-accent/60 ${ring}`}>
           <Text class="text-[11px] text-muted-foreground">{t('清空', 'Clear')}</Text>
         </View>
       </View>
@@ -182,7 +192,8 @@ function Recent(p: { limit: number }) {
           hover:bg-sidebar-accent/45 ${ring}`}>
         <Image src={icons.folder} class="size-4 tint-folder" />
         <Text class="flex-1 text-[13px] text-sidebar-foreground line-clamp-1">{nameOf(path())}</Text>
-        <View class="opacity-0 transition duration-[130ms] group-hover:opacity-100 group-focus-within:opacity-100">
+        <View class="opacity-0 transition duration-[130ms]
+          motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
           <Tool icon="x" id={`recent-forget-${i()}`} label={t('从历史移除', 'Remove from History')}
             onPress={() => w.forgetFolder(path())} />
         </View>
@@ -285,7 +296,7 @@ function Files() {
               style={{ paddingLeft: 6 + e.depth * 14, width: Math.max(0, span() - 16) }}
               onContextMenu={at => menu(at.pagePosition)}>
               <If when={live()}><View testID="file-mark" class={bookmark} /></If>
-              <Image src={icons.chevronRight} class={`size-3 tint-muted-foreground transition duration-150
+              <Image src={icons.chevronRight} class={`size-3 tint-muted-foreground transition duration-[160ms]
                 motion-reduce:transition-none ${e.folder ? 'group-aria-expanded:rotate-90' : 'opacity-0'}`} />
               <Image src={e.folder ? icons.folder : isMarkdownFile(e.id) ? icons.fileText : icons.code}
                 class={e.folder ? 'size-4 tint-folder' : 'size-4 tint-muted-foreground'} />
@@ -293,7 +304,8 @@ function Files() {
                 'text-sidebar-foreground'}`}>{e.label}</Text>
               <If when={doc()}><Dot doc={doc()!} /></If>
               <If when={!e.disabled}>
-                <View class="flex-row opacity-0 transition duration-[130ms] group-hover:opacity-100">
+                <View class="flex-row opacity-0 transition duration-[130ms]
+                  motion-reduce:transition-none group-hover:opacity-100">
                   <If when={e.folder}>
                     <Tool icon="plus" id={'file-new-' + e.label} label={t('在此新建文稿', 'New Note Here')}
                       onPress={() => w.invoke(() => w.startNaming(e.id))} />
@@ -307,13 +319,27 @@ function Files() {
       </View>
     </If>
   </View>
-} // The left sidebar holds the files, and Preferences at its foot.
+} // The window's five quiet tools, in the corner where the files are: the files' switch, the outline's, find and
+// the source at the left, and Preferences at the other end. They sit in the foot of the sidebar; once the sidebar
+// is folded away they rest as a small floating bar in the window's corner, so none of them moves or goes.
+export function Dock(p: { floating?: boolean }) {
+  const tools = <View class="flex-row items-center gap-0.5">
+    <Do id="sidebar" icon="sidebar" on={w.filesShown()} />
+    <Do id="outline" icon="indent" on={w.outlineShown()} />
+    <Do id="find" icon="search" on={w.finder.visible()} />
+    <Do id="source" icon="code" on={!w.active().editor()} />
+  </View>, gear = <Do id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()} turn />
+  return p.floating ? <View testID="dock" role="toolbar" accessibilityLabel={t('工具', 'Tools')}
+    style={{ backdropFilter: 'blur(14px)' }} class={`absolute bottom-3 left-3 flex-row items-center gap-1.5
+      rounded-lg border border-border/60 bg-popover/80 p-0.5 opacity-75 ${settle} hover:opacity-100`}>
+    {tools}{gear}
+  </View> : <View testID="dock" role="toolbar" accessibilityLabel={t('工具', 'Tools')}
+    class="flex-row items-center justify-between px-2.5 py-2">{tools}{gear}</View>
+} // The left sidebar holds the files, and the five tools at its foot.
 export function Sidebar() {
   return <View class="flex-1">
     <Files />
-    <View class="flex-row px-2.5 py-2">
-      <Do id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()} />
-    </View>
+    <Dock />
   </View>
 }; export function FindBar() {
   const f = w.finder, found = () => !f.query() ? '' : (f.current() < 0 ? '' : f.current() + 1 + '/') + f.total()
@@ -474,7 +500,7 @@ export function Stats() {
             .map(([text, on]) => on ? <Text class="rounded-sm bg-amber-400/35 font-semibold text-foreground">
               {text}</Text> : text)}</Text>
         </If>
-        <Text class="text-[11px] text-muted-foreground" style={{ fontFamily: mono }}>{e.shortcutLabel ?? ''}</Text>
+        <Text class="text-[11.5px] text-muted-foreground/85" style={{ fontFamily: mono }}>{e.shortcutLabel ?? ''}</Text>
       </View> }} />
 } // A line found in the folder, in pieces: the query wherever it is in it, whatever its case, and the rest.
 export function marked(text: string, query: string) { const needle = query.trim().toLowerCase()

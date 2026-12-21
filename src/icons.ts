@@ -15,8 +15,8 @@ import info from '../resources/kubai/info.svg'; import italic from '../resources
 import keyboard from '../resources/kubai/keyboard.svg'; import link from '../resources/kubai/link.svg'
 import bulletList from '../resources/kubai/list.svg'; import orderedList from '../resources/kubai/list-ordered.svg'
 import taskList from '../resources/kubai/list-todo.svg'; import menu from '../resources/kubai/menu.svg'
-import monitor from '../resources/kubai/monitor.svg'; import more from '../resources/kubai/more-horizontal.svg'
-import palette from '../resources/kubai/palette.svg'; import panelRight from '../resources/kubai/panel-right.svg'
+import indent from '../resources/kubai/indent.svg'; import monitor from '../resources/kubai/monitor.svg'
+import more from '../resources/kubai/more-horizontal.svg'; import palette from '../resources/kubai/palette.svg'
 import pencil from '../resources/kubai/pencil-line.svg'; import plus from '../resources/kubai/plus.svg'
 import quote from '../resources/kubai/quote.svg'; import regex from '../resources/kubai/regex.svg'
 import reset from '../resources/kubai/rotate-ccw.svg'; import search from '../resources/kubai/search.svg'
@@ -24,13 +24,13 @@ import rule from '../resources/kubai/separator-horizontal.svg'; import settings 
 import sidebar from '../resources/kubai/sidebar.svg'; import sigma from '../resources/kubai/sigma.svg'
 import sliders from '../resources/kubai/sliders-horizontal.svg'; import sparkles from '../resources/kubai/sparkles.svg'
 import codeBlock from '../resources/kubai/square-code.svg'; import strike from '../resources/kubai/strikethrough.svg'
-import table from '../resources/kubai/table.svg'; import outline from '../resources/kubai/table-of-contents.svg'
-import textSelect from '../resources/kubai/text-select.svg'; import trash from '../resources/kubai/trash.svg'
-import underline from '../resources/kubai/underline.svg'; import wholeWord from '../resources/kubai/whole-word.svg'
-import workflow from '../resources/kubai/workflow.svg'; import x from '../resources/kubai/x.svg'
+import table from '../resources/kubai/table.svg'; import textSelect from '../resources/kubai/text-select.svg'
+import trash from '../resources/kubai/trash.svg'; import underline from '../resources/kubai/underline.svg'
+import wholeWord from '../resources/kubai/whole-word.svg'; import workflow from '../resources/kubai/workflow.svg'
+import x from '../resources/kubai/x.svg'
 export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, bulletList, caseSensitive, check,
   chevronRight, code, codeBlock, copy, download, drive, externalLink, filePlus, fileText, files, folder, folderOpen,
-  folderPlus, heading1, heading2, heading3, highlight, home, imageOff, info, italic, keyboard, link, menu, monitor,
-  more, orderedList, outline, palette, panelRight, pencil, plus, quote, regex, reset, rule, search, settings, sidebar,
-  sigma, sliders, sparkles, strike, table, taskList, textSelect, trash, underline, wholeWord, workflow, x }
+  folderPlus, heading1, heading2, heading3, highlight, home, imageOff, indent, info, italic, keyboard, link, menu,
+  monitor, more, orderedList, palette, pencil, plus, quote, regex, reset, rule, search, settings, sidebar, sigma,
+  sliders, sparkles, strike, table, taskList, textSelect, trash, underline, wholeWord, workflow, x }
 export type IconName = keyof typeof icons

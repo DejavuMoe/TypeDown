@@ -27,7 +27,7 @@ type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[];
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
 type Panel = 'open' | 'folder' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'stats' | null
 // The pages of Preferences, which take the window's place while they are open.
-export type Section = 'general' | 'appearance' | 'writing' | 'shortcuts' | 'export' | 'about'
+export type Section = 'general' | 'appearance' | 'shortcuts' | 'about'
 // A `/` typed at the start of a line, with what follows it: the blocks it offers are being chosen from.
 export type Slash = { query: string; from: number; to: number }
 // A question TypeDown asks in a card of its own. With `input` it asks for a name, and `act` runs on the
@@ -237,7 +237,7 @@ export function createWorkspace(system = desktop) {
       // last file was in, which nobody chose: it is left behind.
       const [files, places, root, kept] = await Promise.all([present(paths(session.recent)),
         present(paths(session.folders)), present(paths(session.folders ? [session.folder] : [])),
-        present(prefs().restore ? paths(session.paths) : [])])
+        present(paths(session.paths))])
       batch(() => { recent.set(files); recentFolders.set(places) }); let orphans = 0
       // The folder comes back listed, as it was when chosen, while the documents open.
       if (root[0] && await isFolder(root[0]).catch(() => false)) { folder.set(root[0]); invoke(() => browse(root[0])) }
@@ -260,7 +260,7 @@ export function createWorkspace(system = desktop) {
     } catch (e) { fail(e) } finally { active().refresh(); ready.set(true); remember()
     } }; function remember(now = false): Promise<void> { clearTimeout(rememberTimer); if (!ready() || !now) {
       if (ready()) rememberTimer = setTimeout(() => invoke(() => remember(true)), 300); return Promise.resolve()
-    }; const data = JSON.stringify({ paths: prefs().restore ? tabs().map(tab => tab.path()).filter(Boolean) : [],
+    }; const data = JSON.stringify({ paths: tabs().map(tab => tab.path()).filter(Boolean),
       active: active().path(), activeId: active().id, folder: folder(), recent: recent(),
       folders: recentFolders() })
     return sessionWrites = sessionWrites.catch(() => {}).then(() => Storage.setItem('workspace', data))
@@ -407,28 +407,26 @@ export function createWorkspace(system = desktop) {
     if (request !== compareRequest || tab !== active() || !current()) return; if (copy) return openCopy(before)
     const label = version ? new Date(version.updatedAt).toLocaleString() : t('磁盘文件', 'On disk')
     comparison.set({ before, after: tab.snapshot(), label }); showPanel('compare')
-  } // Local pictures go into an export only when asked for here, once per export, or as Preferences say.
-  async function embed(count: number) { const always = prefs().embedImages
-    if (always !== 'ask') return always === 'always'; const { choice } = await ask({
+  } // Local pictures go into an export only when asked for here, once per export.
+  async function embed(count: number) { const { choice } = await ask({
       title: t('嵌入本地图片？', 'Embed local pictures?'),
       description: t(`文档引用了 ${count} 张本地图片。嵌入会读取这些图片并放进导出的文件；不嵌入则以图片说明代替。`,
         `The document shows ${count} local ${count === 1 ? 'picture' : 'pictures'}. Embedding reads them into the ` +
         'exported file. Otherwise their descriptions stand in for them.'),
       primary: t('嵌入图片', 'Embed'), discard: t('不嵌入', 'Don’t Embed') })
     return choice === 'cancel' ? undefined : choice === 'primary'
-  } // A long picture follows the editor onto its dark page, unless Preferences keep it on light paper.
-  // Before a PDF, a long picture or a page is saved, the Export sheet offers the four templates, starting from the one
-  // last used. Preferences may turn it off, and the last template is used at once.
+  } // Before a PDF, a long picture or a page is saved, the Export sheet offers the four templates, starting from the
+  // one last used. A long picture follows the editor onto its dark page.
   const kinds = { pdf: ['PDF', 'PDF'], png: ['长图 PNG', 'Long Image (PNG)'], html: ['可打印 HTML', 'Printable HTML'] }
   async function pickTemplate(format: 'pdf' | 'png' | 'html') { const current = prefs().exportTemplate
-    if (!prefs().exportAsk) return current; const [zh, en] = kinds[format]
+    const [zh, en] = kinds[format]
     const { choice, value } = await ask({ title: t(`导出为 ${zh}`, `Export as ${en}`),
       description: t('选一种版式。PDF、长图和 HTML 共用这四种模板，下次导出会从这里选的开始。',
         'Choose a look. PDF, long image and HTML share these four templates, and the next export starts from ' +
         'the one chosen here.'), primary: t('选择文件…', 'Choose File…'), template: current })
     if (choice !== 'primary') return undefined; const picked = isTemplate(value) ? value : current
     if (picked !== current) configure({ exportTemplate: picked }); return picked
-  } async function exportFile(format: Format) { const dark = prefs().imageTheme === 'editor' && colorScheme() === 'dark'
+  } async function exportFile(format: Format) { const dark = colorScheme() === 'dark'
     const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text), dark,
       template: pickTemplate })
     if (done) notify(done.text, done.warn)

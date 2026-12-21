@@ -10,8 +10,8 @@ import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono,
   slashMatches, t } from './commands'
 import { createHighlighter, languageLabel, languageNames, type Part } from './highlight'
 import { icons, type IconName } from './icons'; import { linkHint } from './notes'
-import { Action, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, Rise, Sidebar, Stats, Tool, bar, card, figure,
-  minutesOf, ring, tip } from './panels'
+import { Action, Do, Dock, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, Rise, Sidebar, Stats, Tool, bar, card,
+  figure, minutesOf, ring, settle, tip } from './panels'
 import { Confirm, FolderDialog, PaperMenu } from './paper'; import { Lightbox, lightbox, textWidth } from './picture'
 import { Preferences } from './preferences'; import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
@@ -42,7 +42,7 @@ function pageStyles(pane: Size): RichEditorStyles {
   return {
     root: { ...base, color: dim ? ink.slice(0, 7) + '61' : ink, backgroundColor: token('background') },
     content: { ...insets(pane.width), ...w.typewriter() ? { paddingTop: Math.max(22, middle - f),
-      paddingBottom: middle } : { paddingTop: 22, paddingBottom: 64 } },
+      paddingBottom: middle } : { paddingTop: 22, paddingBottom: 72 } },
     caret: { backgroundColor: accent, width: 2 }, placeholder: { ...base, color: quiet },
     selection: { backgroundColor: accent.slice(0, 7) + '40' }, focusedNode: dim ? { color: ink } : {},
     bulletMarker: { color: quiet }, orderedMarker: { color: quiet },
@@ -141,13 +141,21 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
     <Each of={badges()}>{(b, i) => <View class="flex-row justify-end pr-1.5"
       style={{ position: 'absolute', left: b().x, top: b().y + 4, width: b().width, pointerEvents: 'box-none' }}>
       <View testID={`code-badge-${i()}`} class="h-6 flex-row items-center rounded-lg opacity-45 transition duration-150
+        motion-reduce:transition-none
         hover:opacity-100 focus-within:opacity-100">
         <View testID={`code-copy-${i()}`} role="button" accessibilityLabel={copied() === b().pos ?
           t('已复制', 'Copied') : t('复制代码', 'Copy code')} tooltip={tip(copied() === b().pos ? t('已复制', 'Copied') :
           t('复制代码', 'Copy code'))} onPress={() => w.invoke(() => copy(b().pos))}
           class={`group h-6 cursor-pointer flex-row items-center gap-1 rounded-lg px-1.5 hover:bg-accent ${ring}`}>
-          <Image src={copied() === b().pos ? icons.check : icons.copy} class="size-3.5 tint-muted-foreground
-            group-hover:tint-foreground" />
+          {/* The copy icon gives way to a check as one fades and shrinks while the other grows in. */}
+          <View class="size-3.5">
+            <Image src={icons.copy} class={`absolute size-3.5 tint-muted-foreground group-hover:tint-foreground
+              transition duration-[150ms] motion-reduce:transition-none ${copied() === b().pos ?
+              'scale-50 opacity-0' : 'scale-100 opacity-100'}`} />
+            <Image src={icons.check} class={`absolute size-3.5 tint-foreground transition duration-[150ms]
+              motion-reduce:transition-none ${copied() === b().pos ? 'scale-100 opacity-100' :
+              'scale-50 opacity-0'}`} />
+          </View>
           <If when={copied() === b().pos}>
             <Text class="text-[11px] text-muted-foreground">{t('已复制', 'Copied')}</Text>
           </If>
@@ -282,7 +290,7 @@ function useTableBar(editor: Session, refocus: () => void) {
     <View testID="table-bar" role="toolbar" accessibilityLabel={t('表格', 'Table')}
       style={{ backdropFilter: 'blur(12px)' }}
       class="flex-row items-center gap-0.5 rounded-lg border border-border/70 bg-background/85 p-0.5 opacity-80
-        transition duration-150 hover:opacity-100">
+        transition duration-150 motion-reduce:transition-none hover:opacity-100">
       <Button id="addRowAfter" icon="plus" text={t('行', 'Row')} label={t('在下方插入行', 'Insert Row Below')} />
       <Button id="addColumnAfter" icon="plus" text={t('列', 'Column')} label={t('在右侧插入列', 'Insert Column Right')} />
       <View class="mx-0.5 h-3.5 w-px bg-border" />
@@ -347,7 +355,7 @@ function useLinkTip(editor: Session) {
         language={tab.plain() ? basename(tab.path()) : "markdown"} lineNumbers={tab.plain()} folding={false} softWrap
         autoClose={false} tabSize={2}
         fontFamily={monoFont()} fontSize={prefs().fontSize - 2} lineHeight={Math.round(prefs().fontSize * 1.5)}
-        styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 64 } }}
+        styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 72 } }}
         scrollBeyondLastLine={false} search={f.visible() ? f.search() : undefined}
         onSearchChange={e => f.report(e.result)} class="flex-1" onScroll={e => {
           scrolled(e.offset.y, e.contentSize.height, e.size.height); clearTimeout(wait)
@@ -440,64 +448,65 @@ function TitleInput() { const doc = w.active(), own = doc.title(), value = signa
     onChange={e => value.set(e.value)} onSubmit={commit} onBlur={commit}
     class="h-7 w-[300px] max-w-[58%] shrink rounded-lg border border-input bg-card px-2.5 text-center text-[13px]
       font-medium text-foreground" />
-} // The bar over the page. At the left the files' switch while they are away, and the menu; in the middle the
-// document's name, which a press lets be typed over; at the right finding, the source and the outline's switch
-// while it is away. The name is centered on the page, not on what the system's window buttons leave of the bar:
-// the space beside the name on their side is that much narrower, and gives way first when the bar is short.
-function Header() { let menu: ViewRef | undefined; const doc = () => w.active()
+} // The ≡ button, which opens the menu: at the top left of the window, in the files' bar while they are shown and
+// in the page's bar once they are folded away.
+function MenuButton() { let menu: ViewRef | undefined
+  return <Tool icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
+    view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
+} // The bar over the page. At the left the menu while the files are away; in the middle the document's name, which a
+// press lets be typed over; at the right nothing but the system's window buttons. The name is centered on the page,
+// not on what the system's window buttons leave of the bar: the space beside the name on their side is that much
+// narrower, and gives way first when the bar is short.
+function Header() { const doc = () => w.active()
   const where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
   const lean = () => (w.outlineShown() ? 0 : titleBar().right) - (w.filesShown() ? 0 : titleBar().left)
   const space = (by: () => number) => <View style={{ flexGrow: 1, flexShrink: 1000, flexBasis: Math.max(0, by()),
     minWidth: 6 }} />
   return <TitleBar class={bar}>
     <View class="flex-1 flex-row items-center px-2">
-      <View class="w-[92px] flex-row items-center gap-1">
-        <If when={!w.filesShown()}><Do id="sidebar" icon="sidebar" /></If>
-        <Tool icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
-          view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
-      </View>
+      <View class="w-9 flex-row items-center"><If when={!w.filesShown()}><MenuButton /></If></View>
       {space(lean)}
       <If when={w.renaming()} else={<View testID="doc-title" role="button" accessibilityLabel={doc().title()}
         accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
         onPress={() => w.renaming.set(true)} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
           at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
         class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row items-center justify-center gap-2 rounded-lg
-          px-3 transition duration-[130ms] hover:bg-accent/70 ${ring}`}>
+          px-3 ${settle} hover:bg-accent/70 ${ring}`}>
         <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
           {doc().title()}</Text>
         <Dot doc={doc()} id="dirty" />
       </View>}><TitleInput /></If>
       {space(() => -lean())}
-      <View class="w-[92px] flex-row items-center justify-end gap-1">
-        <Do id="find" icon="search" on={w.finder.visible()} />
-        <Do id="source" icon="code" on={!doc().editor()} />
-        <If when={!w.outlineShown()}><Do id="outline" icon="panelRight" /></If>
-      </View>
+      <View class="w-9" />
     </View>
   </TitleBar>
-} // The only thing in the corner: the count, which opens the numbers and the ways to see the page. While the
-// typewriter keeps the line in the middle it says so, and a press on its name turns it off.
+} // The only thing in the window's bottom right corner: the count, which opens the numbers and the ways to see the
+// page. It belongs to the window, not to the page: with the outline open it rests at the foot of the outline's
+// column, clear of the text and the diagrams, and the count stays on one line. While the typewriter keeps the line
+// in the middle it says so, and a press on its name turns it off.
 function Status() {
   const words = () => w.active().index()?.words ?? 0
-  return <View testID="status" style={{ backdropFilter: 'blur(18px)' }} class={`absolute right-[18px] bottom-3
-    flex-row items-center rounded-full border border-border bg-popover/85 shadow-sm transition duration-150
+  return <View testID="status" style={{ backdropFilter: 'blur(18px)' }} class={`absolute right-3.5 bottom-3
+    shrink-0 flex-row items-center rounded-full border border-border bg-popover/85 shadow-sm ${settle}
     hover:opacity-100 ${w.focus() ? 'opacity-0' : w.typewriter() ? 'opacity-90' : 'opacity-[0.68]'}`}>
     <If when={w.typewriter()}>
       <View testID="typewriter-badge" role="button" accessibilityLabel={t('关闭打字机模式', 'Turn Off Typewriter Mode')}
         tooltip={tip(t('关闭打字机模式', 'Turn Off Typewriter Mode'), keysOf(rowOf('typewriter'))[0])}
-        onPress={() => run(w, 'typewriter')} class={`group h-7 cursor-pointer flex-row items-center gap-1.5
+        onPress={() => run(w, 'typewriter')} class={`group h-7 shrink-0 cursor-pointer flex-row items-center gap-1.5
           rounded-full pl-3 pr-0.5 ${ring}`}>
         <View class="size-1.5 rounded-full bg-primary" />
-        <Text class="text-[11px] font-medium text-foreground group-hover:text-primary">{t('打字机', 'Typewriter')}</Text>
+        <Text class="text-[11px] font-medium text-foreground group-hover:text-primary line-clamp-1">
+          {t('打字机', 'Typewriter')}</Text>
         <Text class="text-[11px] text-muted-foreground">·</Text>
       </View>
     </If>
     <Popover open={w.panel() === 'stats'} onOpenChange={e => w.showPanel(e.open ? 'stats' : null)} placement="top"
-      align="end" offset={10} popupClass={card + ' w-64 p-3 transition duration-150'}
+      align="end" offset={10} popupClass={card + ' w-64 p-3 transition duration-150 motion-reduce:transition-none'}
       popupStartingClass="translate-y-1 opacity-0"
       trigger={<View testID="stats" role="button" accessibilityLabel={t('字数统计', 'Word Count')}
-        class={`h-7 cursor-pointer justify-center rounded-full pr-3 ${w.typewriter() ? 'pl-1' : 'pl-3'} ${ring}`}>
-        <Text class="text-[11px] tabular-nums text-muted-foreground">{words() ?
+        class={`h-7 shrink-0 cursor-pointer justify-center rounded-full pr-3 ${w.typewriter() ? 'pl-1' : 'pl-3'}
+          ${ring}`}>
+        <Text class="shrink-0 text-[11px] tabular-nums text-muted-foreground line-clamp-1">{words() ?
           t(`${figure(words())} 字 · ${minutesOf(words())} 分钟`, `${figure(words())} words · ${minutesOf(words())} min`) :
           t('0 字', '0 words')}</Text>
       </View>}><Stats /></Popover>
@@ -513,9 +522,7 @@ function Status() {
     <If when={w.filesShown()}>
       <View testID="side" class="bg-sidebar/90" style={{ width: prefs().sideWidth }}>
         <TitleBar class={bar}>
-          <View class="flex-1 flex-row items-center px-2">
-            <Do id="sidebar" icon="sidebar" on />
-          </View>
+          <View class="flex-1 flex-row items-center px-2"><MenuButton /></View>
         </TitleBar>
         <Sidebar />
       </View>
@@ -525,7 +532,8 @@ function Status() {
         onStartShouldSetResponder={() => true} onResponderMove={e => configure({ sideWidth: e.pageX })}
         onKeyDown={e => nudge(e.key === 'ArrowLeft' ? -12 : e.key === 'ArrowRight' ? 12 : 0)}
         class="group z-10 -mx-[2.5px] w-[5px] items-center" style={{ cursor: 'col-resize' }}>
-        <View class="w-px flex-1 transition duration-150 group-hover:bg-primary group-focus-visible:bg-primary" />
+        <View class="w-px flex-1 transition duration-150
+          motion-reduce:transition-none group-hover:bg-primary group-focus-visible:bg-primary" />
       </View>
     </If>
     <View class="flex-1">
@@ -549,21 +557,18 @@ function Status() {
         <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
         <If when={w.finder.visible()}><FindBar /></If>
         <If when={w.panel() === 'link'}><LinkCard /></If>
-        <Status />
       </View>
     </View>
     <If when={w.outlineShown()}>
-      <View testID="outline-rail" class="bg-background" style={{ width: RAIL }}>
-        <TitleBar class={bar}>
-          <View class="flex-1 flex-row items-center pl-5 pr-2">
-            <Text class="flex-1 text-[11px] font-medium text-muted-foreground line-clamp-1">
-              {t('大纲', 'Outline')}</Text>
-            <Do id="outline" icon="panelRight" on />
-          </View>
-        </TitleBar>
+      {/* The bar over the rail is empty: only the system's window buttons stand in it. Under the list is room for
+          the count, which rests at the window's corner. */}
+      <View testID="outline-rail" class="bg-background" style={{ width: RAIL, paddingBottom: 48 }}>
+        <TitleBar class={bar}><View class="flex-1" /></TitleBar>
         <Outline />
       </View>
     </If>
+    <Status />
+    <If when={!w.filesShown() && !w.focus()}><Dock floating /></If>
     <If when={w.settings()}><Preferences /></If>
     <If when={w.toast()}>{toast => <View class="absolute bottom-14 items-center" style={{
       left: w.filesShown() && !w.settings() ? prefs().sideWidth : 0,
