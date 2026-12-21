@@ -26,6 +26,14 @@ async function command(app: App, name: string) {
   await app.type('label:搜索命令', name)
   await app.keyboard.press('enter')
 }
+// Runs a command of the text from its group in the ≡ menu: the palette lists none of them.
+async function menu(app: App, group: string, id: string) {
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  await app.press('id:menu-tab-' + group)
+  await app.press('id:menu-' + id)
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+}
 async function clean(folder: string): Promise<void> {
   for (const name of await readdir(folder))
     await ((await lstat(join(folder, name))).isDirectory() ? clean(join(folder, name)) : unlink(join(folder, name)))
@@ -77,7 +85,7 @@ test('a selection is copied as Markdown, the whole document without one, and cli
 
 test('plain paste keeps one line in a table cell and the lines of a code block', async () => {
   const app = await open('../App.tsx', { ...size, clipboard: 'one\n\n  two  \nthree' })
-  await command(app, 'Insert Table')
+  await menu(app, 'paragraph', 'table')
   await app.keyboard.press('mod+shift+v')
   await app.waitUntil(() => app.texts().includes('one two three'))
   await app.keyboard.press('mod+n')
@@ -159,7 +167,7 @@ test('a picture is picked, pasted or dropped into assets beside a note of the op
     expect(text.includes('![](assets/clip.jpg)') && text.includes('![](assets/drop-me.png)')).toBe(true)
     // In source mode the picture goes in as its Markdown.
     app.onPick(() => [{ name: 'again.png', data: png(1) }])
-    await command(app, '插入图片')
+    await menu(app, 'format', 'image')
     await app.waitUntil(() => app.value('id:source')?.includes('![](assets/again.png)') === true)
     // The file on disk is the user's to save: importing pictures has not written it.
     expect(await readFile(join(root, 'doc.md'), 'utf8')).toBe('图：')
@@ -194,6 +202,8 @@ test('underline, highlight and clearing act from the keyboard and the selection 
   // The host's own editor decides what Ctrl+A does, so the words are selected with the arrow keys.
   await app.keyboard.press('mod+/')
   await app.keyboard.press('right')
+  // The caret after the word stands after its Markdown, which shows there: past it, the word is selected.
+  for (let i = 0; i < 6; i++) await app.keyboard.press('left')
   for (let i = 0; i < 4; i++) await app.keyboard.press('shift+left')
   await app.keyboard.press('mod+\\')
   expect(await source(app)).toBe('重点 word')
@@ -210,7 +220,7 @@ test('underline, highlight and clearing act from the keyboard and the selection 
 test('a footnote, a contents marker, metadata, inline math and spacing come from their commands', async () => {
   const app = await open('../App.tsx', size)
   await app.type('id:rich', '正文English')
-  await command(app, '插入脚注')
+  await menu(app, 'paragraph', 'footnote')
   // The note goes in at the end of the page, open for its text; its arrow leads back to the mark.
   await app.waitFor('id:note-input')
   await app.type('id:note-input', '注释Note')
@@ -219,19 +229,19 @@ test('a footnote, a contents marker, metadata, inline math and spacing come from
   await app.keyboard.press('escape')
   await app.waitFor('id:note-input', { state: 'gone' })
   await app.type('id:rich', '续')
-  await command(app, '添加中西文间距')
+  await menu(app, 'format', 'spacing')
   // The mark and its note keep their spelling: only the seam in the sentence is spaced.
   await app.waitFor('text:已添加 1 处间距')
   // The formula goes in empty, with its editor open beside it for the TeX.
-  await command(app, '行内公式')
+  await menu(app, 'format', 'math')
   await app.waitFor('id:math-inline-input')
   await app.type('id:math-inline-input', 'x^2')
   await app.keyboard.press('enter')
   await app.waitFor('id:math-inline-input', { state: 'gone' })
   expect(await source(app)).toBe('正文 English[^1]续$x^2$\n\n[^1]: 注释Note')
   await app.keyboard.press('mod+/')
-  await command(app, '插入目录')
-  await command(app, '文稿元数据')
+  await menu(app, 'paragraph', 'toc')
+  await menu(app, 'paragraph', 'frontMatter')
   // The metadata opens for its fields, and what is typed there is in the document at once.
   await app.waitFor('id:frontmatter-input')
   await app.clear('id:frontmatter-input')
@@ -246,11 +256,12 @@ test('a footnote, a contents marker, metadata, inline math and spacing come from
 
 test('a table column is aligned from the table commands, and the drawings in the page follow the appearance', async () => {
   const app = await open('../App.tsx', { ...size, colorScheme: 'dark' })
-  await command(app, 'Insert Table')
+  await menu(app, 'paragraph', 'table')
   await app.type('id:rich', '名称')
   await app.keyboard.press('tab')
   await app.type('id:rich', '数量')
-  await command(app, '居中')
+  await app.waitFor('id:table-alignCenter')
+  await app.press('id:table-alignCenter')
   await app.keyboard.press('mod+/')
   await app.waitFor('id:source')
   expect(app.value('id:source')?.split('\n')[1]).toBe('| --- | :---: | --- |')

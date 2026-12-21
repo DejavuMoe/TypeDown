@@ -6,7 +6,7 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, comm
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { parentPath, type ImageStore } from './disk'
 import type { IconName } from './icons'
-import { blockPlace, resolve } from './markdown'; import { PICTURE_WIDTH, lightbox, textWidth } from './picture'
+import { blockPlace, resolve } from './markdown'; import { PICTURE_WIDTH, textWidth } from './picture'
 import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
 import { MONO, cleanFont, fontFor } from './fonts'
@@ -70,7 +70,7 @@ export function persistPreferences() {
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
   if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
-    sideWidth: clamp(p.sideWidth, 188, 390), lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
+    sideWidth: clamp(p.sideWidth, 224, 390), lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
   for (const key of ['bodyFont', 'monoFont'] as const) p[key] = cleanFont(p[key])
   dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance))
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
@@ -297,6 +297,8 @@ export const resetShortcut = (id?: string) => id ? assign({ ...prefs().keymap },
 export const recording = signal('')
 export function run(w: Workspace, id: string) { const row = rowOf(id)
   if (w.settings() && id !== 'settings') w.showSettings(null)
+  // A command works on the text as it is written, not on the Markdown shown around the caret.
+  const shown = w.active().mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
   if (row[0] !== 'paragraph' || !w.active().editor()?.isActive('table')) w.invoke(() => row[5](w))
 }; export function menu(w: Workspace, group: string): MenuItem[] {
   return commands.filter(row => row[0] === group).map(row => ({ label: t(row[2], row[3]), when: 'always',
@@ -311,7 +313,8 @@ export function run(w: Workspace, id: string) { const row = rowOf(id)
 // column of keys runs unbroken. What cannot act here is dimmed.
 export function paperMenu(w: Workspace, group: string): Item[] {
   const editor = w.active().editor(), inTable = !!editor?.isActive('table')
-  const off = (row: Row) => row[1] !== 'pastePlain' && (editing.includes(row[0]) && !editor ||
+  // Plain paste and a picture work in the source too, where the picture goes in as its Markdown.
+  const off = (row: Row) => row[1] !== 'pastePlain' && (editing.includes(row[0]) && !editor && row[1] !== 'image' ||
     row[0] === (inTable ? 'paragraph' : 'table') || row[1] === 'closeFolder' && !w.folder() ||
     ['versions', 'compare', 'reload'].includes(row[1]) && !w.active().path())
   const own = edits.map(([role, zh, en, keys]): Item => ({ id: role, label: t(zh, en), keys,
@@ -360,8 +363,12 @@ export function recentMenu(w: Workspace, path: string): Item[] {
     run: () => w.chooseFolder(path) },
   { id: 'revealRecent', icon: 'externalLink', label: shown, run: () => w.revealInFolder(path) }, null,
   { id: 'forgetRecent', icon: 'x', label: t('从历史移除', 'Remove from History'), run: () => w.forgetFolder(path) }]
-}; export const palette = (w: Workspace): CommandItem[] => commands.map(row => ({ id: row[1], keywords: [row[3]],
-  label: t(row[2], row[3]), group: t(...groups[row[0]]), checked: row[6]?.(w), shortcut: keysOf(row)[0] }))
+} // The palette is for what the window does: files, views, export. What shapes the text under the caret (the
+// paragraph, format and table commands) has the menu, the selection's bar and its keys, and is left out of it.
+const typed = ['paragraph', 'format', 'table']
+export const palette = (w: Workspace): CommandItem[] => commands.filter(row => !typed.includes(row[0])).map(row => ({
+  id: row[1], keywords: [row[3]], label: t(row[2], row[3]), group: t(...groups[row[0]]), checked: row[6]?.(w),
+  shortcut: keysOf(row)[0] }))
 // The blocks a `/` at the start of a line offers, found by their names in either language.
 export const slashBlocks: { id: string; icon: IconName; zh: string; en: string; words: string }[] = [
   { id: 'heading1', icon: 'heading1', zh: '标题 1', en: 'Heading 1', words: 'h1 heading title biaoti 标题 一级' },
@@ -406,7 +413,7 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
   const options = { scope: 'app', when: 'always', overFocused: true } as const
   // Only the Mac has a menu bar of the system's. Elsewhere every menu is one TypeDown draws. Preferences keep
   // only the key that opened them, which closes them.
-  const layered = () => !!(w.menuState() || w.confirmDialog() || lightbox())
+  const layered = () => !!(w.menuState() || w.confirmDialog())
   effect(() => { if (mac && w.ready()) Menu.setApplicationMenu(menus(w, true)) }); effect(() => {
     const active = commands.filter(row => w.settings() ? row[1] === 'settings' : held(w, row))
     if (!w.ready() || w.panel() || layered() || recording()) return

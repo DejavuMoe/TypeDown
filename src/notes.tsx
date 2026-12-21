@@ -92,7 +92,7 @@ export function NoteRef(props: RichNodeViewProps): JSX.Element {
     onMouseEnter={() => { const found = note(); peek.set(found ? noteContent(found.text).map(n => n.text ?? ' ')
       .join('') || t('（空脚注）', '(empty note)') : t(`没有脚注 [^${label()}] 的内容`, `No note for [^${label()}]`)) }}
     tooltip={peekCard(peek)} onPress={go} class={`cursor-pointer rounded px-[1px] hover:bg-primary/10
-      ${props.selected ? 'bg-primary/15' : ''}`} style={{ marginBottom: Math.round(size() * 0.42) }}>
+      ${props.selected ? 'bg-primary/15' : ''}`} style={{ translate: [0, -Math.round(size() * 0.4)] }}>
     <Text class="font-medium text-primary" style={{ fontSize: Math.round(size() * 0.68),
       lineHeight: Math.round(size() * 0.8) }}>{label()}</Text>
   </View>
@@ -108,11 +108,9 @@ function spansOf(nodes: Node[], pressed: () => void) {
       role={href ? 'link' : undefined} accessibilityLabel={href ? n.text : undefined}
       onPress={href ? () => { pressed(); pageHooks.openLink(href) } : undefined}>{n.text}</Text> })
 }
-// The field of a note's source starts its first line this far below its top edge (its border and padding), and the
-// label and the arrow are let down by as much, so the three share the line's midline while it is open.
-const EDIT_PAD = 7
 // A note: its label, its text in smaller type, and an arrow back to where it is referred to. A press on the text
-// opens its Markdown in place, typed straight into the document; a press elsewhere closes it again.
+// opens its Markdown where it stands, in the same type and with no box around it, so nothing on the page moves;
+// it is typed straight into the document, and a press elsewhere closes it again.
 export function NoteDef(props: RichNodeViewProps): JSX.Element {
   const label = () => String(props.node.attrs.label ?? '')
   const live = useLiveSource(props, { attr: 'text', keepEmpty: true })
@@ -127,15 +125,13 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
       placeholder={t('脚注内容，支持链接和强调', 'The note, with links and emphasis')}
       onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
       onBlur={() => live.blurred(() => input?.focus())}
-      class="rounded-lg border border-border/60 bg-muted/45 px-2.5 py-1.5 text-foreground"
-      style={{ fontSize: small(), lineHeight: lead() }} />
+      class="border-0 bg-transparent p-0 text-foreground/85" style={{ fontSize: small(), lineHeight: lead() }} />
   }
   return <View testID="note-def" class={`group flex-row items-start gap-2 rounded-lg px-1.5 transition duration-300
     motion-reduce:transition-none
     ${shown() || props.selected ? 'bg-primary/10' : ''}`} style={{ marginTop: 2, marginBottom: 2 }}>
     <Text testID="note-label" class="tabular-nums text-muted-foreground" style={{ fontSize: small(),
-      lineHeight: lead(), minWidth: Math.round(small() * 1.1),
-      paddingTop: live.open() ? EDIT_PAD : 0 }}>{label()}.</Text>
+      lineHeight: lead(), minWidth: Math.round(small() * 1.1) }}>{label()}.</Text>
     <View class="flex-1 gap-1">
       <If when={live.open()} else={<Text testID="note-text" role="button"
         accessibilityHint={t('编辑脚注', 'Edit note')}
@@ -149,33 +145,12 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
       </If>
     </View>
     <View testID="note-back" role="button" accessibilityLabel={t('回到引用处', 'Back to the reference')}
-      onPress={back} style={{ marginTop: live.open() ? EDIT_PAD : 0 }} class="h-6 cursor-pointer items-center
+      onPress={back} class="h-6 cursor-pointer items-center
         justify-center rounded-md px-1.5 opacity-50 transition duration-150 motion-reduce:transition-none
         hover:bg-accent hover:opacity-100 group-hover:opacity-80">
       <Text class="text-muted-foreground" style={{ fontSize: small(), lineHeight: lead() }}>↩</Text>
     </View>
   </View>
-}
-// What front matter says of a document, for its folded card: the fields named first, then how many there are.
-export function frontFields(source: string, format: string) {
-  const lines = source.replace(/\r\n?/g, '\n').split('\n').slice(1, -1), fields: [string, string][] = []
-  for (let i = 0; i < lines.length; i++) {
-    const m = (format === 'toml' ? /^([A-Za-z_][\w-]*)\s*=\s*(.*)$/ : /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/).exec(lines[i])
-    if (!m) continue; let value = m[2].replace(/\s+#.*$/, '').trim()
-    if (!value && format !== 'toml') { const items: string[] = []
-      while (/^\s*-\s+/.test(lines[i + 1] ?? '')) items.push(lines[++i].replace(/^\s*-\s+/, ''))
-      value = items.join(', ') }
-    value = value.replace(/^\[(.*)\]$/, '$1').split(',').map(s => s.trim().replace(/^(["'])(.*)\1$/, '$2'))
-      .filter(Boolean).join(', '); fields.push([m[1].toLowerCase(), value])
-  }; return fields
-}
-export function frontSummary(source: string, format: string) {
-  const fields = frontFields(source, format), pick = (...names: string[]) =>
-    fields.find(([name, value]) => names.includes(name) && value)?.[1]
-  const parts = [pick('title'), pick('date', 'updated', 'lastmod'), pick('tags', 'categories', 'keywords')]
-    .filter(Boolean) as string[]
-  return parts.length ? parts.join(' · ') : fields.length ? t(`${fields.length} 项`, `${fields.length} fields`) :
-    t('空', 'Empty')
 }
 // The lines of front matter tinted as a reader scans them: keys in the accent, values in ink, comments quiet.
 export function frontLines(body: string, format: string) {
@@ -191,49 +166,32 @@ export function frontLines(body: string, format: string) {
       { text: m[3], kind: 'mark' as const }, { text: said, kind: 'value' as const },
       { text: note, kind: 'comment' as const }].filter(part => part.text) })
 }
-// Front matter at the head of the page, open by default on a soft paper box: its format at the top left, its
-// lines tinted, and a press on them opens the YAML or TOML to type in, which goes into the document as it is typed
-// and closes when the field is left. `收起` folds it to what it names. Its fences stay as they were.
+// Front matter at the head of the page, on a soft paper box with nothing above it: its lines tinted, and a press
+// on them opens the YAML or TOML to type in where it stands, which goes into the document as it is typed and closes
+// when the field is left. Its fences stay as they were.
 export function FrontMatter(props: RichNodeViewProps): JSX.Element {
-  const format = () => String(props.node.attrs.format ?? 'yaml'), name = () => format() === 'toml' ? 'TOML' : 'YAML'
+  const format = () => String(props.node.attrs.format ?? 'yaml')
   const fences = () => { const lines = String(props.node.attrs.source ?? '').split('\n')
     return [lines[0] || (format() === 'toml' ? '+++' : '---'), lines.length > 1 ? lines.at(-1)! : lines[0]] }
   const live = useLiveSource(props, { attr: 'source', keepEmpty: true,
     toDraft: s => s.split('\n').slice(1, -1).join('\n'),
     clean: body => { const [open, close] = fences(), kept = body.replace(/\s+$/, '')
       return [open, ...kept ? [kept] : [], close].join('\n') } })
-  const folded = signal(false), body = () => String(live.value()).split('\n').slice(1, -1).join('\n')
+  const body = () => String(live.value()).split('\n').slice(1, -1).join('\n')
   let input: InputRef | undefined
   function Editing() { live.bindKeys()
     return <Input testID="frontmatter-input" ref={ref => { input = ref }} multiline autoFocus autoCorrect={false}
       autoCapitalize="none" value={live.draft()} accessibilityLabel={t('文稿元数据', 'Document metadata')}
       placeholder={format() === 'toml' ? 'title = ""' : 'title: '} onChange={e => live.draft.set(e.value)}
       onSelectionChange={e => live.caretAt(e.start)} onBlur={() => live.blurred(() => input?.focus())}
-      class="min-h-[64px] rounded-md border border-border bg-background/80 px-2.5 py-1.5 text-[13px] text-foreground"
+      class="border-0 bg-transparent p-0 text-[13px] text-foreground"
       style={{ fontFamily: monoFont(), lineHeight: 20 }} />
   }
   const tint = { key: 'text-primary', mark: 'text-muted-foreground', value: 'text-foreground/85',
     comment: 'italic text-muted-foreground' }
-  return <View testID="frontmatter" class={`my-1.5 gap-1.5 rounded-lg border px-3 py-2 transition duration-150
-    motion-reduce:transition-none
-    ${live.open() || props.selected ? 'border-border/60 bg-muted/60' : 'border-border/60 bg-muted/45'}`}>
-    <View testID="frontmatter-head" class="flex-row items-center gap-2">
-      <Text class="text-[10px] font-semibold tracking-wider text-muted-foreground">{name()}</Text>
-      <If when={folded() && !live.open()} else={<View class="flex-1" />}>
-        <Text testID="frontmatter-summary" class="flex-1 text-[12px] text-foreground/80 line-clamp-1">
-          {frontSummary(live.value(), format())}</Text>
-      </If>
-      <If when={!live.open()}>
-        <View testID="frontmatter-toggle" role="button"
-        accessibilityLabel={folded() ? t('展开元数据', 'Expand metadata') : t('收起元数据', 'Collapse metadata')}
-        accessibilityState={{ expanded: !folded() }} onPress={() => folded.set(!folded())}
-        class="h-5 cursor-pointer flex-row items-center rounded-md px-1.5 hover:bg-accent">
-        <Text class="text-[11px] text-muted-foreground">{folded() ? t('展开 ▾', 'Expand ▾') :
-          t('收起 ▴', 'Collapse ▴')}</Text>
-        </View>
-      </If>
-    </View>
-    <If when={live.open()} else={<If when={!folded()}>
+  return <View testID="frontmatter" class={`my-1.5 rounded-lg px-3 py-2 transition duration-150
+    motion-reduce:transition-none ${live.open() || props.selected ? 'bg-muted/70' : 'bg-muted/45'}`}>
+    <If when={live.open()} else={
       <Text testID="frontmatter-body" role="button" accessibilityHint={t('编辑元数据', 'Edit metadata')}
         onPress={() => live.begin()} class="cursor-text text-[13px]" style={{ fontFamily: monoFont(), lineHeight: 20 }}>
         <If when={body().trim()} else={<Text class="text-muted-foreground">{t('空元数据，点按填写',
@@ -241,7 +199,6 @@ export function FrontMatter(props: RichNodeViewProps): JSX.Element {
           {frontLines(body(), format()).map((parts, i) => [i ? '\n' : '', ...parts.map(part =>
             <Text class={tint[part.kind]}>{part.text}</Text>)])}
         </If>
-      </Text>
-    </If>}><Editing /></If>
+      </Text>}><Editing /></If>
   </View>
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { lstat, mkdir, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
+import { inflateSync } from 'zlib'
 import { expect, test } from 'nsh/test'
 import { loadPele } from '../src/diagram'
 import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } from '../src/export'
@@ -20,9 +21,12 @@ const table = Array.from({ length: 256 }, (_, n) => { let c = n
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
 const crc = (b: Uint8Array) => { let c = 0xffffffff; for (const x of b) c = table[(c ^ x) & 0xff] ^ (c >>> 8)
   return (c ^ 0xffffffff) >>> 0 }
-function png(width: number, height: number, kind: number, { depth = 8, laced = 0, pixels = true } = {}) {
+// `filtered` gives its rows PNG's five filters in turn, over bytes that then stand for filtered ones.
+function png(width: number, height: number, kind: number,
+  { depth = 8, laced = 0, pixels = true, filtered = false } = {}) {
   const channels = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[kind], row = 1 + width * channels
-  const raw = Uint8Array.from({ length: row * height }, (_, i) => i % row ? i * 37 & 0xff : 0)
+  const raw = Uint8Array.from({ length: row * height }, (_, i) => i % row ? i * 37 & 0xff :
+    filtered ? i / row % 5 : 0)
   let a = 1, b = 0; for (const x of raw) { a = (a + x) % 65521; b = (b + a) % 65521 }
   const zlib = [0x78, 0x01, 1, raw.length & 0xff, raw.length >> 8, ~raw.length & 0xff, ~raw.length >> 8 & 0xff, ...raw,
     b >> 8, b & 0xff, a >> 8, a & 0xff]
@@ -32,6 +36,18 @@ function png(width: number, height: number, kind: number, { depth = 8, laced = 0
   return Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
     ...chunk('IHDR', [...u32(width), ...u32(height), depth, kind, 0, 0, laced]),
     ...pixels ? chunk('IDAT', zlib) : [], ...chunk('IEND', [])])
+}
+// The pixels of filtered rows of `channels` bytes a pixel, as PNG and PDF's predictor read them.
+function unfilter(rows: Uint8Array, width: number, height: number, channels: number) {
+  const stride = 1 + width * channels, out: number[] = []
+  const px = (y: number, i: number) => y < 0 || i < 0 ? 0 : out[y * width * channels + i]
+  for (let y = 0; y < height; y++) for (let i = 0; i < width * channels; i++) {
+    const kind = rows[y * stride], a = px(y, i - channels), b = px(y - 1, i), c = px(y - 1, i - channels)
+    const p = a + b - c, da = Math.abs(p - a), db = Math.abs(p - b), dc = Math.abs(p - c)
+    const guess = [0, a, b, a + b >> 1, da <= db && da <= dc ? a : db <= dc ? b : c][kind]
+    out.push(rows[y * stride + 1 + i] + guess & 0xff)
+  }
+  return out
 }
 const latin = (bytes: Uint8Array) => Array.from(bytes, b => String.fromCharCode(b)).join('')
 // Paints on a context that records every call and every property it is given, in order.
@@ -124,34 +140,53 @@ test('footnotes export as linked raised labels and notes with a way back, and me
   expect(noteContent('半径，\n    误差 and\n    more').map(n => n.text).join('')).toBe('半径，误差 and more')
 })
 
-test('a PDF holds one page a picture, each the PNG rows as they are, with an index a reader can follow', () => {
-  const pictures = [png(4, 3, 6), png(2, 2, 2), png(3, 1, 0), png(1, 1, 4)]
+test('a PDF holds one page a picture, as plain gray or RGB with no alpha left, and an index to follow', () => {
+  const pictures = [png(4, 7, 6, { filtered: true }), png(2, 2, 2), png(3, 1, 0), png(5, 6, 4, { filtered: true })]
   const bytes = buildPdf(pictures, { title: 'TypeDown 展示稿', width: A4.width, height: A4.height,
     date: new Date(Date.UTC(2026, 11, 20, 8, 5, 9)) }), text = latin(bytes)
   expect(text.startsWith('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n')).toBe(true)
   const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)?.[1])
   expect(text.slice(xref, xref + 5)).toBe('xref\n')
   const offsets = [...text.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map(m => Number(m[1]))
-  expect(offsets.length).toBe(5 + 3 * pictures.length)
+  expect(offsets.length).toBe(3 + 3 * pictures.length)
   offsets.forEach((offset, i) => expect(text.startsWith(`${i + 1} 0 obj\n`, offset)).toBe(true))
   expect(text).toContain(`trailer\n<< /Size ${offsets.length + 1} /Root 1 0 R /Info 3 0 R >>`)
-  expect(text).toContain('<< /Type /Pages /Kids [6 0 R 9 0 R 12 0 R 15 0 R] /Count 4 >>')
+  expect(text).toContain('<< /Type /Pages /Kids [4 0 R 7 0 R 10 0 R 13 0 R] /Count 4 >>')
   expect(text.split('/Type /Page /Parent 2 0 R /MediaBox [0 0 595 842]').length - 1).toBe(4)
   expect(text).toContain('<< /Title <FEFF00540079007000650044006F0077006E00205C55793A7A3F> /Creator (TypeDown) ' +
     '/Producer (TypeDown) /CreationDate (D:20261220080509Z) >>')
-  expect(text).toContain('/Width 4 /Height 3 /ColorSpace [/DeviceN [/R /G /B /A] /DeviceRGB 4 0 R]')
-  expect(text).toContain('/Width 2 /Height 2 /ColorSpace /DeviceRGB ')
-  expect(text).toContain('/Width 3 /Height 1 /ColorSpace /DeviceGray ')
-  expect(text).toContain('/Width 1 /Height 1 /ColorSpace [/DeviceN [/L /A] /DeviceGray 5 0 R]')
-  expect(text).toContain('/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 4 /BitsPerComponent 8 /Columns 4 >>')
   expect(text).toContain('q 595 0 0 842 0 0 cm /P Do Q')
-  // Each picture's compressed rows go in as they are, as long as its stream says.
-  const rows = readPng(pictures[0]).data, head = text.indexOf('/Width 4 /Height 3')
-  const length = Number(/\/Length (\d+) >>\nstream\n/.exec(text.slice(head))?.[1])
-  const start = text.indexOf('stream\n', head) + 7
-  expect(length).toBe(rows.length)
-  expect(Array.from(bytes.subarray(start, start + length))).toEqual(Array.from(rows))
-  expect(latin(buildPdf([png(1, 1, 6)], { title: 'Plain (1)', width: 10, height: 20 }))).toContain('/Title (Plain \\(1\\))')
+  // No picture keeps an alpha channel, a mask or a color space that converts: the pages are plain 8-bit gray or RGB.
+  for (const bad of ['/DeviceN', '/SMask', '/Mask', '/FunctionType', '/Indexed', '/ICCBased'])
+    expect(text).not.toContain(bad)
+  const image = (size: string) => { const head = text.indexOf(`/Width ${size} `)
+    const at = text.indexOf('stream\n', head) + 7
+    const length = Number(/\/Length (\d+) >>\nstream\n/.exec(text.slice(head))?.[1])
+    return { dict: text.slice(head, at), data: bytes.subarray(at, at + length) } }
+  const through = (colors: number, columns: number) => '/BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << ' +
+    `/Predictor 15 /Colors ${colors} /BitsPerComponent 8 /Columns ${columns} >>`
+  // With alpha, the rows keep their filters and lose the alpha's bytes: read through the predictor, the pixels
+  // are the picture's own, whichever filter a row has.
+  const rgba = image('4 /Height 7'), raw = unfilter(inflateSync(readPng(pictures[0]).data), 4, 7, 4)
+  expect(rgba.dict).toBe(`/Width 4 /Height 7 /ColorSpace /DeviceRGB ${through(3, 4)} /Length ${rgba.data.length} >>\n` +
+    'stream\n')
+  const rows = inflateSync(rgba.data)
+  expect(rows.length).toBe((1 + 4 * 3) * 7)
+  expect(Array.from({ length: 7 }, (_, y) => rows[y * 13])).toEqual([0, 1, 2, 3, 4, 0, 1])
+  expect(unfilter(rows, 4, 7, 3)).toEqual(raw.filter((_, i) => i % 4 < 3))
+  const gray = image('5 /Height 6'), ga = unfilter(inflateSync(readPng(pictures[3]).data), 5, 6, 2)
+  expect(gray.dict).toContain(`/ColorSpace /DeviceGray ${through(1, 5)}`)
+  expect(unfilter(inflateSync(gray.data), 5, 6, 1)).toEqual(ga.filter((_, i) => i % 2 < 1))
+  // A picture that has no alpha goes in as it is: its compressed rows, read through the PNG predictor.
+  const plain = image('2 /Height 2')
+  expect(plain.dict).toContain(`/ColorSpace /DeviceRGB ${through(3, 2)}`)
+  expect(Array.from(plain.data)).toEqual(Array.from(readPng(pictures[1]).data))
+  expect(image('3 /Height 1').dict).toContain(`/ColorSpace /DeviceGray ${through(1, 3)}`)
+  // Every stream is as long as it says.
+  for (const m of text.matchAll(/\/Length (\d+) >>\nstream\n/g)) expect(text.startsWith('\nendstream\nendobj\n',
+    m.index! + m[0].length + Number(m[1]))).toBe(true)
+  expect(latin(buildPdf([png(1, 1, 6)], { title: 'Plain (1)', width: 10, height: 20 })))
+    .toContain('/Title (Plain \\(1\\))')
 })
 
 test('a page is only taken from an 8-bit, non-interlaced PNG with pixels', () => {

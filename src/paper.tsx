@@ -9,7 +9,7 @@ import { isTemplate, templates, type TemplateId } from './themes'
 import { home, w } from './workspace'
 // What TypeDown asks and offers is drawn on its own paper: no dialog or menu of the system's comes up.
 const keys = { scope: 'app', when: 'always', overFocused: true } as const
-const input = 'h-8 rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground'
+const input = 'h-8 rounded-lg border border-input bg-background px-2.5 text-[13px] text-foreground'
 const quiet = 'px-1 text-[11px] text-muted-foreground line-clamp-1'
 // A question in a card. Return takes the primary answer and Escape cancels. A name is typed in its field.
 export function Confirm() {
@@ -155,8 +155,8 @@ const places: Record<string, [zh: string, en: string, icon: IconName]> = { docum
   home: ['主目录', 'Home', 'home'] }
 function Chip(p: { id: string; icon: IconName; label: string; path: string; go: (path: string) => void }) {
   return <View testID={p.id} role="button" accessibilityLabel={p.label} accessibilityHint={p.path}
-    onPress={() => p.go(p.path)} class={`h-7 cursor-pointer flex-row items-center gap-1.5 rounded-lg border
-      border-border bg-card px-2.5 transition duration-[130ms]
+    onPress={() => p.go(p.path)} class={`h-7 cursor-pointer flex-row items-center gap-1.5 rounded-lg
+      px-2 transition duration-[130ms]
         motion-reduce:transition-none hover:bg-accent active:scale-[0.97] ${ring}`}>
     <Image src={icons[p.icon]} class={`size-4 ${p.icon === 'folder' ? 'tint-folder' : 'tint-muted-foreground'}`} />
     <Text class="max-w-[150px] text-xs text-foreground line-clamp-1">{p.label}</Text>
@@ -218,7 +218,7 @@ function Chip(p: { id: string; icon: IconName; label: string; path: string; go: 
           </View>}</Each>
         </View>
       </View>
-      <View class="flex-1 overflow-hidden rounded-lg border border-border bg-card/60">
+      <View class="flex-1 overflow-hidden">
         <If when={naming()}>
           <View class="flex-row items-center gap-1.5 border-b border-border p-1.5">
             <Image src={icons.folderPlus} class="mx-1 size-4 tint-folder" />
@@ -242,9 +242,8 @@ function Chip(p: { id: string; icon: IconName; label: string; path: string; go: 
           </View>}
         </List>
       </View>
-      <If when={problem()} else={<Text testID="folder-path" class={quiet}>{dir() + (notes() ?
-        t(`　·　${notes()} 篇 Markdown 文稿`, `  ·  ${notes()} Markdown ${notes() > 1 ? 'notes' : 'note'}`) : '')}
-      </Text>}>
+      <If when={problem()} else={<Text testID="folder-count" class={quiet}>{notes() ?
+        t(`${notes()} 篇 Markdown 文稿`, `${notes()} Markdown ${notes() > 1 ? 'notes' : 'note'}`) : ''}</Text>}>
         <Text testID="folder-problem" role="alert" class="px-1 text-xs text-destructive">{problem()}</Text>
       </If>
       <View class="flex-row items-center gap-2">

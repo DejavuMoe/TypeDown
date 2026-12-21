@@ -1,0 +1,183 @@
+import { defineExtension, type RichEditorSession as Editor, type RichMarkJSON as Mark,
+  type RichNodeJSON as Node } from 'nsh/base'
+// The Markdown of the styled text at the caret, shown where it is. While the caret rests in a run of bold, italic,
+// code, struck, highlighted, underlined or linked text, the marks that make it stand at its ends as characters of
+// the document, in a quiet ink, to be typed over like any other; when the caret leaves, what stands there is read
+// as Markdown again and the marks go. Showing them and putting them away are changes outside the history: undo
+// never stops on them, and a document that was only walked through is the document it was.
+export const MARKER = 'mdMarker'
+// Showing and putting away go under this origin: the page tells them from the writer's changes by it.
+export const QUIET = 'plugin:typedown-syntax'
+export const syntaxMarks = defineExtension({ name: MARKER, mark: { inclusive: false, excludes: '' } })
+// From the outside in: a link holds the rest, code holds nothing.
+const TYPES = ['link', 'bold', 'italic', 'strike', 'highlight', 'underline', 'code']
+type Flavor = { bold: string; italic: string }
+const flavors: Flavor[] = [{ bold: '**', italic: '*' }, { bold: '__', italic: '_' }, { bold: '**', italic: '_' },
+  { bold: '__', italic: '*' }]
+const target = (href: unknown, title: unknown) => `](${/[\s()<>]/.test(String(href)) ? `<${href}>` : href}` +
+  (title ? ` "${String(title).replace(/"/g, '\\"')}"` : '') + ')'
+function delimiter(mark: Mark, close: boolean, flavor: Flavor) {
+  switch (mark.type) {
+    case 'bold': return flavor.bold; case 'italic': return flavor.italic; case 'strike': return '~~'
+    case 'highlight': return '=='; case 'code': return '`'; case 'underline': return close ? '</u>' : '<u>'
+    default: return close ? target(mark.attrs?.href ?? '', mark.attrs?.title) : '['
+  }
+}
+const rank = (mark: Mark) => TYPES.indexOf(mark.type)
+const styled = (node: Node) => (node.marks ?? []).filter(mark => rank(mark) >= 0).sort((a, b) => rank(a) - rank(b))
+const marked = (node: Node) => !!node.marks?.some(mark => mark.type === MARKER)
+const same = (a: Mark, b: Mark) => a.type === b.type && JSON.stringify(a.attrs ?? {}) === JSON.stringify(b.attrs ?? {})
+const size = (node: Node) => node.text != null ? node.text.length : 1
+// The inline content of a textblock as pieces with their offsets in it.
+type Piece = { node: Node; from: number; to: number }
+function pieces(content: Node[]) { let at = 0
+  return content.map(node => ({ node, from: at, to: at += size(node) })) as Piece[] }
+// What the pieces say, flattened: each text with the styles on it, neighbours of one style joined.
+function flat(nodes: Node[]) { const out: [string, string][] = []
+  for (const node of nodes) { if (node.text == null) return undefined
+    const key = styled(node).map(mark => mark.type + JSON.stringify(mark.attrs ?? {})).join('|'), last = out.at(-1)
+    if (last && last[1] === key) last[0] += node.text; else out.push([node.text, key]) }
+  return JSON.stringify(out) }
+// The Markdown of a run: where its delimiters go, as texts to put in at offsets, the last first.
+function delimiters(run: Piece[], flavor: Flavor) {
+  const puts: { at: number; text: string }[] = []; let open: Mark[] = []
+  for (const piece of [...run, undefined]) { const want = piece ? styled(piece.node) : []
+    let keep = 0; while (keep < open.length && keep < want.length && same(open[keep], want[keep])) keep++
+    const text = open.slice(keep).reverse().map(mark => delimiter(mark, true, flavor)).join('') +
+      want.slice(keep).map(mark => delimiter(mark, false, flavor)).join('')
+    if (text) puts.push({ at: piece ? piece.from : run.at(-1)!.to, text }); open = want }
+  return puts.reverse() }
+function written(run: Piece[], puts: { at: number; text: string }[]) { let out = ''
+  const starts = new Map(puts.map(put => [put.at, put.text]))
+  for (const piece of run) out += (starts.get(piece.from) ?? '') + piece.node.text
+  return out + (starts.get(run.at(-1)!.to) ?? '') }
+// The run of styled text an offset touches: its pieces, when all of them are text and nothing styled goes on
+// beyond it through something that is not.
+function runAt(list: Piece[], offset: number) {
+  const on = (piece?: Piece) => !!piece && piece.node.text != null && styled(piece.node).length > 0
+  let first = list.findIndex(piece => on(piece) && piece.from <= offset && offset <= piece.to); if (first < 0) return
+  let last = first; while (on(list[first - 1])) first--; while (on(list[last + 1])) last++
+  const beyond = (piece?: Piece) => !!piece && piece.node.text == null && styled(piece.node).length > 0
+  return beyond(list[first - 1]) || beyond(list[last + 1]) ? undefined : list.slice(first, last + 1) }
+// What is open in a textblock: from its first shown delimiter to its last, with the styled text that touches them.
+function shownIn(list: Piece[]) {
+  let first = list.findIndex(piece => marked(piece.node)); if (first < 0) return
+  let last = list.findLastIndex(piece => marked(piece.node))
+  const on = (piece?: Piece) => !!piece && piece.node.text != null &&
+    (styled(piece.node).length > 0 || marked(piece.node))
+  while (on(list[first - 1])) first--; while (on(list[last + 1])) last++
+  return list.slice(first, last + 1) }
+export type Inline = (text: string) => Node[] | undefined
+// What a shown run becomes once it is read as Markdown again: which of its characters stay, and the styles on
+// them. Without a reading it loses its delimiters and keeps the rest as it is.
+function reading(run: Piece[], inline: Inline) {
+  const texts = run.every(piece => piece.node.text != null)
+  const literal = texts ? run.map(piece => piece.node.text).join('') : ''
+  const parsed = texts && literal ? inline(literal) : undefined
+  const plain = parsed?.every(node => node.text != null) ? parsed.map(node => node.text).join('') : undefined
+  const unmarked = run.flatMap(piece => Array(size(piece.node)).fill(!marked(piece.node))) as boolean[]
+  // Untouched, what stays is what was there before the delimiters; else the characters the reading kept, the
+  // first of each that fits.
+  let keep = unmarked, next = plain?.length ?? 0
+  if (plain != null && run.filter(piece => !marked(piece.node)).map(piece => piece.node.text).join('') !== plain) {
+    keep = []; next = 0
+    for (const char of literal) { const stays = plain[next] === char; keep.push(stays); if (stays) next++ } }
+  if (plain == null || next !== plain.length) return { nodes: undefined as Node[] | undefined, keep: unmarked }
+  return { keep, nodes: parsed!.map(node => { const marks = styled(node)
+    return marks.length ? { type: 'text', text: node.text, marks } : { type: 'text', text: node.text } }) as Node[] } }
+// A tree with nothing shown in it: every shown run read as Markdown, for what is saved, copied and exported.
+export function settled(nodes: Node[], inline: Inline): Node[] {
+  return nodes.map(node => { if (!node.content) return node
+    if (!node.content.some(child => child.text != null)) {
+      const content = settled(node.content, inline); return content.some((c, i) => c !== node.content![i]) ?
+        { ...node, content } : node }
+    const list = pieces(node.content), run = shownIn(list); if (!run) return node
+    const read = reading(run, inline), first = list.indexOf(run[0]), last = list.indexOf(run.at(-1)!)
+    const kept = read.nodes ?? run.flatMap(piece => marked(piece.node) ? [] : [piece.node])
+    return { ...node, content: [...node.content.slice(0, first), ...kept, ...node.content.slice(last + 1)] } }) }
+type Step = Record<string, unknown>
+type Caret = { head?: number | null; anchor?: number | null }
+// One document's shown run. It is remembered by what stands before and after it in its block, which typing in
+// it leaves alone: a run whose delimiters were all taken away is still found.
+export function createSyntax(editor: Editor, inline: Inline,
+  rawAt: (pos: number) => string | undefined = () => undefined) {
+  let open: { start: number; before: number; after: number } | undefined, busy = false
+  const block = (pos: number) => { try { const at = editor.resolve(pos) as { parent: string; start: number }
+    if (at.parent !== 'paragraph' && at.parent !== 'heading') return
+    const node = editor.nodeAt(at.start - 1)
+    return node?.content ? { start: at.start, list: pieces(node.content) } : undefined
+  } catch { return undefined } }
+  const length = (list: Piece[]) => list.at(-1)?.to ?? 0
+  const hold = (start: number, list: Piece[], run: Piece[]) => {
+    open = { start, before: run[0].from, after: length(list) - run.at(-1)!.to } }
+  function region(list: Piece[]) { const run = shownIn(list); if (run || !open) return run
+    const to = length(list) - open.after, held = list.filter(piece => piece.from >= open!.before && piece.to <= to)
+    return held.length ? held : undefined }
+  function send(steps: Step[], history = false, selection?: { anchor: number; head: number }) {
+    if (!steps.length && !selection) return; busy = true
+    try { editor.dispatch({ steps, ...history ? { origin: QUIET + ':read' } : { meta: { addToHistory: false },
+      origin: QUIET }, ...selection ? { selection: { type: 'text', ...selection } } : {} } as never)
+    } finally { busy = false } }
+  // Puts away what is shown at `pos`. Only taking its delimiters out again stays outside the history; a run the
+  // writer changed (a delimiter taken away, an address typed over) becomes its new styles as a step undo can take
+  // back, which shows the delimiters again.
+  function collapse(pos: number) { const at = block(pos), run = at && region(at.list); open = undefined
+    if (!at || !run) return false
+    const read = reading(run, inline), base = at.start + run[0].from, steps: Step[] = []; let pure = true
+    // What goes, from the end: runs of characters that do not stay.
+    const chars: { marker: boolean; marks: Mark[] }[] = run.flatMap(piece =>
+      Array(size(piece.node)).fill({ marker: marked(piece.node), marks: styled(piece.node) }))
+    for (let i = read.keep.length; i > 0;) { if (read.keep[i - 1]) { i--; continue }
+      let from = i - 1; while (from > 0 && !read.keep[from - 1]) from--
+      if (chars.slice(from, i).some(char => !char.marker)) pure = false
+      steps.push({ stepType: 'replace', from: base + from, to: base + i }); i = from }
+    // What stays takes the styles it was read with.
+    const stay = chars.filter((_, i) => read.keep[i]); let offset = 0, marks: Step[] = []
+    const mark = (stepType: string, mark: Mark) =>
+      marks.push({ stepType, from: base + offset, to: base + offset + 1, mark })
+    for (const node of read.nodes ?? []) { const want = styled(node)
+      for (let i = 0; i < node.text!.length; i++, offset++) { const has = stay[offset]
+        for (const old of has.marks) if (!want.some(m => same(m, old))) mark('removeMark', old)
+        for (const added of want) if (!has.marks.some(m => same(m, added))) mark('addMark', added)
+        if (has.marker) mark('removeMark', { type: MARKER }) } }
+    // Neighbouring characters with one change make one step.
+    marks = marks.reduce<Step[]>((out, step) => {
+      const earlier = out.find(o => o.stepType === step.stepType && o.to === step.from &&
+        same(o.mark as Mark, step.mark as Mark))
+      if (earlier) earlier.to = step.to; else out.push({ ...step }); return out }, [])
+    if (marks.length) pure = false; send([...steps, ...marks], !pure); return true }
+  // Shows the Markdown of the run at the caret, in the spelling the source has when it can be told. A run that
+  // would not read back as it is (a space inside its edge, a delimiter among its letters) stays as it is drawn.
+  function reveal(head: number) { const at = block(head), run = at && runAt(at.list, head - at.start)
+    if (!at || !run) return false
+    const now = flat(run.map(piece => piece.node)), raw = rawAt(head)
+    const spelled = flavors.map(flavor => { const puts = delimiters(run, flavor)
+      return { puts, text: written(run, puts) } })
+    const { puts: chosen, text: literal } = raw && spelled.find(way => raw.includes(way.text)) || spelled[0]
+    const read = inline(literal); if (!read || flat(read) !== now) return false
+    const marks = [{ type: MARKER }], first = at.start + run[0].from; hold(at.start, at.list, run)
+    // A caret before the run stays before its Markdown, as one after it stays after.
+    send(chosen.map(put => ({ stepType: 'replace', from: at.start + put.at, to: at.start + put.at,
+      slice: { content: [{ type: 'text', text: put.text, marks }] } })), false,
+      head === first ? { anchor: first, head: first } : undefined); return true }
+  // Follows the caret: called when the selection or the document changed. Nothing happens while an input method
+  // composes, and nothing is shown for a selection, which would shift under the pointer that drags it.
+  function sync(allowed = true) { if (busy || editor.composing) return; adopt()
+    const { head, anchor } = editor.selection as Caret; if (head == null) return
+    if (open) { const at = block(open.start), run = at && region(at.list)
+      const inside = (pos?: number | null) => pos != null && !!at && !!run && pos >= at.start + run[0].from &&
+        pos <= at.start + run.at(-1)!.to
+      if (allowed && inside(head) && inside(anchor)) return hold(at!.start, at!.list, run!)
+      collapse(open.start) }
+    if (!allowed) return
+    const now = editor.selection as Caret; if (now.head != null && now.head === now.anchor) reveal(now.head) }
+  // A change that came back through undo may bring delimiters with it: the run they stand in is shown again, and
+  // the caret is taken as being in it.
+  function adopt() { if (open || busy || editor.composing) return
+    const { head } = editor.selection as Caret
+    const at = head == null ? undefined : block(head), run = at && shownIn(at.list); if (!at || !run) return
+    const from = at.start + run[0].from, to = at.start + run.at(-1)!.to; hold(at.start, at.list, run)
+    if (head! < from || head! > to) send([], false, { anchor: to, head: to }) }
+  return { sync, shown: () => !!open, settle: () => { if (open && !editor.composing) collapse(open.start) } }
+}
+export type Syntax = ReturnType<typeof createSyntax>
