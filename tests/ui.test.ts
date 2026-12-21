@@ -1935,7 +1935,7 @@ test('a frame the app draws has one soft border round rounded corners, its own w
   await app.waitFor('id:outline-rail', { state: 'gone' })
   const alone = box(app, 'rich'), near = box(app, 'window-close'), at = box(app, 'doc-title')
   expect(shell.x + shell.width - (near.x + near.width)).toBeLessThanOrEqual(1)
-  expect(near.y).toBeLessThanOrEqual(shell.y + 1)
+  expect(Math.round(mid(near) - mid(at))).toEqual(0)
   expect(Math.abs(at.x + at.width / 2 - (alone.x + alone.width / 2))).toBeLessThan(2)
   expect(at.x + at.width).toBeLessThan(box(app, 'window-minimize').x)
   // Preferences take the whole window, and the buttons stand in their bar.
