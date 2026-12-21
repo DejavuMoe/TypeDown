@@ -1911,8 +1911,9 @@ test('a frame the app draws has one soft border round rounded corners, its own w
   // Three buttons as tall as the bar at the top right of the outline's rail, the close button last in the corner.
   const buttons = ['minimize', 'maximize', 'close'].map(kind => box(app, 'window-' + kind))
   expect(buttons.map(b => [b.width, b.height])).toEqual([[40, 36], [40, 36], [40, 36]])
-  // A bar of the Mac's height (40) centres the 36 point buttons two points down.
-  expect(buttons.map(b => b.y - shell.y <= 2)).toEqual([true, true, true])
+  // They stand in a bar of the title's height, centred as the title is, so on the Mac's taller bar a little lower.
+  const mid = (b: { y: number; height: number }) => b.y + b.height / 2
+  expect(buttons.map(b => Math.round(mid(b) - mid(box(app, 'doc-title'))))).toEqual([0, 0, 0])
   expect([buttons[1].x - buttons[0].x, buttons[2].x - buttons[1].x]).toEqual([40, 40])
   expect(shell.x + shell.width - (buttons[2].x + buttons[2].width)).toBeLessThanOrEqual(1)
   expect(buttons[0].x).toBeGreaterThanOrEqual(rail.x)
