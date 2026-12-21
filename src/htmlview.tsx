@@ -1,8 +1,8 @@
 import { Image, Text, View, cleanup, computed, signal, type InputRef, type JSX } from 'nsh'
 import { Input, type RichNodeViewProps } from 'nsh/base'
-import { monoFont, prefs, t } from './commands'; import { closingHint, pageHooks, useLiveSource } from './diagram'
+import { monoFont, prefs, t } from './commands'; import { pageHooks, useLiveSource } from './diagram'
 import { htmlText, inlineTags, isElement, parseHtml, type HElement, type HNode } from './html'
-import { alive } from './live'
+import { alive } from './live'; import { knownSize, rememberSize, type Natural } from './picture'
 // A block of HTML drawn as a reader of the file on the web would see it, with native views: paragraphs keep their
 // alignment, pictures their sizes, tables their rows, a disclosure opens and closes. Nothing in it runs or loads
 // but its pictures, which follow the same preference as the page's. A press opens its source to edit in place.
@@ -43,8 +43,8 @@ const headScale = [1.75, 1.45, 1.22, 1.08, 1, 0.92]
 // A picture of the HTML: its own width and height when it names them, a share of the room for a percentage,
 // otherwise the size it loads at, never wider than the room.
 function Picture(p: { node: HElement; c: Context }): JSX.Element {
-  const loaded = signal<{ width: number; height: number }>(), failed = signal(false)
   const raw = p.node.attrs.src ?? '', alt = p.node.attrs.alt ?? '', at = raw ? p.c.place(raw) : ''
+  const loaded = signal<Natural | undefined>(at ? knownSize(at) : undefined), failed = signal(false)
   const remote = /^https?:\/\//i.test(at)
   const size = () => { const room = Math.max(24, p.c.room()), given = p.node.attrs.width ?? ''
     const tall = p.node.attrs.height ?? '', own = loaded(), ratio = own ? own.width / own.height : 0
@@ -59,7 +59,9 @@ function Picture(p: { node: HElement; c: Context }): JSX.Element {
   return <If when={at && !(remote && !prefs().remoteImages) && !failed()} else={<Text testID="html-picture-off"
     class="text-xs text-muted-foreground">{'▧ ' + (alt || t('图片', 'Picture'))}</Text>}>
     <Image testID="html-picture" src={at} accessibilityLabel={alt} style={{ ...size(), objectFit: 'contain' }}
-      onLoad={e => loaded.set({ width: e.size.width, height: e.size.height })} onError={() => failed.set(true)} />
+      onLoad={e => { rememberSize(at, e.size); const l = loaded()
+        if (!l || l.width !== e.size.width || l.height !== e.size.height) loaded.set({ width: e.size.width,
+          height: e.size.height }) }} onError={() => failed.set(true)} />
   </If>
 }
 // A span of text with its marks, its link pressable.
@@ -185,27 +187,23 @@ export function HtmlCard(props: RichNodeViewProps, place: (src: string) => strin
   const open = () => setTimeout(() => { if (!inner && !gone && alive(props.editor)) live.begin() }, 0)
   function Editing() { live.bindKeys()
     return <View class="gap-2.5 p-3">
-      <View class="flex-row items-center justify-between gap-3 px-0.5">
-        <Text class="text-[11px] text-muted-foreground">HTML · {t('源码', 'Source')}</Text>
-        <Text testID="html-hint" class="shrink text-[11px] text-muted-foreground/80 line-clamp-1">{closingHint()}</Text>
-      </View>
       <Input testID="html-input" ref={ref => { input = ref }} multiline autoFocus autoCorrect={false}
         autoCapitalize="none" value={live.draft()} accessibilityLabel="HTML"
         onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
         onBlur={() => live.blurred(() => input?.focus())}
-        class="min-h-[88px] rounded-lg border border-input bg-card px-3 py-2 text-[13px] text-foreground"
+        class="min-h-[88px] rounded-md border border-border/50 bg-muted/50 px-3 py-2 text-[13px] text-foreground"
         style={{ fontFamily: monoFont(), lineHeight: 20 }} />
-      <View testID="html-preview" class="rounded-lg bg-muted/40 px-3 py-2.5">
+      <View testID="html-preview" class="px-1 pt-0.5">
         <HtmlView source={live.draft} place={place} room={() => room() - 48} />
       </View>
     </View>
   }
   return <View testID="html-card" onLayout={e => room.set(e.bounds.size.width)}
     class={`my-1.5 rounded-lg border transition duration-150
-      motion-reduce:transition-none ${live.open() ? 'border-primary/40 bg-card' :
-      props.selected ? 'border-primary/40' : 'border-transparent hover:border-border/70'}`}>
+      motion-reduce:transition-none ${live.open() ? 'border-border/60 bg-muted/35' :
+      props.selected ? 'border-border/60 bg-muted/25' : 'border-transparent hover:bg-muted/25'}`}>
     <If when={live.open()} else={<View testID="html-view" role="button" accessibilityLabel="HTML"
-      accessibilityHint={t('编辑 HTML', 'Edit HTML')} onPress={open} class="cursor-text px-1 py-1">
+      accessibilityHint={t('编辑 HTML', 'Edit HTML')} onPress={open} class="cursor-pointer px-1 py-1">
       <HtmlView source={live.value} place={place} room={() => room() - 10} pressed={pressed} />
     </View>}><Editing /></If>
   </View>

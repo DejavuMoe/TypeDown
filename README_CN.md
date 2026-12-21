@@ -1,28 +1,23 @@
 <div align="center">
-
 <img src="resources/icon.png" width="120" alt="TypeDown 图标">
-
-# TypeDown
-
-**原生、零 WebView 的跨平台 Markdown 写作编辑器，为安静写作而生。**
-
-[English](README.md) | 简体中文
-
-[![Release](https://img.shields.io/github/v/release/DejavuMoe/TypeDown?label=release&color=2B4C7E)](https://github.com/DejavuMoe/TypeDown/releases/latest)
-[![CI](https://github.com/DejavuMoe/TypeDown/actions/workflows/ci.yml/badge.svg)](https://github.com/DejavuMoe/TypeDown/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2B4C7E)](LICENSE)
-![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555)
-![Zero WebView](https://img.shields.io/badge/WebView-zero-2B4C7E)
-
+<h1>TypeDown</h1>
+<p><strong>原生、零 WebView 的跨平台 Markdown 写作编辑器，为安静写作而生。</strong></p>
+<p><a href="README.md">English</a> | 简体中文</p>
+<p>
+<a href="https://github.com/DejavuMoe/TypeDown/releases/latest"><img src="https://img.shields.io/github/v/release/DejavuMoe/TypeDown?label=release&color=2B4C7E" alt="Release"></a>
+<a href="https://github.com/DejavuMoe/TypeDown/actions/workflows/ci.yml"><img src="https://github.com/DejavuMoe/TypeDown/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2B4C7E" alt="License: MIT"></a>
+<img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555" alt="Platforms">
+<img src="https://img.shields.io/badge/WebView-zero-2B4C7E" alt="Zero WebView">
+</p>
 <img src="docs/hero-zh.png" width="860" alt="TypeDown 编辑一篇带公式、着色代码和流程图的文稿">
-
 </div>
 
 ## 为什么是 TypeDown
 
 - **纯原生**　三个系统都用系统控件绘制编辑器。没有 WebView、DOM、浏览器内核，也没有本地服务器。
 - **体积小**　Windows 的 `TypeDown.exe` 为 18.1 MB（17.3 MiB），便携 ZIP 为 9.0 MB。
-- **输入够快**　在十万词的文稿（554,111 个 UTF-16 单位）里打字，P50 为 0.182 毫秒，P95 为 0.282 毫秒。普通输入不重建会话，不往返全篇 Markdown，也不写盘。
+- **输入够快**　在十万词的文稿（554,111 个 UTF-16 单位）里打字，P50 为 0.176 毫秒，P95 为 0.322 毫秒。普通输入不重建会话，不往返全篇 Markdown，也不写盘。
 - **真正的所见即所得**　标题、列表、表格、任务、公式、图表和脚注边写边排版。`Ctrl+/`（`⌘/`）查看源码，再按一次回来。
 - **无损的 Markdown**　没改过的内容逐字写回：BOM、换行、尾部空白、围栏、列表、表格都不变。不能无损解析的语法保留为可编辑源码。
 - **默认私密**　没有账号、遥测、云同步、在线字体，也不自动更新。网络只用于两件事，都能在「偏好设置 → 通用」里关闭：加载 `http(s)` 图片，以及把你按住 `⌘` 或 `Ctrl` 点按的链接交给系统浏览器。两个都关掉，就是一个严格离线的编辑器。
@@ -36,6 +31,7 @@
 | **图表** | 内置 [pele](https://github.com/obsidianmd/pele) 就地绘制 Mermaid 与 Pele 图表，第一次出现图表时才载入。点一下图表，源码和实时预览就展开。 |
 | **公式** | TeX 公式离线排版，行内和块级都有，支持矩阵、`cases` 和 `aligned` 等环境。 |
 | **脚注与元数据** | 真正的脚注：悬停预览，点按跳转，`↩` 返回。YAML、TOML 元数据展开成一张带着色的卡片，可以收起。 |
+| **图片** | 粘贴截图不必先保存：零散的文稿把它放进 TypeDown 的临时目录，在所开文件夹里的文稿按你的选择放进 `assets/`、文稿旁的同名目录，或保持原路径。 |
 | **代码** | 本机着色，支持 24 种语言，一键复制，光标在块内时右下角出现一枚小巧的语言标签。 |
 | **主题与字体** | 暖纸浅色、炭墨深色、和纸・印刷，或跟随系统。正文和代码的字体可以分别选择，导出跟着用同一套字体，任何时候都不用宋体点阵字。 |
 | **导出** | 四套模板（纸墨长文、技术文档、分享长图、极简打印），可导出 PDF、两倍分辨率长图 PNG、可打印的 A4 HTML 和纯文本。 |
@@ -76,17 +72,17 @@ macOS 和 Linux 的包由 CI 构建。每个版本都在真机上手工验证 Wi
 
 ## 架构与性能速览
 
-数字为 `v0.1.12`，在一台 Windows 11 工作站上跑发布模式基准，取三次中位数。每次运行都会起伏，请当作量级看待。方法和完整数字见[设计与性能](docs/design.md#性能与可复现基准)。
+数字为 `v0.1.13`，在一台 Windows 11 工作站上跑发布模式基准，取三次中位数。每次运行都会起伏，请当作量级看待。方法和完整数字见[设计与性能](docs/design.md#性能与可复现基准)。
 
 | 指标 | 结果 |
 | --- | --- |
-| `TypeDown.exe`（Windows） | 18,109,440 字节；`TypeDown.zip` 8,991,498 字节 |
-| 十万词文稿里打字 | P50 0.182 毫秒，P95 0.282 毫秒 |
-| 解析这篇文稿 | 153 毫秒 |
-| 重建索引、查找、跳转 | 20 毫秒、40 毫秒、2.2 毫秒 |
-| 在 400 份文稿的文件夹里搜索 | 268 毫秒 |
-| 在已着色的代码块里打字 | P50 0.275 毫秒，P95 0.689 毫秒 |
-| 测试 | 287 项无界面、45 项原生界面、3 项基准 |
+| `TypeDown.exe`（Windows） | 18,109,440 字节；`TypeDown.zip` 8,993,436 字节 |
+| 十万词文稿里打字 | P50 0.176 毫秒，P95 0.322 毫秒 |
+| 解析这篇文稿 | 135 毫秒 |
+| 重建索引、查找、跳转 | 19 毫秒、36 毫秒、2.2 毫秒 |
+| 在 400 份文稿的文件夹里搜索 | 286 毫秒 |
+| 在已着色的代码块里打字 | P50 0.283 毫秒，P95 0.808 毫秒 |
+| 测试 | 302 项无界面、47 项原生界面、3 项基准 |
 
 它为什么小而安静：
 
@@ -115,7 +111,7 @@ mise run build      # 打包当前平台并检查最终权限
 
 ## 路线图与致谢
 
-`v0.1.0` 至 `v0.1.12` 已发布。接下来：`v0.1.13` 在光标处展开行内语法（Typora 一级的体验），`v0.1.14` 加入可选的带签名的 GitHub Releases 自动更新（默认关闭，你不开就不联网），Rust 原生模块只在测量证明有瓶颈时才写。详见[功能清单](docs/roadmap.md)。
+`v0.1.0` 至 `v0.1.13` 已发布。接下来：`v0.1.14` 在光标处展开行内语法（Typora 一级的体验），`v0.1.15` 加入可选的带签名的 GitHub Releases 自动更新（默认关闭，你不开就不联网），Rust 原生模块只在测量证明有瓶颈时才写。详见[功能清单](docs/roadmap.md)。
 
 基于 [NSH](https://nsh.dev/)（Apache-2.0）、绘制图表的 [pele](https://github.com/obsidianmd/pele)（MIT）和 [Kubai Line](https://icons.kubai.design/docs/static/) 图标（MIT）。和纸・印刷主题与导出模板参考印刷出版物的编辑版面，不使用任何人的素材。快捷键沿用常见 Markdown 编辑器的习惯。完整声明见[第三方许可](THIRD_PARTY_NOTICES.md)。
 

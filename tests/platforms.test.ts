@@ -16,6 +16,14 @@ async function inFolder(body: (root: string) => Promise<void>) {
   }
 }
 
+// The folder of a document opens by its path in the palette.
+async function openFolder(app: Awaited<ReturnType<typeof open>>, path: string) {
+  await app.keyboard.press('mod+p')
+  await app.type('label:Search by name, or enter a full path', path)
+  await app.keyboard.press('enter')
+  await app.waitFor('id:panel', { state: 'gone' })
+}
+
 // These exercise NSH's platform-specific binding and layout code. The
 // independent `native` task runs ui.test.ts against the real desktop host.
 for (const platform of ['macos', 'linux', 'windows'] as const) {
@@ -53,7 +61,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
       await app.rightClick('id:file-note.md')
       await app.waitFor('id:menu-' + row)
     }
-    await app.press('id:open-beside')
+    await openFolder(app, root)
     await app.waitFor('id:file-note.md')
     await fileMenu('reveal')
     // A note and a folder are named in a row of the tree, so neither opens a card.

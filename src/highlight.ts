@@ -117,8 +117,24 @@ for (const [ids, label, family, keywords, types, literals, extra] of table) {
     literals: words(literals), hash: family === 'py', ...extra }
   for (const id of ids.split(' ')) languages.set(id, language)
 }
-// The fence names a code block's language field offers, the common one of each language first.
-export const languageNames = ['text', ...table.flatMap(([ids]) => ids.split(' '))]
+// The languages a code block's language field offers, each once under the one name it is best known by; the other
+// fence names it reads (`py`, `ts`, `sh`, `yml`) stay as aliases that find it and are still taken as typed.
+const canonicalIds: Record<string, string> = { JavaScript: 'javascript', TypeScript: 'typescript', Rust: 'rust',
+  Go: 'go', C: 'c', 'C++': 'cpp', 'C#': 'csharp', Java: 'java', Kotlin: 'kotlin', Swift: 'swift', Python: 'python',
+  Shell: 'bash', PowerShell: 'powershell', JSON: 'json', YAML: 'yaml', TOML: 'toml', HTML: 'html', XML: 'xml',
+  SVG: 'svg', CSS: 'css', SCSS: 'scss', SQL: 'sql', Markdown: 'markdown', Diff: 'diff' }
+export type CanonicalLanguage = { id: string; aliases: string[] }
+export const canonicalLanguages: CanonicalLanguage[] = [{ id: 'text', aliases: ['txt', 'plain', 'plaintext'] },
+  ...table.map(([ids, label]) => { const all = ids.split(' '), id = canonicalIds[label] ?? all[0]
+    return { id, aliases: all.filter(name => name !== id) } }),
+  { id: 'mermaid', aliases: ['mmd'] }, { id: 'pele', aliases: [] }, { id: 'latex', aliases: ['tex'] }]
+// Whether a name is one the field knows, by its own name or an alias.
+export const languageKnown = (name: string) => { const q = name.trim().toLowerCase()
+  return canonicalLanguages.some(l => l.id === q || l.aliases.includes(q)) }
+// The languages whose name or an alias starts with what is typed, one row each; the name typed whole is no suggestion.
+export const languageMatches = (query: string, limit = 6) => { const q = query.trim().toLowerCase()
+  return canonicalLanguages.filter(l => l.id !== q && (l.id.startsWith(q) || l.aliases.some(a => a.startsWith(q))))
+    .map(l => l.id).slice(0, limit) }
 export const languageOf = (name: unknown) => languages.get(String(name ?? '').trim().toLowerCase())
 // The name a code block shows on its badge: the language's own, or what its fence says.
 export const languageLabel = (name: unknown) => languageOf(name)?.label ?? (String(name ?? '').trim() || 'Text')

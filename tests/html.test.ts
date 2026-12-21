@@ -106,3 +106,68 @@ test("exports draw HTML as static content and never write its scripts, handlers 
   expect(text).toContain("end");
   expect(text).not.toContain("<");
 });
+
+const centered = '<div align="center">\n\n<img src="resources/icon.png" width="120" alt="TypeDown 图标">\n\n<h1>TypeDown</h1>\n\n</div>';
+
+test("a container of HTML that holds only HTML and short text is one block across its blank lines, written back as it was", () => {
+  const source = centered + "\n\nAfter the header.\n";
+  const doc = createDocument(source);
+  const nodes = doc.editor.doc.content!;
+  expect(nodes.map(n => n.type)).toEqual(["htmlBlock", "paragraph"]);
+  expect(nodes[0].attrs!.source).toBe(centered);
+  expect(doc.snapshot()).toBe(source);
+  // The same with CRLF, a BOM, nested containers and an inline mix, and with edits made elsewhere.
+  const nested = '<center>\n\n<div style="text-align: right">\n\nPlain words.\n\n<b>Bold</b> and <a href="a.md">a link</a>\n\n</div>\n\n</center>';
+  for (const text of [source, source.replace(/\n/g, "\r\n"), "\ufeff" + source, nested + "\n"]) {
+    expect(createDocument(text).snapshot()).toBe(text);
+  }
+  expect(createDocument(nested).editor.doc.content!.map(n => n.type)).toEqual(["htmlBlock"]);
+  const other = createDocument("Draft\n\n" + centered + "\n");
+  other.editor.run(setTextSelection(1, 6)); other.editor.run(insertText("Final"));
+  expect(other.snapshot()).toBe("Final\n\n" + centered + "\n");
+  // A table, a details and a figure hold their blank lines too.
+  for (const tag of ["table", "details", "figure", "header", "section", "blockquote", "p"]) {
+    const html = `<${tag}>\n\n<img src="a.png">\n\n</${tag}>`;
+    expect(createDocument(html).editor.doc.content!.map(n => n.type)).toEqual(["htmlBlock"]);
+    expect(createDocument(html + "\n\nNext").editor.doc.content!.map(n => n.type)).toEqual(["htmlBlock", "paragraph"]);
+  }
+});
+
+test("a container that holds Markdown, never closes, or is too long still ends at the blank line as CommonMark ends it", () => {
+  const types = (text: string) => createDocument(text).editor.doc.content!.map(n => n.type);
+  // Markdown inside is Markdown: a heading, a list, a link, emphasis, code.
+  for (const inside of ["# Title", "- item", "[link](a.md)", "**bold** words", "`code`", "![pic](a.png)", "> quote"]) {
+    const text = `<div align="center">\n\n${inside}\n\n</div>`;
+    expect(types(text).length).toBeGreaterThan(1);
+    expect(createDocument(text).snapshot()).toBe(text);
+  }
+  // A container that is never closed, or closes on its own line.
+  expect(types('<div align="center">\n\n<img src="a.png">\n\nText')).toEqual(["htmlBlock", "htmlBlock", "paragraph"]);
+  expect(types("<div>one</div>\n\nText")).toEqual(["htmlBlock", "paragraph"]);
+  // One that runs past the line limit is not searched to its end.
+  const far = '<div>\n\n' + '<br>\n\n'.repeat(120) + "</div>";
+  expect(types(far).length).toBeGreaterThan(1);
+  expect(createDocument(far).snapshot()).toBe(far);
+  // A block without a blank line inside keeps what follows it up to the next blank line, as before.
+  expect(types("<div>\n<b>x</b>\n</div>\ntext right after\n\nEnd")).toEqual(["htmlBlock", "paragraph"]);
+});
+
+test("the alignment of a container reaches what it holds, from the align attribute or a text-align style", () => {
+  const aligned = (html: string, tag: string) => find(parseHtml(html), tag)!.attrs.align;
+  expect(aligned('<div align="center"><p>x</p></div>', "div")).toBe("center");
+  expect(aligned('<p style="text-align: center">x</p>', "p")).toBe("center");
+  expect(aligned('<h2 style="color: red; text-align:RIGHT;">x</h2>', "h2")).toBe("right");
+  expect(aligned('<div style="TEXT-ALIGN : left">x</div>', "div")).toBe("left");
+  // The attribute wins over the style, and other properties or values say nothing.
+  expect(aligned('<p align="right" style="text-align: center">x</p>', "p")).toBe("right");
+  expect(aligned('<p style="text-align: start">x</p>', "p")).toBeUndefined();
+  expect(aligned('<p style="margin: 0 auto; background: url(x)">x</p>', "p")).toBeUndefined();
+  expect(find(parseHtml('<p style="color:red">x</p>'), "p")!.attrs.style).toBeUndefined();
+  // Exports carry it to the paragraphs, headings and pictures inside: the README's icon and title are centered.
+  const nodes = htmlNodes(parseHtml(centered), raw => ({ src: raw }));
+  expect(nodes.map(n => [n.type, n.attrs?.textAlign])).toEqual([["paragraph", "center"], ["heading", "center"]]);
+  expect(nodes[0].content![0]).toMatchObject({ type: "image", attrs: { src: "resources/icon.png" } });
+  const styled = htmlNodes(parseHtml('<div style="text-align:center"><p>One</p><h3>Two</h3><p style="text-align: right">Three</p></div>'),
+    raw => ({ src: raw }));
+  expect(styled.map(n => n.attrs?.textAlign)).toEqual(["center", "center", "right"]);
+});

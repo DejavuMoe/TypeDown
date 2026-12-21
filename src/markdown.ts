@@ -96,6 +96,27 @@ const blockTags = 'address|article|aside|blockquote|center|details|dialog|dd|div
 const html = new RegExp(`^ {0,3}<(!--|(?:${closed})(?=[\\s>]|$)|/?(?:${blockTags})(?=[\\s/>]|$))`, 'i')
 const runsToEnd = new RegExp(`^(?:${closed})$`)
 const lonely = /^ {0,3}(?:<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>|<(?:a|img)\s.*>)\s*$/i
+// A container of HTML that opens on one line and closes on a later one, with blank lines between, is one block when
+// all it holds is HTML and short plain text, as a page written for the web lays it out: the `<div align="center">`
+// of a project's header, a `<details>`, a `<table>`. Markdown inside it (a heading, a list, a link, code) would be
+// shown as the characters it is made of, so it ends the container's reach where CommonMark ends it, at the blank line.
+const wrapping = new Set(['div', 'center', 'details', 'figure', 'header', 'section', 'table', 'blockquote', 'p'])
+export const CONTAINER_LINES = 200
+const markdownLine = new RegExp(
+  /^\s*(?:[#>|+*-]|\d{1,9}[.)](?:\s|$)|\x60{3}|~{3}|\$\$|!?\[)/.source +
+  /|\x60|\*|__|~~|\]\(|\[\^|\\|(?:^|\s)_\S/.source)
+function wholeContainer(lines: string[], from: number, tag: string) {
+  const open = new RegExp(`<${tag}(?=[\\s>/])[^<>]*>`, 'gi'), shut = new RegExp(`</${tag}\\s*>`, 'gi')
+  let depth = 0, blank = false
+  for (let j = from; j < lines.length && j - from <= CONTAINER_LINES; j++) { const text = lines[j]
+    if (!text.trim()) { blank = true; continue }
+    if (j > from && !/^\s*</.test(text) && (markdownLine.test(text) || text.length > 400)) return -1
+    for (const m of text.matchAll(open)) if (!m[0].endsWith('/>')) depth++
+    depth -= [...text.matchAll(shut)].length
+    if (depth <= 0) { if (j === from || !blank) return -1
+      while (j + 1 < lines.length && lines[j + 1].trim()) j++; return j }
+  } return -1
+}
 const starts = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\x60{3,}|~{3,}|\[[^\]\n]+\]:|\[toc\][ \t]*$|\$\$\s*$)/i
 const simple = /^[\s>+*~_<$\[\x60-]|^\d{1,9}[.)](?:\s|$)/
 const lf = (s: string) => s.includes('\r') ? s.replace(/\r\n?/g, '\n') : s
@@ -115,7 +136,9 @@ function splitSource(text: string) {
     const math = !lone && /^ *\$\$[ \t]*$/.test(line); if (marker || tag) { const kind = tag?.toLowerCase()
       const close = marker ? new RegExp('^ {0,3}' + marker[0] + '{' + marker.length + ',}[ \\t]*$') :
         kind === '!--' ? /-->/ : kind && runsToEnd.test(kind) ? new RegExp('</' + kind + '\\s*>', 'i') : undefined
+      const whole = !close && kind && wrapping.has(kind) ? wholeContainer(lines, i, kind) : -1
       if (close) while ((marker && last === i || !close.test(lines[last])) && last + 1 < lines.length) last++
+      else if (whole > i) last = whole
       else while (last + 1 < lines.length && lines[last + 1].trim()) last++
       literal = tag ? 'html' : undefined
     } else if (math || !lone && !i && /^(?:---|\+\+\+)[ \t]*$/.test(line)) {
@@ -258,6 +281,10 @@ export function createDocument(source: string, path = '', readOnly = false) {
     if (/^https?:\/\/[^/\\\s]/i.test(url)) return { src: url, markdownSrc: src }
     if (/^(?:[\\/]{2}|file:\/\/[^/])/i.test(url) || /^[a-z][\w+.-]*:/i.test(url) &&
         !/^(?:file:|data:image\/|[a-z]:[\\/])/i.test(url)) return { src: '', markdownSrc: src }
+    // A path from the root of a drive or a disk, as a screenshot kept outside the folders is linked: spaces and the
+    // characters that end a link are percent-encoded in the file, and are the path again here.
+    if (/^(?:[a-z]:[\\/]|\/(?![\\/]))/i.test(url)) { const path = decode(url)
+      return { src: /^[a-z]:/i.test(path) ? path.replace(/\//g, '\\') : path, markdownSrc: src } }
     if (!base || !src || /^(?:[a-z][\w+.-]*:|[\\/#?])/i.test(src)) return { src }
     const local = join(dirname(base), decode(src).replace(/\\/g, '/')).replace(/\\/g, '/')
     return { src: /^[a-z]:\//i.test(base) ? local.replace(/\//g, '\\') : local, markdownSrc: src }

@@ -264,19 +264,52 @@ export async function searchFolder(root: string, query: string, alive = () => tr
 export const pictureKind = (b: Uint8Array) => b[0] === 0x89 && ascii(b, 1, 'PNG') ? '.png' :
   b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? '.jpg' : ascii(b, 0, 'GIF8') ? '.gif' :
   ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP') ? '.webp' : undefined
-export async function importImage(document: string, source: Uint8Array | string, name = '') {
+export type ImageStore = 'assets' | 'sibling' | 'original' | 'temp'
+// A picture as it is written in a Markdown link: its folders and name in the file's own spelling, with the
+// characters that would end a link (spaces, parentheses, `%`, `<` and `>`) percent-encoded, and the page decodes them.
+export const linkOf = (path: string) => path.replace(/\\/g, '/').replace(/[\s()%<>]/g, c =>
+  '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
+// The place TypeDown keeps the pictures that belong to no folder: the screenshot pasted into a draft or into a note
+// outside the open folder. It is TypeDown's own, in its data folder, and no document is ever made to leave one.
+export const tempImages = (base = process.dataDir ?? process.cacheDir) => base ? join(base, 'temp-images') :
+  fail('ERR_UNAVAILABLE', 'There is no place for temporary pictures.')
+const stampOf = (when = new Date()) => `${when.getFullYear()}${String(when.getMonth() + 1).padStart(2, '0')}` +
+  `${String(when.getDate()).padStart(2, '0')}-${String(when.getHours()).padStart(2, '0')}` +
+  `${String(when.getMinutes()).padStart(2, '0')}${String(when.getSeconds()).padStart(2, '0')}`
+// Writes a picture into `dir` under the first name that is free or already holds these very bytes, and says which.
+async function place(dir: string, bytes: Uint8Array, stem: string, kind: string, what: string) {
+  const same = (other: Uint8Array) => Buffer.from(other).toString('base64') === Buffer.from(bytes).toString('base64')
+  if (await lstat(dir).then(info => !info.isDirectory(), missing)) fail('ENOTDIR', `${what} is not a folder.`)
+  await mkdir(dir, { recursive: true }); for (let n = 1; n < 100; n++) {
+    const file = stem + (n > 1 ? '-' + n : '') + kind
+    const path = join(dir, file), info = await lstat(path).catch(missing); if (!info) await atomic(path, bytes)
+    if (!info || info.isFile() && info.size === bytes.length && same((await stable(path)).bytes)) return file
+  } return fail('EEXIST', 'Too many pictures share this name.')
+}
+async function read(source: Uint8Array | string, name: string) {
   const from = typeof source === 'string' ? source : ''
   const bytes = from ? (await stable(from)).bytes : source as Uint8Array
   const kind = pictureKind(bytes) ?? fail('EINVAL', 'Expected a PNG, JPEG, GIF or WebP image.')
   const stem = basename(from || name).replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 48) ||
     'image'
-  const dir = join(dirname(check(document)), 'assets')
-  const same = (other: Uint8Array) => Buffer.from(other).toString('base64') ===
-    Buffer.from(bytes).toString('base64')
-  if (await lstat(dir).then(info => !info.isDirectory(), missing)) fail('ENOTDIR', 'assets is not a folder.')
-  await mkdir(dir, { recursive: true }); for (let n = 1; n < 100; n++) {
-    const file = stem + (n > 1 ? '-' + n : '') + kind
-    const path = join(dir, file), info = await lstat(path).catch(missing); if (!info) await atomic(path, bytes)
-    if (!info || info.isFile() && info.size === bytes.length &&
-      same((await stable(path)).bytes)) return 'assets/' + file
-  }; return fail('EEXIST', 'Too many pictures share this name.') }
+  return { bytes, kind, stem }
+}
+// Copies a picture into the folder beside a saved document: `assets`, or the document's own `Name.assets`.
+// Gives the link to write, relative to the document.
+export async function importImage(document: string, source: Uint8Array | string, name = '', folder = 'assets') {
+  const { bytes, kind, stem } = await read(source, name), file = await place(join(dirname(check(document)), folder),
+    bytes, stem, kind, folder); return (folder === 'assets' ? folder : linkOf(folder)) + '/' + file }
+// Keeps a picture in TypeDown's own folder, for what has no folder of its own. Gives the path to write, in forward
+// slashes, under a name that carries the time so that no two shots meet.
+export async function stashImage(source: Uint8Array | string, name = '', base = process.dataDir ?? process.cacheDir) {
+  const { bytes, kind, stem } = await read(source, name), dir = tempImages(base)
+  const file = await place(dir, bytes, `${stem}-${stampOf()}`, kind, 'temp-images')
+  return join(dir, file).replace(/\\/g, '/')
+}
+// How a picture that is already a file is linked without copying it: beside the document when it lies in the
+// document's folders, otherwise by its own path.
+export function linkExisting(document: string, path: string) { const own = path.replace(/\\/g, '/')
+  if (!document || !isAbsolute(document)) return linkOf(own)
+  const from = dirname(document).replace(/\\/g, '/').replace(/\/$/, '') + '/'
+  const inside = (/^[a-z]:/i.test(from) ? own.toLowerCase().startsWith(from.toLowerCase()) : own.startsWith(from))
+  return linkOf(inside ? own.slice(from.length) : own) }
