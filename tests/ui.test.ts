@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import process from 'process'
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
 import { expect, open, test } from 'nsh/test'
@@ -1061,7 +1062,8 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
 
 test('the window is quiet: the menu and the title above, nothing at the top right, five tools at the bottom left, the count at the bottom right',
   async () => {
-  const app = await launch()
+  // The system's frame, as a native Linux host would otherwise draw its own.
+  const app = await framedApp('macos', 'native')
   await app.paste('id:rich', { text: '# 雪山\n\ntext\n\n## 山脚\n\nLake\n\n### 湖\n\nmore' })
   await app.waitFor('id:heading-2')
   // The window opens within the screen, so a small one makes it smaller than it asked for: it is measured.
@@ -1732,7 +1734,7 @@ test('a slash at the start of a line offers blocks in either language, and Retur
 
 test('Preferences take the window, record a shortcut that the menus then show, and give the document back as it was',
   async () => {
-  const app = await launch()
+  const app = await framedApp('macos', 'native')
   await app.type('id:rich', '湖水')
   await app.keyboard.press('mod+,')
   await app.waitFor('id:preferences')
@@ -1902,8 +1904,9 @@ test('a frame the app draws has one soft border round rounded corners, its own w
   expect(app.viewStyle('id:side')?.backgroundColor?.endsWith('ff')).toBe(true)
   // Three buttons as tall as the bar at the top right of the outline's rail, the close button last in the corner.
   const buttons = ['minimize', 'maximize', 'close'].map(kind => box(app, 'window-' + kind))
-  expect(buttons.every((b, i) => b.height === 36 && b.width === 40 && b.y <= shell.y + 1 && (!i || b.x === buttons[i - 1].x + 40)))
-    .toBe(true)
+  expect(buttons.map(b => [b.width, b.height])).toEqual([[40, 36], [40, 36], [40, 36]])
+  expect(buttons.map(b => b.y - shell.y <= 1)).toEqual([true, true, true])
+  expect([buttons[1].x - buttons[0].x, buttons[2].x - buttons[1].x]).toEqual([40, 40])
   expect(shell.x + shell.width - (buttons[2].x + buttons[2].width)).toBeLessThanOrEqual(1)
   expect(buttons[0].x).toBeGreaterThanOrEqual(rail.x)
   expect(['minimize', 'maximize', 'close'].map(kind => app.accessibility('id:window-' + kind)?.label)).toEqual(['最小化', '最大化', '关闭'])
@@ -1941,7 +1944,10 @@ test('the system’s frame stays on macOS and a current Windows: no buttons or e
     await app.waitFor('id:heading-0')
     expect([platform, ['window-controls', 'window-close', 'resize-top', 'resize-bottomRight'].some(id => app.shows('id:' + id))]).toEqual([platform, false])
     expect(app.viewStyle('id:shell')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
-    expect(app.viewStyle('id:side')?.backgroundColor?.endsWith('e6')).toBe(true)
+    // Paper that lets the system's material through where the host has one; a Linux host has none of its own.
+    const host = { win32: 'windows', darwin: 'macos' }[process.platform as string]
+    const alpha = app.viewStyle('id:side')?.backgroundColor?.slice(-2)
+    expect(platform === host ? ['e6'] : ['e6', 'ff']).toContain(alpha)
   }
   // The same app drawn with the app's frame on a Mac: either look is open to any platform.
   const own = await framedApp('macos', 'custom')
