@@ -487,8 +487,9 @@ test('front matter shows open on a paper box, edits in place, folds on request, 
   await app.press('id:frontmatter-body')
   await app.waitFor('id:frontmatter-input')
   await app.type('id:frontmatter-input', '\nauthor: 我')
-  // Leaving the field saves what was typed into the document.
-  await app.press('text:Body')
+  // Escape closes the field and keeps what was typed in the document. (A press on the text below does not take the
+  // focus from the field on every test host, so the closing key is used here.)
+  await app.keyboard.press('escape')
   await app.waitFor('id:frontmatter-input', { state: 'gone' })
   expect(await source(app)).toBe('---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b] # two\nauthor: 我\n---\n\nBody')
 }, 26000)
