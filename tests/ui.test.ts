@@ -229,7 +229,7 @@ test('source edits, focus mode, Preferences and quick open use native controls',
   await app.press('id:line-loose')
   await app.press('id:prefs-general')
   await app.press('id:lang-en')
-  expect(app.texts().includes('Back to Writing')).toBe(true)
+  await app.waitFor('text:Back to Writing')
   await app.keyboard.press('escape')
   await app.waitFor('id:preferences', { state: 'gone' })
   await app.waitUntil(() => {
