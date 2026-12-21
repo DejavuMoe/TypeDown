@@ -13,6 +13,13 @@ async function source(app: App) {
   await app.waitFor('id:source')
   return app.value('id:source')
 }
+// A folder opens by its path in the palette.
+async function openFolder(app: App, path: string) {
+  await app.keyboard.press('mod+p')
+  await app.type('label:搜索文件名，或输入完整路径', path)
+  await app.keyboard.press('enter')
+  await app.waitFor('id:panel', { state: 'gone' })
+}
 // Runs a command by its name in the palette.
 async function command(app: App, name: string) {
   await app.keyboard.press('mod+shift+p')
@@ -92,7 +99,7 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
     expect(app.texts()).toContain('请先打开一个文件夹')
     await app.press('id:folder-cancel')
     await app.waitFor('id:panel', { state: 'gone' })
-    await app.press('id:open-beside')
+    await openFolder(app, root)
     await app.waitFor('id:tree')
     await app.keyboard.press('mod+shift+f')
     await app.waitFor('id:chooser')
@@ -127,10 +134,12 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
   })
 }, 30000)
 
-test('a picture is picked, pasted or dropped into assets beside the document and linked from there', async () => {
+test('a picture is picked, pasted or dropped into assets beside a note of the open folder and linked from there', async () => {
   await inFolder({ 'doc.md': '图：', 'drop me.png': png(3), 'clip.jpg': Uint8Array.from([0xff, 0xd8, 0xff, 9]) }, async root => {
     const app = await launched(root, 'doc.md')
     await app.waitFor('text:图：')
+    await openFolder(app, root)
+    await app.waitFor('id:tree')
     app.onPick(() => [{ name: 'Pick 1.png', data: png(1) }, { name: 'Pick 1.png', data: png(1) }, { name: 'Pick 1.png', data: png(2) }])
     await app.keyboard.press('mod+shift+i')
     await app.waitUntil(() => app.picks().length === 1)
@@ -157,26 +166,19 @@ test('a picture is picked, pasted or dropped into assets beside the document and
   })
 }, 30000)
 
-test('an untitled document is saved before its first picture, and a cancelled save imports nothing', async () => {
+test('a draft takes a picture without being saved first, and nothing is made beside it', async () => {
   await inFolder({}, async root => {
-    let target: string | null = null
-    const app = await open('../App.tsx', { ...size, modules: { 'nsh/desktop': { pickSavePath: () => target } } })
+    let asked = 0
+    const app = await open('../App.tsx', { ...size, modules: { 'nsh/desktop': { pickSavePath: () => { asked++; return null } } } })
     await app.type('id:rich', '新文稿')
     app.onPick(() => [{ name: 'first.png', data: png(1) }])
     await app.keyboard.press('mod+shift+i')
-    await app.waitFor('text:请先保存文稿，图片将存入它旁边的 assets 文件夹')
     await app.waitUntil(() => app.picks().length === 1)
-    await app.wait(200)
-    expect(await readdir(root)).toEqual([])
-    expect(await source(app)).toBe('新文稿')
-    await app.keyboard.press('mod+/')
-    target = join(root, 'new.md')
-    await app.keyboard.press('mod+shift+i')
-    for (let i = 0; i < 100 && !(await readdir(root)).includes('assets'); i++) await app.wait(20)
-    await app.waitUntil(() => app.texts().includes('new.md'))
-    expect((await readdir(root)).sort()).toEqual(['assets', 'new.md'])
-    expect(await readdir(join(root, 'assets'))).toEqual(['first.png'])
-    expect(await source(app)).toBe('新文稿![](assets/first.png)')
+    // The simulated desktop has no data folder of its own to keep a screenshot in: the draft says so and stays as it
+    // was. It never asks to be saved, and it makes no `assets` anywhere.
+    await app.waitFor('text:没有可存放临时图片的位置')
+    expect([asked, await readdir(root), await source(app)]).toEqual([0, [], '新文稿'])
+    expect(app.texts().includes('请先保存文稿，图片将存入它旁边的 assets 文件夹')).toBe(false)
   })
 }, 30000)
 
@@ -258,7 +260,7 @@ test('a table column is aligned from the table commands, and the drawings in the
   await app.waitUntil(() => app.count('id:diagram-image') === 4)
   // Each kind is drawn and named on its card, in the dark as in the light.
   expect(app.count('id:diagram-image')).toBe(4)
-  expect(['时序图', '饼图', '流程图', '甘特图'].every(label => app.texts().includes(label))).toBe(true)
+  expect(['时序图', '饼图', '流程图', '甘特图'].every(label => app.shows('label:' + label))).toBe(true)
   await app.setColorScheme('light')
   expect(app.count('id:diagram-image')).toBe(4)
 }, 25000)
@@ -293,7 +295,7 @@ test('documents are copied for an assistant: the selection or the document, a fi
     await fromMenu()
     await copied(1, bundle(['a.md（选区）', '新']))
     // A file of the tree, as it is open: the edited document stands in for what the disk still holds.
-    await app.press('id:open-beside')
+    await openFolder(app, root)
     await app.waitFor('id:file-a.md')
     await app.rightClick('id:file-a.md')
     await app.press('id:menu-copyAiContext')

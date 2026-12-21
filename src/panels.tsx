@@ -29,12 +29,13 @@ export const glide = 'transition duration-[130ms] motion-reduce:transition-none'
 export const settle = 'transition duration-150 motion-reduce:transition-none'
 // `turn` lets the icon rotate a little under the pointer and the press, as the settings gear does.
 export function Tool(p: { icon: IconName; label: string; id?: string; keys?: string; on?: boolean; class?: string
-  text?: string; turn?: boolean; view?: (node: ViewRef) => void; onPress: () => void }) {
+  text?: string; turn?: boolean; small?: boolean; view?: (node: ViewRef) => void; onPress: () => void }) {
   return <View testID={p.id} ref={p.view} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
-    onPress={() => p.onPress()} class={`group h-7 cursor-pointer flex-row items-center justify-center gap-1.5
+    onPress={() => p.onPress()} class={`group cursor-pointer flex-row items-center justify-center gap-1.5
       rounded-lg ${glide} active:scale-[0.95] ${ring}
-      ${p.text ? 'px-2' : 'w-7'} ${p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
-    <Image src={icons[p.icon]} class={`size-4 transition duration-[160ms] motion-reduce:transition-none
+      ${p.small ? 'size-6' : p.text ? 'h-7 px-2' : 'h-7 w-7'} ${p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
+    <Image src={icons[p.icon]} class={`${p.small ? 'size-3.5' : 'size-4'} transition duration-[160ms]
+      motion-reduce:transition-none
       ${p.turn ? 'group-hover:rotate-[30deg] group-active:rotate-[30deg]' : ''}
       ${p.class ?? ''} ${p.on ? 'tint-foreground' : 'tint-muted-foreground group-hover:tint-foreground'}`} />
     <If when={p.text}>
@@ -46,9 +47,10 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
   return <Tool icon={p.icon} id={'do-' + p.id} label={name()} keys={keysOf(command)[0]} on={p.on} turn={p.turn}
     text={p.text ? name() : undefined} onPress={() => run(w, p.id)} />
 }; export function Action(p: { label: string; id?: string; primary?: boolean; danger?: boolean; class?: string
-  disabled?: boolean; onPress: () => void }) {
-  return <View testID={p.id} role="button" accessibilityLabel={p.label} disabled={p.disabled}
-    onPress={() => p.onPress()} class={`h-[30px] cursor-pointer items-center justify-center rounded-[7px] px-3
+  disabled?: boolean; compact?: boolean; name?: string; onPress: () => void }) {
+  return <View testID={p.id} role="button" accessibilityLabel={p.name ?? p.label} disabled={p.disabled}
+    onPress={() => p.onPress()} class={`${p.compact ? 'h-7' : 'h-[30px]'} cursor-pointer items-center justify-center
+      rounded-[7px] px-3
       ${glide} active:scale-[0.96] disabled:opacity-40 ${ring} ${p.class ?? ''}
       ${p.primary ? 'border border-foreground bg-foreground hover:opacity-90' : p.danger ?
       'border border-destructive/25 bg-destructive/10 hover:bg-destructive/20' :
@@ -147,8 +149,12 @@ function Documents() {
     <View testID="open-docs" class="gap-0.5 px-2 pb-1.5">
       <View class="h-7 flex-row items-center pl-2">
         <Text class="flex-1 text-[11px] font-medium text-muted-foreground">{t('已打开文稿', 'Open Documents')}</Text>
-        <Tool icon="plus" id="open-new" label={t('新建文稿', 'New Note')} keys={keysOf(rowOf('new'))[0]}
+        <Tool small icon="plus" id="open-new" label={t('新建文稿', 'New Note')} keys={keysOf(rowOf('new'))[0]}
           onPress={() => run(w, 'new')} />
+        <If when={!w.folder()}>
+          <Tool small icon="folderOpen" id="open-folder" label={t('打开文件夹…', 'Open Folder…')}
+            onPress={() => w.openFolder()} />
+        </If>
       </View>
       <Each of={shown()}>{(doc, i) => { const live = () => doc() === w.active()
         return <View testID={`doc-${i()}`} role="button" accessibilityLabel={doc().title()}
@@ -232,21 +238,20 @@ function Files() {
   const entryOf = (id: string | null) => [...w.folders().values()].flat().find(e => e.path === id)
   let tree: TreeRef | undefined; effect(() => { const id = w.revealed()
     if (id && ready() && has(w.tree(), id)) { tree?.revealItem(id); w.revealed.set('') } })
-  const empty = <View testID="files-empty" class="flex-1 pt-1">
-    <View class="mx-3 gap-2 rounded-lg border border-border bg-card/70 p-3.5">
-      <Image src={icons.folderOpen} class="size-5 tint-folder" />
-      <Text class="text-[13px] font-semibold text-foreground">{t('还没有打开文件夹', 'No folder open')}</Text>
-      <Text class="text-xs leading-5 text-muted-foreground">{t('打开一个文件夹，在这里浏览、新建和整理其中的 Markdown 文稿。',
-        'Open a folder to browse, create and organize its Markdown notes here.')}</Text>
-      <Action id="open-folder" primary class="mt-1" label={t('打开文件夹…', 'Open Folder…')}
-        onPress={() => w.openFolder()} />
-      <If when={w.active().path()}>
-        <Action id="open-beside" label={t('打开当前文稿所在的文件夹', 'Open This Document’s Folder')}
-          onPress={() => w.chooseFolder(parentPath(w.active().path()))} />
-      </If>
-    </View>
-    <View class="h-3" />
+  // With no folder open the sidebar holds the open documents and the folders opened before; one quiet row offers
+  // to open a folder only while there is no list of them to pick from.
+  const empty = <View class="flex-1">
     <Recent limit={8} />
+    <If when={!w.recentFolders().some(path => path !== w.folder())}>
+      <View class="px-2">
+        <View testID="open-folder-row" role="button" accessibilityLabel={t('打开文件夹…', 'Open Folder…')}
+          onPress={() => w.openFolder()} class={`h-[30px] cursor-pointer flex-row items-center gap-2 rounded-lg px-2
+            hover:bg-sidebar-accent/45 ${ring}`}>
+          <Image src={icons.folderOpen} class="size-4 tint-folder" />
+          <Text class="text-[13px] text-sidebar-foreground">{t('打开文件夹…', 'Open Folder…')}</Text>
+        </View>
+      </View>
+    </If>
   </View>
   return <View class="flex-1">
     <Documents />
@@ -255,20 +260,20 @@ function Files() {
         const picked = e.pointerType === null ? entryOf(w.chosen()) : undefined
         w.showMenu({ kind: 'file', at: e.pagePosition,
           target: picked ? { path: picked.path, directory: picked.directory } : root() }) }}>
-        <View class="h-8 flex-row items-center gap-0.5 pl-4 pr-2">
+        <View class="h-8 flex-row items-center gap-0.5 pl-3 pr-1.5">
           <Image src={icons.folderOpen} class="mr-1 size-3.5 tint-folder" />
           <Text testID="folder-name" class="flex-1 text-xs font-semibold text-muted-foreground line-clamp-1">
             {nameOf(w.folder())}</Text>
-          <Tool icon="filePlus" id="new-note" label={t('新建文稿', 'New Note')}
+          <Tool small icon="filePlus" id="new-note" label={t('新建文稿', 'New Note')}
             onPress={() => w.invoke(() => w.startNaming(w.folder()))} />
-          <Tool icon="folderPlus" id="new-folder" label={t('新建文件夹', 'New Folder')}
+          <Tool small icon="folderPlus" id="new-folder" label={t('新建文件夹', 'New Folder')}
             onPress={() => w.invoke(() => w.startNaming(w.folder(), true))} />
-          <Tool icon="folderOpen" id="open-folder" label={t('切换文件夹…', 'Switch Folder…')}
+          <Tool small icon="folderOpen" id="open-folder" label={t('切换文件夹…', 'Switch Folder…')}
             onPress={() => w.openFolder()} />
-          <Tool icon="files" id="all-files" on={prefs().showAllFiles} label={prefs().showAllFiles ?
+          <Tool small icon="files" id="all-files" on={prefs().showAllFiles} label={prefs().showAllFiles ?
             t('只显示 Markdown 文件', 'Show Markdown Files Only') : t('显示非 Markdown 文件', 'Show Non-Markdown Files')}
             onPress={() => w.toggleAllFiles()} />
-          <Tool icon="x" id="close-folder" label={t('退出文件夹', 'Close Folder')} onPress={() => w.closeFolder()} />
+          <Tool small icon="x" id="close-folder" label={t('退出文件夹', 'Close Folder')} onPress={() => w.closeFolder()} />
         </View>
         <If when={w.naming() && w.namingProblem()}>
           <Text testID="naming-problem" role="alert" class="px-4 pb-1 text-xs leading-5 text-destructive">
@@ -348,35 +353,48 @@ export function Sidebar() {
   cleanup(() => { f.field = undefined; f.typing = '' })
   const option = (id: string, icon: IconName, label: string, on: typeof f.regex) =>
     <Tool icon={icon} id={id} label={label} on={on()} onPress={() => { on.update(v => !v); f.schedule(0) }} />
-  return <Rise id="find-bar" class={float + ' w-[496px] gap-1.5'}>
-    <View class="flex-row items-center gap-0.5">
-      <Tool icon="chevronRight" id="toggle-replace" label={t('替换', 'Replace')}
-        class={f.replacing() ? 'rotate-90' : ''} onPress={() => f.replacing.update(on => !on)} />
-      <Input testID="query" ref={ref => { f.field = ref; ref.setSelection(0, f.query().length) }} class={field}
-        autoFocus selectTextOnFocus autoCorrect={false} autoCapitalize="none" placeholder={t('查找', 'Find')}
-        value={f.query()} onSubmit={() => f.move(1)} onChange={e => { f.query.set(e.value); f.schedule() }}
-        onFocus={hold('query')} onBlur={drop('query')} />
-      {option('find-case-sensitive', 'caseSensitive', t('区分大小写', 'Case Sensitive'), f.caseSensitive)}
-      {option('find-whole-word', 'wholeWord', t('全字匹配', 'Whole Word'), f.wholeWord)}
-      {option('find-regex', 'regex', t('正则表达式', 'Regular Expression'), f.regex)}
-      <If when={f.selectionAvailable()}>
-        {option('find-in-selection', 'textSelect', t('选区内查找', 'Find in Selection'), f.inSelection)}</If>
-      <Text testID="find-count" class={`px-1 text-[11px] ${f.total() ? 'text-muted-foreground' : 'text-warning'}`}>
-        {found()}</Text>
-      <Tool icon="chevronRight" class="-rotate-90" id="prev" label={t('上一处', 'Previous')}
-        onPress={() => f.move(-1)} />
-      <Tool icon="chevronRight" class="rotate-90" id="next" label={t('下一处', 'Next')} onPress={() => f.move(1)} />
-      <Tool icon="x" id="find-close" label={t('关闭', 'Close')} onPress={() => f.close()} />
+  // Two columns on one grid: the chevron at the left spans the rows, and the fields of both rows begin at the same
+  // edge in the column beside it, as the find bar of a code editor lays them out.
+  return <Rise id="find-bar" class={float + ' w-[460px] flex-row items-stretch gap-1'}>
+    <View class="w-6 items-center justify-center">
+      <View testID="toggle-replace" role="button" accessibilityLabel={t('替换', 'Replace')}
+        accessibilityState={{ expanded: f.replacing() }} tooltip={tip(t('替换', 'Replace'))}
+        onPress={() => f.replacing.update(on => !on)}
+        class={`h-full w-6 cursor-pointer items-center justify-center rounded-md ${glide} hover:bg-accent ${ring}`}>
+        <Image src={icons.chevronRight} class={`size-3.5 tint-muted-foreground transition duration-150
+          motion-reduce:transition-none ${f.replacing() ? 'rotate-90' : ''}`} />
+      </View>
     </View>
-    <If when={f.replacing()}>
-      <Rise class="flex-row items-center gap-1 pl-8">
-        <Input testID="replacement" class={field} autoCorrect={false} autoCapitalize="none" value={f.replacement()}
-          placeholder={t('替换为', 'Replace with')} onChange={e => f.replacement.set(e.value)}
-          onSubmit={() => f.replace(false)} onFocus={hold('replacement')} onBlur={drop('replacement')} />
-        <Action id="replace" label={t('替换', 'Replace')} onPress={() => f.replace(false)} />
-        <Action id="replace-all" label={t('全部替换', 'Replace All')} onPress={() => f.replace(true)} />
-      </Rise>
-    </If>
+    <View class="flex-1 gap-1.5">
+      <View class="flex-row items-center gap-0.5">
+        <Input testID="query" ref={ref => { f.field = ref; ref.setSelection(0, f.query().length) }} class={field}
+          autoFocus selectTextOnFocus autoCorrect={false} autoCapitalize="none" placeholder={t('查找', 'Find')}
+          value={f.query()} onSubmit={() => f.move(1)} onChange={e => { f.query.set(e.value); f.schedule() }}
+          onFocus={hold('query')} onBlur={drop('query')} />
+        {option('find-case-sensitive', 'caseSensitive', t('区分大小写', 'Case Sensitive'), f.caseSensitive)}
+        {option('find-whole-word', 'wholeWord', t('全字匹配', 'Whole Word'), f.wholeWord)}
+        {option('find-regex', 'regex', t('正则表达式', 'Regular Expression'), f.regex)}
+        <If when={f.selectionAvailable()}>
+          {option('find-in-selection', 'textSelect', t('选区内查找', 'Find in Selection'), f.inSelection)}</If>
+        <Text testID="find-count" class={`px-1 text-[11px] ${f.total() ? 'text-muted-foreground' : 'text-warning'}`}>
+          {found()}</Text>
+        <Tool icon="chevronRight" class="-rotate-90" id="prev" label={t('上一处', 'Previous')}
+          onPress={() => f.move(-1)} />
+        <Tool icon="chevronRight" class="rotate-90" id="next" label={t('下一处', 'Next')} onPress={() => f.move(1)} />
+        <Tool icon="x" id="find-close" label={t('关闭', 'Close')} onPress={() => f.close()} />
+      </View>
+      <If when={f.replacing()}>
+        <Rise class="flex-row items-center gap-1">
+          <Input testID="replacement" class={field} autoCorrect={false} autoCapitalize="none"
+            value={f.replacement()} placeholder={t('替换为', 'Replace with')}
+            onChange={e => f.replacement.set(e.value)} onSubmit={() => f.replace(false)}
+            onFocus={hold('replacement')} onBlur={drop('replacement')} />
+          <Action compact id="replace" label={t('替换', 'Replace')} onPress={() => f.replace(false)} />
+          <Action compact id="replace-all" label={t('全部', 'All')} name={t('全部替换', 'Replace All')}
+            onPress={() => f.replace(true)} />
+        </Rise>
+      </If>
+    </View>
   </Rise> }
 const web = (url: string) => /^(?:https?|mailto):/i.test(url.trim())
 const copyLink = (url: string) => w.invoke(async () => {
@@ -432,7 +450,7 @@ export function Stats() {
   const chosen = t(`${figure(words)} 字 · ${figure(characters)} 字符`,
     `${figure(words)} words · ${figure(characters)} characters`), data = tab.refresh()
   const rows = [[t('字数', 'Words'), figure(data.words)], [t('字符', 'Characters'), figure(data.characters)],
-    [t('行数', 'Lines'), figure(data.lines)], [t('选区', 'Selection'), anchor === head ? '—' : chosen],
+    [t('行数', 'Lines'), figure(data.lines)], ...anchor === head ? [] : [[t('选区', 'Selection'), chosen]],
     [t('预计阅读', 'Reading Time'), data.words ? t(`${minutesOf(data.words)} 分钟`, `${minutesOf(data.words)} min`) :
       '—']]
   const named = (id: string) => { const command = rowOf(id), keys = keysOf(command)[0]

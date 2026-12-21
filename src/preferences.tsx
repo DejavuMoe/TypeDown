@@ -77,9 +77,15 @@ function General() { const versions = signal<number>(), path = w.active().path()
       <Action id="prefs-versions" label={t('查看本地版本…', 'Local Versions…')} disabled={!path}
         onPress={() => run(w, 'versions')} />
     </Line>
+    <Line label={t('文件夹内图片', 'Folder Images')} note={t('单篇文稿的剪贴板截图存入 TypeDown 临时目录。',
+      'Standalone screenshots use a temp folder.')}>
+      <View class="w-[264px]"><Segments id="image-store" value={prefs().imageStore === 'sibling' ? 'sibling' :
+        prefs().imageStore === 'assets' ? 'assets' : 'original'} change={imageStore => configure({ imageStore })}
+        options={[['assets', 'assets/'], ['sibling', t('同名.assets', 'Note.assets')],
+          ['original', t('原路径', 'Original')]]} /></View>
+    </Line>
   </Group>, <Group id="privacy" title={t('网络与隐私', 'Network & Privacy')}>
-    <Line first label={t('允许加载远程图片', 'Load Pictures from the Web')}
-      note={t('显示文稿里的 http(s) 图片。', 'Show the http(s) pictures a document links.')}>
+    <Line first label={t('允许加载远程图片', 'Load Pictures from the Web')}>
       <Toggle id="remote-images" label={t('允许加载远程图片', 'Load Pictures from the Web')} on={prefs().remoteImages}
         change={() => configure({ remoteImages: !prefs().remoteImages })} />
     </Line>
@@ -257,8 +263,8 @@ function Shortcuts() {
         disabled={!Object.keys(prefs().keymap).length}
         onPress={() => { stop(); clash.set(undefined); resetShortcut() }} />
     </View>
-    <Text class={hint + ' px-1'}>{t('点按快捷键即可录制新的组合；Esc 取消，Backspace 清除。搜索可以找到所有命令。',
-      'Press a shortcut to record a new one. Esc cancels, Backspace clears. Search finds every command.')}</Text>
+    <Text class={hint + ' px-1'}>{t('点按录制 · Esc 取消 · Backspace 清除',
+      'Click to record · Esc cancels · Backspace clears')}</Text>
   </View>, ...menuGroups().map(group => { const rows = () => commands.filter(row => row[0] === group.id && found(row))
     return <If when={rows().length}>
       <View testID={'shortcut-group-' + group.id} class="gap-2">

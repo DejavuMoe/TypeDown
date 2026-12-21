@@ -1,6 +1,7 @@
 import { expect, test } from 'nsh/test'
 import {
-  BLOCK_LIMIT, DOCUMENT_LIMIT, TOKEN_LIMIT, codeColors, createHighlighter, languageLabel, languageOf, tokenize,
+  BLOCK_LIMIT, DOCUMENT_LIMIT, TOKEN_LIMIT, canonicalLanguages, codeColors, createHighlighter, languageKnown, languageLabel,
+  languageMatches, languageOf, tokenize,
 } from '../src/highlight'
 
 // The tokens of a snippet as `kind:text`, in order.
@@ -109,4 +110,44 @@ test('a fence name finds its language by any of its usual names', () => {
     'C++', 'YAML', 'SVG', 'SQL', 'Diff', 'JSON', 'Kotlin'])
   expect([languageLabel(''), languageLabel(undefined), languageLabel(' mermaid ')]).toEqual(['Text', 'Text', 'mermaid'])
   expect(languageOf('nope')).toBeUndefined()
+})
+
+test('the language list names each language once, and every alias that finds it is still a name the page highlights', () => {
+  const ids = canonicalLanguages.map(language => language.id), names = canonicalLanguages.flatMap(l => [l.id, ...l.aliases])
+  // No language twice, and no name belongs to two languages.
+  expect(new Set(ids).size).toBe(ids.length)
+  expect(new Set(names).size).toBe(names.length)
+  for (const id of ['javascript', 'typescript', 'rust', 'go', 'c', 'cpp', 'csharp', 'java', 'kotlin', 'swift', 'python', 'bash',
+    'powershell', 'json', 'yaml', 'toml', 'html', 'xml', 'css', 'sql', 'markdown', 'diff', 'mermaid', 'pele', 'latex'])
+    expect(ids).toContain(id)
+  // The names the field offers are the languages' own; the aliases are read as typed, and highlight the same.
+  for (const alias of ['py', 'py3', 'python3']) expect(canonicalLanguages.find(l => l.id === 'python')!.aliases).toContain(alias)
+  for (const [alias, label] of [['py', 'Python'], ['python3', 'Python'], ['ts', 'TypeScript'], ['tsx', 'TypeScript'],
+    ['js', 'JavaScript'], ['sh', 'Shell'], ['zsh', 'Shell'], ['yml', 'YAML'], ['c++', 'C++'], ['cs', 'C#']]) {
+    expect(languageKnown(alias)).toBe(true)
+    expect(languageLabel(alias)).toBe(label)
+  }
+  for (const { id } of canonicalLanguages) expect(languageKnown(id)).toBe(true)
+  expect(languageKnown('nonsense')).toBe(false)
+})
+
+test('typing a few letters of a language offers it once, by its own name, whichever of its names was typed', () => {
+  // `pytho` is Python and nothing else: not `python` and `python3`.
+  expect(languageMatches('pytho')).toEqual(['python'])
+  expect(languageMatches('Py')).toEqual(['python'])
+  expect(languageMatches('python3')).toEqual(['python'])
+  expect(languageMatches('ts')[0]).toBe('typescript')
+  expect(languageMatches('type')).toEqual(['typescript'])
+  expect(languageMatches('sh')).toEqual(['bash'])
+  expect(languageMatches('yml')).toEqual(['yaml'])
+  expect(languageMatches('rus')).toEqual(['rust'])
+  // A name typed whole is no suggestion, and a name that starts nothing offers nothing.
+  expect(languageMatches('python')).toEqual([])
+  expect(languageMatches('rust')).toEqual([])
+  expect(languageMatches('qqq')).toEqual([])
+  // One row a language even when several of its names start with the same letters; at most six rows.
+  expect(languageMatches('c').filter(id => id === 'cpp').length).toBe(1)
+  expect(new Set(languageMatches('c')).size).toBe(languageMatches('c').length)
+  expect(languageMatches('').length).toBe(6)
+  expect(languageMatches('', 100).length).toBe(canonicalLanguages.length)
 })

@@ -1,7 +1,7 @@
 import { Text, View, signal, type InputRef, type JSX } from 'nsh'
 import { Input, Tooltip, type RichNodeJSON as Node, type RichNodeViewProps } from 'nsh/base'
-import { mac, mono, monoFont, prefs, t } from './commands'
-import { closingHint, keyOf, pageHooks, useLiveSource } from './diagram'
+import { mono, monoFont, prefs, t } from './commands'
+import { keyOf, pageHooks, useLiveSource } from './diagram'
 import { alive } from './live'
 // Footnotes and front matter as the page shows them. A reference `[^1]` is a small raised label in the line that
 // glides to its note; a note `[^1]: …` is a quiet row of smaller text whose links work, which a press opens for
@@ -80,7 +80,6 @@ export function findReference(doc: Node, label: string) { let found: number | un
 const lit = signal(''); let dim: ReturnType<typeof setTimeout> | undefined
 function light(key: string, label: string) {
   lit.set(`${key}\n${label}`); clearTimeout(dim); dim = setTimeout(() => lit.set(''), 1600) }
-const hint = () => mac ? t('⌘+点击打开', '⌘-click to open') : t('Ctrl+点击打开', 'Ctrl+click to open')
 const peekCard = (text: () => string) => <Tooltip class="max-w-[360px] rounded-lg border border-border bg-popover
   px-2.5 py-1.5 shadow-md"><Text class="text-xs leading-5 text-popover-foreground">{text()}</Text></Tooltip>
 // A reference to a note: its label raised over the line. Under the pointer it shows the note; a press glides there.
@@ -109,6 +108,9 @@ function spansOf(nodes: Node[], pressed: () => void) {
       role={href ? 'link' : undefined} accessibilityLabel={href ? n.text : undefined}
       onPress={href ? () => { pressed(); pageHooks.openLink(href) } : undefined}>{n.text}</Text> })
 }
+// The field of a note's source starts its first line this far below its top edge (its border and padding), and the
+// label and the arrow are let down by as much, so the three share the line's midline while it is open.
+const EDIT_PAD = 7
 // A note: its label, its text in smaller type, and an arrow back to where it is referred to. A press on the text
 // opens its Markdown in place, typed straight into the document; a press elsewhere closes it again.
 export function NoteDef(props: RichNodeViewProps): JSX.Element {
@@ -125,14 +127,15 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
       placeholder={t('脚注内容，支持链接和强调', 'The note, with links and emphasis')}
       onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
       onBlur={() => live.blurred(() => input?.focus())}
-      class="rounded-lg border border-input bg-card px-2.5 py-1.5 text-foreground"
+      class="rounded-lg border border-border/60 bg-muted/45 px-2.5 py-1.5 text-foreground"
       style={{ fontSize: small(), lineHeight: lead() }} />
   }
   return <View testID="note-def" class={`group flex-row items-start gap-2 rounded-lg px-1.5 transition duration-300
     motion-reduce:transition-none
     ${shown() || props.selected ? 'bg-primary/10' : ''}`} style={{ marginTop: 2, marginBottom: 2 }}>
     <Text testID="note-label" class="tabular-nums text-muted-foreground" style={{ fontSize: small(),
-      lineHeight: lead(), minWidth: Math.round(small() * 1.1) }}>{label()}.</Text>
+      lineHeight: lead(), minWidth: Math.round(small() * 1.1),
+      paddingTop: live.open() ? EDIT_PAD : 0 }}>{label()}.</Text>
     <View class="flex-1 gap-1">
       <If when={live.open()} else={<Text testID="note-text" role="button"
         accessibilityHint={t('编辑脚注', 'Edit note')}
@@ -143,12 +146,12 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
           {spansOf(noteContent(live.value()), () => { linked = true; setTimeout(() => { linked = false }, 60) })}
         </If></Text>}>
         <Editing />
-        <Text class="text-[11px] text-muted-foreground">{closingHint()}</Text>
       </If>
     </View>
     <View testID="note-back" role="button" accessibilityLabel={t('回到引用处', 'Back to the reference')}
-      onPress={back} class="h-6 cursor-pointer items-center justify-center rounded-md px-1.5 opacity-50
-        transition duration-150 motion-reduce:transition-none hover:bg-accent hover:opacity-100 group-hover:opacity-80">
+      onPress={back} style={{ marginTop: live.open() ? EDIT_PAD : 0 }} class="h-6 cursor-pointer items-center
+        justify-center rounded-md px-1.5 opacity-50 transition duration-150 motion-reduce:transition-none
+        hover:bg-accent hover:opacity-100 group-hover:opacity-80">
       <Text class="text-muted-foreground" style={{ fontSize: small(), lineHeight: lead() }}>↩</Text>
     </View>
   </View>
@@ -213,21 +216,21 @@ export function FrontMatter(props: RichNodeViewProps): JSX.Element {
     comment: 'italic text-muted-foreground' }
   return <View testID="frontmatter" class={`my-1.5 gap-1.5 rounded-lg border px-3 py-2 transition duration-150
     motion-reduce:transition-none
-    ${live.open() || props.selected ? 'border-primary/30 bg-muted/70' : 'border-border/60 bg-muted/45'}`}>
+    ${live.open() || props.selected ? 'border-border/60 bg-muted/60' : 'border-border/60 bg-muted/45'}`}>
     <View testID="frontmatter-head" class="flex-row items-center gap-2">
       <Text class="text-[10px] font-semibold tracking-wider text-muted-foreground">{name()}</Text>
       <If when={folded() && !live.open()} else={<View class="flex-1" />}>
         <Text testID="frontmatter-summary" class="flex-1 text-[12px] text-foreground/80 line-clamp-1">
           {frontSummary(live.value(), format())}</Text>
       </If>
-      <If when={live.open()} else={<View testID="frontmatter-toggle" role="button"
+      <If when={!live.open()}>
+        <View testID="frontmatter-toggle" role="button"
         accessibilityLabel={folded() ? t('展开元数据', 'Expand metadata') : t('收起元数据', 'Collapse metadata')}
         accessibilityState={{ expanded: !folded() }} onPress={() => folded.set(!folded())}
         class="h-5 cursor-pointer flex-row items-center rounded-md px-1.5 hover:bg-accent">
         <Text class="text-[11px] text-muted-foreground">{folded() ? t('展开 ▾', 'Expand ▾') :
           t('收起 ▴', 'Collapse ▴')}</Text>
-      </View>}>
-        <Text class="text-[11px] text-muted-foreground/80 line-clamp-1">{closingHint()}</Text>
+        </View>
       </If>
     </View>
     <If when={live.open()} else={<If when={!folded()}>
@@ -242,4 +245,3 @@ export function FrontMatter(props: RichNodeViewProps): JSX.Element {
     </If>}><Editing /></If>
   </View>
 }
-export const linkHint = hint

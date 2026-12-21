@@ -2,7 +2,7 @@ import { Image, OffscreenCanvas, Text, View, cleanup, computed, effect, keymap, 
   untracked, type CanvasRenderingContext2D as Context, type InputRef, type JSX } from 'nsh'
 import { Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
   type RichNodeViewProps } from 'nsh/base'
-import { look, mono, prefs, t } from './commands'; import { icons, type IconName } from './icons'
+import { look, mono, prefs, t } from './commands'
 import { cjkFaces, renderMathSvg } from './math'; import { lookName, type Look } from './themes'
 import { alive } from './live'
 import type { TextMeasurer } from './vendor/pele.js'
@@ -296,17 +296,6 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
   }
   return { open, draft, value, begin, done, keep, blurred, bindKeys, caretAt: (at: number) => { caret = at } }
 }
-const press = 'cursor-pointer rounded-lg transition duration-[130ms] motion-reduce:transition-none ' +
-  'focus-visible:ring-2 focus-visible:ring-primary/45'
-function Button(p: { id: string; label: string; icon?: IconName; primary?: boolean; onPress: () => void }) {
-  return <View testID={p.id} role="button" accessibilityLabel={p.label} onPress={() => p.onPress()}
-    class={`h-7 flex-row items-center gap-1.5 px-2.5 active:scale-[0.96] ${press}
-      ${p.primary ? 'bg-foreground hover:opacity-90' : 'hover:bg-accent'}`}>
-    <If when={p.icon}><Image src={icons[p.icon!]} class={`size-3.5 ${p.primary ? 'tint-background' :
-      'tint-muted-foreground'}`} /></If>
-    <Text class={`text-xs font-medium ${p.primary ? 'text-background' : 'text-muted-foreground'}`}>{p.label}</Text>
-  </View>
-}
 type Picture = { ok: true; url: string; width: number; height: number; label: string; baseline?: number } |
   { ok: false; error: string; waiting?: boolean }
 type Card = { id: 'diagram' | 'math'; attr: 'source' | 'tex'; title: () => string; empty: () => string
@@ -328,8 +317,6 @@ function Figure(p: { picture: Picture; room: number; id: string; dim?: boolean }
         height: (p.picture as { height: number }).height * scale(), opacity: p.dim ? 0.45 : 1 }} />
   </If>
 }
-// What the open source of a card says about closing it.
-export const closingHint = () => t('自动保存 · 点按别处或 Esc 收起', 'Saved as you type · Click away or Esc to close')
 // A diagram or a display formula as a quiet figure of the page. Pressing it, or reaching it with the arrows,
 // opens its source in place with a preview that follows the typing.
 function SourceCard(props: RichNodeViewProps, card: Card) {
@@ -350,16 +337,11 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
   function Editing() { live.bindKeys()
     const picture = () => preview().ok ? preview() : good()
     return <View class="gap-2.5 p-3">
-      <View class="flex-row items-center justify-between gap-3 px-0.5">
-        <Text class="text-[11px] text-muted-foreground">{card.title()} · {t('源码', 'Source')}</Text>
-        <Text testID={card.id + '-hint'} class="shrink text-[11px] text-muted-foreground/80 line-clamp-1">
-          {closingHint()}</Text>
-      </View>
       <Input testID={card.id + '-input'} ref={ref => { input = ref }} multiline autoFocus autoCorrect={false}
         autoCapitalize="none" value={live.draft()} placeholder={card.empty()} accessibilityLabel={card.title()}
         onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
         onBlur={() => live.blurred(() => input?.focus())}
-        class="min-h-[88px] rounded-lg border border-input bg-card px-3 py-2 text-[13px] text-foreground"
+        class="min-h-[88px] rounded-md border border-border/50 bg-muted/50 px-3 py-2 text-[13px] text-foreground"
         style={{ fontFamily: mono, lineHeight: 20 }} />
       <If when={!preview().ok && live.draft().trim()}>
         <Text testID={card.id + '-problem'} role="alert"
@@ -374,13 +356,13 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
   }
   return <View testID={card.id + '-card'} onLayout={e => room.set(e.bounds.size.width)}
     class={`group my-2.5 rounded-lg border transition duration-150
-      motion-reduce:transition-none ${live.open() ? 'border-primary/40 bg-card' :
-      props.selected ? 'border-primary/40' : 'border-transparent hover:border-border/70'}`}>
+      motion-reduce:transition-none ${live.open() ? 'border-border/60 bg-muted/35' :
+      props.selected ? 'border-border/60 bg-muted/25' : 'border-transparent hover:bg-muted/25'}`}>
     <If when={live.open()} else={<View>
       <View testID={card.id + '-view'} role="button"
         accessibilityLabel={shown().ok ? (shown() as { label: string }).label : card.title()}
         accessibilityHint={t('编辑源码', 'Edit source')} onPress={live.begin}
-        class={`min-h-[44px] cursor-text items-center justify-center px-4
+        class={`min-h-[44px] cursor-pointer items-center justify-center px-4
           ${card.id === 'math' ? 'py-2' : 'py-4'}`}>
         <If when={shown().ok} else={<If when={!waiting()} else={<Text testID={card.id + '-waiting'}
           class="text-xs text-muted-foreground">{(shown() as { error: string }).error}</Text>}>
@@ -394,13 +376,6 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
         <Text testID={card.id + '-source'} class="mx-3 mb-3 rounded-lg bg-muted px-3 py-2 text-[13px]
           text-foreground" style={{ fontFamily: mono, lineHeight: 20 }}>{source()}</Text>
       </If>
-      <View class={`absolute right-2 top-2 flex-row items-center gap-0.5 rounded-lg border border-border/60
-        bg-popover/90 pl-2 transition duration-150 motion-reduce:transition-none ${props.selected ? 'opacity-100' :
-        'opacity-0 group-hover:opacity-100'}`}>
-        <Text class="text-[11px] text-muted-foreground">{shown().ok ? (shown() as { label: string }).label :
-          card.title()}</Text>
-        <Button id={card.id + '-edit'} icon="pencil" label={t('编辑', 'Edit')} onPress={live.begin} />
-      </View>
     </View>}><Editing /></If>
   </View>
 }
@@ -433,7 +408,7 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
       autoCapitalize="none" value={live.draft()} accessibilityLabel={t('行内公式', 'Inline formula')}
       placeholder={t('TeX 公式', 'TeX formula')} onChange={e => live.draft.set(e.value)}
       onSubmit={() => live.done('after')} onBlur={() => live.blurred(() => input?.focus())}
-      class="h-8 rounded-lg border border-input bg-card px-2.5 text-[13px] text-foreground"
+      class="h-8 rounded-md border border-border/50 bg-muted/50 px-2.5 text-[13px] text-foreground"
       style={{ fontFamily: mono }} />
     <View class="min-h-[44px] items-center justify-center rounded-lg bg-muted/60 px-2 py-2">
       <If when={preview().ok} else={<Text testID="math-inline-problem" class="text-xs text-warning">
@@ -442,7 +417,5 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
           width: (preview() as { width: number }).width, height: (preview() as { height: number }).height }} />
       </If>
     </View>
-    <Text class="text-[11px] text-muted-foreground">
-      {t('自动保存 · 回车或 Esc 收起', 'Saved as you type · Return or Esc to close')}</Text>
   </Popover>
 }

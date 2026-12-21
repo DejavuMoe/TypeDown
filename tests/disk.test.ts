@@ -7,7 +7,8 @@ import {
   digest, basename, documentStamp, isConflict, isFolder, isMarkdownFile, isTextFile,
   listRecoveries, listVersions, parentPath, readDocument, readVersion, recordVersion,
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
-  collectMarkdown, createEntry, entryName, exists, isMissing, listPlaces, moveVersions, nameOf, renameEntry,
+  collectMarkdown, createEntry, entryName, exists, isMissing, linkExisting, linkOf, listPlaces, moveVersions, nameOf,
+  renameEntry, stashImage, tempImages,
   EXPORT_LIMIT, exportStamp, pictureKind,
 } from "../src/disk";
 
@@ -165,6 +166,54 @@ test("a picture is stored once in assets beside the document, under a safe name"
     "Screen-Shot-1.png", "from-disk.png", "image.jpg", "notes.jpg", "shot.jpg", "照片.jpg"]);
   expect(await readFile(join(root, "assets", "Screen-Shot-1-2.png"))).toEqual(Buffer.from(png(2)));
   expect(await readdir(root)).toEqual(["assets", "from disk.png"]);
+});
+
+test("a picture goes into a folder of the document's own name, which is linked by its encoded name", async () => {
+  const png = (fill: number) => Uint8Array.from({ length: 48 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill);
+  expect(await importImage(path, png(1), "shot.png", "文稿 1.assets")).toBe("文稿%201.assets/shot.png");
+  expect(await importImage(path, png(1), "shot.png", "文稿 1.assets")).toBe("文稿%201.assets/shot.png");
+  expect(await importImage(path, png(2), "shot.png", "文稿 1.assets")).toBe("文稿%201.assets/shot-2.png");
+  expect((await readdir(join(root, "文稿 1.assets"))).sort()).toEqual(["shot-2.png", "shot.png"]);
+  expect(await readdir(root)).toEqual(["文稿 1.assets"]);
+  // A file that is where the folder should be is never replaced.
+  await writeFile(join(root, "x.assets"), "mine");
+  await expect(importImage(path, png(3), "a.png", "x.assets")).rejects.toMatchObject({ code: "ENOTDIR" });
+  expect(await readFile(join(root, "x.assets"), "utf8")).toBe("mine");
+});
+
+test("links are written with what would end them encoded, and a picture that is a file is linked where it lies", () => {
+  expect(linkOf("a b/(c)/100%/<d>.png")).toBe("a%20b/%28c%29/100%25/%3Cd%3E.png");
+  expect(linkOf("C:\\Users\\me\\a b.png")).toBe("C:/Users/me/a%20b.png");
+  const document = join(root, "文稿 1.md"), beside = join(root, "pics", "a b.png"), other = resolve(root, "..", "elsewhere", "c.png");
+  expect(linkExisting(document, beside)).toBe("pics/a%20b.png");
+  expect(linkExisting(document, join(root, "d.png"))).toBe("d.png");
+  expect(linkExisting(document, other)).toBe(linkOf(other));
+  expect(linkExisting("", beside)).toBe(linkOf(beside));
+});
+
+test("a screenshot that belongs to no folder is kept in TypeDown's own, under a name that carries the time", async () => {
+  const png = (fill: number) => Uint8Array.from({ length: 48 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill);
+  expect(tempImages("/data")).toBe(join("/data", "temp-images"));
+  const first = await stashImage(png(1), "Screen Shot.png", root);
+  expect(first.startsWith(join(root, "temp-images").replace(/\\/g, "/") + "/Screen-Shot-")).toBe(true);
+  expect(first).toMatch(/Screen-Shot-\d{8}-\d{6}(?:-\d+)?\.png$/);
+  expect(first).not.toContain("\\");
+  expect(await readFile(first)).toEqual(Buffer.from(png(1)));
+  // The same bytes pasted again are the same file; others, or an unnamed paste, are files of their own.
+  expect(await stashImage(png(1), "Screen Shot.png", root)).toBe(first);
+  const second = await stashImage(png(2), "Screen Shot.png", root);
+  expect(second).not.toBe(first);
+  expect(await stashImage(png(3), "", root)).toMatch(/\/image-\d{8}-\d{6}(?:-\d+)?\.png$/);
+  expect((await readdir(join(root, "temp-images"))).length).toBe(3);
+  // What is no picture is refused and nothing is kept; a host with no folder of its own says so.
+  await expect(stashImage(new TextEncoder().encode("<svg/>"), "x.png", root)).rejects.toMatchObject({ code: "EINVAL" });
+  expect((await readdir(join(root, "temp-images"))).length).toBe(3);
+  await expect(stashImage(png(1), "a.png")).rejects.toMatchObject({ code: "ERR_UNAVAILABLE" });
+  // A file named like the folder is never replaced by it.
+  await writeFile(join(root, "other"), "mine");
+  let refused = false;
+  await stashImage(png(1), "a.png", join(root, "other")).catch(() => { refused = true; });
+  expect([refused, await readFile(join(root, "other"), "utf8")]).toEqual([true, "mine"]);
 });
 
 test("a picture that is no PNG or JPEG, too large, or without a place beside a saved document is refused", async () => {

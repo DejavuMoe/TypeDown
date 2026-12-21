@@ -8,8 +8,8 @@ import { titleBar } from 'nsh/desktop'; import { gliding, type Run } from './ana
 import { alive, decorate } from './live'
 import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono, monoFont, prefs, rowOf, run,
   slashMatches, t } from './commands'
-import { createHighlighter, languageLabel, languageNames, type Part } from './highlight'
-import { icons, type IconName } from './icons'; import { linkHint } from './notes'
+import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
+import { icons, type IconName } from './icons'
 import { Action, Do, Dock, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, Rise, Sidebar, Stats, Tool, bar, card,
   figure, minutesOf, ring, settle, tip } from './panels'
 import { Confirm, FolderDialog, PaperMenu } from './paper'; import { Lightbox, lightbox, textWidth } from './picture'
@@ -109,23 +109,34 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
       d.attrs?.class === shown[i].attrs?.class)) return
     if (decorate(editor, 'code-highlight', next)) shown = next
   }
-  const measure = () => { if (gone) return; frame ||= requestAnimationFrame(() => { const list: Badge[] = []; frame = 0
+  // A block laid out late has no box yet, or one without width: the host reports them a moment after the
+  // document first shows, or after the sidebar moves it. The badges are asked for again twice, then given up on.
+  const RETRY = [120, 350]
+  let again: ReturnType<typeof setTimeout> | undefined
+  const measure = (attempt = 0) => { if (gone) return
+    if (attempt === 0) { clearTimeout(again); again = undefined }
+    frame ||= requestAnimationFrame(() => { const list: Badge[] = []; frame = 0
     if (gone || !alive(editor)) return
-    for (const run of last.slice(0, 200)) { const box = rect(run)
-      if (box) list.push({ pos: run.pos, end: run.pos + run.text.length, x: box.x, y: box.y, width: box.width,
-        height: box.height ?? 0, label: languageLabel(run.language), language: run.language ?? '' })
+    const wanted = last.slice(0, 200); let missing = false
+    for (const run of wanted) { const box = rect(run)
+      if (box && box.width > 0) list.push({ pos: run.pos, end: run.pos + run.text.length, x: box.x, y: box.y,
+        width: box.width, height: box.height ?? 0, label: languageLabel(run.language), language: run.language ?? '' })
+      else missing = true
     }; const old = badges()
     if (list.length !== old.length || list.some((b, i) => b.pos !== old[i].pos || b.x !== old[i].x ||
       b.y !== old[i].y || b.width !== old[i].width || b.height !== old[i].height || b.label !== old[i].label ||
       b.language !== old[i].language)) badges.set(list)
-    color() }) }
+    color()
+    if (missing && attempt < RETRY.length && !again)
+      again = setTimeout(() => { again = undefined; measure(attempt + 1) }, RETRY[attempt]) }) }
   const scrolled = (top: number, height: number) => { view = { top, height: height || view.height }
     clearTimeout(rest); if (!gone) rest = setTimeout(color, 120) }
   // Only an index made anew brings the places up to the text. A theme switched while the text is ahead of its
   // index paints again with what it has once the index catches up, never with places from the older text.
   effect(() => { const all = runs(), list = all?.filter(run => run.code) ?? []; look(); untracked(() => {
     if (all !== found) { found = all; last = list; behind = false }; color(); measure() }) })
-  cleanup(() => { gone = true; cancelAnimationFrame(frame); frame = 0; clearTimeout(timer); clearTimeout(rest) })
+  cleanup(() => { gone = true; cancelAnimationFrame(frame); frame = 0; clearTimeout(timer); clearTimeout(rest)
+    clearTimeout(again) })
   // What is copied is the block's code as it is now, which the badge was measured for.
   async function copy(pos: number) { let code: string | undefined; if (gone || !alive(editor)) return
     try { const at = editor.resolve(pos) as { parent: string; start: number; end: number }
@@ -167,15 +178,13 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
 } // The language of the code block the caret is in, at the block's foot as Typora has it: typed over or picked
 // from the languages that start with what is typed, it goes into the block as one change and colors it anew. A
 // pause commits only a language it knows, so half a name typed leaves the colors alone until Return or leaving.
-const languageIds = [...new Set(languageNames)]
 function LanguagePill(p: { badge: () => Badge; editor: Session; typing: Signal<Badge | undefined>
   refocus: () => void }) {
   const value = signal(p.badge().language), focused = signal(false)
   let timer: ReturnType<typeof setTimeout> | undefined, pos = p.badge().pos; cleanup(() => clearTimeout(timer))
   effect(() => { const b = p.badge(); untracked(() => { if (b.pos !== pos || !focused()) {
     pos = b.pos; value.set(b.language) } }) })
-  const matches = computed(() => { const q = value().trim().toLowerCase(); if (!focused()) return []
-    return languageIds.filter(id => id.startsWith(q) && id !== q).slice(0, 6) })
+  const matches = computed(() => focused() ? languageMatches(value()) : [])
   function commit(next = value()) { clearTimeout(timer); const lang = next.trim(), at = p.badge().pos - 1
     if (!alive(p.editor) || at < 0) return
     try { const node = p.editor.nodeAt(at)
@@ -191,7 +200,6 @@ function LanguagePill(p: { badge: () => Badge; editor: Session; typing: Signal<B
           onPress={() => { value.set(id()); commit(id()); p.refocus() }}
           class="h-6 cursor-pointer flex-row items-center justify-between rounded-md px-2 hover:bg-accent">
           <Text class="text-[12px] text-foreground" style={{ fontFamily: mono }}>{id()}</Text>
-          <Text class="text-[11px] text-muted-foreground">{languageLabel(id())}</Text>
         </View>}</Each>
       </View>
     </If>
@@ -203,8 +211,8 @@ function LanguagePill(p: { badge: () => Badge; editor: Session; typing: Signal<B
         onFocus={() => { focused.set(true); p.typing.set(p.badge()) }}
         onBlur={() => { commit(); focused.set(false); p.typing.set(undefined) }}
         onChange={e => { value.set(e.value); clearTimeout(timer)
-          if (languageIds.includes(e.value.trim())) timer = setTimeout(() => commit(e.value), 400) }}
-        onSubmit={() => { commit(matches()[0] && value() && !languageIds.includes(value().trim()) ?
+          if (languageKnown(e.value)) timer = setTimeout(() => commit(e.value), 400) }}
+        onSubmit={() => { commit(matches()[0] && value() && !languageKnown(value()) ?
           matches()[0] : value()); p.refocus() }}
         class={`h-5 ${focused() ? 'w-[96px] text-foreground' : 'w-[44px] text-muted-foreground'} bg-transparent
           text-left text-[11px] focus:ring-0 focus:border-transparent`} style={{ fontFamily: mono }} />
@@ -259,12 +267,12 @@ function linkAt(editor: Session, page: Point) { if (!alive(editor)) return
     if (typeof href === 'string' && href.trim()) return { href, pos: at }
   } catch { /* Past the end of the document. */ }
 }; const hrefAt = (editor: Session, page: Point) => linkAt(editor, page)?.href
-// What the pointer over a link is told: where the link goes, and how it is followed.
+// What the pointer over a link is told: where it goes, as the address, the path or the heading it names.
 function describeLink(href: string) { const url = href.trim()
   const plain = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
   if (url.startsWith('#')) return t(`本文标题「${plain(url.slice(1))}」`, `Heading “${plain(url.slice(1))}”`)
   if (/^[a-z][\w+.-]*:/i.test(url)) return url
-  return t('目标文件 ', 'File ') + plain(url)
+  return plain(url)
 } // While the caret is in a table, a quiet bar rests over its right end: a row, a column, how the column's text
 // lines up, and the table gone. The table has no grips of its own; a right press in a cell opens its menu.
 function useTableBar(editor: Session, refocus: () => void) {
@@ -316,7 +324,10 @@ function useLinkTip(editor: Session) {
     top: h().y, pointerEvents: 'none' }}>
     <Text testID="link-tip-target" class="shrink text-[11px] text-popover-foreground line-clamp-1">
       {describeLink(h().href)}</Text>
-    <Text class="text-[11px] text-muted-foreground">· {linkHint()}</Text>
+    <If when={/^(?:https?|mailto):/i.test(h().href.trim()) && !prefs().openLinks}>
+      <Text testID="link-tip-off" class="text-[11px] text-muted-foreground">
+        · {t('已在设置中关闭', 'Disabled in Settings')}</Text>
+    </If>
   </View>}</If>
   return { hover, tip, move, leave: () => { page = undefined; if (hover()) hover.set(undefined) } }
 } function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
@@ -552,7 +563,9 @@ function Status() {
           <Action id="save-as" primary label={t('另存为…', 'Save As…')} onPress={() => w.save(w.active(), true)} />
         </View>
       </If>
-      <View class="flex-1" onLayout={e => pane.set(e.bounds.size)}
+      <View class="flex-1" onLayout={e => { const width = Math.round(e.bounds.size.width),
+        height = Math.round(e.bounds.size.height), now = untracked(pane)
+        if (width !== now.width || height !== now.height) pane.set({ width, height }) }}
         onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
         <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
         <If when={w.finder.visible()}><FindBar /></If>

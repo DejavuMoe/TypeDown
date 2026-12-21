@@ -4,8 +4,9 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, comm
   deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setNodeSelection, setTextSelection,
   unsetAllMarks,
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
-import { openNext } from './diagram'; import { parentPath } from './disk'; import type { IconName } from './icons'
-import { blockPlace, resolve } from './markdown'; import { lightbox } from './picture'
+import { openNext } from './diagram'; import { parentPath, type ImageStore } from './disk'
+import type { IconName } from './icons'
+import { blockPlace, resolve } from './markdown'; import { PICTURE_WIDTH, lightbox, textWidth } from './picture'
 import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
 import { MONO, cleanFont, fontFor } from './fonts'
@@ -31,9 +32,15 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668,
   systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId,
   // The faces of the body and the code, empty for the defaults (headings follow the body); and whether the files
   // sidebar lists text files other than Markdown, and folders without any Markdown.
-  bodyFont: '', monoFont: '', showAllFiles: false }
+  bodyFont: '', monoFont: '', showAllFiles: false,
+  // Where the pictures of a note in the open folder go: `assets/` beside it, a folder of its name, or where they lie.
+  imageStore: 'assets' as ImageStore }
 export type Preferences = typeof defaults
 export const prefs = signal(defaults)
+// The room a picture has: the width of the text, never past what Preferences or PICTURE_WIDTH allow. A sidebar that
+// opens or closes in a wide window moves the pane but not this number, so a computed that is equal as it was notifies
+// no picture. It is made here, where `prefs` exists, and picture.tsx hands it on.
+export const pictureRoom = computed(() => Math.min(prefs().width, textWidth(), PICTURE_WIDTH))
 const chinese = computed(() => /^zh\b/i.test(prefs().language === 'system' ? locale() : prefs().language))
 export const t = (zh: string, en: string) => chinese() ? zh : en
 // The paper the editor wears now. It decides what diagrams, formulas and code are drawn in, and what the editor's
@@ -59,6 +66,7 @@ export function persistPreferences() {
   if (!['system', 'zh', 'en'].includes(p.language)) p.language = 'system'
   if (!['light', 'kami'].includes(p.systemLight)) p.systemLight = 'light'
   if (!isTemplate(p.exportTemplate)) p.exportTemplate = 'editorial'
+  if (!['assets', 'sibling', 'original', 'temp'].includes(p.imageStore)) p.imageStore = 'assets'
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
   if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
@@ -77,6 +85,7 @@ export function persistPreferences() {
 const said: [RegExp, string, string][] = [
   [/PNG, JPEG, GIF or WebP/, '仅支持 PNG、JPEG、GIF 或 WebP 图片', 'Only PNG, JPEG, GIF and WebP pictures are supported'],
   [/assets is not a folder/, '文稿旁的 assets 不是文件夹，无法存放图片', 'The assets beside the document is no folder'],
+  [/no place for temporary pictures/, '没有可存放临时图片的位置', 'There is no place to keep temporary pictures'],
   [/Too many pictures/, '同名图片过多，请改名后重试', 'Too many pictures share this name. Rename it and try again'],
   [/ERR_NAME/, '名称不可用：不能为空或以点开头，也不能包含 \\ / : * ? " < > |',
     'That name cannot be used: no \\ / : * ? " < > | and no leading dot'],

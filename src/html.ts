@@ -64,6 +64,11 @@ function cleanAttrs(tag: string, found: Record<string, string>) { const out: Rec
     else if (name === 'colspan' || name === 'rowspan' || name === 'start') {
       if (/^\d{1,3}$/.test(value.trim())) out[name] = value.trim() }
     else out[name] = value.slice(0, 1000) }
+  // A `text-align` in a style says what the `align` attribute does, and the attribute wins when both are given.
+  const styled = !out.align && found.style ?
+    /(?:^|;)\s*text-align\s*:\s*(left|center|right|justify)\b/i.exec(found.style) :
+    null
+  if (styled) out.align = styled[1].toLowerCase()
   return out
 }
 // A comment, a declaration, an end tag, or a start tag with its attributes.

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'nsh/test'
 import { Storage } from 'nsh'
 import { insertContentAt, setTextSelection, undo } from 'nsh/base'
 import { configure, loadPreferences, prefs } from '../src/commands'
-import { basename, listRecoveries, listVersions, parentPath, readDocument, removeRecovery, searchFolder,
+import { basename, listRecoveries, listVersions, parentPath, readDocument, removeRecovery, searchFolder, stashImage,
   writeRecovery } from '../src/disk'
 import { createTab, createWorkspace, type Workspace } from '../src/workspace'
 
@@ -343,8 +343,10 @@ test('a search hit opens its file once and selects the match, in a tab with unsa
   expect(w.active().path()).toBe(other)
 })
 
-test('pictures are imported beside the saved document and linked from assets, once each', async () => {
+test('pictures are imported beside a note of the open folder and linked from assets, once each', async () => {
   await writeFile(file, '图：')
+  w.chooseFolder(root)
+  await until(() => w.folder())
   await w.open(file)
   const tab = w.active(), editor = tab.editor()!
   editor.run(setTextSelection(3))
@@ -377,6 +379,98 @@ test('pictures are imported beside the saved document and linked from assets, on
   expect(tab.snapshot()).toBe(before)
   editor.run(undo())
   expect(tab.snapshot()).not.toBe(before)
+})
+
+// A workspace whose clipboard screenshots go to a folder of the test's own, never to the app's data folder.
+function keeping(dir: string) {
+  for (const tab of w.tabs()) tab.dispose()
+  w = createWorkspace(undefined, (data, name) => stashImage(data, name, dir))
+}
+const shown = (tab: ReturnType<Workspace['active']>) => (tab.editor()!.doc.content![0].content ?? [])
+  .filter(n => n.type === 'image').map(n => n.attrs!.src)
+
+test('a note outside the open folder, or a draft, keeps its screenshots in TypeDown’s own folder and creates no assets', async () => {
+  const base = join(root, 'my temp (shots)'), stash = join(base, 'temp-images')
+  keeping(base)
+  await writeFile(file, '图：')
+  // A draft is never asked to be saved first, and nothing is made beside it.
+  const draft = w.active()
+  await w.image([{ name: 'shot.png', data: png(1) }])
+  expect(draft.path()).toBe('')
+  const made = await readdir(stash)
+  expect(made.length).toBe(1)
+  expect(made[0]).toMatch(/^shot-\d{8}-\d{6}\.png$/)
+  const where = join(stash, made[0]).replace(/\\/g, '/')
+  const link = where.replace(/[ ()]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+  expect(draft.snapshot()).toBe(`![](${link})`)
+  // The page reads the link back as the path it names, spaces and parentheses included.
+  const view = draft.view(); if (view.kind !== 'rich') throw Error('Expected the page')
+  expect(view.doc.picture(link).src).toBe(/^[a-z]:/i.test(where) ? where.replace(/\//g, '\\') : where)
+  // The same for a saved note while no folder is open: no `assets`, no folder of its own name.
+  await w.open(file)
+  const tab = w.active()
+  tab.editor()!.run(setTextSelection(3))
+  await w.image([{ name: 'shot.png', data: png(1) }, { name: 'other.png', data: png(2) }])
+  expect(tab.snapshot().startsWith('图：![](')).toBe(true)
+  expect((await readdir(stash)).length).toBe(2)
+  expect((await readdir(root)).sort()).toEqual(['my temp (shots)', '山湖.md'])
+  // A file dropped on it is linked where it lies: beside the note by its name, elsewhere by its path.
+  const beside = join(root, '拖入 图.png')
+  await writeFile(beside, png(3))
+  await w.drop([pathToFileURL(beside).href])
+  expect(tab.snapshot().includes('![](%E6%8B%96')).toBe(false)
+  expect(tab.snapshot().endsWith('![](拖入%20图.png)')).toBe(true)
+  const deep = join(stash, 'deep one.png')
+  await writeFile(deep, png(4))
+  await w.drop([pathToFileURL(deep).href])
+  expect(tab.snapshot().endsWith('![](my%20temp%20%28shots%29/temp-images/deep%20one.png)')).toBe(true)
+  const away = resolve(`.typedown-workspace-${randomUUID()}-away`), far = join(away, 'far away.png')
+  await mkdir(away)
+  try {
+    await writeFile(far, png(4))
+    await w.drop([pathToFileURL(far).href])
+    const path = far.replace(/\\/g, '/').replace(/ /g, '%20')
+    expect(tab.snapshot().endsWith(`![](${path})`)).toBe(true)
+    expect(await readdir(away)).toEqual(['far away.png'])
+  } finally { await unlink(far); await rmdir(away) }
+  expect((await readdir(root)).sort()).toEqual(['my temp (shots)', '山湖.md', '拖入 图.png'])
+  // A note from outside the open folder is as good as standalone: the folder gets no assets either.
+  const inside = join(root, 'inside')
+  await mkdir(inside)
+  w.chooseFolder(inside)
+  await until(() => w.folder() !== root)
+  await w.image([{ name: 'late.png', data: png(5) }])
+  expect(await readdir(inside)).toEqual([])
+  expect((await readdir(stash)).length).toBe(4)
+})
+
+test('Preferences choose where the pictures of a note in the open folder go: assets, a folder of its name, or where they lie', async () => {
+  const base = join(root, 'shots'), stash = join(base, 'temp-images')
+  keeping(base)
+  await writeFile(file, '图：')
+  w.chooseFolder(root)
+  await until(() => w.folder())
+  await w.open(file)
+  const tab = w.active(), dropped = join(root, '拖入 图.png')
+  await writeFile(dropped, png(3))
+  tab.editor()!.run(setTextSelection(3))
+  configure({ imageStore: 'sibling' })
+  await w.image([{ name: 'shot.png', data: png(1) }])
+  await w.drop([pathToFileURL(dropped).href])
+  expect(tab.snapshot()).toBe('图：![](山湖.assets/shot.png)![](山湖.assets/拖入-图.png)')
+  expect((await readdir(join(root, '山湖.assets'))).sort()).toEqual(['shot.png', '拖入-图.png'])
+  expect(shown(tab)).toEqual(['山湖.assets/shot.png', '山湖.assets/拖入-图.png'])
+  // Where they lie: a dropped file keeps its place, and a screenshot, which lies nowhere, goes to TypeDown's folder.
+  configure({ imageStore: 'original' })
+  await w.image([{ name: 'shot2.png', data: png(6) }])
+  await w.drop([pathToFileURL(dropped).href])
+  expect(tab.snapshot().endsWith('![](拖入%20图.png)')).toBe(true)
+  expect(await readdir(stash)).toHaveLength(1)
+  expect(await lstat(join(root, 'assets')).then(() => true, () => false)).toBe(false)
+  // Back to assets: the default.
+  configure({ imageStore: 'assets' })
+  await w.image([{ name: 'shot3.png', data: png(7) }])
+  expect(tab.snapshot().endsWith('![](assets/shot3.png)')).toBe(true)
 })
 
 test('spacing acts on the selection or the whole document and says what it did', async () => {

@@ -13,8 +13,8 @@ import { configure, friendlyError, loadPreferences, mac, persistPreferences, pre
 import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, importImage, isConflict,
   isFolder, isMarkdownFile, isOpenable, isMissing, listFolder, listRecoveries, listVersions, moveVersions, parentPath,
   pickSave,
-  pictureKinds, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameStamp, saveFile, uniqueId,
-  writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
+  linkExisting, linkOf, pictureKinds, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameStamp,
+  saveFile, stashImage, uniqueId, writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
 import { contextBundle, exportDocument, type Format } from './export'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
@@ -170,7 +170,7 @@ const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
 export const LIVE_TABS = 2
 // Below this width the outline gives the page its room, and comes back only when asked for.
 export const NARROW = 980
-export function createWorkspace(system = desktop) {
+export function createWorkspace(system = desktop, stash: typeof stashImage = stashImage) {
   const first = createTab(), active = signal(first), tabs = signal([first]), typewriter = signal(false)
   const focus = signal(false), settings = signal<Section | null>(null), peek = signal(false)
   const editing = signal(false), panel = signal<Panel>(null), recent = signal<string[]>([]), ready = signal(false)
@@ -552,13 +552,21 @@ export function createWorkspace(system = desktop) {
       filters: [{ name: t('图片', 'Images'), extensions: pictureKinds }] }))
       .map(async f => ({ name: f.name, data: new Uint8Array(await f.file?.arrayBuffer() ?? []) })))
     if (!list.length || stop()) return
-    if (!tab.path()) notify(t('请先保存文稿，图片将存入它旁边的 assets 文件夹',
-      'Save first: pictures go into assets beside the document'))
-    if (!tab.path() && !await save(tab) || stop()) return; for (const { name, data } of list) {
-      const src = await importImage(tab.path(), data, name), v = tab.view(); if (stop()) return
+    for (const picture of list) {
+      const src = await imageLink(tab, picture), v = tab.view(); if (stop()) return
       if (v.kind === 'source') v.ref?.insert(`![](${src})`)
       else v.doc.editor.insertContent({ type: 'image', attrs: { src } })
-    } } async function drop(uris: string[], files: Picture[] = []) {
+    } } // Where a picture goes, and the link that names it. A note inside the open folder follows Preferences: the
+  // `assets` folder beside it, a folder of its own name, or (for a picture that is a file already) where it is. A
+  // draft and a note from outside the folder copy nothing beside themselves: a screenshot is kept in TypeDown's own
+  // folder, and a file is linked where it lies.
+  async function imageLink(tab: Tab, { name, data }: Picture) {
+    const doc = tab.path(), store = prefs().imageStore, inside = !!doc && !!folder() && under(doc, folder())
+    const own = doc ? basename(doc).slice(0, basename(doc).length - extname(doc).length) + '.assets' : ''
+    if (inside && store === 'assets') return importImage(doc, data, name)
+    if (inside && store === 'sibling') return importImage(doc, data, name, own)
+    return typeof data === 'string' ? linkExisting(doc, data) : linkOf(await stash(data, name))
+  } async function drop(uris: string[], files: Picture[] = []) {
     const paths = uris.map(uri => fileURLToPath(uri)), pictures = paths.filter(p =>
       pictureKinds.includes(extname(p).toLowerCase().slice(1))); await receive(paths)
     await image([...files, ...pictures.map(data => ({ name: '', data }))])
