@@ -80,7 +80,7 @@ Numbers are for `v0.1.16`, release-mode benchmarks on a Windows 11 workstation, 
 
 | Measure | Result |
 | --- | --- |
-| `TypeDown.exe` (Windows) | 19,590,656 bytes; `TypeDown.zip` 9,619,298 bytes |
+| `TypeDown.exe` (Windows) | 19,590,656 bytes; `TypeDown.zip` 9,619,762 bytes |
 | Typing in a 100k-word document | P50 0.178 ms, P95 0.457 ms |
 | Parse that document | 144 ms |
 | Rebuild index, find, jump | 21 ms, 34 ms, 2.2 ms |
