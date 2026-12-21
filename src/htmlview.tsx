@@ -201,7 +201,8 @@ export function HtmlCard(props: RichNodeViewProps, place: (src: string) => strin
     </View>
   }
   return <View testID="html-card" onLayout={e => room.set(e.bounds.size.width)}
-    class={`my-1.5 rounded-lg border transition duration-150 ${live.open() ? 'border-primary/40 bg-card' :
+    class={`my-1.5 rounded-lg border transition duration-150
+      motion-reduce:transition-none ${live.open() ? 'border-primary/40 bg-card' :
       props.selected ? 'border-primary/40' : 'border-transparent hover:border-border/70'}`}>
     <If when={live.open()} else={<View testID="html-view" role="button" accessibilityLabel="HTML"
       accessibilityHint={t('编辑 HTML', 'Edit HTML')} onPress={open} class="cursor-text px-1 py-1">

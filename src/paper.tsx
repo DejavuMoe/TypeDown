@@ -50,11 +50,11 @@ export function Confirm() {
     </If>
     <View class="mt-2 flex-row justify-end gap-2">
       <If when={asked.discard}>
-        <Action id="confirm-discard" danger class="h-8 px-3.5" label={asked.discard ?? ''}
+        <Action id="confirm-discard" danger class="px-3.5" label={asked.discard ?? ''}
           onPress={() => answer('discard')} />
       </If>
-      <Action id="confirm-cancel" class="h-8 px-3.5" label={t('取消', 'Cancel')} onPress={() => answer('cancel')} />
-      <Action id="confirm-primary" primary class="h-8 px-3.5" label={asked.primary}
+      <Action id="confirm-cancel" class="px-3.5" label={t('取消', 'Cancel')} onPress={() => answer('cancel')} />
+      <Action id="confirm-primary" primary class="px-3.5" label={asked.primary}
         onPress={() => answer('primary')} />
     </View>
   </Dialog>
@@ -104,7 +104,7 @@ export function PaperMenu() {
     </If>
     <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{row.label}</Text>
     <If when={row.keys}>
-      <Text class="text-[11px] text-muted-foreground" style={{ fontFamily: mono }}>
+      <Text class="text-[11.5px] text-muted-foreground/85" style={{ fontFamily: mono }}>
         {keymap.label(row.keys ?? '')}</Text>
     </If>
   </View>
@@ -113,6 +113,7 @@ export function PaperMenu() {
     accessibilityState={{ checked: !!row.checked }} focusable={false} tooltip={tip(row.label)}
     onPress={() => pick(row)} onMouseEnter={() => at.set(i)}
     class={`h-7 flex-1 cursor-pointer items-center justify-center rounded-md transition duration-[130ms]
+      motion-reduce:transition-none
       ${row.checked ? 'bg-background shadow-sm' : 'hover:bg-accent'} ${at() === i ? 'ring-2 ring-primary/45' : ''}`}>
     <Image src={icons[row.icon ?? 'check']} class={`size-4 ${row.checked ? 'tint-foreground' :
       'tint-muted-foreground'}`} />
@@ -155,7 +156,8 @@ const places: Record<string, [zh: string, en: string, icon: IconName]> = { docum
 function Chip(p: { id: string; icon: IconName; label: string; path: string; go: (path: string) => void }) {
   return <View testID={p.id} role="button" accessibilityLabel={p.label} accessibilityHint={p.path}
     onPress={() => p.go(p.path)} class={`h-7 cursor-pointer flex-row items-center gap-1.5 rounded-lg border
-      border-border bg-card px-2.5 transition duration-[130ms] hover:bg-accent active:scale-[0.97] ${ring}`}>
+      border-border bg-card px-2.5 transition duration-[130ms]
+        motion-reduce:transition-none hover:bg-accent active:scale-[0.97] ${ring}`}>
     <Image src={icons[p.icon]} class={`size-4 ${p.icon === 'folder' ? 'tint-folder' : 'tint-muted-foreground'}`} />
     <Text class="max-w-[150px] text-xs text-foreground line-clamp-1">{p.label}</Text>
   </View>
@@ -249,9 +251,9 @@ function Chip(p: { id: string; icon: IconName; label: string; path: string; go: 
         <Tool icon="folderPlus" id="folder-new" label={t('新建文件夹', 'New Folder')}
           text={t('新建文件夹', 'New Folder')} on={naming()} onPress={() => { if (dir()) naming.update(on => !on) }} />
         <View class="flex-1" />
-        <Action id="folder-cancel" class="h-8 px-3.5" label={t('取消', 'Cancel')}
+        <Action id="folder-cancel" class="px-3.5" label={t('取消', 'Cancel')}
           onPress={() => w.showPanel(null)} />
-        <Action id="folder-choose" primary class="h-8 px-3.5" disabled={!dir()}
+        <Action id="folder-choose" primary class="px-3.5" disabled={!dir()}
           label={t('打开此文件夹', 'Open This Folder')} onPress={choose} />
       </View>
     </View>

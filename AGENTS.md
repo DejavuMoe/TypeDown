@@ -4,7 +4,7 @@
 
 - 产品是 macOS、Windows、Linux 的本地 Markdown 编辑器。用 NSH、TypeScript、TSX 和系统原生控件实现。运行时不需要 Node、浏览器、账号、云同步服务或本地服务器。
 - 禁止 WebView、DOM、远程页面、动态执行文档脚本、遥测与在线字体。新增能力先核对 `nsh.json` 与原生宿主的实际授权。外部 Markdown、HTML、链接和路径均视为用户数据。
-- 网络只用于两件事，都可在「偏好设置 → 写作与隐私」关闭：正文里 `http(s)` 图片用 `GET` 读取后交给原生 `<Image>` 解码（`network.http` 只放行 `GET` 与 `http`、`https`）；用户按 ⌘ 或 Ctrl 点按链接、或在链接卡片里选择打开时，把 `http`、`https`、`mailto` 地址交给系统浏览器（`openUrl` 只放行这三种）。导出、搜索和 AI 上下文不读取网络内容，`verifyPackage` 断言打包后的授权与此一致。
+- 网络只用于两件事，都可在「偏好设置 → 通用」关闭：正文里 `http(s)` 图片用 `GET` 读取后交给原生 `<Image>` 解码（`network.http` 只放行 `GET` 与 `http`、`https`）；用户按 ⌘ 或 Ctrl 点按链接、或在链接卡片里选择打开时，把 `http`、`https`、`mailto` 地址交给系统浏览器（`openUrl` 只放行这三种）。导出、搜索和 AI 上下文不读取网络内容，`verifyPackage` 断言打包后的授权与此一致。
 - Markdown 是文件格式。编辑器模型、目录、版本和恢复数据均可从文件或明确的用户编辑获得。禁止静默覆盖外部改动、用空内容兜底写回、因切换视图丢弃未提交输入。
 - 快捷键、常见痛点和公开产品交互可作设计参考。不得复制其他产品的私有实现或资产。图标从 Kubai Line 选取，提交本地 SVG 和许可，清掉未引用资源。
 

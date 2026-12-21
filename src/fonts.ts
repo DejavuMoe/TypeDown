@@ -1,7 +1,7 @@
 // The faces a document is set in: its body, its headings and its code, for the editor, the source view, the app's
 // own text and every export. Each is a CSS font-family list that falls from a face a person may have installed to
 // the system's own, so the first face present draws Latin and the next CJK face draws Chinese. No list names a
-// bitmap-era Song face: headings follow the body unless a person picks otherwise.
+// bitmap-era Song face: headings follow the body.
 export const BODY = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", ' +
   '"MiSans", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif'
 export const MONO = '"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, "PingFang SC", ' +
@@ -9,16 +9,13 @@ export const MONO = '"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consol
 // A book face for those who want one, with CJK serifs that render well on screen, never a Song bitmap face.
 export const SERIF = 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "PingFang SC", ' +
   '"Microsoft YaHei UI", serif'
-export type FontKind = 'body' | 'heading' | 'mono'
-// The choices Preferences offer for each face. The empty value is the default: the body list, the body for
-// headings, the code list. Anything else typed is kept as typed, once cleaned.
+export type FontKind = 'body' | 'mono'
+// The choices Preferences offer for each face. The empty value is the default: the body list, the code list.
+// Anything else typed is kept as typed, once cleaned.
 export const fontPresets: Record<FontKind, { id: string; zh: string; en: string; value: string }[]> = {
   body: [{ id: 'default', zh: '无衬线', en: 'Sans', value: '' },
     { id: 'serif', zh: '衬线', en: 'Serif', value: SERIF },
     { id: 'system', zh: '系统', en: 'System', value: 'system-ui, sans-serif' }],
-  heading: [{ id: 'default', zh: '同正文', en: 'As body', value: '' },
-    { id: 'sans', zh: '无衬线', en: 'Sans', value: BODY },
-    { id: 'serif', zh: '衬线', en: 'Serif', value: SERIF }],
   mono: [{ id: 'default', zh: '等宽', en: 'Monospace', value: '' },
     { id: 'system', zh: '系统等宽', en: 'System', value: 'ui-monospace, monospace' }] }
 // Faces no list may name, however they are typed: the Song bitmap faces that draw headings thin and jagged.
@@ -33,10 +30,8 @@ export function cleanFont(value: unknown) {
   const list = names.join(', '); return list.length > 320 ? '' : list
 }
 // The list for a face, given what Preferences hold: the cleaned choice, or the default.
-export function fontFor(kind: FontKind, chosen: { bodyFont?: string; headingFont?: string; monoFont?: string }) {
-  const body = cleanFont(chosen.bodyFont) || BODY
-  return kind === 'body' ? body : kind === 'heading' ? cleanFont(chosen.headingFont) || body :
-    cleanFont(chosen.monoFont) || MONO
+export function fontFor(kind: FontKind, chosen: { bodyFont?: string; monoFont?: string }) {
+  return kind === 'body' ? cleanFont(chosen.bodyFont) || BODY : cleanFont(chosen.monoFont) || MONO
 }
 // Which preset a stored value is, or `custom`.
 export const presetOf = (kind: FontKind, value: string) =>

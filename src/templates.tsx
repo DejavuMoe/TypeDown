@@ -76,7 +76,8 @@ export function TemplatePicker(p: { value: TemplateId; change: (id: TemplateId) 
     {templateIds.map(id => { const template = templates[id], on = () => p.value === id
       return <View testID={'template-' + id} role="radio" accessibilityLabel={t(template.zh, template.en)}
         accessibilityState={{ checked: on() }} onPress={() => p.change(id)}
-        class={`min-w-[112px] flex-1 cursor-pointer gap-1.5 rounded-lg p-1.5 transition duration-[130ms] ${on() ?
+        class={`min-w-[112px] flex-1 cursor-pointer gap-1.5 rounded-lg p-1.5 transition duration-[130ms]
+          motion-reduce:transition-none ${on() ?
           'bg-accent' : 'hover:bg-accent/50'} ${ring}`}>
         <View class={`h-[116px] overflow-hidden rounded-md border-2 ${on() ? 'border-foreground/70' :
           'border-border'}`}>

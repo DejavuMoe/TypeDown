@@ -51,21 +51,24 @@ test('commands have unique ids, unique bindable shortcuts on every platform and 
     expect(key('strike')).toEqual([apple ? 'ctrl+shift+`' : 'alt+shift+5'])
     expect(key('findNext')).toEqual([apple ? 'mod+g' : 'f3'])
     expect(key('replace')).toEqual([apple ? 'mod+alt+f' : 'mod+h'])
-    expect(key('reopen')).toEqual(['mod+shift+t'])
+    // The low-frequency actions are left to the menu and the Command Palette: no default keys.
+    for (const id of ['reopen', 'exportPdf', 'exportPng', 'exportHtml', 'exportText', 'versions', 'compare', 'reload',
+      'openFolder', 'closeFolder', 'zoomReset', 'copyMarkdown', 'duplicateParagraph', 'footnote', 'spacing', 'math'])
+      expect([id, key(id)]).toEqual([id, []])
+    for (const id of ['save', 'saveAs', 'find', 'bold', 'italic', 'underline', 'link', 'source', 'focus', 'typewriter',
+      'palette', 'heading1', 'heading6', 'paragraph', 'quote', 'codeBlock', 'mathBlock'])
+      expect([id, key(id).length > 0]).toEqual([id, true])
     expect([key('settings'), key('close'), key('nextTab')]).toEqual([['mod+,'], ['mod+w'], ['ctrl+tab']])
     // The files at the left and the outline at the right fold on their own.
     expect([key('sidebar'), key('outline')]).toEqual([['mod+shift+l'], ['mod+shift+o']])
     expect(commands.some(row => row[1] === 'files')).toBe(false)
     expect(key('zoomIn')).toEqual(['mod+shift+='])
     expect(key('zoomOut')).toEqual(['mod+shift+-'])
-    expect(key('zoomReset')).toEqual(['mod+shift+0'])
     expect(['heading1', 'heading6', 'paragraph', 'bold', 'link', 'source', 'focus', 'typewriter', 'versions'].map(key))
       .toEqual([['mod+1'], ['mod+6'], ['mod+0'], ['mod+b'], ['mod+k'], ['mod+/'], ['f8'], ['f9'], []])
-    expect(['copyMarkdown', 'pastePlain', 'findInFolder', 'footnote', 'underline', 'highlight', 'clearFormat', 'spacing']
-      .map(key)).toEqual([['mod+shift+c'], ['mod+shift+v'], ['mod+shift+f'], ['mod+alt+n'], ['mod+u'], ['mod+shift+h'],
-      ['mod+\\'], ['mod+alt+s']])
-    // ⌥⌘M minimizes every window of a Mac app, and ⌃⌘I is the Mac's customary key for a picture.
-    expect(key('math')).toEqual([apple ? 'ctrl+m' : 'mod+alt+m'])
+    expect(['pastePlain', 'findInFolder', 'underline', 'highlight', 'clearFormat'].map(key)).toEqual([
+      ['mod+shift+v'], ['mod+shift+f'], ['mod+u'], ['mod+shift+h'], ['mod+\\']])
+    // ⌃⌘I is the Mac's customary key for a picture.
     expect(key('image')).toEqual([apple ? 'mod+ctrl+i' : 'mod+shift+i'])
     expect(['toc', 'frontMatter', 'alignLeft', 'alignCenter', 'alignRight'].flatMap(key)).toEqual([])
   }
@@ -88,14 +91,14 @@ test('menus and the palette read one table, and formatting keys wait for the edi
     'Table of Contents', 'Front Matter', 'Horizontal Rule', 'Insert Table'])
   expect(entries(w, 'table').map(item => item.label).slice(-3)).toEqual(['Align Left', 'Align Center', 'Align Right'])
   // A plain paste acts on the document, so its key is left to the other inputs until the editor has the focus.
-  expect(entries(w, 'edit').map(item => [item.label, item.shortcut])).toEqual([['Copy as Markdown', 'mod+shift+c'],
+  expect(entries(w, 'edit').map(item => [item.label, item.shortcut])).toEqual([['Copy as Markdown', undefined],
     ['Copy for AI Context', undefined], ['Paste as Plain Text', undefined], ['Find', 'mod+f'],
     ['Find and Replace', key('replace')], ['Find Next', key('findNext')], ['Find Previous', key('findPrevious')],
     ['Find in Folder…', 'mod+shift+f']])
   w.editing.set(true)
   expect(entries(w, 'edit')[2].shortcut).toBe('mod+shift+v')
   expect(entries(w, 'format').map(item => item.shortcut)).toEqual(['mod+b', 'mod+i', 'mod+u', key('strike'),
-    'mod+shift+h', 'mod+shift+`', key('math'), 'mod+k', key('image'), 'mod+\\', 'mod+alt+s'])
+    'mod+shift+h', 'mod+shift+`', undefined, 'mod+k', key('image'), 'mod+\\', undefined])
   expect(entries(w, 'view').find(item => item.label === 'Focus Mode')!.checked).toBe(false)
   run(w, 'focus')
   expect(entries(w, 'view').find(item => item.label === 'Focus Mode')!.checked).toBe(true)
@@ -312,21 +315,22 @@ test('inserted blocks are isolated, and table commands act on the row and column
 
 test('settings are validated the same way from storage and from the panel', () => {
   loadPreferences('{"fontSize":99,"width":100,"sideWidth":"wide","appearance":"neon","language":"en","autoSave":true,' +
-    '"lineHeight":3,"embedImages":"maybe","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
+    '"lineHeight":3,"restore":false,"exportAsk":false,"embedImages":"always","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
     '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"},"headingFont":"SimSun","monoFont":"Fira;}Code",' +
     '"bodyFont":7,"showAllFiles":"yes"}')
   expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244,
-    showFiles: true, showOutline: true, autoSave: true, restore: true, lineHeight: 2.2, embedImages: 'ask',
-    imageTheme: 'paper', remoteImages: true, openLinks: true, showHidden: false,
+    showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true,
+    showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
-    exportAsk: true, bodyFont: '', headingFont: '', monoFont: 'Fira Code', showAllFiles: false })
+    bodyFont: '', monoFont: 'Fira Code', showAllFiles: false })
+  // Switches that left Preferences are gone from the settings, so an old file cannot bring them back.
+  for (const gone of ['restore', 'exportAsk', 'embedImages', 'imageTheme', 'headingFont']) expect(gone in prefs()).toBe(false)
   // The new papers and templates are checked the same way: a name that is none of them falls back.
-  loadPreferences('{"appearance":"kami","systemLight":"kami","exportTemplate":"social","exportAsk":false}')
-  expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate, prefs().exportAsk]).toEqual(['kami', 'kami',
-    'social', false])
+  loadPreferences('{"appearance":"kami","systemLight":"kami","exportTemplate":"social"}')
+  expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate]).toEqual(['kami', 'kami', 'social'])
   loadPreferences('{"appearance":"washi","systemLight":"dark","exportTemplate":"poster"}')
-  expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate, prefs().exportAsk]).toEqual(['system', 'light',
-    'editorial', true])
+  expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate]).toEqual(['system', 'light',
+    'editorial'])
   // The one sidebar of 0.1.7 becomes the files', and a switch that is not a boolean keeps its default.
   loadPreferences('{"showSide":false,"remoteImages":"no","openLinks":false,"showHidden":1}')
   expect([prefs().showFiles, prefs().showOutline, prefs().remoteImages, prefs().openLinks, prefs().showHidden])
@@ -335,15 +339,15 @@ test('settings are validated the same way from storage and from the panel', () =
   loadPreferences('{"showSide":false,"showFiles":true}')
   expect(prefs().showFiles).toBe(true)
   configure({ sideWidth: 9999, fontSize: 1, width: 5000, language: 'tlh' as 'en', lineHeight: 1.234,
-    imageTheme: 'sepia' as 'paper', keymap: [] as unknown as Record<string, string> }, false)
+    keymap: [] as unknown as Record<string, string> }, false)
   expect(prefs()).toMatchObject({ sideWidth: 390, fontSize: 13, width: 1040, language: 'system', lineHeight: 1.4,
-    imageTheme: 'editor', keymap: {} })
+    keymap: {} })
   configure({ lineHeight: 1.904 }, false)
   expect(prefs().lineHeight).toBe(1.9)
   for (const damaged of ['{', 'null', '[]', '', '{"keymap":"mod+b"}']) {
     loadPreferences(damaged)
-    expect(prefs()).toMatchObject({ fontSize: 17, width: 668, sideWidth: 244, autoSave: false, restore: true,
-      lineHeight: 1.72, embedImages: 'ask', imageTheme: 'editor', keymap: {} })
+    expect(prefs()).toMatchObject({ fontSize: 17, width: 668, sideWidth: 244, autoSave: false,
+      lineHeight: 1.72, keymap: {} })
   }
 })
 
@@ -422,7 +426,7 @@ test('the menu TypeDown draws shows every command with its key, and dims what ca
     expect([list.filter(item => item === null).length, gap]).toEqual(keyed && bare ? [1, keyed] : [0, -1])
   }
   expect(menuGroups().filter(g => paperMenu(w, g.id).includes(null)).map(g => g.id)).toEqual(['file', 'edit',
-    'paragraph', 'table', 'view'])
+    'paragraph', 'format', 'table', 'view'])
   // An untitled document has no versions and no disk to compare with, and no folder is open to leave.
   expect(off('file')).toEqual(['closeFolder', 'versions', 'compare', 'reload'])
   w.folder.set(resolve('.'))
@@ -532,7 +536,11 @@ test('a row of the files can make, rename, bin, copy and reveal, and the folder 
     'copyAiContext', 'reveal'])
   // The folder that is open can give way to the one around it, which the files' header no longer shows a button for.
   expect(ids(fileMenu(shown, { path: dir, directory: true, root: true }))).toEqual(['newNote', 'newFolder', null,
-    'parent', null, 'copyPath', 'copyAiContext', 'reveal'])
+    'parent', null, 'showHidden', null, 'copyPath', 'copyAiContext', 'reveal'])
+  // The hidden folders' switch lives here, where the files are browsed, and flips the list of the sidebar.
+  const hidden = fileMenu(shown, { path: dir, directory: true, root: true }).find(item => item?.id === 'showHidden')!
+  expect([hidden.checked, hidden.label]).toEqual([false, 'Show Hidden and Build Folders'])
+  hidden.run(); expect(prefs().showHidden).toBe(true); hidden.run(); expect(prefs().showHidden).toBe(false)
   const top = resolve('/')
   expect(ids(fileMenu(shown, { path: top, directory: true, root: true }))).not.toContain('parent')
   const items = fileMenu(shown, note).filter(Boolean) as NonNullable<Item>[]
@@ -615,4 +623,19 @@ test('every Kubai icon in the resources is imported once, and every imported ico
   const drawn = (name: string) => new RegExp(`icons\\.${name}\\b|['"]${name}['"]`).test(views) ||
     model.includes(`icon: '${name}'`)
   expect(Object.keys(icons).filter(name => !drawn(name))).toEqual([])
+})
+
+test('every transition and motion of the interface stands down under reduced motion', async () => {
+  for (const file of (await readdir(resolve('src'))).filter(name => name.endsWith('.tsx'))) {
+    const text = await readFile(resolve('src', file), 'utf8')
+    for (const hit of text.matchAll(/transition(?:\s+)duration-(?:\[\d+ms\]|\d+)(?!\d)/g)) {
+      expect([file, text.slice(hit.index, hit.index! + hit[0].length + 60).includes('motion-reduce:transition-none')])
+        .toEqual([file, true])
+    }
+  }
+  // The icons that move: the gear turns, the folder chevron turns a quarter, the copy icon swaps with its check.
+  const panels = await readFile(resolve('src/panels.tsx'), 'utf8'), shell = await readFile(resolve('src/shell.tsx'), 'utf8')
+  expect([panels.includes('group-hover:rotate-[30deg]'), panels.includes('group-aria-expanded:rotate-90'),
+    shell.includes("'scale-50 opacity-0'"), panels.includes('active:scale-[0.95]')]).toEqual([true, true, true, true])
+  expect(panels).toContain("settle = 'transition duration-150 motion-reduce:transition-none'")
 })

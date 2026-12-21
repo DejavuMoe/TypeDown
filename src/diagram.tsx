@@ -296,7 +296,8 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
   }
   return { open, draft, value, begin, done, keep, blurred, bindKeys, caretAt: (at: number) => { caret = at } }
 }
-const press = 'cursor-pointer rounded-lg transition duration-[130ms] focus-visible:ring-2 focus-visible:ring-primary/45'
+const press = 'cursor-pointer rounded-lg transition duration-[130ms] motion-reduce:transition-none ' +
+  'focus-visible:ring-2 focus-visible:ring-primary/45'
 function Button(p: { id: string; label: string; icon?: IconName; primary?: boolean; onPress: () => void }) {
   return <View testID={p.id} role="button" accessibilityLabel={p.label} onPress={() => p.onPress()}
     class={`h-7 flex-row items-center gap-1.5 px-2.5 active:scale-[0.96] ${press}
@@ -372,7 +373,8 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
     </View>
   }
   return <View testID={card.id + '-card'} onLayout={e => room.set(e.bounds.size.width)}
-    class={`group my-2.5 rounded-lg border transition duration-150 ${live.open() ? 'border-primary/40 bg-card' :
+    class={`group my-2.5 rounded-lg border transition duration-150
+      motion-reduce:transition-none ${live.open() ? 'border-primary/40 bg-card' :
       props.selected ? 'border-primary/40' : 'border-transparent hover:border-border/70'}`}>
     <If when={live.open()} else={<View>
       <View testID={card.id + '-view'} role="button"
@@ -393,7 +395,7 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
           text-foreground" style={{ fontFamily: mono, lineHeight: 20 }}>{source()}</Text>
       </If>
       <View class={`absolute right-2 top-2 flex-row items-center gap-0.5 rounded-lg border border-border/60
-        bg-popover/90 pl-2 transition duration-150 ${props.selected ? 'opacity-100' :
+        bg-popover/90 pl-2 transition duration-150 motion-reduce:transition-none ${props.selected ? 'opacity-100' :
         'opacity-0 group-hover:opacity-100'}`}>
         <Text class="text-[11px] text-muted-foreground">{shown().ok ? (shown() as { label: string }).label :
           card.title()}</Text>

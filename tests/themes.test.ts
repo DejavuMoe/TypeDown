@@ -1,7 +1,7 @@
 import { readFile } from 'fs/promises'; import { resolve } from 'path'
 import { colorScheme, token } from 'nsh'
 import { expect, test } from 'nsh/test'
-import { configure, look, loadPreferences, prefs } from '../src/commands'
+import { bodyFont, configure, headingFont, look, loadPreferences, prefs } from '../src/commands'
 import { diagramPalettes, formula, loadPele, renderMermaidSvg } from '../src/diagram'
 import { codeColors, codeInk, createHighlighter, kamiColors, monoColors } from '../src/highlight'
 import { renderMathSvg } from '../src/math'
@@ -36,15 +36,17 @@ test('faces: no list names a Song bitmap face, headings follow the body, and a t
     expect(/songti|simsun/i.test(await readFile(resolve(file), 'utf8'))).toBe(false)
   expect(BODY.startsWith('Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC"')).toBe(true)
   expect(MONO.startsWith('"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas')).toBe(true)
-  expect([fontFor('heading', {}), fontFor('heading', { bodyFont: 'Lora, serif' })]).toEqual([BODY, 'Lora, serif'])
+  expect([fontFor('body', {}), fontFor('body', { bodyFont: 'Lora, serif' })]).toEqual([BODY, 'Lora, serif'])
+  expect([headingFont(), bodyFont()]).toEqual([bodyFont(), bodyFont()])
   expect(fontFor('mono', { monoFont: '  ' })).toBe(MONO)
   expect(cleanFont('Lora; color: red}, SimSun, "Noto Serif SC", serif')).toBe('Lora color red, "Noto Serif SC", serif')
   expect([cleanFont('宋体'), cleanFont(42), cleanFont('x'.repeat(400))]).toEqual(['', '', ''])
-  expect([presetOf('heading', ''), presetOf('heading', SERIF), presetOf('body', 'Lora')]).toEqual(['default', 'serif',
+  expect([presetOf('body', ''), presetOf('body', SERIF), presetOf('body', 'Lora')]).toEqual(['default', 'serif',
     'custom'])
-  configure({ bodyFont: 'Lora, serif', headingFont: 'SimSun' })
-  expect([prefs().bodyFont, prefs().headingFont]).toEqual(['Lora, serif', ''])
-  configure({ bodyFont: '', headingFont: '' })
+  configure({ bodyFont: 'Lora, serif', monoFont: 'SimSun' })
+  expect([prefs().bodyFont, prefs().monoFont, headingFont()]).toEqual(['Lora, serif', '', 'Lora, serif'])
+  expect('headingFont' in prefs()).toBe(false)
+  configure({ bodyFont: '', monoFont: '' })
 })
 
 test('every paper keeps its text readable: ink, quiet ink, accent and buttons meet WCAG contrast', () => {

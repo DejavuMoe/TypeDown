@@ -35,7 +35,9 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     // The ≡ menu names the keys of the platform beside its rows.
     await app.press('id:menu')
     await app.waitFor('id:menu-save')
-    for (const key of apple ? ['⌘S', '⇧⌘S', '⌥⌘P'] : ['Ctrl+S', 'Ctrl+Shift+S', 'Ctrl+Alt+P']) expect(app.texts()).toContain(key)
+    for (const key of apple ? ['⌘S', '⇧⌘S'] : ['Ctrl+S', 'Ctrl+Shift+S']) expect(app.texts()).toContain(key)
+    // The exports have no default keys: the menu is where they are asked for.
+    expect(app.accessibility('id:menu-exportHtml')?.label).toBe('Export Printable HTML…')
     await app.press('id:menu-tab-edit')
     await app.waitFor('id:menu-copyAiContext')
     expect(app.texts()).toContain(apple ? '⇧⌘Z' : 'Ctrl+Y')
@@ -222,6 +224,13 @@ test('a quit request flushes the newest draft and discard removes it', async () 
   expect(next.dialogs().length).toBe(0)
 })
 
+// The exports have no keys of their own: they are asked for from the ≡ menu.
+async function exportHtml(app: Awaited<ReturnType<typeof open>>) {
+  await app.press('id:menu')
+  await app.waitFor('id:menu-exportHtml')
+  await app.press('id:menu-exportHtml')
+}
+
 test('a file named at launch opens, saves in place, exports, and a change on disk is shown before anything is lost', () =>
   inFolder(async root => {
     const file = join(root, 'note.md'); let out = join(root, 'note.html')
@@ -236,7 +245,7 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     await app.keyboard.press('mod+s')
     await app.waitUntil(() => !app.shows('id:dirty'))
     expect(await readFile(file, 'utf8')).toBe('# New Launch\n\ntext')
-    await app.keyboard.press('mod+alt+p')
+    await exportHtml(app)
     // The Export sheet offers the four templates first; one press switches, and the choice is kept.
     await app.waitFor('id:export-sheet')
     for (const id of ['editorial', 'tech', 'social', 'minimal']) expect(app.shows('id:template-' + id)).toBe(true)
@@ -249,22 +258,20 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     expect(page.startsWith('<!doctype html>') && page.includes('<h1>New Launch</h1><p>text</p>')).toBe(true)
     expect(page).toContain('data-template="tech"')
     expect(app.storage().preferences).toContain('"exportTemplate":"tech"')
-    // Preferences keep the template and can turn the sheet off: the next export goes straight to the file.
+    // The sheet remembers the last template: the next export opens on it, and Preferences hold no second copy.
+    out = join(root, 'note2.html')
+    await exportHtml(app)
+    await app.waitFor('id:export-sheet')
+    expect(app.accessibility('id:template-tech')?.checked).toBe('true')
+    await app.press('id:template-minimal')
+    await app.press('id:confirm-primary')
+    await app.waitFor('text:Exported note2.html')
+    expect(await readFile(out, 'utf8')).toContain('data-template="minimal"')
     await app.press('id:do-settings')
     await app.waitFor('id:preferences')
-    await app.press('id:prefs-export')
-    await app.waitFor('id:export-ask')
-    expect([app.accessibility('id:export-ask')?.checked, app.accessibility('id:template-tech')?.checked]).toEqual(['true', 'true'])
-    await app.press('id:template-minimal')
-    await app.press('id:export-ask')
-    expect(app.accessibility('id:export-ask')?.checked).toBe('false')
+    for (const id of ['prefs-export', 'export-ask', 'template-default']) expect(app.shows('id:' + id)).toBe(false)
     await app.keyboard.press('escape')
     await app.waitFor('id:preferences', { state: 'gone' })
-    out = join(root, 'note2.html')
-    await app.keyboard.press('mod+alt+p')
-    await app.waitFor('text:Exported note2.html')
-    expect(app.shows('id:export-sheet')).toBe(false)
-    expect(await readFile(out, 'utf8')).toContain('data-template="minimal"')
     out = join(root, 'note.html')
     await writeFile(file, '# Launch\n\nchanged elsewhere')
     await app.keyboard.press('mod+n')
