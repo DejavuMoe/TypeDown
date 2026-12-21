@@ -2,7 +2,7 @@ import { Image, List, Overlay, Scroll, Text, View, batch, cleanup, computed, key
   type ViewRef } from 'nsh'
 import { Dialog, Input } from 'nsh/base'
 import { fileMenu, friendlyError, menuGroups, mono, paperMenu, recentMenu, t, tableMenu, type Item } from './commands'
-import { createEntry, listFolder, listPlaces, nameOf, parentPath, type Entry, type Place } from './disk'
+import { createEntry, isMarkdownFile, listFolder, listPlaces, nameOf, parentPath, type Entry, type Place } from './disk'
 import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, ring, tip } from './panels'
 import { TemplatePicker, chooseTemplate } from './templates'
 import { isTemplate, templates, type TemplateId } from './themes'
@@ -164,7 +164,9 @@ function Chip(p: { id: string; icon: IconName; label: string; path: string; go: 
   const naming = signal(false), name = signal(''); let request = 0
   const folders = () => list().filter(e => e.directory), notes = () => list().length - folders().length
   async function go(path: string) { const id = ++request
-    try { const all = await listFolder(path); if (id !== request) return
+    // Every folder may be chosen, Markdown or not; the notes counted are Markdown.
+    try { const all = (await listFolder(path, 1000, false, true)).filter(e => e.directory || isMarkdownFile(e.name))
+      if (id !== request) return
       batch(() => { dir.set(path); list.set(all); problem.set(''); naming.set(false); name.set('') })
     } catch (e) { if (id === request) problem.set(friendlyError(e)) }
   } async function create() {

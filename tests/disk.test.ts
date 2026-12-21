@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from "nsh/test";
 import { join, resolve } from "path";
 import process from "process";
 import {
-  digest, basename, documentStamp, isConflict, isFolder, isMarkdownFile,
+  digest, basename, documentStamp, isConflict, isFolder, isMarkdownFile, isTextFile,
   listRecoveries, listVersions, parentPath, readDocument, readVersion, recordVersion,
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
   collectMarkdown, createEntry, entryName, exists, isMissing, listPlaces, moveVersions, nameOf, renameEntry,
@@ -34,17 +34,27 @@ afterEach(async () => {
   await clean(root);
 });
 
-test("folder lists visible directories first, then Markdown files without traversing children", async () => {
+test("folder lists the directories that hold Markdown first, then Markdown files, and every text file when asked", async () => {
   for (const name of ["a.md", "B.mkd", "Z.markDown", "C.mdown", ".draft.md", "img.png", "notes.txt"]) {
     await writeFile(join(root, name), "");
   }
   for (const name of ["sub", "Zoo", ".git", "AppData", "Saved Games", "Searches", "Contacts", "Links", "Favorites",
     "$RECYCLE.BIN", "System Volume Information", "node_modules"]) await mkdir(join(root, name));
   await writeFile(join(root, "sub", "nested.md"), "");
+  // A folder shows when Markdown lies within six levels of it, and not when it holds none or only deeper.
+  await mkdir(join(root, "deep", "1", "2", "3", "4", "5"), { recursive: true });
+  await writeFile(join(root, "deep", "1", "2", "3", "4", "5", "far.md"), "");
+  await mkdir(join(root, "deeper", "1", "2", "3", "4", "5", "6"), { recursive: true });
+  await writeFile(join(root, "deeper", "1", "2", "3", "4", "5", "6", "too-far.md"), "");
+  await mkdir(join(root, "code")); await writeFile(join(root, "code", "main.ts"), "");
   const entries = await listFolder(root);
-  expect(entries.map((e) => e.name)).toEqual(["sub", "Zoo", "a.md", "B.mkd", "C.mdown", "Z.markDown"]);
-  expect(entries[0]).toMatchObject({ name: "sub", path: join(root, "sub"), directory: true });
-  expect((await listFolder(root, 2)).map(e => e.name)).toEqual(["sub", "Zoo"]);
+  expect(entries.map((e) => e.name)).toEqual(["deep", "sub", "a.md", "B.mkd", "C.mdown", "Z.markDown"]);
+  expect((await listFolder(root, 1000, false, true)).map((e) => e.name)).toEqual(["code", "deep", "deeper", "sub",
+    "Zoo", "a.md", "B.mkd", "C.mdown", "notes.txt", "Z.markDown"]);
+  expect([isTextFile("main.ts"), isTextFile("Cargo.lock"), isTextFile(".gitignore"), isTextFile("img.png")])
+    .toEqual([true, true, true, false]);
+  expect(entries[1]).toMatchObject({ name: "sub", path: join(root, "sub"), directory: true });
+  expect((await listFolder(root, 2)).map(e => e.name)).toEqual(["deep", "sub"]);
   expect(await isFolder(entries[0].path)).toBe(true);
   expect(await isFolder(entries[2].path)).toBe(false);
   expect(isMarkdownFile("README.MD")).toBe(true);
@@ -56,10 +66,11 @@ test("folder lists visible directories first, then Markdown files without traver
 test("build output, dependencies and hidden names join the folder list only when asked for", async () => {
   for (const name of [".git", ".next", ".nsh", ".tools", "__pycache__", "build", "Dist", "node_modules", "target",
     "src", "AppData"]) await mkdir(join(root, name));
-  for (const name of [".draft.md", "a.md"]) await writeFile(join(root, name), "");
+  for (const name of [".draft.md", "a.md", "src/b.md", "build/c.md"]) await writeFile(join(root, name), "");
   expect((await listFolder(root)).map(e => e.name)).toEqual(["src", "a.md"]);
+  expect((await listFolder(root, 1000, true)).map(e => e.name)).toEqual(["build", "src", ".draft.md", "a.md"]);
   // The system's own folders stay out either way. A hidden note is a note; a name that is only an extension is not.
-  expect((await listFolder(root, 1000, true)).map(e => e.name)).toEqual([".git", ".next", ".nsh", ".tools",
+  expect((await listFolder(root, 1000, true, true)).map(e => e.name)).toEqual([".git", ".next", ".nsh", ".tools",
     "__pycache__", "build", "Dist", "node_modules", "src", "target", ".draft.md", "a.md"]);
   expect(["notes/.md", "a.b\\c", "C:\\x\\.Draft.MD"].map(isMarkdownFile)).toEqual([false, false, true]);
 });

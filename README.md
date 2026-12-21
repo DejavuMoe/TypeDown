@@ -21,8 +21,8 @@ English | [简体中文](README_CN.md)
 ## Why TypeDown
 
 - **Pure native.** Windows, macOS and Linux draw the editor with system controls. No WebView, no DOM, no browser engine, no local server.
-- **Small.** The Windows `TypeDown.exe` is 18.1 MB (17.3 MiB); the portable ZIP is 8.9 MB.
-- **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.171 ms at P50 and 0.319 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
+- **Small.** The Windows `TypeDown.exe` is 18.2 MB (17.3 MiB); the portable ZIP is 9.0 MB.
+- **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.174 ms at P50 and 0.260 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
 - **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. `Ctrl+/` (`⌘/`) shows the source and back.
 - **Lossless Markdown.** What you did not edit is written back byte for byte: BOM, line endings, trailing whitespace, fences, lists, tables. Syntax it cannot parse losslessly stays as editable source.
 - **Private by default.** No account, telemetry, cloud sync, online fonts or auto-update. The network is used for two things, both switchable in *Preferences → Writing & Privacy*: loading `http(s)` pictures and handing a link you Ctrl/⌘-click to your browser. Switch both off for a strictly offline editor.
@@ -31,12 +31,13 @@ English | [简体中文](README_CN.md)
 
 | | |
 | --- | --- |
-| **Two sidebars** | Files on the left, outline on the right, each opens and closes on its own. The text column stays centred either way. |
+| **Two sidebars** | On the left, a file tree that lists only Markdown notes and the folders holding them until you ask for every file; on the right, an outline that marks the section you are reading with a soft rounded pill. Each opens and closes on its own, and the text column stays centred either way. |
+| **Safe HTML** | The HTML that READMEs are made of (tables, centred pictures and badges, `<details>` disclosures, links) is drawn natively, with no WebView and no script ever run; `<script>`, event attributes and `javascript:` links are dropped. Click it to edit the source in place with a live preview. |
 | **Diagrams** | Mermaid and Pele diagrams drawn in place by the bundled [pele](https://github.com/obsidianmd/pele) engine, which loads only when the first diagram appears. Click a diagram to edit its source with a live preview. |
 | **Math** | TeX formulas typeset offline, inline and as blocks, with matrices, cases and aligned environments. |
-| **Footnotes and metadata** | Real footnotes (hover to preview, click to jump, `↩` to return). YAML or TOML front matter folds into a card. |
-| **Code** | Local syntax colours for 24 languages, a one-click copy button and a language picker that appears when the caret is in the block. |
-| **Themes** | Warm Paper, Charcoal Ink and Kami Editorial, or follow the system. |
+| **Footnotes and metadata** | Real footnotes (hover to preview, click to jump, `↩` to return). YAML or TOML front matter opens as a tinted card you can fold away. |
+| **Code** | Local syntax colours for 24 languages, a one-click copy button and a small language chip at the block's foot while the caret is in it. |
+| **Themes and fonts** | Warm Paper, Charcoal Ink and Kami Editorial, or follow the system. Body, heading and code faces are chosen separately, exports use the same faces, and no bitmap Song face is ever used. |
 | **Export** | Four templates (Editorial, Technical, Share, Minimal) for PDF, 2× long-image PNG, printable A4 HTML, plus plain text. |
 | **Keyboard first** | `/` slash commands, a command palette, folder-wide search, find and replace with regex, and every shortcut remappable. |
 | **Copy for AI** | Gather a selection, a document or a folder into one clean context bundle on the clipboard. |
@@ -44,7 +45,7 @@ English | [简体中文](README_CN.md)
 
 <table>
 <tr>
-<td width="50%"><img src="docs/showcase-kami-en.png" alt="Kami Editorial theme"><br><sub><b>Kami Editorial</b>, serif headings on warm paper</sub></td>
+<td width="50%"><img src="docs/showcase-kami-en.png" alt="Kami Editorial theme"><br><sub><b>Kami Editorial</b>, off-white paper, ink-blue rules and warm code blocks</sub></td>
 <td width="50%"><img src="docs/showcase-dark-en.png" alt="Charcoal Ink dark theme"><br><sub><b>Charcoal Ink</b>, the dark theme</sub></td>
 </tr>
 <tr>
@@ -75,17 +76,17 @@ macOS and Linux builds come from CI. The Windows build is the one tested by hand
 
 ## Architecture and performance snapshot
 
-Numbers are for `v0.1.10`, release-mode benchmarks on a Windows 11 workstation, median of three runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
+Numbers are for `v0.1.11`, release-mode benchmarks on a Windows 11 workstation, median of three runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
 
 | Measure | Result |
 | --- | --- |
-| `TypeDown.exe` (Windows) | 18,122,240 bytes; `TypeDown.zip` 8,924,422 bytes |
-| Typing in a 100k-word document | P50 0.171 ms, P95 0.319 ms |
-| Parse that document | 127 ms |
-| Rebuild index, find, jump | 17 ms, 32 ms, 1.9 ms |
-| Search a folder of 400 notes | 275 ms |
-| Typing inside a highlighted code block | P50 0.264 ms, P95 0.387 ms |
-| Tests | 274 headless, 41 native UI, 3 benchmarks |
+| `TypeDown.exe` (Windows) | 18,184,704 bytes; `TypeDown.zip` 9,028,726 bytes |
+| Typing in a 100k-word document | P50 0.174 ms, P95 0.260 ms |
+| Parse that document | 144 ms |
+| Rebuild index, find, jump | 18 ms, 34 ms, 2.0 ms |
+| Search a folder of 400 notes | 280 ms |
+| Typing inside a highlighted code block | P50 0.273 ms, P95 0.772 ms |
+| Tests | 284 headless, 43 native UI, 3 benchmarks |
 
 How it stays small and quiet:
 
@@ -114,7 +115,7 @@ Build on the target system. The CI workflow runs `check`, `native`, `bench` and 
 
 ## Roadmap and credits
 
-`v0.1.0` to `v0.1.10` are shipped. `v0.2.0` aims at Typora-style inline syntax reveal at the caret, an optional signed auto-update from GitHub Releases that stays off unless you ask, and a Rust native module only if profiling demands it. Details are in [docs/roadmap.md](docs/roadmap.md).
+`v0.1.0` to `v0.1.11` are shipped. Next, `v0.1.12` brings Typora-style inline syntax reveal at the caret and `v0.1.13` an optional signed auto-update from GitHub Releases that stays off unless you ask; a Rust native module comes only if profiling demands it. Details are in [docs/roadmap.md](docs/roadmap.md).
 
 Built on [NSH](https://nsh.dev/) (Apache-2.0), [pele](https://github.com/obsidianmd/pele) (MIT) for diagrams and [Kubai Line](https://icons.kubai.design/docs/static/) icons (MIT). The Kami Editorial theme and export templates take their cue from printed editorial layouts; they copy no one's assets. Shortcuts follow common Markdown-editor conventions. Full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

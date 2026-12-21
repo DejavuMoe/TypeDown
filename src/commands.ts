@@ -8,6 +8,7 @@ import { openNext } from './diagram'; import { parentPath } from './disk'; impor
 import { blockPlace, resolve } from './markdown'; import { lightbox } from './picture'
 import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
+import { MONO, cleanFont, fontFor } from './fonts'
 type Run<T = unknown> = (w: Workspace) => T
 type Row = [group: string, id: string, zh: string, en: string, keys: string, run: Run, on?: Run<boolean>]
 // A row of a menu TypeDown draws itself. A gap between two groups of rows is null. The rows of a `segment` sit
@@ -16,7 +17,8 @@ export type Item = { id: string; label: string; keys?: string; checked?: boolean
   icon?: IconName; segment?: boolean; run: () => void } | null
 export type Target = { path: string; directory: boolean; root?: boolean }
 export const mac = platform.os === 'macos', windows = platform.os === 'windows'
-export const mono = mac ? 'Menlo' : windows ? 'Consolas' : 'monospace'
+// Short labels in the app's own interface (keys, counts) in the code face's default list.
+export const mono = MONO
 // The NSH release TypeDown is built with, as `scripts/nsh-release.json` pins it.
 export const NSH_VERSION = '0.10.1'
 // The files sidebar at the left and the outline rail at the right open and close on their own. Remote pictures
@@ -28,7 +30,10 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668,
   remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
   // The light paper System pairs with Charcoal Ink, the template exports start from, and whether the Export
   // sheet asks for one each time.
-  systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId, exportAsk: true }
+  systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId, exportAsk: true,
+  // The faces of the body, the headings and the code, empty for the defaults; and whether the files sidebar lists
+  // text files other than Markdown, and folders without any Markdown.
+  bodyFont: '', headingFont: '', monoFont: '', showAllFiles: false }
 export type Preferences = typeof defaults
 export const prefs = signal(defaults)
 const chinese = computed(() => /^zh\b/i.test(prefs().language === 'system' ? locale() : prefs().language))
@@ -36,12 +41,16 @@ export const t = (zh: string, en: string) => chinese() ? zh : en
 // The paper the editor wears now. It decides what diagrams, formulas and code are drawn in, and what the editor's
 // own serif headings and callouts look like.
 export const look = computed<Look>(() => looking(prefs().appearance, prefs().systemLight, colorScheme()))
-let paper: 'light' | 'kami' | undefined
-// Kami Editorial lives in the light section of the theme, put on while the app runs. The theme `nsh.json` was built
-// with is given back as soon as no choice needs it.
-function dress(appearance: Appearance, systemLight: 'light' | 'kami') { const next = paperOf(appearance, systemLight)
-  if (next === paper || !paper && next === 'light') return
-  setTheme(next === 'light' ? null : themeOf(next)); paper = next === 'light' ? undefined : next
+// The faces the document is set in, as Preferences choose them.
+export const bodyFont = computed(() => fontFor('body', prefs()))
+export const headingFont = computed(() => fontFor('heading', prefs()))
+export const monoFont = computed(() => fontFor('mono', prefs()))
+let dressed = ''
+// Kami Editorial lives in the light section of the theme, put on while the app runs, and the faces chosen are the
+// theme's `font-sans` and `font-mono`. The theme is put on again only when the paper or a face changes.
+function dress(p: Preferences) { const next = paperOf(p.appearance, p.systemLight)
+  const fonts = { sans: fontFor('body', p), mono: fontFor('mono', p) }, key = [next, fonts.sans, fonts.mono].join('|')
+  if (key === dressed) return; dressed = key; setTheme(themeOf(next, fonts))
 }
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -58,7 +67,8 @@ export function persistPreferences() {
   if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
     sideWidth: clamp(p.sideWidth, 188, 390), lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
-  dress(p.appearance, p.systemLight); prefs.set(p); setColorScheme(schemeOf(p.appearance))
+  for (const key of ['bodyFont', 'headingFont', 'monoFont'] as const) p[key] = cleanFont(p[key])
+  dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance))
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
 }; export function loadPreferences(raw: string | null) {
   const p: Record<string, unknown> = { ...defaults }; let saved: Record<string, unknown> = {}

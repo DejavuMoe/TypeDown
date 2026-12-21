@@ -1,11 +1,12 @@
 import { dirname, join } from 'path'; import { signal } from 'nsh'
 import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteRange, first, goToNextCell,
   insertContentAt, liftListItem, markdown, markRule, RichEditorPlugin, RichImage, StarterKit, suggestion, TableKit,
-  textRule, updateAttributes, type RichEditorSession as Editor, type RichNodeJSON as Node, type RichSliceJSON,
-  type RichTransactionJSON } from 'nsh/base'
+  textRule, updateAttributes, type RichEditorSession as Editor, type RichNodeJSON as Node,
+  type RichNodeViewProps, type RichSliceJSON, type RichTransactionJSON } from 'nsh/base'
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
   openNext } from './diagram'; import { FrontMatter, NoteDef, NoteRef, sizeOf } from './notes'
-import { PictureView } from './picture'; export { sizeOf }
+import { HtmlCard } from './htmlview'; import { retire } from './live'; import { PictureView } from './picture'
+export { sizeOf }; export { alive, contentSize, decorate } from './live'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
   last?: { nodes: Node[]; value: string } }
@@ -42,7 +43,7 @@ const keyed = () => ({ doc: '' })
 // A diagram keeps the word its fence was opened with (`mermaid`, `Mermaid`, `pele`), and writes it back.
 export const diagramFence = /^(?:mermaid|pele)$/i
 // The blocks written from their own attributes rather than by the Markdown writer.
-const own = /^(?:diagram|mathBlock|footnoteDef|frontmatter)$/
+const own = /^(?:diagram|mathBlock|footnoteDef|frontmatter|htmlBlock)$/
 // A note as Markdown. A line of it typed without an indent is given one, so it stays in the note on reading.
 const noteSource = (n: Node) => `[^${String(n.attrs?.label ?? '')}]: ${String(n.attrs?.text ?? '')
   .replace(/\r\n?/g, '\n').replace(/\n(?=[^\s])/g, '\n    ')}`.trimEnd()
@@ -64,6 +65,10 @@ const noteDef = defineExtension({ name: 'footnoteDef', node: { group: 'block', a
 const front = defineExtension({ name: 'frontmatter', node: { group: 'block', atom: true,
   attrs: { source: { default: '' }, format: { default: 'yaml', rendered: false }, sourceIndex: hidden },
   renderText: '{source}' }, addOptions: keyed, addNodeView: () => FrontMatter })
+// A block of HTML keeps its text as it was read; the page draws it as safe static content, pressed to edit.
+const htmlBlock = (place: (src: string) => string) => defineExtension({ name: 'htmlBlock', node: { group: 'block',
+  atom: true, attrs: { source: { default: '' }, sourceIndex: hidden }, renderText: '{source}' }, addOptions: keyed,
+  addNodeView: () => (props: RichNodeViewProps) => HtmlCard(props, place) })
 const atom = String.raw`(?:[^$\\]|\\.)`, number = String.raw`[0-9]+(?:[.,][0-9]+)*`
 const numericMath = String.raw`${number}(?:[^$0-9.,\s]|[ \t]+(?:[-+=/<>^\\]|\*[ \t]))`
 const mathBody = String.raw`(?:${number}|(?:[^$0-9\\]|\\.|${numericMath})${atom}*)?`
@@ -82,8 +87,15 @@ const slash = defineExtension({ name: 'slashCommand', priority: 1000, addProseMi
 const fence = /^ {0,3}(\x60{3,}|~{3,})/, heading = /^ {0,3}#{1,6}(?:[ \t]|$)/, toc = /^ {0,3}\[toc\][ \t]*$/i
 const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/, noteStart = /^ {0,3}\[\^([^\]\r\n]+)\]:[ \t]*/
 const indented = /^(?: {4}|\t)/, rule = /^ {0,3}([-_*])(?: *\1){2,}\s*$/
-const tags = 'div|details|section|article|script|style|pre|figure|aside|iframe|video|audio|svg'
-const html = new RegExp(`^ {0,3}<(!--|(?:${tags})\\b)`, 'i')
+// HTML blocks as CommonMark reads them: a comment, or an element whose content runs to its end tag (scripts,
+// styles, preformatted text and the embedded media TypeDown never draws), ends there; one of the block elements, or
+// a line that holds a lone tag, a picture or a link, ends at the next blank line.
+const closed = 'script|style|pre|textarea|svg|iframe|video|audio'
+const blockTags = 'address|article|aside|blockquote|center|details|dialog|dd|div|dl|dt|fieldset|figcaption|figure|' +
+  'footer|form|h[1-6]|header|hr|li|main|nav|ol|p|picture|section|summary|table|tbody|td|tfoot|th|thead|tr|ul'
+const html = new RegExp(`^ {0,3}<(!--|(?:${closed})(?=[\\s>]|$)|/?(?:${blockTags})(?=[\\s/>]|$))`, 'i')
+const runsToEnd = new RegExp(`^(?:${closed})$`)
+const lonely = /^ {0,3}(?:<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>|<(?:a|img)\s.*>)\s*$/i
 const starts = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\x60{3,}|~{3,}|\[[^\]\n]+\]:|\[toc\][ \t]*$|\$\$\s*$)/i
 const simple = /^[\s>+*~_<$\[\x60-]|^\d{1,9}[.)](?:\s|$)/
 const lf = (s: string) => s.includes('\r') ? s.replace(/\r\n?/g, '\n') : s
@@ -99,10 +111,12 @@ function splitSource(text: string) {
     const line = lines[i], start = offset; let last = i, literal: string | undefined; if (!line || !line.trim()) {
       offset = skip(offset + lines[i++].length); continue
     }; const lone = !lines[i + 1] && !simple.test(line), marker = !lone && fence.exec(line)?.[1]
-    const tag = !lone && html.exec(line)?.[1], math = !lone && /^ *\$\$[ \t]*$/.test(line); if (marker || tag) {
+    const tag = html.exec(line)?.[1] ?? (lonely.test(line) ? '/' : undefined)
+    const math = !lone && /^ *\$\$[ \t]*$/.test(line); if (marker || tag) { const kind = tag?.toLowerCase()
       const close = marker ? new RegExp('^ {0,3}' + marker[0] + '{' + marker.length + ',}[ \\t]*$') :
-        tag === '!--' ? /-->/ : new RegExp('</' + tag + '\\s*>', 'i')
-      while ((marker && last === i || !close.test(lines[last])) && last + 1 < lines.length) last++
+        kind === '!--' ? /-->/ : kind && runsToEnd.test(kind) ? new RegExp('</' + kind + '\\s*>', 'i') : undefined
+      if (close) while ((marker && last === i || !close.test(lines[last])) && last + 1 < lines.length) last++
+      else while (last + 1 < lines.length && lines[last + 1].trim()) last++
       literal = tag ? 'html' : undefined
     } else if (math || !lone && !i && /^(?:---|\+\+\+)[ \t]*$/.test(line)) {
       const open = line.trim(), ends = open === '---' ? [open, '...'] : [open]
@@ -277,6 +291,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
     else if (block.literal === 'yaml' || block.literal === 'toml')
       nodes = [{ type: 'frontmatter', attrs: { source: raw, format: block.literal } }]
     else if (note) nodes = [{ type: 'footnoteDef', attrs: { label: note[1], text: raw.slice(note[0].length) } }]
+    else if (block.literal === 'html') nodes = [{ type: 'htmlBlock', attrs: { source: raw } }]
     else if (one?.type === 'codeBlock' && mark && diagramFence.test(info) &&
         diagramFence.test(String(one.attrs?.language)) && figures < DIAGRAMS_PER_DOCUMENT) { figures++
       nodes = [{ type: 'diagram', attrs: { source: one.content?.[0]?.text ?? '', fence: mark,
@@ -293,7 +308,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
         String(n.attrs?.language || 'mermaid')) :
       n.type === 'mathBlock' ? `$$\n${String(n.attrs?.tex ?? '').replace(/\s+$/, '')}\n$$` :
       n.type === 'footnoteDef' ? noteSource(n) :
-      n.type === 'frontmatter' ? String(n.attrs?.source ?? '') : write([n], block)).join('\n\n')
+      n.type === 'frontmatter' || n.type === 'htmlBlock' ? String(n.attrs?.source ?? '') : write([n], block))
+      .join('\n\n')
     const { mask, restore } = tokens(); function encode(n: Node, table = false): Node {
       const text = table ? n.text?.replace(/\n/g, ' ') : n.text
       if (text != null) return isCode(n) ? n : { ...n, text: shield(text, mask, true) }
@@ -303,7 +319,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
       if (n.type === 'footnoteRef') return { type: 'text', text: mask(`[^${String(n.attrs?.label ?? '')}]`),
         ...(n.marks?.length ? { marks: n.marks } : {}) }
       // A note or front matter moved into a list or a quote is written as the text it is made of.
-      if (n.type === 'footnoteDef' || n.type === 'frontmatter') return { type: 'paragraph',
+      if (n.type === 'footnoteDef' || n.type === 'frontmatter' || n.type === 'htmlBlock') return { type: 'paragraph',
         content: [{ type: 'text', text: mask(n.type === 'footnoteDef' ? noteSource(n) : String(n.attrs?.source)) }] }
       // Inside a list or a quote a diagram or a formula is written as the code it is made of.
       if (n.type === 'diagram' || n.type === 'mathBlock') { const value = String(n.attrs?.source ?? n.attrs?.tex ?? '')
@@ -334,8 +350,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
     if (!inline) blocks.push(...parts); return true
   }); const content = blocks.flatMap(read), tree = { type: 'doc', content }
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
-  const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front]
-    .map(card => card.configure({ doc: key }))
+  const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front,
+    htmlBlock(raw => imageAttrs(raw).src)].map(card => card.configure({ doc: key }))
   const editor: Editor = createRichEditor({ doc: tree, editable: !readOnly,
     extensions: [typing, slash, kit, localImage, tables, origin, ...cards],
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
@@ -458,8 +474,12 @@ export function createDocument(source: string, path = '', readOnly = false) {
   }; let revision = editor.revision, saved = source, live = true; function snapshot() {
     flushTask(); flushDrafts(editor); if (revision !== editor.revision) saved = serialize(richTree(editor).content!)
     revision = editor.revision; return saved
-  }; function dispose() { clearTimeout(pendingTask?.timer); pendingTask = undefined; editor.dispose(); live = false
-    cacheTree(editor) }; return { editor, snapshot, slice, setPath: (next: string) => location.set(next), dispose }
+  }; // Going away, the document first stops taking anything in (its typing rules, its timers, a decoration or a
+  // card's change), and only then gives its editor back.
+  function dispose() { if (!live) return; live = false; retire(editor); clearTimeout(pendingTask?.timer)
+    pendingTask = undefined; cacheTree(editor); try { editor.dispose() } catch { /* Already gone. */ } }
+  return { editor, snapshot, slice, setPath: (next: string) => location.set(next), dispose, alive: () => live,
+    picture: imageAttrs }
 } // Where a block goes in at the top level of the document: after the block around `pos`, or in place of it
 // when that is an empty paragraph.
 export function blockPlace(editor: Editor, pos: number) {

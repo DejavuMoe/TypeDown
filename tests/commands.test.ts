@@ -313,12 +313,13 @@ test('inserted blocks are isolated, and table commands act on the row and column
 test('settings are validated the same way from storage and from the panel', () => {
   loadPreferences('{"fontSize":99,"width":100,"sideWidth":"wide","appearance":"neon","language":"en","autoSave":true,' +
     '"lineHeight":3,"embedImages":"maybe","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
-    '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"}}')
+    '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"},"headingFont":"SimSun","monoFont":"Fira;}Code",' +
+    '"bodyFont":7,"showAllFiles":"yes"}')
   expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244,
     showFiles: true, showOutline: true, autoSave: true, restore: true, lineHeight: 2.2, embedImages: 'ask',
     imageTheme: 'paper', remoteImages: true, openLinks: true, showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
-    exportAsk: true })
+    exportAsk: true, bodyFont: '', headingFont: '', monoFont: 'Fira Code', showAllFiles: false })
   // The new papers and templates are checked the same way: a name that is none of them falls back.
   loadPreferences('{"appearance":"kami","systemLight":"kami","exportTemplate":"social","exportAsk":false}')
   expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate, prefs().exportAsk]).toEqual(['kami', 'kami',

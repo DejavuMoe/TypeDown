@@ -461,6 +461,7 @@ test('a restored tab whose file went away before it was shown leaves quietly, on
 test('no folder is open until one is chosen, and leaving it stays left across restarts', async () => {
   const sub = join(root, 'sub')
   await mkdir(sub)
+  await writeFile(join(sub, 'inner.md'), '')
   await writeFile(file, 'text')
   await Storage.setItem('preferences', JSON.stringify({ language: 'en' }))
   // An earlier version followed the last file into its folder and kept that: nobody chose it, so it stays shut.
@@ -491,6 +492,7 @@ test('no folder is open until one is chosen, and leaving it stays left across re
   expect([next.folder(), next.recentFolders(), next.active().path()]).toEqual(['', [sub, root], file])
   for (const tab of next.tabs()) tab.dispose()
   // A folder that is open when TypeDown quits is open again with its files listed, unless it is gone by then.
+  await unlink(join(sub, 'inner.md'))
   w.chooseFolder(sub)
   await until(async () => (await session()).folder === sub)
   await writeFile(join(sub, 'note.md'), 'note')
@@ -967,4 +969,30 @@ test('folders opened before leave the list one at a time or all but the open one
   w.closeFolder()
   w.clearRecentFolders()
   expect([w.recentFolders(), (await readdir(root)).sort()]).toEqual([[], ['a', 'b']])
+})
+
+test('a plain text file opens in Source Mode only, saves as it was typed, and joins the tree when Preferences ask', async () => {
+  const code = join(root, 'main.ts'), text = '# not a heading\r\nconst a = 1\r\n'
+  await writeFile(code, text); await writeFile(file, '# 山湖')
+  await mkdir(join(root, 'src')); await writeFile(join(root, 'src', 'b.ts'), 'b')
+  await w.start()
+  w.chooseFolder(root)
+  await until(() => w.folder() === root && w.tree().length)
+  expect(w.tree().map(item => item.label)).toEqual(['山湖.md'])
+  w.toggleAllFiles()
+  await until(() => w.tree().length === 3)
+  expect([prefs().showAllFiles, w.tree().map(item => item.label)]).toEqual([true, ['src', 'main.ts', '山湖.md']])
+  await w.open(code)
+  const tab = w.active(), view = tab.view()
+  expect([tab.plain(), view.kind, tab.editor(), tab.refresh().headings]).toEqual([true, 'source', null, []])
+  // Source Mode cannot be left for a file that is not Markdown, and an unedited file saves byte for byte.
+  w.toggleSource()
+  expect([tab.view().kind, tab.snapshot()]).toEqual(['source', text])
+  if (view.kind === 'source') { view.text = view.text + 'const b = 2\n'; w.changed(tab, view) }
+  expect(await w.save()).toBe(true)
+  expect(await readFile(code, 'utf8')).toBe(text + 'const b = 2\r\n')
+  await writeFile(join(root, 'picture.png'), 'x')
+  await expect(w.open(join(root, 'picture.png'))).rejects.toThrow('Choose a Markdown or plain text file')
+  w.toggleAllFiles()
+  await until(() => w.tree().length === 1)
 })

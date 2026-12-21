@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from 'path'
 import { expect, open, test } from 'nsh/test'
 import { deflateSync, inflateSync } from 'zlib'
 import { codeColors } from '../src/highlight'
+import { frontLines } from '../src/notes'
 import { readPng } from '../src/pdf'
 
 // Without --target this requests the simulated desktop. A native --target
@@ -460,25 +461,145 @@ test('footnotes read as raised labels and quiet notes whose links work, and a no
   expect(await source(app)).toBe(`Body[^1]x here.\n\n[^1]: ${note} too`)
 }, 22000)
 
-test('front matter folds to what it names, opens for its YAML, and stays byte for byte until edited', async () => {
-  const app = await launch(), head = '---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b]\n---'
+test('front matter shows open on a paper box, edits in place, folds on request, and stays byte for byte until edited', async () => {
+  const app = await launch(), head = '---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b] # two\n---'
   await app.paste('id:rich', { text: `${head}\n\nBody` })
+  await app.waitFor('id:frontmatter-body')
+  // Open by default: its format at the top left, its keys, values and comment tinted apart, no summary.
+  for (const text of ['YAML', '收起 ▴', 'title: 札记\ndate: 2026-12-01\ntags: [a, b] # two']) expect(app.texts()).toContain(text)
+  expect(frontLines('title: 札记\n# note\ntags: [a] # two', 'yaml').map(line => line.map(p => p.kind).join())).toEqual([
+    'key,mark,value', 'comment', 'key,mark,value,comment'])
+  expect(frontLines('[site]\nname = "x"', 'toml').map(line => line.map(p => p.kind).join())).toEqual(['key', 'key,mark,value'])
+  expect(app.shows('id:frontmatter-summary')).toBe(false)
+  await app.press('id:frontmatter-toggle')
   await app.waitFor('id:frontmatter-summary')
-  expect(app.texts()).toContain('札记 · 2026-12-01 · a, b')
-  await app.press('id:frontmatter-head')
+  expect([app.texts().includes('札记 · 2026-12-01 · a, b'), app.shows('id:frontmatter-body')]).toEqual([true, false])
+  await app.press('id:frontmatter-toggle')
+  await app.waitFor('id:frontmatter-body')
+  await app.press('id:frontmatter-body')
   await app.waitFor('id:frontmatter-input')
-  expect(app.value('id:frontmatter-input')).toBe('title: 札记\ndate: 2026-12-01\ntags: [a, b]')
+  expect(app.value('id:frontmatter-input')).toBe('title: 札记\ndate: 2026-12-01\ntags: [a, b] # two')
   await app.keyboard.press('escape')
   await app.waitFor('id:frontmatter-input', { state: 'gone' })
   expect(await source(app)).toBe(`${head}\n\nBody`)
   await app.keyboard.press('mod+/')
-  await app.press('id:frontmatter-head')
+  await app.waitFor('id:frontmatter-body')
+  await app.press('id:frontmatter-body')
   await app.waitFor('id:frontmatter-input')
   await app.type('id:frontmatter-input', '\nauthor: 我')
-  await app.press('id:frontmatter-head')
+  // Leaving the field saves what was typed into the document.
+  await app.press('text:Body')
   await app.waitFor('id:frontmatter-input', { state: 'gone' })
-  expect(await source(app)).toBe('---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b]\nauthor: 我\n---\n\nBody')
-}, 22000)
+  expect(await source(app)).toBe('---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b] # two\nauthor: 我\n---\n\nBody')
+}, 26000)
+
+test('HTML draws as static content: a table, a disclosure and a link work, a script shows as words, and its source edits in place',
+  async () => {
+  const app = await launch(), url = 'https://example.org/paper'
+  const table = '<table>\n<tr><th>名称</th><th>说明</th></tr>\n<tr><td align="center"><b>和纸</b></td>' +
+    `<td><a href="${url}">链接</a> 与 <code>code</code></td></tr>\n</table>`
+  const rest = '<details>\n<summary>更多</summary>\n<p>藏起的话</p>\n</details>\n\n<script>alert(1)</script>'
+  await app.paste('id:rich', { text: `前文\n\n${table}\n\n${rest}\n\n后文` })
+  await app.waitFor('id:html-table')
+  expect([app.texts().includes('名称'), app.texts().includes('和纸'), app.texts().includes('藏起的话')])
+    .toEqual([true, true, false])
+  // Nothing ran: the script is shown as its own words, quietly, and the page only reads it.
+  expect(app.count('id:html-source')).toBe(1)
+  await app.press('id:html-summary')
+  await app.waitUntil(() => app.texts().includes('藏起的话'))
+  expect(app.shows('id:html-input')).toBe(false)
+  await app.press('id:html-table >> text:链接')
+  await app.waitUntil(() => app.openedUrls().includes(url))
+  expect(app.shows('id:html-input')).toBe(false)
+  // A press elsewhere on the block opens its HTML with a preview, and what is typed goes into the document.
+  await app.press('id:html-view >> nth=0')
+  await app.waitFor('id:html-input')
+  expect(app.value('id:html-input')).toBe(table)
+  await app.type('id:html-input', '\n<p align="right">尾注</p>')
+  await app.wait(400)
+  await app.waitUntil(() => app.texts().includes('尾注'))
+  await app.keyboard.press('escape')
+  await app.waitFor('id:html-input', { state: 'gone' })
+  expect(await source(app)).toBe(`前文\n\n${table}\n<p align="right">尾注</p>\n\n${rest}\n\n后文`)
+}, 26000)
+
+test('themes, views, sidebars and documents change many times over while cards are edited, and nothing breaks', () =>
+  inFolder(async root => {
+    const names = ['sample.en.md', 'README_CN.md', 'AGENTS.md'], from = ['docs/sample.en.md', 'README_CN.md', 'AGENTS.md']
+    // The pictures of the copies are one local picture; those from the web stay off, so nothing waits on the network.
+    await writeFile(join(root, 'pic.png'), solidPng(320, 180))
+    for (const [i, name] of names.entries()) await writeFile(join(root, name), (await readFile(resolve(from[i]), 'utf8'))
+      .replace(/src="(?:docs|resources)\/[^"]+"/g, 'src="pic.png"'))
+    const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
+      storage: { preferences: JSON.stringify({ remoteImages: false }) } })
+    for (const name of names) await openPath(app, join(root, name))
+    await app.waitUntil(() => app.texts().includes('产品边界'))
+    async function theme(id: string) {
+      await app.keyboard.press('mod+,')
+      await app.waitFor('id:preferences')
+      await app.press('id:prefs-appearance')
+      await app.press('id:theme-' + id)
+      await app.keyboard.press('escape')
+      await app.waitFor('id:preferences', { state: 'gone' })
+    }
+    for (let round = 0; round < 2; round++) {
+      for (const id of ['light', 'kami', 'dark', 'system', 'light']) {
+        await theme(id)
+        await app.keyboard.press('mod+/')
+        await app.waitFor('id:source')
+        await app.keyboard.press('mod+/')
+        await app.waitFor('id:rich')
+        await app.keyboard.press('ctrl+tab')
+        await app.wait(30)
+      }
+      for (const keys of ['mod+shift+l', 'mod+shift+o', 'mod+shift+l', 'mod+shift+o']) await app.keyboard.press(keys)
+      await app.waitFor('id:side')
+      await app.waitFor('id:outline-rail')
+    }
+    // More documents than stay awake: the first ones rest and wake again with their words.
+    for (const i of [1, 2, 3, 4]) await openPath(app, join(root, names[i % 3]))
+    await app.keyboard.press('mod+n')
+    await app.type('id:rich', 'Spare')
+    await app.keyboard.press('mod+n')
+    await openPath(app, join(root, 'sample.en.md'))
+    await app.waitFor('id:diagram-view')
+    // Each kind of card is edited in the document that just woke up.
+    await app.press('id:diagram-view >> nth=0')
+    await app.waitFor('id:diagram-input')
+    await app.type('id:diagram-input', '\n D --> E[Rest]')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:diagram-input', { state: 'gone' })
+    await app.press('id:math-view')
+    await app.waitFor('id:math-input')
+    await app.type('id:math-input', ' + 1')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:math-input', { state: 'gone' })
+    await app.press('id:note-text', { position: { x: 6, y: 8 } })
+    await app.waitFor('id:note-input')
+    await app.type('id:note-input', ' Again.')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:note-input', { state: 'gone' })
+    // A word typed in the code, with its colors drawn again around it.
+    await app.keyboard.press('mod+f')
+    await app.type('id:query', 'radius in metres')
+    await app.waitFor('text:1/1')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:query', { state: 'gone' })
+    await app.keyboard.press('right')
+    await app.keyboard.press('q')
+    await theme('kami')
+    await theme('dark')
+    const text = await source(app)
+    for (const part of ['D --> E[Rest]', 'A_2}\\right) + 1', 'around the shore. Again.', 'def area(r: float)'])
+      expect(text).toContain(part)
+    expect(text).toContain('# radius in metresq\n')
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:rich')
+    await theme('light')
+    await openPath(app, join(root, 'README_CN.md'))
+    await app.waitFor('id:html-table')
+    expect(app.texts().some(s => s.includes('和纸・印刷'))).toBe(true)
+  }), 240000)
 
 test('an arrow from the line below opens a diagram for its source, and Escape leaves the page as it was', async () => {
   const app = await launch(), text = 'Intro\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nEnd'
@@ -852,7 +973,7 @@ test('the corners are quiet: the menu and the title above, two tools at the righ
     .toEqual([false, false, false, true])
   expect([app.accessibility('id:doc-title')?.label, app.accessibility('id:do-find')?.label]).toEqual(['未命名', '查找'])
   // The files' header holds only the switch that folds them, and the rail's its name and its own switch, both on
-  // the line of the page's. The rail is the page's paper behind a hairline.
+  // the line of the page's. The rail is the page's paper, with no rule between them.
   const fold = box(app, 'do-sidebar'), shut = box(app, 'do-outline'), side = box(app, 'side')
   const middle = (b: { y: number; height: number }) => b.y + b.height / 2
   for (const tool of [fold, shut]) expect(Math.abs(middle(tool) - middle(menu))).toBeLessThan(1)
@@ -861,7 +982,7 @@ test('the corners are quiet: the menu and the title above, two tools at the righ
   expect([app.accessibility('id:do-sidebar')?.label, app.accessibility('id:do-outline')?.label]).toEqual(['文件侧栏',
     '大纲'])
   expect(app.texts()).toContain('大纲')
-  expect(app.viewStyle('id:outline-rail')?.borderWidths).toEqual([0, 0, 0, 1])
+  expect(app.viewStyle('id:outline-rail')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
   expect(app.viewStyle('id:outline-rail')?.backgroundColor).toBe(app.viewStyle('id:shell')?.backgroundColor)
   // Bottom right of the page: the count's capsule and nothing beside it. It alone stays a pill.
   const status = box(app, 'status'), stats = box(app, 'stats')
@@ -891,24 +1012,23 @@ test('the corners are quiet: the menu and the title above, two tools at the righ
   expect(app.texts().filter(text => /^(专注模式|打字机模式|阅读模式)  \S+$/.test(text))).toEqual(['专注模式  F8',
     '打字机模式  F9'])
   await app.keyboard.press('escape')
-  // The outline is a hairline with a short ink mark at the section of the caret. Nothing is filled or tinted.
+  // The outline has no rule down its side: the section of the caret wears a soft rounded pill, its title in bold.
   await app.press('id:heading-1')
   await app.waitUntil(() => app.accessibility('id:heading-1')?.selected === true)
   expect(app.count('id:outline-mark')).toBe(1)
   const rows = [0, 1, 2].map(i => box(app, 'heading-' + i)), mark = box(app, 'outline-mark')
   expect(rows.map(row => [row.x, row.height])).toEqual([[rows[0].x, 30], [rows[0].x, 30], [rows[0].x, 30]])
   expect([rows[1].y - rows[0].y, rows[2].y - rows[1].y]).toEqual([30, 30])
-  for (const i of [0, 1, 2]) {
-    const style = app.viewStyle('id:heading-' + i)!
-    expect([style.borderWidths, style.backgroundColor ?? null]).toEqual([[0, 0, 0, 1.5], null])
-  }
-  expect([mark.width, mark.height]).toEqual([2, 18])
-  expect(Math.abs(mark.x + 1 - (rows[1].x + 0.75))).toBeLessThan(0.6)
-  expect(mark.y).toBe(rows[1].y + 6)
-  expect(app.viewStyle('id:outline-mark')?.backgroundColor).toMatch(/^#(25282d|e3e5e8)ff$/i)
+  const fill = (i: number) => app.viewStyle('id:heading-' + i)?.backgroundColor ?? null
+  for (const i of [0, 1, 2]) expect(app.viewStyle('id:heading-' + i)?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
+  await app.waitUntil(() => fill(1) != null && fill(0) == null && fill(2) == null)
+  expect(app.viewStyle('id:heading-1')?.cornerRadii?.[0]).toBeGreaterThan(5)
+  expect([mark.y > rows[1].y, mark.y + mark.height < rows[1].y + 30]).toEqual([true, true])
   await app.press('id:heading-2')
   await app.waitUntil(() => app.accessibility('id:heading-2')?.selected === true)
-  expect([app.count('id:outline-mark'), box(app, 'outline-mark').y]).toEqual([1, rows[2].y + 6])
+  const moved = box(app, 'outline-mark')
+  expect([app.count('id:outline-mark'), moved.y > rows[2].y, moved.y < rows[2].y + 30]).toEqual([1, true, true])
+  await app.waitUntil(() => fill(2) != null && fill(1) == null)
 }, 30000)
 
 test('long titles stay on one line in the bar and in the list of open documents, however narrow the window', async () =>
@@ -1433,7 +1553,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.10 \(11\) · NSH \d+\.\d+\.\d+$/)
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.11 \(12\) · NSH \d+\.\d+\.\d+$/)
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
   // Keys are named as the platform names them.

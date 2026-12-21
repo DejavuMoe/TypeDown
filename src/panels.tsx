@@ -4,7 +4,7 @@ import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotio
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'; import { count } from './analysis'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Target } from './commands'
-import { nameOf, parentPath, searchFolder, type Hit } from './disk'
+import { isMarkdownFile, nameOf, parentPath, searchFolder, type Hit } from './disk'
 import { icons, type IconName } from './icons'; import { under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the word count capsule, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
@@ -72,9 +72,9 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
 const folds = new WeakMap<Doc, Signal<string[]>>()
 const foldsOf = (doc: Doc) => { let own = folds.get(doc); if (!own) folds.set(doc, own = signal<string[]>([]))
   return own }
-// The outline is a hairline with a short ink mark at the section being read or written. Nothing is filled or
-// tinted. A heading with headings under it folds them away with its chevron; a section folded away is marked
-// on the heading that holds it.
+// The outline is a column of headings with no rule beside it: the section being read or written sits on a soft
+// rounded pill in bold ink, which glides between rows unless motion is reduced. A heading with headings under it
+// folds them away with its chevron; a section folded away is marked on the heading that holds it.
 export function Outline() {
   const doc = () => w.active(), visible = signal<[number, number]>([0, -1]), ready = signal(false)
   let ref: ListRef | undefined
@@ -98,20 +98,18 @@ export function Outline() {
     onViewableItemsChange={({ viewableItems }) => { const indexes = viewableItems.map(item => item.index)
       if (indexes.length) visible.set([Math.min(...indexes), Math.max(...indexes)])
     }} class="flex-1" contentClass="py-1" empty={<Text class="px-5 py-3 text-xs leading-5 text-muted-foreground">
-      {t('输入 # 和空格即可创建标题。', 'Type # and a space to add a heading.')}</Text>}>
+      {doc().plain() ? t('纯文本文件没有大纲。', 'Plain text has no outline.') :
+        t('输入 # 和空格即可创建标题。', 'Type # and a space to add a heading.')}</Text>}>
     {(r, n) => { const at = () => marked() === n(), indent = () => (r()!.h.level - 1) * 12
       return <View testID={`heading-${r()!.i}`} role="button" accessibilityLabel={r()!.h.title}
         accessibilityState={{ selected: at(), ...r()!.parent ? { expanded: !r()!.folded } : {} }}
-        style={{ borderLeftWidth: 1.5 }} onPress={() => {
+        onPress={() => {
           const pos = r()!.h.pos; doc().jump(pos, pos, true, w.typewriter() ? 'center' : 'start') }}
-        class={`group relative ml-5 mr-2 h-[30px] cursor-pointer justify-center border-l border-border pr-2
-          ${ring}`}>
-        <If when={at()}>
-          <View testID="outline-mark" class="absolute top-1.5 bottom-1.5 bg-foreground"
-            style={{ left: -1.75, width: 2 }} />
-        </If>
-        <Text style={{ paddingLeft: 15 + indent() }} class={`line-clamp-1
-          ${r()!.h.level > 2 ? 'text-[12px]' : 'text-[13px]'} ${at() ? 'font-semibold text-foreground' :
+        class={`group relative ml-3 mr-2 h-[30px] cursor-pointer justify-center rounded-lg pr-2 transition
+          duration-[130ms] motion-reduce:transition-none ${at() ? 'bg-accent/65' : 'hover:bg-accent/30'} ${ring}`}>
+        {/* The section read wears a soft pill, its title in bold ink; no rule runs down the list. */}
+        <Text testID={at() ? 'outline-mark' : undefined} style={{ paddingLeft: 14 + indent() }} class={`line-clamp-1
+          ${r()!.h.level > 2 ? 'text-[12px]' : 'text-[13px]'} ${at() ? 'font-bold text-foreground' :
           'text-muted-foreground group-hover:text-foreground'}`}>{r()!.h.title}</Text>
         {/* After the title, so the chevron lies over its indent and takes the press there. */}
         <If when={r()!.parent}>
@@ -256,6 +254,9 @@ function Files() {
             onPress={() => w.invoke(() => w.startNaming(w.folder(), true))} />
           <Tool icon="folderOpen" id="open-folder" label={t('切换文件夹…', 'Switch Folder…')}
             onPress={() => w.openFolder()} />
+          <Tool icon="files" id="all-files" on={prefs().showAllFiles} label={prefs().showAllFiles ?
+            t('只显示 Markdown 文件', 'Show Markdown Files Only') : t('显示非 Markdown 文件', 'Show Non-Markdown Files')}
+            onPress={() => w.toggleAllFiles()} />
           <Tool icon="x" id="close-folder" label={t('退出文件夹', 'Close Folder')} onPress={() => w.closeFolder()} />
         </View>
         <If when={w.naming() && w.namingProblem()}>
@@ -267,7 +268,8 @@ function Files() {
           onSelectedChange={({ selected }) => w.chosen.set(selected)} accessibilityLabel={t('文件', 'Files')}
           itemClass={entry} class="flex-1" listClass="gap-0.5 px-2 pb-2"
           empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
-            {t('这个文件夹里没有 Markdown 文件。', 'No Markdown files in this folder.')}</Text>}
+            {prefs().showAllFiles ? t('这个文件夹是空的。', 'This folder is empty.') :
+              t('这个文件夹里没有 Markdown 文件。', 'No Markdown files in this folder.')}</Text>}
           onExpand={({ id }) => w.invoke(() => w.browse(id))} onAction={({ id }) => {
             if (!id.includes('\0')) w.invoke(() => w.open(id)) }}
           renderItem={e => { if (e.id.endsWith('\0naming')) return <NameRow depth={e.depth}
@@ -285,7 +287,7 @@ function Files() {
               <If when={live()}><View testID="file-mark" class={bookmark} /></If>
               <Image src={icons.chevronRight} class={`size-3 tint-muted-foreground transition duration-150
                 motion-reduce:transition-none ${e.folder ? 'group-aria-expanded:rotate-90' : 'opacity-0'}`} />
-              <Image src={e.folder ? icons.folder : icons.fileText}
+              <Image src={e.folder ? icons.folder : isMarkdownFile(e.id) ? icons.fileText : icons.code}
                 class={e.folder ? 'size-4 tint-folder' : 'size-4 tint-muted-foreground'} />
               <Text class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
                 'text-sidebar-foreground'}`}>{e.label}</Text>

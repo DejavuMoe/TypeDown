@@ -1,6 +1,7 @@
 import { reduceMotion, signal, type InputRef } from 'nsh'
 import type { EditorRef, EditorSearchResult, RichEditorRef, RichEditorSession as Editor, RichNodeJSON as Node,
-  RichRange as Range, RichStepJSON } from 'nsh/base'; import { codec, richTree, sizeOf } from './markdown'
+  RichRange as Range, RichStepJSON } from 'nsh/base'
+import { alive, codec, contentSize, decorate, richTree, sizeOf } from './markdown'
 import type { Tab } from './workspace'
 type Heading = { level: number; title: string; pos: number }
 type Matches = Range[] & { index?: DocumentIndex; truncated?: boolean }
@@ -33,7 +34,7 @@ function richIndex(editor: Editor): DocumentIndex {
     offsets.push(at); at += text.length + 1; pos += text.length
   }; function visit({ type, content, attrs }: Node) {
     const start = ++pos; if (type !== 'paragraph' && type !== 'heading' && type !== 'codeBlock') {
-      if (type === 'diagram' || type === 'mathBlock' || type === 'frontmatter')
+      if (type === 'diagram' || type === 'mathBlock' || type === 'frontmatter' || type === 'htmlBlock')
         atoms.push(String(attrs?.source ?? attrs?.tex ?? ''))
       else if (type === 'footnoteDef') atoms.push(String(attrs?.text ?? ''))
       content?.forEach(visit); if (content) pos++; return
@@ -101,7 +102,7 @@ function fold(s: string) { const lower = s.toLowerCase()
   const start = Math.max(0, Math.min(current - 250, hits.length - 500))
   const paint = (r: Range, i: number) => ({ ...r, kind: 'inline' as const,
     attrs: { class: i + start === current ? 'bg-amber-400/70' : 'bg-amber-400/30' } })
-  try { editor.setDecorations('typedown-find', hits.slice(start, start + 500).map(paint)) } catch { /* Gone. */ }
+  decorate(editor, 'typedown-find', hits.slice(start, start + 500).map(paint))
 }; let seeking = 0, glide = 0, watch: ReturnType<typeof setTimeout> | undefined
 // Ends a jump that is on its way, and lets go of its view: a view that is still held cannot leave.
 export const cancelReach = () => { seeking++; glide = 0; clearTimeout(watch); watch = undefined }
@@ -121,7 +122,7 @@ function held(s: Seek, y: number, top: number, size: Extent) {
   s.ref.scrollToPosition(s.pos, { block: s.block, animated: s.smooth })
 } // The steps of a jump share its state and nothing else, so the last of them leaves nothing that holds the view.
 async function step(s: Seek) { const { editor, ref, pos, total } = s; watch = undefined
-  try { if (s.id !== seeking || editor.selection.anchor !== pos) return
+  try { if (s.id !== seeking || !alive(editor) || editor.selection.anchor !== pos) return
     const top = (await ref.scrollOffset()).y, size = s.extent?.(); if (s.id !== seeking || !size) return
     const at = editor.coordsAtPos(pos) as { y: number } | null
     if (at && (rests(s, at.y, top, size.height) || held(s, at.y, top, size))) return
@@ -152,7 +153,8 @@ async function step(s: Seek) { const { editor, ref, pos, total } = s; watch = un
   extent?: () => Extent | undefined, block?: 'start' | 'center') {
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < 0) return
   cancelReach()
-  try { if ('dispatch' in input) { input.dispatch({ steps: [], selection: { type: 'text', anchor: from, head: to },
+  try { if ('dispatch' in input) { if (Math.max(from, to) > contentSize(input)) return
+      input.dispatch({ steps: [], selection: { type: 'text', anchor: from, head: to },
         meta: { addToHistory: false } })
       if (ref && 'scrollToPosition' in ref) reach(input, ref, from, extent, block, !!block && !reduceMotion())
     } else if (ref && 'setSelections' in ref && Math.max(from, to) <= input.flat.length) {

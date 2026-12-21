@@ -53,6 +53,16 @@ export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp']
 export const extensionOf = (s: string) => { const name = s.replace(/^.*[\\/]/, ''), at = name.lastIndexOf('.')
   return at > 0 ? name.slice(at) : '' }
 export const isMarkdownFile = (s: string) => kinds.includes(extensionOf(s).toLowerCase().slice(1))
+// Plain text files the files sidebar lists once Preferences ask for them, opened in Source Mode only.
+const textKinds = new Set(['txt', 'text', 'log', 'ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs', 'json', 'jsonc',
+  'json5', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'env', 'css', 'scss', 'less', 'html', 'htm', 'xml', 'svg', 'rs',
+  'go', 'py', 'rb', 'php', 'java', 'kt', 'kts', 'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'm', 'lua', 'sh', 'bash',
+  'zsh', 'fish', 'ps1', 'bat', 'cmd', 'sql', 'csv', 'tsv', 'vue', 'svelte', 'astro', 'tex', 'bib', 'rst', 'adoc',
+  'org', 'gradle', 'properties', 'lock', 'gitignore', 'editorconfig', 'dockerfile', 'makefile'])
+export const isTextFile = (s: string) => { const name = s.replace(/^.*[\\/]/, '').toLowerCase()
+  return textKinds.has(extensionOf(name).slice(1)) || textKinds.has(name.replace(/^\./, '')) }
+// Whether a file opens in TypeDown: a Markdown document, or a plain text file for Source Mode.
+export const isOpenable = (s: string) => isMarkdownFile(s) || isTextFile(s)
 export const isFolder = async (s: string) => (await lstat(check(s))).isDirectory()
 export const isMissing = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as Coded)?.code ?? '')
 // Whether something is at the path. Only a path the system reports as absent counts as missing.
@@ -148,18 +158,44 @@ export async function moveVersions(from: string, to: string, base = process.data
   for (const name of (await a.names()).filter(n => version.test(n))) {
     const text = await a.get(name); if (text != null && !taken.has(name)) await b.set(name, text)
     await a.set(name) }; if (base) await rmdir(a.key).catch(() => {})
-}; // The folders and Markdown files of a folder, folders first. Hidden entries and build folders show only with
-// `all`; the system's own folders never do.
-export async function listFolder(dir: string, limit = 1000, all = false): Promise<Entry[]> {
-  const shown = (name: string, directory: boolean) => (all || !name.startsWith('.')) &&
-    (directory ? !hiddenFolders.has(name.toLowerCase()) && (all || !built.has(name.toLowerCase())) :
-      isMarkdownFile(name))
+}; // The entries of a folder the files sidebar shows, folders first: Markdown files and the folders that hold
+// Markdown within six levels, or, with `every`, text files too and every folder. The folders in `keep` (made in this
+// session) show while still empty. Hidden entries and build folders show only with `all`; the system's own folders
+// never do. The look into each folder for Markdown reads a bounded number of entries for the whole listing, and a
+// folder not settled within it is shown.
+export async function listFolder(dir: string, limit = 1000, all = false, every = false,
+  keep?: ReadonlySet<string>): Promise<Entry[]> {
+  const kept = (name: string, directory: boolean) => (all || !name.startsWith('.')) &&
+    (directory ? !hiddenFolders.has(name.toLowerCase()) && (all || !built.has(name.toLowerCase())) : true)
+  const shown = (name: string, directory: boolean) => kept(name, directory) &&
+    (directory || isMarkdownFile(name) || every && isTextFile(name))
   const listed = (await readdir(check(dir), { withFileTypes: true })).filter(e => shown(e.name, e.isDirectory()))
     .slice(0, 4096)
+  const budget = { left: MARKDOWN_SCAN }
   const entries = await Promise.all(listed.map(async ({ name }) => {
     const path = join(dir, name), info = await lstat(path).catch(() => null), directory = !!info?.isDirectory()
-    return { path, name, directory, key: +!directory + name.toLowerCase(), real: directory || info?.isFile() }
+    const real = directory ? every || !!keep?.has(path) || await holdsMarkdown(path, kept, budget) : info?.isFile()
+    return { path, name, directory, key: +!directory + name.toLowerCase(), real }
   })); return entries.filter(e => e.real).sort((a, b) => a.key < b.key ? -1 : 1).slice(0, limit) }
+// How many entries one listing reads to learn which of its folders hold Markdown, and how deep it looks.
+export const MARKDOWN_SCAN = 4000, MARKDOWN_DEPTH = 6
+// Whether a folder holds a Markdown file within `MARKDOWN_DEPTH` levels, breadth first, through folders the tree
+// would show, as deep and as wide as the bounds allow. Once the shared budget runs out the answer is yes, so nothing
+// is hidden
+// that was not looked for.
+async function holdsMarkdown(root: string, kept: (name: string, directory: boolean) => boolean,
+  budget: { left: number }) {
+  let level = [root]
+  for (let depth = 0; depth < MARKDOWN_DEPTH && level.length; depth++) { const next: string[] = []
+    for (const folder of level) { if (budget.left <= 0) return true
+      const list = await readdir(folder, { withFileTypes: true }).catch(() => [])
+      budget.left -= list.length
+      for (const e of list) if (!e.isDirectory() && isMarkdownFile(e.name) && kept(e.name, false)) return true
+      for (const e of list) if (e.isDirectory() && kept(e.name, true) &&
+        !noise.has(e.name.toLowerCase())) next.push(join(folder, e.name)) }
+    level = next.slice(0, 512) }
+  return budget.left <= 0
+}
 // The folders a person starts from, each only when it is there: Documents, Desktop, Downloads, home, and the
 // drives on Windows.
 export async function listPlaces(home: string): Promise<Place[]> {

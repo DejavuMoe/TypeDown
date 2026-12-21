@@ -1,8 +1,10 @@
 import { Buffer } from 'buffer'; import type { RichNodeJSON as Node } from 'nsh/base'
-import { t } from './commands'; import { DIAGRAMS_PER_DOCUMENT, renderMermaidSvg } from './diagram'
+import { bodyFont, headingFont, monoFont, t } from './commands'; import { cssFamily } from './fonts'
+import { DIAGRAMS_PER_DOCUMENT, renderMermaidSvg } from './diagram'
 import { basename, exportStamp, pickSave, saveFile } from './disk'
 import { count } from './analysis'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
+import { htmlNodes, parseHtml } from './html'
 import { createDocument } from './markdown'; import { renderMathSvg } from './math'
 import { noteContent } from './notes'
 import { buildPdf } from './pdf'
@@ -18,10 +20,6 @@ export type Format = 'pdf' | 'png' | 'html' | 'txt'
 export type Asking = { overwrite: (path: string) => Promise<boolean>
   embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string) => void; dark?: boolean
   template?: (format: 'pdf' | 'png' | 'html') => Promise<TemplateId | undefined> }
-const sansCss = '-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI",' +
-  '"Noto Sans CJK SC",sans-serif'
-const serifCss = '"Songti SC","Noto Serif CJK SC","Source Han Serif SC",Georgia,SimSun,serif'
-const monoCss = 'Consolas,Menlo,"DejaVu Sans Mono",monospace'
 // A string for CSS that is safe inside a style element: the characters that could close it or start an entity are
 // written as escapes.
 const cssString = (value: string) => '"' + value.replace(/[\\"]/g, c => '\\' + c).replace(/[\r\n\f]/g, ' ')
@@ -30,9 +28,11 @@ const cssString = (value: string) => '"' + value.replace(/[\\"]/g, c => '\\' + c
 // same in any program that opens it. Editorial and Tech Spec print with a running header and `page / pages` in the
 // margin, in the browsers that draw page margin boxes.
 function stylesheet(id: TemplateId, title: string) {
+  // The faces Preferences chose; headings are in the heading face, which is the body's unless chosen otherwise.
+  const sansCss = cssFamily(bodyFont()), serifCss = cssFamily(headingFont()), monoCss = cssFamily(monoFont())
   const k = skinOf(id, 'png'), social = id === 'social', tech = id === 'tech', minimal = id === 'minimal'
   const width = tech ? '58em' : social ? '40em' : '46em', size = tech ? 15 : social ? 17 : 16
-  const heads = k.serif ? `font-family:${serifCss};` : ''
+  const heads = `font-family:${serifCss};`
   const tokens = Object.keys(codeColors).map(kind => `.tk-${kind}{color:${codeInk(kind as Kind, k.look)}` +
     `${kind === 'comment' ? ';font-style:italic' : ''}}`).join('')
   const rule = k.h1 === 'accent' ? `h1{border-bottom:2px solid ${k.accent};padding-bottom:.3em}` +
@@ -51,7 +51,7 @@ function stylesheet(id: TemplateId, title: string) {
   const ground = social ? 'background:radial-gradient(rgba(110,84,40,.10) 1px,transparent 1.2px) 0 0/9px 9px,' +
     'radial-gradient(rgba(110,84,40,.07) 1px,transparent 1.2px) 4px 5px/13px 13px,#E6DCC6;' : `background:${k.paper};`
   const margins = id === 'editorial' || tech ? `@page{@top-center{content:${cssString(title)};` +
-    `font:11px ${heads ? serifCss : sansCss};color:${k.muted}}@bottom-center{content:counter(page) " / " ` +
+    `font:11px ${serifCss};color:${k.muted}}@bottom-center{content:counter(page) " / " ` +
     `counter(pages);font:11px ${sansCss};color:${k.muted}}}` +
     (id === 'editorial' ? '@page:first{@top-center{content:none}}' : '') : ''
   const base = ':root{color-scheme:light}' + `body{margin:0 auto;max-width:${width};` +
@@ -205,7 +205,12 @@ export function renderText(nodes: Node[]) { const lines: string[] = []
 // The nodes of a snapshot, read in a copy of their own that is let go at once.
 export function snapshotNodes(source: string, path = ''): Node[] {
   const copy = createDocument(source, path, true)
-  try { return copy.editor.doc.content ?? [] } finally { copy.dispose() }
+  try { return statics(copy.editor.doc.content ?? [], raw => copy.picture(raw)) } finally { copy.dispose() }
+}
+// A block of HTML becomes the blocks it draws, so every format writes it as it shows, and nothing of it runs.
+function statics(nodes: Node[], picture: (src: string) => Record<string, unknown>): Node[] {
+  return nodes.flatMap(n => n.type === 'htmlBlock' ? htmlNodes(parseHtml(String(n.attrs?.source ?? '')), picture) :
+    n.content ? [{ ...n, content: statics(n.content, picture) }] : [n])
 }
 const labels: Record<Format, [string, string]> = { pdf: ['PDF', 'PDF'], png: ['长图', 'long image'],
   html: ['HTML', 'HTML'], txt: ['纯文本', 'plain text'] }

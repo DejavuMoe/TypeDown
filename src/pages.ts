@@ -1,11 +1,11 @@
 import { Buffer } from 'buffer'; import { mkdir, readFile, stat, unlink, writeFile } from 'fs/promises'
 import { isAbsolute, join } from 'path'; import process from 'process'; import { fileURLToPath } from 'url'
 import { OffscreenCanvas, platform, type CanvasRenderingContext2D as Context } from 'nsh'
-import type { RichNodeJSON as Node } from 'nsh/base'; import { t } from './commands'
+import type { RichNodeJSON as Node } from 'nsh/base'; import { bodyFont, headingFont, monoFont, t } from './commands'
 import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { drawMath, layoutMath, type MathBox } from './math'; import { plainNotes } from './notes'
-import { serif, type Look, type TemplateId } from './themes'
+import { type Look, type TemplateId } from './themes'
 // A document laid out on paper and drawn on a canvas: the pages of a PDF, or one long picture. Text wraps by
 // the platform's own measures, CJK at any character and other scripts at spaces, with punctuation kept off the
 // edge it may not stand at. A heading stays with what follows it, and a paragraph leaves no single line alone
@@ -54,17 +54,20 @@ const inkset = () => skin
 export function inInks<T>(dim: boolean | Skin, work: () => T) {
   inks(dim === true ? night : dim === false ? day : dim); try { return work() } finally { inks(day) } }
 const os = platform.os
-const sans = os === 'windows' ? '"Segoe UI", "Microsoft YaHei UI", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif' :
-  os === 'macos' ? '"PingFang SC", "Helvetica Neue", "Apple Color Emoji", sans-serif' :
-  '"Noto Sans CJK SC", "Noto Sans SC", "DejaVu Sans", "Noto Color Emoji", sans-serif'
-const fixed = os === 'windows' ? 'Consolas, "Microsoft YaHei UI", "Segoe UI Emoji", monospace' : os === 'macos' ?
-  'Menlo, "PingFang SC", "Apple Color Emoji", monospace' : '"DejaVu Sans Mono", "Noto Sans CJK SC", monospace'
-// Headings of the editorial templates: the serif of the Kami paper, with a CJK serif each system has to fall to.
-const roman = os === 'windows' ? serif.replace(', serif', ', SimSun, "Microsoft YaHei UI", serif') : os === 'macos' ?
-  serif.replace(', serif', ', "PingFang SC", serif') : serif.replace(', serif', ', "DejaVu Serif", serif')
+// The faces Preferences chose for the body, the headings and code, each ending in the system's CJK face and its
+// emoji, so a canvas falls to them for what the chosen face lacks.
+const tail = os === 'windows' ? '"Microsoft YaHei UI", "Segoe UI Emoji", "Segoe UI Symbol"' : os === 'macos' ?
+  '"PingFang SC", "Apple Color Emoji"' : '"Noto Sans CJK SC", "Noto Sans SC", "DejaVu Sans", "Noto Color Emoji"'
+const ended = new Map<string, string>()
+const ending = (list: string) => ended.get(list) ?? end(list)
+const end = (list: string) => { if (ended.size > 16) ended.clear()
+  const generic = /,\s*(sans-serif|serif|monospace)\s*$/.exec(list)
+  const full = generic ? list.slice(0, generic.index) + ', ' + tail + ', ' + generic[1] : list + ', ' + tail
+  ended.set(list, full); return full }
+const sans = () => ending(bodyFont()), fixed = () => ending(monoFont()), roman = () => ending(headingFont())
 type Face = { size: number; weight?: number; italic?: boolean; mono?: boolean; serif?: boolean }
 const fontOf = (f: Face) => `${f.italic ? 'italic ' : ''}${f.weight ? f.weight + ' ' : ''}${+f.size.toFixed(2)}px ` +
-  (f.mono ? fixed : f.serif ? roman : sans)
+  (f.mono ? fixed() : f.serif ? roman() : sans())
 const wide = (c: number) => c >= 0x1100 && (c <= 0x115f || c >= 0x2e80 && c <= 0xa4cf || c >= 0xac00 &&
   c <= 0xd7a3 || c >= 0xf900 && c <= 0xfaff || c >= 0xfe30 && c <= 0xfe4f || c >= 0xff00 && c <= 0xff60 ||
   c >= 0xffe0 && c <= 0xffe6 || c >= 0x1f000 && c <= 0x1faff || c >= 0x20000 && c <= 0x3fffd)
@@ -85,7 +88,7 @@ export function measure(text: string, f: Face) {
 }
 type Style = { face: Face; color: string; back?: string; under?: boolean; strike?: boolean }
 type Atom = { w: number; text?: string; style?: Style; math?: MathBox; ink?: string; space?: boolean; wide?: boolean
-  brk?: boolean; hard?: boolean; lead?: number }
+  brk?: boolean; hard?: boolean; lead?: number; back?: number }
 type Line = { atoms: Atom[]; w: number; above: number; below: number }
 export type Frame = { id: number; kind: 'quote' | 'code'; left: number; width: number; label?: string }
 export type Slab = { h: number; gap: number; frames: Frame[]; keep?: boolean; starts?: number[]; ends?: number[]
@@ -200,6 +203,9 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
       if (n.type === 'mathInline') { const tex = String(n.attrs?.tex ?? ''), set = layoutMath(tex, false, face.size)
         if (set.ok) { out.push({ w: set.box.w + 2, math: set.box, ink: color, lead: 1 }); continue }
         n = { type: 'text', text: `$${tex}$`, marks: [...n.marks ?? [], { type: 'code' }] } }
+      // The way back from a note: an arrow drawn as lines, which no face has to hold.
+      if (n.type === 'noteBack') { out.push({ w: face.size * 1.25, back: face.size, ink: muted, lead: face.size * 0.3,
+        wide: true }); continue }
       if (n.type === 'image') { const alt = String(n.attrs?.alt ?? '') || t('图片', 'Image')
         const style = styleOf([], { ...face, italic: true }, muted)
         out.push({ w: measure(`▧ ${alt}`, style.face), text: `▧ ${alt}`, style }); continue }
@@ -244,6 +250,7 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
   function drawLine(ctx: Context, line: Line, x: number, base: number) {
     let at = x; for (let i = 0; i < line.atoms.length;) { const a = line.atoms[i]
       if (a.math) { drawMath(ctx, a.math, at + (a.lead ?? 0), base, a.ink ?? ink); at += a.w; i++; continue }
+      if (a.back) { returnArrow(ctx, at + (a.lead ?? 0), base, a.back, a.ink ?? ink); at += a.w; i++; continue }
       let j = i + 1, text = a.text ?? '', w = a.w
       while (j < line.atoms.length && line.atoms[j].style === a.style && !line.atoms[j].lead) {
         text += line.atoms[j].text ?? ''; w += line.atoms[j++].w }
@@ -405,7 +412,7 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
       case 'paragraph': return text(n.content, env, { face: { size: S }, color: env.color, lh: LH,
         align: n.attrs?.textAlign, top: 0, bottom: env.tight ? S * 0.3 : S * 0.8 })
       case 'heading': { const z = S * [1.85, 1.5, 1.25, 1.1, 1, 0.95][level - 1]
-        return text(n.content, env, { face: { size: z, weight: 700, serif: skin.serif },
+        return text(n.content, env, { face: { size: z, weight: 700, serif: true },
           color: level === 6 ? muted : skin.head, lh: z * 1.34,
           align: n.attrs?.textAlign, top: S * (level <= 2 ? 1.55 : 1.2), bottom: S * (level <= 2 ? 0.8 : 0.5),
           heading: level }) }
@@ -544,23 +551,34 @@ async function render(draw: (ctx: Context) => void, width: number, height: numbe
   return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png', scale })).arrayBuffer())
 }
 export class Cancelled extends Error {}
+// A return arrow, a hook from the upper right that turns back to the left, drawn in strokes at a text size `z` on
+// the baseline `base`.
+export function returnArrow(ctx: Context, x: number, base: number, z: number, color: string) {
+  const right = x + z * 0.78, left = x + z * 0.06, top = base - z * 0.7, mid = base - z * 0.3, r = z * 0.16
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = Math.max(0.7, z * 0.075); ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(right, top); ctx.lineTo(right, mid - r)
+  ctx.arcTo(right, mid, right - r, mid, r); ctx.lineTo(left, mid); ctx.moveTo(left + z * 0.24, mid - z * 0.21)
+  ctx.lineTo(left, mid); ctx.lineTo(left + z * 0.24, mid + z * 0.21); ctx.stroke(); ctx.restore()
+}
 // The four print templates as pages: each is a sheet (the paper, its margins, a card to stand on) and a skin (inks,
 // serif or sans headings, rules, code frames), for a PDF's A4 pages or a long picture, and the words that fill its
 // running header and colophon. PDF and PNG share a template's inks; a long picture of the Editorial template
 // follows the editor onto the night page when `dim`.
 export type Format = 'pdf' | 'png'
 export type Print = { id: TemplateId; format: Format; skin: Skin; sheet: Sheet; title: string; colophon: string }
-const editorial: Omit<Skin, 'paper' | 'soft' | 'chip' | 'th' | 'fill' | 'running'> = { ink: '#1F2430', muted: '#6B6A63',
-  quiet: '#4A4E5A', border: '#E5DEC9', rule: '#D9D1B8', link: '#2B4C7E', marker: '#F1E2A4', warning: '#A5600E',
-  box: '#9C9A8E', code: '#2F3440', text: '#2B303B', check: '#2B4C7E', tick: '#FFFFFF',
-  bar: 'rgba(43, 76, 126, 0.85)', head: '#1A1F2B', accent: '#2B4C7E', serif: true, look: 'kami', air: 1.06, lh: 1.74,
+// Editorial prints deep ink #1E2229 on near-white paper, ruled in a quiet stone #E5E3DC, with one ink-blue #2B4C7E.
+const editorial: Omit<Skin, 'paper' | 'soft' | 'chip' | 'th' | 'fill' | 'running'> = { ink: '#1E2229', muted: '#696A6E',
+  quiet: '#464A52', border: '#E5E3DC', rule: '#D6D3CA', link: '#2B4C7E', marker: '#F3E6A8', warning: '#A5600E',
+  box: '#9A9A94', code: '#2A2E36', text: '#262A31', check: '#2B4C7E', tick: '#FFFFFF',
+  bar: 'rgba(43, 76, 126, 0.85)', head: '#191D24', accent: '#2B4C7E', serif: true, look: 'kami', air: 1.06, lh: 1.74,
   h1: 'tab', badge: 'quiet', wide: false, outline: false }
+const stone = { soft: '#F6F5F1', chip: '#EFEDE7', th: '#F4F3EE', fill: '#F6F5F1' }
 const parchment = { paper: '#FBF8F1', soft: '#F3EDDD', chip: '#ECE5D2', th: '#F1EBDB', fill: '#F3EDDD' }
 export function skinOf(id: TemplateId, format: Format, dim = false): Skin {
   switch (id) {
     case 'editorial': return dim && format === 'png' ? { ...night, serif: true, h1: 'tab', air: 1.06, lh: 1.74 } :
-      format === 'pdf' ? { ...editorial, paper: '#FFFFFF', soft: '#F7F3E8', chip: '#F0EAD9', th: '#F4EEDF',
-        fill: '#F7F3E8', running: true } : { ...editorial, ...parchment, running: false }
+      format === 'pdf' ? { ...editorial, ...stone, paper: '#FFFFFF', running: true } :
+        { ...editorial, ...stone, paper: '#FDFCF9', running: false }
     case 'social': return { ...editorial, ...parchment, air: 1.22, lh: 1.82, running: false }
     case 'tech': return { ink: '#15181E', muted: '#5B6370', quiet: '#3A414D', soft: '#F3F5F8', chip: '#E9EDF3',
       border: '#D5DBE3', rule: '#C5CDD8', link: '#0B5FC4', marker: '#FFF0A8', warning: '#B45309', box: '#8A93A0',

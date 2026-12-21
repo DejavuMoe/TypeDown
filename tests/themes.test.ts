@@ -5,7 +5,8 @@ import { configure, look, loadPreferences, prefs } from '../src/commands'
 import { diagramPalettes, formula, loadPele, renderMermaidSvg } from '../src/diagram'
 import { codeColors, codeInk, createHighlighter, kamiColors, monoColors } from '../src/highlight'
 import { renderMathSvg } from '../src/math'
-import { looking, looks, palettes, paperOf, schemeOf, serif, swatches, themeOf, type Appearance } from '../src/themes'
+import { looking, looks, palettes, paperOf, schemeOf, swatches, themeOf, type Appearance } from '../src/themes'
+import { BODY, MONO, SERIF, cleanFont, fontFor, presetOf } from '../src/fonts'
 
 const channel = (hex: string, at: number) => { const v = parseInt(hex.slice(at, at + 2), 16) / 255
   return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
@@ -22,10 +23,28 @@ test('Warm Paper and Charcoal Ink are the themes nsh.json is built with, and Kam
   // The signature colors of the Kami paper: parchment, deep ink, ink-blue, sand rules.
   expect(palettes.kami).toMatchObject({ background: '#FBF8F1', foreground: '#1F2430', primary: '#2B4C7E',
     border: '#E5DEC9', ring: '#2B4C7E' })
-  expect(serif.startsWith('"Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia')).toBe(true)
   expect(themeOf('kami').cssVars.light).toEqual(palettes.kami)
   expect(themeOf('light').cssVars.light).toEqual(palettes.light)
   expect(themeOf('kami').cssVars.dark).toEqual(palettes.dark)
+  expect(themeOf('light', { sans: BODY, mono: MONO }).cssVars.theme).toEqual({ radius: '0.5rem', 'font-sans': BODY,
+    'font-mono': MONO })
+})
+
+test('faces: no list names a Song bitmap face, headings follow the body, and a typed list is cleaned', async () => {
+  for (const list of [BODY, MONO, SERIF]) expect(/songti|simsun|宋体/i.test(list)).toBe(false)
+  for (const file of ['src/pages.ts', 'src/export.ts', 'src/shell.tsx', 'src/themes.ts'])
+    expect(/songti|simsun/i.test(await readFile(resolve(file), 'utf8'))).toBe(false)
+  expect(BODY.startsWith('Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC"')).toBe(true)
+  expect(MONO.startsWith('"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas')).toBe(true)
+  expect([fontFor('heading', {}), fontFor('heading', { bodyFont: 'Lora, serif' })]).toEqual([BODY, 'Lora, serif'])
+  expect(fontFor('mono', { monoFont: '  ' })).toBe(MONO)
+  expect(cleanFont('Lora; color: red}, SimSun, "Noto Serif SC", serif')).toBe('Lora color red, "Noto Serif SC", serif')
+  expect([cleanFont('宋体'), cleanFont(42), cleanFont('x'.repeat(400))]).toEqual(['', '', ''])
+  expect([presetOf('heading', ''), presetOf('heading', SERIF), presetOf('body', 'Lora')]).toEqual(['default', 'serif',
+    'custom'])
+  configure({ bodyFont: 'Lora, serif', headingFont: 'SimSun' })
+  expect([prefs().bodyFont, prefs().headingFont]).toEqual(['Lora, serif', ''])
+  configure({ bodyFont: '', headingFont: '' })
 })
 
 test('every paper keeps its text readable: ink, quiet ink, accent and buttons meet WCAG contrast', () => {
