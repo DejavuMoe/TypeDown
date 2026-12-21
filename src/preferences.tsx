@@ -286,7 +286,7 @@ function About() { const info = appInfo(), version = info.version ?? '—'
       {t(`版本 ${version}`, `Version ${version}`) + (info.build ? ` (${info.build})` : '')} · NSH {NSH_VERSION}</Text>
   </View>, <View class="items-center gap-1.5 pt-2">
     <Text testID="about-credit" class="text-center text-[13px] leading-5 text-muted-foreground">{t(
-      'MIT 开源 · 图标 Kubai Line · 图表 pele · 运行时 NSH', 'Open source under MIT · Icons Kubai Line · ' +
+      'MIT 开源 · 图标 Lucide · 图表 pele · 运行时 NSH', 'Open source under MIT · Icons Lucide · ' +
       'Diagrams pele · Runtime NSH')}</Text>
     <Text class="text-center text-[13px] leading-5 text-muted-foreground">{t(
       '没有账号、遥测或云同步，文稿只保存在这台电脑上。', 'No account, telemetry or cloud sync. Your documents ' +

@@ -614,14 +614,14 @@ test('errors of the system are said in the reader’s words, with none of its nu
   }
 })
 
-test('every Kubai icon in the resources is imported once, and every imported icon is drawn somewhere', async () => {
+test('every Lucide icon in the resources is imported once, and every imported icon is drawn somewhere', async () => {
   const read = (path: string) => readFile(resolve(path), 'utf8')
-  const files = (await readdir(resolve('resources/kubai'))).filter(name => name.endsWith('.svg')).sort()
-  const imported = [...(await read('src/icons.ts')).matchAll(/from '\.\.\/resources\/kubai\/([^']+)'/g)]
+  const files = (await readdir(resolve('resources/lucide'))).filter(name => name.endsWith('.svg')).sort()
+  const imported = [...(await read('src/icons.ts')).matchAll(/from '\.\.\/resources\/lucide\/([^']+)'/g)]
     .map(match => match[1]).sort()
   expect(imported).toEqual(files)
   expect(Object.keys(icons).length).toBe(files.length)
-  expect(await readdir(resolve('resources/kubai'))).toContain('LICENSE')
+  expect(await readdir(resolve('resources/lucide'))).toContain('LICENSE')
   // An icon is drawn by a view that names it, or by a row of the files' menu.
   const views = (await Promise.all(['diagram', 'panels', 'paper', 'picture', 'preferences', 'shell']
     .map(name => read(`src/${name}.tsx`)))).join('\n'), model = await read('src/commands.ts')
@@ -638,9 +638,10 @@ test('every transition and motion of the interface stands down under reduced mot
         .toEqual([file, true])
     }
   }
-  // The icons that move: the gear turns, the folder chevron turns a quarter, the copy icon swaps with its check.
+  // No icon moves for show: the gear stays still and nothing pulses. What moves tells a state: the folder chevron
+  // turns a quarter, the copy icon swaps with its check.
   const panels = await readFile(resolve('src/panels.tsx'), 'utf8'), shell = await readFile(resolve('src/shell.tsx'), 'utf8')
-  expect([panels.includes('group-hover:rotate-[30deg]'), panels.includes('group-aria-expanded:rotate-90'),
+  expect([!/rotate-\[30deg\]|animate-pulse/.test(panels + shell), panels.includes('group-aria-expanded:rotate-90'),
     shell.includes("'scale-50 opacity-0'"), panels.includes('active:scale-[0.95]')]).toEqual([true, true, true, true])
   expect(panels).toContain("settle = 'transition duration-150 motion-reduce:transition-none'")
 })

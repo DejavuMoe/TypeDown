@@ -146,7 +146,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
 
   test(`${platform} narrow window, IME, table keys, Markdown and offline images`, async () => {
     const app = await open('../App.tsx', { platform, width: 680, height: 460, locale: 'zh-CN', reducedMotion: true })
-    for (const id of ['side', 'rich', 'menu', 'doc-title', 'do-find', 'do-source', 'do-settings', 'status']) {
+    for (const id of ['side', 'rich', 'menu', 'doc-title', 'do-outline', 'do-source', 'do-settings', 'status']) {
       const box = app.layout('id:' + id)!
       expect(box.x >= 0 && box.x + box.width <= 680 && box.y >= 0 && box.y + box.height <= 460).toBe(true)
     }

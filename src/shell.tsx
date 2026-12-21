@@ -4,7 +4,7 @@ import { Image, Scroll, Text, View, cleanup, computed, effect, signal, token, un
 import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
-import { titleBar, windowState } from 'nsh/desktop'; import { gliding, type Run } from './analysis'
+import { titleBar, windowState } from 'nsh/desktop'; import { cancelReach, gliding, type Run } from './analysis'
 import { chrome, framed } from './chrome'
 import { alive, decorate } from './live'
 import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono, monoFont, prefs, rowOf, run,
@@ -365,7 +365,7 @@ function useLinkTip(editor: Session) {
     return <View class="flex-1 bg-background">
       <Editor testID="source" accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
         language={tab.plain() ? basename(tab.path()) : "markdown"} lineNumbers={tab.plain()} folding={false} softWrap
-        autoClose={false} tabSize={2}
+        autoClose={false} tabSize={2} activeLine={false} indentGuides={false}
         fontFamily={monoFont()} fontSize={prefs().fontSize - 2} lineHeight={Math.round(prefs().fontSize * 1.5)}
         styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 72 } }}
         scrollBeyondLastLine={false} search={f.visible() ? f.search() : undefined}
@@ -410,7 +410,9 @@ function useLinkTip(editor: Session) {
   let settle: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settle))
   const relayout = () => { code.measure(); placeTable(); clearTimeout(settle)
     settle = setTimeout(() => { if (!gone) { code.measure(); placeTable() } }, 220) }
-  return <View class="flex-1" onLayout={relayout}>
+  // A wheel or a touchpad over the page is the reader's own scroll: a jump on its way lets go at once, and its
+  // later corrections do not pull the view back. The view around the editor only observes the wheel.
+  return <View class="flex-1" onLayout={relayout} onWheel={cancelReach}>
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
       accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={t('开始写作，或输入 / 插入块…',
         'Start writing, or type / for blocks…')}

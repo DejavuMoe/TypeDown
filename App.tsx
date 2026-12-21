@@ -1,11 +1,19 @@
-import { cleanup, mount } from 'nsh'; import { Application, Window } from 'nsh/desktop'
+import { cleanup, mount } from 'nsh'; import { Scrollbar } from 'nsh/base'
+import { Application, Window } from 'nsh/desktop'
 import { chrome, startChrome } from './src/chrome'; import { installCommands, mac } from './src/commands'
 import { Shell } from './src/shell'
 import { w } from './src/workspace'; import './LICENSE?url'; import './resources/LICENSE-NSH?url'
-import './resources/kubai/LICENSE?url'; import './resources/pele/LICENSE?url'
+import './resources/lucide/LICENSE?url'; import './resources/pele/LICENSE?url'
 // The window opens once its chrome is known. macOS and Windows 11 keep the system's hidden title bar; an older
 // Windows 10 and Linux get a frameless window whose rounded border, buttons and resize edges the shell draws, on the
 // paper itself, as no system material shows there.
+// The scroll bars are a thin line of ink that comes with a scroll and goes soon after: the outline already says
+// where the page is, so nothing stands beside the text at rest.
+const bar = { class: 'absolute inset-y-0 right-0 w-2.5 p-[3px]',
+  thumbClass: 'w-full rounded-full bg-foreground/25 hover:bg-foreground/40' }
+Scrollbar.setTheme({ mode: 'scrolling', motion: { idle: 900, enter: 120, exit: 320 }, minThumbLength: 36,
+  vertical: bar, horizontal: { class: 'absolute inset-x-0 bottom-0 h-2.5 p-[3px]',
+    thumbClass: 'h-full rounded-full bg-foreground/25' } })
 startChrome().then(() => mount(() => { const started = w.start(), launch = Application.launch()
   const receive = (paths: string[], cwd?: string) => started.then(() => w.receive(paths, cwd)); installCommands(w)
   receive(launch.args, launch.cwd); cleanup(Application.on('secondInstance', e => receive(e.args, e.cwd)))

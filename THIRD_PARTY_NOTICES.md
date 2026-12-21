@@ -10,11 +10,11 @@ TypeDown uses the TypeScript SDK, native desktop runtime, editor components and 
 
 The development script checks the SHA-256 of the downloaded archives against [the pinned release manifest](scripts/nsh-release.json). The desktop CLI packages the target runtime with the application. Retain the license files and any additional notices supplied by the target runtime when redistributing it.
 
-## Kubai Icons · Line
+## Lucide 1.94.0
 
-Copyright (c) 2026 Kubai087 and the Kubai Icons contributors
+Copyright (c) 2026 Lucide Icons and Contributors
 
-The interface uses 62 [Kubai Line icons](https://icons.kubai.design/docs/static/) under the [MIT License](resources/kubai/LICENSE). The SVGs in [resources/kubai](resources/kubai/) were extracted from the icon data in [@iconify-json/kubai-line 1.2.3](https://www.npmjs.com/package/@iconify-json/kubai-line/v/1.2.3). TypeDown loads these files locally and applies interface colors at render time. The application icon is the project's own asset.
+The interface uses 62 icons from [Lucide](https://lucide.dev/icons/) under the ISC License. [resources/lucide/LICENSE](resources/lucide/LICENSE) holds the ISC text and, for the icons Lucide derived from the Feather project, a second notice: the MIT License, Copyright (c) 2013-present Cole Bemis. The SVGs in [resources/lucide](resources/lucide/) were taken from the npm package [lucide-static 1.94.0](https://www.npmjs.com/package/lucide-static/v/1.94.0) under their Lucide names. TypeDown changed two things: the stroke width is set to 1.75, and the comment and the `class` attribute of each file are removed. TypeDown loads these files locally and applies interface colors at render time. The application icon is the project's own asset.
 
 ## pele 1.13.0
 
@@ -24,4 +24,4 @@ TypeDown draws Mermaid diagrams with [pele](https://github.com/obsidianmd/pele) 
 
 pele includes the `rotate-ccw` icon of [Lucide](https://lucide.dev) v1.14.0, Copyright (c) 2026 Lucide Icons and Contributors, under the ISC License. Its notice follows the MIT text in [resources/pele/LICENSE](resources/pele/LICENSE).
 
-The desktop bundles include the TypeDown, NSH, Kubai and pele license texts. Development tools such as mise and Node.js run on the build machine only.
+The desktop bundles include the TypeDown, NSH, Lucide and pele license texts. Development tools such as mise and Node.js run on the build machine only.
