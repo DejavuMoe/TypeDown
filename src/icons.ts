@@ -27,10 +27,12 @@ import codeBlock from '../resources/kubai/square-code.svg'; import strike from '
 import table from '../resources/kubai/table.svg'; import textSelect from '../resources/kubai/text-select.svg'
 import trash from '../resources/kubai/trash.svg'; import underline from '../resources/kubai/underline.svg'
 import wholeWord from '../resources/kubai/whole-word.svg'; import workflow from '../resources/kubai/workflow.svg'
-import x from '../resources/kubai/x.svg'
+import minimize from '../resources/kubai/minus.svg'; import maximize from '../resources/kubai/square.svg'
+import restore from '../resources/kubai/squares-unite.svg'; import x from '../resources/kubai/x.svg'
 export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, bulletList, caseSensitive, check,
   chevronRight, code, codeBlock, copy, download, drive, externalLink, filePlus, fileText, files, folder, folderOpen,
-  folderPlus, heading1, heading2, heading3, highlight, home, imageOff, indent, info, italic, keyboard, link, menu,
-  monitor, more, orderedList, palette, pencil, plus, quote, regex, reset, rule, search, settings, sidebar, sigma,
-  sliders, sparkles, strike, table, taskList, textSelect, trash, underline, wholeWord, workflow, x }
+  folderPlus, heading1, heading2, heading3, highlight, home, imageOff, indent, info, italic, keyboard, link, maximize,
+  menu, minimize, monitor, more, orderedList, palette, pencil, plus, quote, regex, reset, restore, rule, search,
+  settings, sidebar, sigma, sliders, sparkles, strike, table, taskList, textSelect, trash, underline, wholeWord,
+  workflow, x }
 export type IconName = keyof typeof icons

@@ -1071,8 +1071,9 @@ test('the window is quiet: the menu and the title above, nothing at the top righ
   expect([side.y, side.height, rail.y, rail.height]).toEqual([0, height, 0, height])
   expect([rail.width, Math.abs(rail.x + rail.width - width) < 0.5, page.x + page.width < rail.x + 0.5]).toEqual([232,
     true, true])
-  for (const id of ['side', 'outline-rail']) expect(app.viewStyle('id:' + id)?.borderWidths ?? [0, 0, 0, 0])
-    .toEqual([0, 0, 0, 0])
+  // The files have no rule beside them; the rail is held to the page by a hairline at its left edge alone.
+  expect(app.viewStyle('id:side')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
+  expect(app.viewStyle('id:outline-rail')?.borderWidths).toEqual([0, 0, 0, 1])
   // Top left: the menu, in the files' column (past the traffic lights on macOS), and the title in the middle of the page with nothing beside it. The
   // top right is the system's window buttons alone: no find, no source, no outline switch, no name for the rail.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
@@ -1096,6 +1097,9 @@ test('the window is quiet: the menu and the title above, nothing at the top righ
   const status = box(app, 'status'), stats = box(app, 'stats')
   expect(app.texts().some(text => /^\d+ 字 · \d+ 分钟$/.test(text))).toBe(true)
   expect(status.width - stats.width).toBeLessThan(3)
+  // The foot of the window has one baseline: the docked tools and the count's capsule both rest 12 points above it.
+  const foot = (id: string) => height - box(app, id).y - box(app, id).height
+  expect([foot('do-settings'), foot('do-sidebar'), foot('status')]).toEqual([12, 12, 12])
   expect(stats.height).toBeLessThan(30)
   expect(app.viewStyle('id:status')?.cornerRadii?.[0]).toBeGreaterThan(13)
   expect([width - (status.x + status.width), height - (status.y + status.height)].every(gap => gap > 8 && gap < 24))
@@ -1173,6 +1177,8 @@ test('folded away, the files leave a small floating bar of the same five tools i
   expect([width - (status.x + status.width), height - (status.y + status.height)].every(gap => gap > 8 && gap < 24))
     .toBe(true)
   expect(box(app, 'do-sidebar').x - box(app, 'dock').x).toBeLessThan(5)
+  // The floating bar and the count stand on the same baseline as the docked tools did.
+  expect(Math.abs(box(app, 'dock').y + box(app, 'dock').height - status.y - status.height)).toBeLessThanOrEqual(1)
   await app.press('id:do-sidebar')
   await app.waitFor('id:side')
   expect(app.shows('id:do-settings')).toBe(true)
@@ -1744,7 +1750,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.13 \(14\) · NSH \d+\.\d+\.\d+$/)
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.14 \(15\) · NSH \d+\.\d+\.\d+$/)
   expect(app.shows('id:about-link')).toBe(true)
   expect(app.accessibility('id:about-link')?.label).toBe('https://github.com/DejavuMoe/TypeDown')
   await app.press('id:prefs-shortcuts')
@@ -1879,3 +1885,79 @@ test('a PDF is drawn page by page and a long picture up to its limit, by the pla
     expect(sizes.social[0]).toBeGreaterThan(sizes.editorial[0])
     expect(sizes.social[1]).toBeGreaterThan(sizes.minimal[1])
   }), 300000)
+
+// The window of an older Windows 10 and of Linux has no frame of the system's: the app draws a rounded border, its
+// own window buttons and the edges to resize by. `frame` in storage chooses the look on any machine, as the native
+// target runs on its own OS whatever platform the test asks for.
+const framedApp = (platform: 'linux' | 'windows' | 'macos' = 'linux', frame: 'custom' | 'native' = 'custom') =>
+  open('../App.tsx', { platform, width: 1090, height: 750, locale: 'zh-CN', storage: { frame } })
+test('a frame the app draws has one soft border round rounded corners, its own window buttons in the top right corner, and eight edges to resize by', async () => {
+  const app = await framedApp()
+  await app.paste('id:rich', { text: '# 雪山\n\ntext\n\n## 山脚' })
+  await app.waitFor('id:heading-1')
+  const shell = box(app, 'shell'), rail = box(app, 'outline-rail'), page = box(app, 'rich'), side = box(app, 'side')
+  // A hairline of warm paper on all four sides and ten points of corner, and opaque paper in the sidebar.
+  expect(app.viewStyle('id:shell')?.borderWidths).toEqual([1, 1, 1, 1])
+  expect(app.viewStyle('id:shell')?.cornerRadii).toEqual([10, 10, 10, 10])
+  expect(app.viewStyle('id:side')?.backgroundColor?.endsWith('ff')).toBe(true)
+  // Three buttons as tall as the bar at the top right of the outline's rail, the close button last in the corner.
+  const buttons = ['minimize', 'maximize', 'close'].map(kind => box(app, 'window-' + kind))
+  expect(buttons.every((b, i) => b.height === 36 && b.width === 40 && b.y <= shell.y + 1 && (!i || b.x === buttons[i - 1].x + 40)))
+    .toBe(true)
+  expect(shell.x + shell.width - (buttons[2].x + buttons[2].width)).toBeLessThanOrEqual(1)
+  expect(buttons[0].x).toBeGreaterThanOrEqual(rail.x)
+  expect(['minimize', 'maximize', 'close'].map(kind => app.accessibility('id:window-' + kind)?.label)).toEqual(['最小化', '最大化', '关闭'])
+  expect(app.shows('id:window-controls')).toBe(true)
+  // The title is still in the middle of the page, as on a native frame.
+  const title = box(app, 'doc-title')
+  expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
+  // Eight invisible zones: five points wide at the sides, ten at the corners.
+  const zone = (edge: string) => box(app, 'resize-' + edge)
+  expect([zone('top').height, zone('bottom').height, zone('left').width, zone('right').width]).toEqual([5, 5, 5, 5])
+  for (const corner of ['topLeft', 'topRight', 'bottomLeft', 'bottomRight']) expect([zone(corner).width, zone(corner).height]).toEqual([10, 10])
+  expect([zone('top').y, zone('left').x, Math.abs(zone('right').x + 5 - (shell.x + shell.width)),
+    Math.abs(zone('bottom').y + 5 - (shell.y + shell.height))]).toEqual([shell.y, shell.x, 0, 0])
+  // The sidebar's bar moves the window like a title bar, and the rail's has no tutorial in it.
+  expect(side.width).toBeGreaterThan(0)
+  // With the outline away the buttons stand at the top right of the page's own bar, and the title keeps its place.
+  await app.press('id:do-outline')
+  await app.waitFor('id:outline-rail', { state: 'gone' })
+  const alone = box(app, 'rich'), near = box(app, 'window-close'), at = box(app, 'doc-title')
+  expect(shell.x + shell.width - (near.x + near.width)).toBeLessThanOrEqual(1)
+  expect(near.y).toBeLessThanOrEqual(shell.y + 1)
+  expect(Math.abs(at.x + at.width / 2 - (alone.x + alone.width / 2))).toBeLessThan(2)
+  expect(at.x + at.width).toBeLessThan(box(app, 'window-minimize').x)
+  // Preferences take the whole window, and the buttons stand in their bar.
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  expect(app.count('id:window-close')).toBe(1)
+  expect(box(app, 'window-close').x + 40 + 1).toBeGreaterThanOrEqual(shell.x + shell.width)
+  expect(app.shows('id:resize-bottomRight')).toBe(true)
+}, 120000)
+test('the system’s frame stays on macOS and a current Windows: no buttons or edges of the app’s, translucent sidebar paper', async () => {
+  for (const platform of ['macos', 'windows'] as const) {
+    const app = await framedApp(platform, 'native')
+    await app.paste('id:rich', { text: '# 雪山' })
+    await app.waitFor('id:heading-0')
+    expect([platform, ['window-controls', 'window-close', 'resize-top', 'resize-bottomRight'].some(id => app.shows('id:' + id))]).toEqual([platform, false])
+    expect(app.viewStyle('id:shell')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
+    expect(app.viewStyle('id:side')?.backgroundColor?.endsWith('e6')).toBe(true)
+  }
+  // The same app drawn with the app's frame on a Mac: either look is open to any platform.
+  const own = await framedApp('macos', 'custom')
+  await own.waitFor('id:window-close')
+  expect(own.viewStyle('id:side')?.backgroundColor?.endsWith('ff')).toBe(true)
+}, 120000)
+test('a document with no headings leaves the outline rail quiet: a faint “No outline” in its middle and no lesson', async () => {
+  const app = await launch()
+  await app.waitFor('id:outline-rail')
+  await app.waitFor('id:outline-empty')
+  expect(app.texts()).toContain('暂无大纲')
+  expect(app.texts().some(text => /输入 #|创建标题|没有大纲/.test(text))).toBe(false)
+  const rail = box(app, 'outline-rail'), note = box(app, 'outline-empty')
+  expect(Math.abs(note.x + note.width / 2 - (rail.x + rail.width / 2))).toBeLessThan(3)
+  expect(Math.abs((app.viewStyle('id:outline-empty')?.effectiveOpacity ?? 1) - 0.6)).toBeLessThan(0.05)
+  await app.paste('id:rich', { text: '# 雪山\n\ntext' })
+  await app.waitFor('id:heading-0')
+  expect(app.shows('id:outline-empty')).toBe(false)
+}, 120000)

@@ -1,17 +1,18 @@
 import { basename, extname } from 'path'
 import { Image, Scroll, Text, View, cleanup, computed, effect, signal, token, untracked, type Point, type Signal,
   type ViewRef } from 'nsh'
-import { Editor, Input, Popover, RichEditor, TitleBar, setNodeAttribute, setSuggestionOpen, setTextSelection,
+import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
-import { titleBar } from 'nsh/desktop'; import { gliding, type Run } from './analysis'
+import { titleBar, windowState } from 'nsh/desktop'; import { gliding, type Run } from './analysis'
+import { chrome, framed } from './chrome'
 import { alive, decorate } from './live'
 import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono, monoFont, prefs, rowOf, run,
   slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
-import { Action, Do, Dock, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, Rise, Sidebar, Stats, Tool, bar, card,
-  figure, minutesOf, ring, settle, tip } from './panels'
+import { Action, CONTROLS, ChromeBar, Do, Dock, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
+  Sidebar, Stats, Tool, WindowControls, card, figure, minutesOf, ring, settle, tip } from './panels'
 import { Confirm, FolderDialog, PaperMenu } from './paper'; import { Lightbox, lightbox, textWidth } from './picture'
 import { Preferences } from './preferences'; import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
@@ -465,15 +466,16 @@ function MenuButton() { let menu: ViewRef | undefined
   return <Tool icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
     view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
 } // The bar over the page. At the left the menu while the files are away; in the middle the document's name, which a
-// press lets be typed over; at the right nothing but the system's window buttons. The name is centered on the page,
-// not on what the system's window buttons leave of the bar: the space beside the name on their side is that much
-// narrower, and gives way first when the bar is short.
+// press lets be typed over; at the right nothing but the window's buttons, the system's or, in a frame the app draws,
+// its own. The name is centered on the page, not on what the buttons leave of the bar: the space beside the name on
+// their side is that much narrower, and gives way first when the bar is short.
 function Header() { const doc = () => w.active()
   const where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
-  const lean = () => (w.outlineShown() ? 0 : titleBar().right) - (w.filesShown() ? 0 : titleBar().left)
+  const right = () => chrome.custom() ? CONTROLS : titleBar().right, left = () => chrome.custom() ? 0 : titleBar().left
+  const lean = () => (w.outlineShown() ? 0 : right()) - (w.filesShown() ? 0 : left())
   const space = (by: () => number) => <View style={{ flexGrow: 1, flexShrink: 1000, flexBasis: Math.max(0, by()),
     minWidth: 6 }} />
-  return <TitleBar class={bar}>
+  return <ChromeBar>
     <View class="flex-1 flex-row items-center px-2">
       <View class="w-9 flex-row items-center"><If when={!w.filesShown()}><MenuButton /></If></View>
       {space(lean)}
@@ -490,7 +492,8 @@ function Header() { const doc = () => w.active()
       {space(() => -lean())}
       <View class="w-9" />
     </View>
-  </TitleBar>
+    <If when={chrome.custom() && !w.outlineShown() && !w.settings()}><WindowControls /></If>
+  </ChromeBar>
 } // The only thing in the window's bottom right corner: the count, which opens the numbers and the ways to see the
 // page. It belongs to the window, not to the page: with the outline open it rests at the foot of the outline's
 // column, clear of the text and the diagrams, and the count stays on one line. While the typewriter keeps the line
@@ -529,12 +532,16 @@ function Status() {
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
   const nudge = (by: number) => configure({ sideWidth: prefs().sideWidth + by })
-  return <View testID="shell" class="flex-1 flex-row bg-background">
+  effect(() => { const state = windowState(); if (state) chrome.mode.set(state.mode) })
+  // A frame the app draws has a soft border all round and rounded corners, until the window fills the screen.
+  const frame = () => framed() ? 'rounded-[10px] border border-border/90 overflow-hidden' : ''
+  // The edges to resize by lie over the border, so they stand outside the bordered shell, in a view of its size.
+  return <View class="flex-1"><View testID="shell" class={`flex-1 flex-row bg-background ${frame()}`}>
     <If when={w.filesShown()}>
-      <View testID="side" class="bg-sidebar/90" style={{ width: prefs().sideWidth }}>
-        <TitleBar class={bar}>
+      <View testID="side" class={chrome.backdrop() ? 'bg-sidebar/90' : 'bg-sidebar'} style={{ width: prefs().sideWidth }}>
+        <ChromeBar>
           <View class="flex-1 flex-row items-center px-2"><MenuButton /></View>
-        </TitleBar>
+        </ChromeBar>
         <Sidebar />
       </View>
       <View testID="splitter" role="adjustable" focusable accessibilityLabel={t('调整侧栏宽度', 'Resize sidebar')}
@@ -573,10 +580,10 @@ function Status() {
       </View>
     </View>
     <If when={w.outlineShown()}>
-      {/* The bar over the rail is empty: only the system's window buttons stand in it. Under the list is room for
-          the count, which rests at the window's corner. */}
-      <View testID="outline-rail" class="bg-background" style={{ width: RAIL, paddingBottom: 48 }}>
-        <TitleBar class={bar}><View class="flex-1" /></TitleBar>
+      {/* The bar over the rail is empty: only the window's buttons stand in it. A hairline at its left edge holds
+          it to the page. Under the list is room for the count, which rests at the window's corner. */}
+      <View testID="outline-rail" class="border-l border-border/45 bg-background" style={{ width: RAIL, paddingBottom: 48 }}>
+        <ChromeBar><View class="flex-1" /><If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar>
         <Outline />
       </View>
     </If>
@@ -598,4 +605,4 @@ function Status() {
     <Each of={asked()}>{() => <Confirm />}</Each>
     <Each of={menu()}>{() => <PaperMenu />}</Each>
     <If when={lightbox()}><Lightbox /></If>
-  </View> }
+  </View><ResizeEdges /></View> }
