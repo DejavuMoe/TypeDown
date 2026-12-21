@@ -19,7 +19,7 @@ import { contextBundle, exportDocument, type Format } from './export'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { findReference } from './notes'
-import { lightbox } from './picture'; import { isTemplate, type TemplateId } from './themes'
+import { isTemplate, type TemplateId } from './themes'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 // `middle` is where the text in the middle of the source view starts, once it was scrolled.
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
@@ -99,6 +99,7 @@ function release(view?: Mode) {
     Object.assign(state, { offset, anchor }); batch(() => { mode.set(v); refresh() })
   } // The other view opens on what this one showed: the text in the middle of the page stays in its middle.
   function changeMode() { const v = view(); if (state.composing || plain()) return; if (v.kind === 'rich') {
+      if (v.doc.syntax.shown()) { v.doc.syntax.settle(); stale = true }
       const original = snapshot(), bom = original.startsWith('\uFEFF') ? '\uFEFF' : '', index = refresh()
       const text = original.slice(bom.length).replace(/\r\n?/g, '\n'), eol = /\r\n?|\n/.exec(original)?.[0] ?? '\n'
       const start = mapCaret(index, text, v.doc.editor.selection.head ?? 0, true), seen = v.extent
@@ -119,6 +120,8 @@ function release(view?: Mode) {
   }; function changed() { const v = mode(); if (v?.kind === 'source' && v.previous && v.text !== v.initial) {
        release(v); v.previous = undefined
     }; state.serial++; dirty.set(true); stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
+  } // What was shown or put away around the caret moved the places after it, and is no edit.
+  function shifted() { stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
   }; function refresh() { const v = view()
     // A plain text file has lines to count and jump to, and no Markdown headings for the outline.
     clearTimeout(indexing); if (stale) { const made = buildIndex(v.kind === 'source' ? v.text : v.doc.editor)
@@ -152,7 +155,7 @@ function release(view?: Mode) {
     release(mode())
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName,
     deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump,
-    checkpoint, hibernate, asleep: () => asleep, plain, dispose })
+    checkpoint, hibernate, shifted, asleep: () => asleep, plain, dispose })
 }; export const home = () => { try { return homedir() || '/' } catch { return '/' } }
 const paths = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter(v => typeof v === 'string' && isAbsolute(v)).slice(0, 32) : []
@@ -216,7 +219,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
   } // Whether a menu, a card, a panel, Preferences, a picture shown whole or a field (the find bar's, a name being
   // typed in the tree or the title bar) has the keyboard. The document leaves it there.
   const held = () => !!(menuState() || confirmDialog() || panel() || settings() || finder.typing || naming() ||
-    renaming() || linkPeek() || lightbox())
+    renaming() || linkPeek())
   // Preferences cover the window and keep the document under them as it was: its caret, its scrolling and its
   // history. Closing them gives it the keyboard back. They open at the page they were left on.
   function showSettings(next: Section | null = settings() ? null : section) {
@@ -327,7 +330,11 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
   function forgetFolder(path: string) { recentFolders.update(all => all.filter(p => p !== path)); remember() }
   function clearRecentFolders() { recentFolders.set(folder() ? [folder()] : []); remember() }
   function showPanel(next: Panel) {
-    const tab = active(), path = tab.path(); if (next === 'link' && !tab.editor()) return
+    const tab = active(), path = tab.path(), page = tab.editor(); if (next === 'link' && !page) return
+    // A caret at the very end of a link, where its shown address was, is taken as in the link.
+    if (next === 'link' && page) { const { head, anchor } = page.selection
+      if (head != null && head === anchor && head > 1 && !page.isActive('link') && page.getMarkRange(head - 1, 'link'))
+        page.run(setTextSelection(head - 1)) }
     if (next === 'search' && !folder()) { next = 'folder'; notify(t('请先打开一个文件夹', 'Open a folder first')) }
     finder.close(false); compareRequest++; if (next !== 'compare') comparison.set(undefined)
     batch(() => { menuState.set(undefined); panel.set(next); if (next) settings.set(null) })

@@ -81,13 +81,15 @@ export const tip = (text: string, keys?: string) => <Tooltip class="rounded-lg b
 // transition stands down with `motion-reduce`, and the interface then moves at once.
 export const glide = 'transition duration-[130ms] motion-reduce:transition-none'
 export const settle = 'transition duration-150 motion-reduce:transition-none'
-// `plain` is for the dock: a switch that is on is told by its ink alone, and the tile comes with the pointer.
+// `plain` is for the window's tools: one look, the ink alone. On is the text's ink, off the quiet one, and no
+// tile comes under the pointer.
 export function Tool(p: { icon: IconName; label: string; id?: string; keys?: string; on?: boolean; class?: string
   text?: string; plain?: boolean; small?: boolean; view?: (node: ViewRef) => void; onPress: () => void }) {
   return <View testID={p.id} ref={p.view} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
     onPress={() => p.onPress()} class={`group cursor-pointer flex-row items-center justify-center gap-1.5
       rounded-lg ${glide} active:scale-[0.95] ${ring}
-      ${p.small ? 'size-6' : p.text ? 'h-7 px-2' : 'h-7 w-7'} ${p.on && !p.plain ? 'bg-accent' : 'hover:bg-accent'}`}>
+      ${p.small ? 'size-6' : p.text ? 'h-7 px-2' : 'h-7 w-7'}
+      ${p.plain ? '' : p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
     <Image src={icons[p.icon]} class={`${p.small ? 'size-3.5' : 'size-4'} transition duration-[160ms]
       motion-reduce:transition-none
       ${p.class ?? ''} ${p.on ? 'tint-foreground' : 'tint-muted-foreground group-hover:tint-foreground'}`} />
@@ -108,7 +110,7 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
       ${glide} active:scale-[0.96] disabled:opacity-40 ${ring} ${p.class ?? ''}
       ${p.primary ? 'border border-foreground bg-foreground hover:opacity-90' : p.danger ?
       'border border-destructive/25 bg-destructive/10 hover:bg-destructive/20' :
-      'border border-border bg-card hover:bg-accent/50'}`}>
+      'border border-border bg-background hover:bg-accent/50'}`}>
     <Text class={`text-xs font-medium ${p.primary ? 'text-background' : p.danger ? 'text-destructive' :
       'text-foreground'}`}>{p.label}</Text>
   </View>
@@ -328,7 +330,7 @@ function Files() {
             onPress={() => w.invoke(() => w.startNaming(w.folder(), true))} />
           <Tool small icon="folderOpen" id="open-folder" label={t('切换文件夹…', 'Switch Folder…')}
             onPress={() => w.openFolder()} />
-          <Tool small icon="files" id="all-files" on={prefs().showAllFiles} label={prefs().showAllFiles ?
+          <Tool small plain icon="files" id="all-files" on={prefs().showAllFiles} label={prefs().showAllFiles ?
             t('只显示 Markdown 文件', 'Show Markdown Files Only') : t('显示非 Markdown 文件', 'Show Non-Markdown Files')}
             onPress={() => w.toggleAllFiles()} />
           <Tool small icon="x" id="close-folder" label={t('退出文件夹', 'Close Folder')} onPress={() => w.closeFolder()} />
@@ -382,26 +384,11 @@ function Files() {
       </View>
     </If>
   </View>
-} // The window's four quiet tools, in the corner where the files are: the files' switch, the outline's and the
-// source's at the left, and Preferences at the other end. They sit in the foot of the sidebar; once the sidebar
-// is folded away they rest as a small floating bar in the window's corner, so none of them moves or goes.
-export function Dock(p: { floating?: boolean }) {
-  const tools = <View class="flex-row items-center">
-    <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} />
-    <Do plain id="outline" icon="indent" on={w.outlineShown()} />
-    <Do plain id="source" icon="code" on={!w.active().editor()} />
-  </View>, gear = <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()} />
-  return p.floating ? <View testID="dock" role="toolbar" accessibilityLabel={t('工具', 'Tools')}
-    style={{ backdropFilter: 'blur(14px)' }} class={`absolute bottom-3 left-3 flex-row items-center gap-1.5
-      rounded-lg border border-border/60 bg-popover/80 p-0.5 opacity-75 ${settle} hover:opacity-100`}>
-    {tools}{gear}
-  </View> : <View testID="dock" role="toolbar" accessibilityLabel={t('工具', 'Tools')}
-    class="flex-row items-center justify-between px-2.5 pb-3 pt-2">{tools}{gear}</View>
-} // The left sidebar holds the files, and the five tools at its foot.
+} // The left sidebar holds the files. Its foot is left clear for the count, which rests in the window's corner.
 export function Sidebar() {
   return <View class="flex-1">
     <Files />
-    <Dock />
+    <View class="h-12" />
   </View>
 }; export function FindBar() {
   const f = w.finder, found = () => !f.query() ? '' : (f.current() < 0 ? '' : f.current() + 1 + '/') + f.total()
@@ -565,10 +552,9 @@ export function Stats() {
       t('查找范围：', 'Looking in ') + w.folder() : t('没有匹配项', 'No matches')}</Text>}
     renderItem={e => { const hit = kind === 'search' ? hits()[+e.id] : undefined
       return <View class="flex-1 flex-row items-center gap-2">
-        <If when={kind === 'commands'}>
-          <Image src={icons.check} class={`size-3.5 tint-foreground ${e.checked ? '' : 'opacity-0'}`} />
-        </If>
-        <If when={hit} else={<Text class={label + ' flex-1 line-clamp-1'}>{e.label}</Text>}>
+        <If when={hit} else={<View class="flex-1 flex-row items-center gap-2">
+          <Text class={label + ' shrink line-clamp-1'}>{e.label}</Text>
+          <If when={e.checked}><Image src={icons.check} class="size-3.5 tint-foreground" /></If></View>}>
           <Text class="w-9 text-right text-[11px] tabular-nums text-muted-foreground" style={{ fontFamily: mono }}>
             {String((hit?.line ?? 0) + 1)}</Text>
           <Text testID={`hit-${e.id}`} class={label + ' flex-1 line-clamp-1'}>{marked(hit?.text ?? '', query())

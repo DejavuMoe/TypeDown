@@ -6,6 +6,7 @@ import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteR
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
   openNext } from './diagram'; import { FrontMatter, NoteDef, NoteRef, sizeOf } from './notes'
 import { HtmlCard } from './htmlview'; import { retire } from './live'; import { PictureView } from './picture'
+import { createSyntax, settled, syntaxMarks } from './syntax'
 export { sizeOf }; export { alive, contentSize, decorate } from './live'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
@@ -380,11 +381,22 @@ export function createDocument(source: string, path = '', readOnly = false) {
   const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front,
     htmlBlock(raw => imageAttrs(raw).src)].map(card => card.configure({ doc: key }))
   const editor: Editor = createRichEditor({ doc: tree, editable: !readOnly,
-    extensions: [typing, slash, kit, localImage, tables, origin, ...cards],
+    extensions: [typing, slash, kit, localImage, tables, origin, syntaxMarks, ...cards],
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
       new RichEditorPlugin('typedown-find').filterTransaction(tr => observe(editor, tr)),
       new RichEditorPlugin('code-highlight'), new RichEditorPlugin('typedown-reveal')] })
   bindDocument(editor, key); cacheTree(editor, tree)
+  // A run of styled text read from its Markdown, for the syntax shown at the caret: one paragraph of text, or none.
+  const inlineOf = (text: string) => { try { const read = parse(text)
+    return read.length === 1 && read[0].type === 'paragraph' ? read[0].content ?? [] : undefined
+  } catch { return undefined } }
+  const syntax = createSyntax(editor, inlineOf, pos => { try { let at = resolve(editor, pos)
+      while (at.depth > 1) at = resolve(editor, at.start - 1)
+      const id = editor.nodeAt(at.start - 1)?.attrs?.sourceIndex
+      return typeof id === 'number' ? blocks[id]?.raw : undefined
+    } catch { return undefined } })
+  const shownTree = () => { const content = richTree(editor).content!
+    return syntax.shown() ? settled(content, inlineOf) : content }
   let pendingTask: { run: () => void; timer?: ReturnType<typeof setTimeout> } | undefined
   let applyingTask = false; const flushTask = () => {
     const task = pendingTask; if (!task || applyingTask) return; pendingTask = undefined; clearTimeout(task.timer)
@@ -496,16 +508,16 @@ export function createDocument(source: string, path = '', readOnly = false) {
     }); const at = resolve(editor, from), inline = /^(?:paragraph|heading|codeBlock)$/.test(at.parent) &&
       at.start === resolve(editor, to).start && editor.nodeAt(at.start - 1)
     if (inline && at.parent === 'codeBlock') return editor.textBetween(from, to)
-    return inline ? write([{ type: 'paragraph', content: cut(inline.content ?? [], at.start) }]) :
-      serialize(cut(richTree(editor).content!, 0), false).replace(/^(?:[ \t]*\r?\n)+|\s+$/g, '')
+    return inline ? write(settled([{ type: 'paragraph', content: cut(inline.content ?? [], at.start) }], inlineOf)) :
+      serialize(cut(shownTree(), 0), false).replace(/^(?:[ \t]*\r?\n)+|\s+$/g, '')
   }; let revision = editor.revision, saved = source, live = true; function snapshot() {
-    flushTask(); flushDrafts(editor); if (revision !== editor.revision) saved = serialize(richTree(editor).content!)
+    flushTask(); flushDrafts(editor); if (revision !== editor.revision) saved = serialize(shownTree())
     revision = editor.revision; return saved
   }; // Going away, the document first stops taking anything in (its typing rules, its timers, a decoration or a
   // card's change), and only then gives its editor back.
   function dispose() { if (!live) return; live = false; retire(editor); clearTimeout(pendingTask?.timer)
     pendingTask = undefined; cacheTree(editor); try { editor.dispose() } catch { /* Already gone. */ } }
-  return { editor, snapshot, slice, setPath: (next: string) => location.set(next), dispose, alive: () => live,
+  return { editor, snapshot, slice, syntax, setPath: (next: string) => location.set(next), dispose, alive: () => live,
     picture: imageAttrs }
 } // Where a block goes in at the top level of the document: after the block around `pos`, or in place of it
 // when that is an empty paragraph.

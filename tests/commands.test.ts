@@ -104,7 +104,10 @@ test('menus and the palette read one table, and formatting keys wait for the edi
   expect(entries(w, 'view').find(item => item.label === 'Focus Mode')!.checked).toBe(true)
   configure({ language: 'zh' }, false)
   const items = palette(w)
-  expect(items.map(item => item.id)).toEqual(commands.map(row => row[1]))
+  // The palette leaves out what shapes the text under the caret: the menu, the selection's bar and the keys have it.
+  expect(items.map(item => item.id)).toEqual(commands.filter(row => !['paragraph', 'format', 'table'].includes(row[0]))
+    .map(row => row[1]))
+  expect(['bold', 'heading1', 'tableRowAfter'].filter(id => items.some(item => item.id === id))).toEqual([])
   expect(items.find(item => item.id === 'focus')).toMatchObject({ label: '专注模式', group: '视图', checked: true,
     keywords: ['Focus Mode'], shortcut: 'f8' })
   expect(t('中', 'en')).toBe('中')
@@ -381,7 +384,6 @@ test('a shortcut chosen in Preferences stands in for the default, takes its key 
   w.editing.set(true)
   const format = paperMenu(w, 'format').filter(Boolean) as NonNullable<Item>[]
   expect([format[0].keys, format.find(item => item.id === 'italic')!.keys]).toEqual(['mod+i', undefined])
-  expect(palette(w).find(item => item.id === 'bold')!.shortcut).toBe('mod+i')
   expect(entries(w, 'format')[0].shortcut).toBe('mod+i')
   // A command with several keys keeps the others when one is taken.
   setShortcut('palette', 'mod+o')
@@ -454,7 +456,10 @@ test('the menu TypeDown draws shows every command with its key, and dims what ca
   w.toggleSource()
   expect(row('view', 'source').checked).toBe(true)
   expect(off('edit')).toEqual([])
-  for (const group of ['paragraph', 'format', 'table']) expect(off(group).length).toBe(rows(group).length)
+  for (const group of ['paragraph', 'table']) expect(off(group).length).toBe(rows(group).length)
+  // A picture goes into the source as its Markdown.
+  expect(row('format', 'image').disabled).toBeFalsy()
+  expect(off('format').length).toBe(rows('format').length - 1)
 })
 
 test('a table’s handle lines its column up from a row of icons, then adds and takes away rows and columns', () => {

@@ -11,10 +11,12 @@ import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono,
   slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
-import { Action, CONTROLS, ChromeBar, Do, Dock, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
+import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Stats, Tool, WindowControls, card, figure, minutesOf, ring, settle, tip } from './panels'
-import { Confirm, FolderDialog, PaperMenu } from './paper'; import { Lightbox, lightbox, textWidth } from './picture'
-import { Preferences } from './preferences'; import { w, type Mode, type Tab as Doc } from './workspace'
+import { Confirm, FolderDialog, PaperMenu } from './paper'; import { textWidth } from './picture'
+import { Preferences } from './preferences'; import { sourceMarks } from './source'
+import { MARKER, QUIET } from './syntax'
+import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
 // The outline rail at the right, as wide as a column of headings needs.
@@ -55,9 +57,12 @@ function pageStyles(pane: Size): RichEditorStyles {
       paragraph: { ...base, marginBottom: 10 }, heading: heading(1.12), 'heading[level=1]': heading(2, true),
       'heading[level=2]': heading(1.48, true), 'heading[level=3]': heading(1.23), 'heading[level=5]': heading(1),
       'heading[level=6]': heading(0.94),
+      // The last paragraph of a quote keeps its margin inside the box, so the rule would run on below the words: as
+      // much room above them centres the words on the rule.
       blockquote: { paddingLeft: 16, borderLeftWidth: 3, borderColor: accent.slice(0, 7) + (kami ? 'CC' : '66'),
-        marginVertical: 10, ...(dim ? {} : { color: quiet }), ...(kami ? { backgroundColor: accent.slice(0, 7) + '0F',
-        paddingVertical: 4, paddingRight: 12, borderTopRightRadius: 6, borderBottomRightRadius: 6 } : {}) },
+        paddingTop: 6, marginTop: 4, marginBottom: 12, ...(dim ? {} : { color: quiet }),
+        ...(kami ? { backgroundColor: accent.slice(0, 7) + '0F', paddingTop: 14, paddingBottom: 4, paddingRight: 12,
+          borderTopRightRadius: 6, borderBottomRightRadius: 6 } : {}) },
       // Room above the code for its copy button and below it for its language, so neither covers a line.
       codeBlock: { ...fixed, paddingTop: 30, paddingBottom: 18, paddingHorizontal: 16, marginTop: 10, marginBottom: 14,
         backgroundColor: soft, borderRadius: 8 },
@@ -74,7 +79,9 @@ function pageStyles(pane: Size): RichEditorStyles {
       // Inline code is set a little smaller than the text around it, so it scales with a heading as with a line.
       code: { fontFamily: code, fontSize: '0.88em', backgroundColor: soft, borderRadius: 4, paddingHorizontal: 5,
         paddingVertical: 1.5 },
-      link: { color: accent, textDecorationLine: 'underline' } }, }
+      link: { color: accent, textDecorationLine: 'underline' },
+      // The Markdown shown around the styled text the caret is in.
+      [MARKER]: { color: quiet, fontWeight: '400', fontStyle: 'normal', textDecorationLine: 'none' } }, }
 }; type Box = { x: number; y: number; width: number; height?: number }
 type Badge = Box & { pos: number; end: number; height: number; label: string; language: string }
 // The code of a document is colored where its index finds code blocks, and each block wears a badge with its
@@ -320,16 +327,19 @@ function useLinkTip(editor: Session) {
     let box: Box | null = null; try { box = editor.coordsAtPos(found.pos) as Box | null } catch { /* Gone. */ }
     if (!box) return; const old = hover(), y = box.y + (box.height ?? 20) + 4
     if (old?.href !== found.href || old.y !== y) hover.set({ href: found.href, x: box.x, y }) }) }
-  const tip = <If when={hover()}>{h => <View testID="link-tip" class="max-w-[440px] flex-row items-center gap-1.5
-    rounded-lg border border-border bg-popover px-2 py-1 shadow-md" style={{ position: 'absolute', left: h().x,
-    top: h().y, pointerEvents: 'none' }}>
+  // One tip, which moves: the view stays while a link is under the pointer and only its place and words change,
+  // so a second link, or the same one on another line, never leaves a tip behind.
+  const at = () => hover() ?? { href: '', x: 0, y: 0 }
+  const tip = <If when={!!hover()}><View testID="link-tip" class="max-w-[440px] flex-row items-center gap-1.5
+    rounded-lg border border-border bg-popover px-2 py-1 shadow-md" style={{ position: 'absolute', left: at().x,
+    top: at().y, pointerEvents: 'none' }}>
     <Text testID="link-tip-target" class="shrink text-[11px] text-popover-foreground line-clamp-1">
-      {describeLink(h().href)}</Text>
-    <If when={/^(?:https?|mailto):/i.test(h().href.trim()) && !prefs().openLinks}>
+      {describeLink(at().href)}</Text>
+    <If when={/^(?:https?|mailto):/i.test(at().href.trim()) && !prefs().openLinks}>
       <Text testID="link-tip-off" class="text-[11px] text-muted-foreground">
         · {t('已在设置中关闭', 'Disabled in Settings')}</Text>
     </If>
-  </View>}</If>
+  </View></If>
   return { hover, tip, move, leave: () => { page = undefined; if (hover()) hover.set(undefined) } }
 } function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const { tab, view } = p, f = w.finder, on = signal<string[]>([])
@@ -362,8 +372,13 @@ function useLinkTip(editor: Session) {
       const first = range.start.line, last = range.end.line, end = last >= starts.length - 1
       view.middle = starts[(first + last) >> 1] ?? 0
       reading(starts[end ? first + Math.floor((last - first) * 0.85) : Math.min(last, first + 2)]) }
+    // The marks of Markdown are quiet in the source and a heading's words bold: read again a moment after the
+    // text changed, and carried along with it by the editor until then. A plain text file has none.
+    const drawn = signal(tab.plain() ? [] : sourceMarks(view.text)); let redraw: ReturnType<typeof setTimeout>
+    cleanup(() => clearTimeout(redraw))
     return <View class="flex-1 bg-background">
-      <Editor testID="source" accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
+      <Editor testID="source" decorations={drawn()}
+        accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
         language={tab.plain() ? basename(tab.path()) : "markdown"} lineNumbers={tab.plain()} folding={false} softWrap
         autoClose={false} tabSize={2} activeLine={false} indentGuides={false}
         fontFamily={monoFont()} fontSize={prefs().fontSize - 2} lineHeight={Math.round(prefs().fontSize * 1.5)}
@@ -380,6 +395,7 @@ function useLinkTip(editor: Session) {
           const line = (next < 0 ? starts.length : next) - 1
           view.ref.revealPosition({ line, column: at - starts[line] }, true)
         }} onChange={({ value }) => { if (view.text === value) return; view.text = value; w.changed(tab, view)
+          if (!tab.plain()) { clearTimeout(redraw); redraw = setTimeout(() => drawn.set(sourceMarks(view.text)), 160) }
         }} onSelectionChange={({ selections }) => {
           const head = selections.at(-1)?.head; if (tab.closed || view !== tab.view()) return
           view.selections = selections; moved = Date.now()
@@ -388,13 +404,22 @@ function useLinkTip(editor: Session) {
   }; const editor = view.doc.editor
   const inspect = () => { if (gone) return; frame ||= requestAnimationFrame(() => { frame = 0
       if (gone || !alive(editor) || tab.composing || tab.closed || view !== tab.view() || w.active() !== tab) return
-      const { head, anchor } = editor.selection
+      // The Markdown of the styled text the caret is in shows there, and goes when the caret leaves or the
+      // finder marks its matches.
+      syntax.sync(!f.visible()); const { head, anchor } = editor.selection
       on.set(head === anchor ? [] : marks.filter(mark => editor.isActive(mark))); caret.set(head ?? undefined)
       placeTable()
       // A jump from the outline glides to its heading. Centering the caret waits until it has landed.
       if (w.typewriter() && !gliding() && !f.visible() && head != null && head === anchor)
         view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
-  }; cleanup(editor.on('update', () => { w.changed(tab, view); inspect(); if (hover()) hover.set(undefined) }))
+  }; const syntax = view.doc.syntax; let written = false
+  // Showing the Markdown at the caret and putting it away again is no edit: the document stays as clean as it was,
+  // and only what is counted and listed from it is read again.
+  cleanup(editor.on('transaction', value => { const change = value as { origin?: string; docChanged?: boolean }
+    if (change.docChanged && change.origin !== QUIET) written = true }))
+  cleanup(editor.on('update', () => { if (written) w.changed(tab, view); else tab.shifted(); written = false
+    inspect(); if (hover()) hover.set(undefined) }))
+  effect(() => { f.visible(); inspect() })
   effect(() => { if (w.typewriter()) inspect() })
   const caret = signal<number | undefined>(editor.selection.head ?? undefined), refocus = () => view.ref?.focus()
   const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus)
@@ -465,8 +490,25 @@ function TitleInput() { const doc = w.active(), own = doc.title(), value = signa
 } // The ≡ button, which opens the menu: at the top left of the window, in the files' bar while they are shown and
 // in the page's bar once they are folded away.
 function MenuButton() { let menu: ViewRef | undefined
-  return <Tool icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
+  return <Tool plain icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
     view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
+} // The window's tools stand in one row at its top left, after the menu: the outline's switch, the source's and
+// Preferences, and last the switch of the files. In the files' bar that last one keeps to the bar's far end, where
+// the bar folds; once the files are away the row is in the page's bar and the switch closes it. Focus leaves the
+// menu alone.
+const TOOLS = 5 * 28
+function Tools(p: { side?: boolean }) {
+  return <View testID="dock" role="toolbar" accessibilityLabel={t('工具', 'Tools')}
+    class={`flex-row items-center ${p.side ? 'flex-1' : ''}`}>
+    <MenuButton />
+    <If when={!w.focus()}>
+      <Do plain id="outline" icon="indent" on={w.outlineShown()} />
+      <Do plain id="source" icon="code" on={!w.active().editor()} />
+      <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()} />
+      <If when={p.side}><View class="flex-1" /></If>
+      <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} />
+    </If>
+  </View>
 } // The bar over the page. At the left the menu while the files are away; in the middle the document's name, which a
 // press lets be typed over; at the right nothing but the window's buttons, the system's or, in a frame the app draws,
 // its own. The name is centered on the page, not on what the buttons leave of the bar: the space beside the name on
@@ -475,11 +517,13 @@ function Header() { const doc = () => w.active()
   const where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
   const right = () => chrome.custom() ? CONTROLS : titleBar().right, left = () => chrome.custom() ? 0 : titleBar().left
   const lean = () => (w.outlineShown() ? 0 : right()) - (w.filesShown() ? 0 : left())
+  // What stands at the left of the name is matched at its right, so the name stays in the middle of the page.
+  const beside = () => w.filesShown() || w.focus() ? 36 : TOOLS
   const space = (by: () => number) => <View style={{ flexGrow: 1, flexShrink: 1000, flexBasis: Math.max(0, by()),
     minWidth: 6 }} />
   return <ChromeBar>
     <View class="flex-1 flex-row items-center px-2">
-      <View class="w-9 flex-row items-center"><If when={!w.filesShown()}><MenuButton /></If></View>
+      <View class="flex-row items-center" style={{ width: beside() }}><If when={!w.filesShown()}><Tools /></If></View>
       {space(lean)}
       <If when={w.renaming()} else={<View testID="doc-title" role="button" accessibilityLabel={doc().title()}
         accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
@@ -492,18 +536,20 @@ function Header() { const doc = () => w.active()
         <Dot doc={doc()} id="dirty" />
       </View>}><TitleInput /></If>
       {space(() => -lean())}
-      <View class="w-9" />
+      <View style={{ width: beside() }} />
     </View>
     <If when={chrome.custom() && !w.outlineShown() && !w.settings()}><WindowControls /></If>
   </ChromeBar>
-} // The only thing in the window's bottom right corner: the count, which opens the numbers and the ways to see the
-// page. It belongs to the window, not to the page: with the outline open it rests at the foot of the outline's
-// column, clear of the text and the diagrams, and the count stays on one line. While the typewriter keeps the line
+} // The only thing in the window's bottom left corner: the count, which opens the numbers and the ways to see the
+// page. It belongs to the window, not to the page: with the files open it rests at the foot of their column,
+// clear of the text and the diagrams, and the count stays on one line. While the typewriter keeps the line
 // in the middle it says so, and a press on its name turns it off.
 function Status() {
   const words = () => w.active().index()?.words ?? 0
-  return <View testID="status" style={{ backdropFilter: 'blur(18px)' }} class={`absolute right-3.5 bottom-3
-    shrink-0 flex-row items-center rounded-full border border-border bg-popover/85 shadow-sm ${settle}
+  // On the files' paper it is words alone. Over the page, with the files folded away, it keeps paper of its own
+  // under it, so a line of the text that runs beneath stays apart from it.
+  return <View testID="status" class={`absolute left-3.5 bottom-3 shrink-0 flex-row items-center rounded-full
+    ${w.filesShown() ? '' : 'bg-background/85'} ${settle}
     hover:opacity-100 ${w.focus() ? 'opacity-0' : w.typewriter() ? 'opacity-90' : 'opacity-[0.68]'}`}>
     <If when={w.typewriter()}>
       <View testID="typewriter-badge" role="button" accessibilityLabel={t('关闭打字机模式', 'Turn Off Typewriter Mode')}
@@ -517,7 +563,7 @@ function Status() {
       </View>
     </If>
     <Popover open={w.panel() === 'stats'} onOpenChange={e => w.showPanel(e.open ? 'stats' : null)} placement="top"
-      align="end" offset={10} popupClass={card + ' w-64 p-3 transition duration-150 motion-reduce:transition-none'}
+      align="start" offset={10} popupClass={card + ' w-64 p-3 transition duration-150 motion-reduce:transition-none'}
       popupStartingClass="translate-y-1 opacity-0"
       trigger={<View testID="stats" role="button" accessibilityLabel={t('字数统计', 'Word Count')}
         class={`h-7 shrink-0 cursor-pointer justify-center rounded-full pr-3 ${w.typewriter() ? 'pl-1' : 'pl-3'}
@@ -540,9 +586,10 @@ function Status() {
   // The edges to resize by lie over the border, so they stand outside the bordered shell, in a view of its size.
   return <View class="flex-1"><View testID="shell" class={`flex-1 flex-row bg-background ${frame()}`}>
     <If when={w.filesShown()}>
-      <View testID="side" class={chrome.backdrop() ? 'bg-sidebar/90' : 'bg-sidebar'} style={{ width: prefs().sideWidth }}>
+      <View testID="side" class={chrome.backdrop() ? 'bg-sidebar/90' : 'bg-sidebar'}
+        style={{ width: prefs().sideWidth }}>
         <ChromeBar>
-          <View class="flex-1 flex-row items-center px-2"><MenuButton /></View>
+          <View class="flex-1 flex-row items-center px-2"><Tools side /></View>
         </ChromeBar>
         <Sidebar />
       </View>
@@ -583,14 +630,14 @@ function Status() {
     </View>
     <If when={w.outlineShown()}>
       {/* The bar over the rail is empty: only the window's buttons stand in it. A hairline at its left edge holds
-          it to the page. Under the list is room for the count, which rests at the window's corner. */}
-      <View testID="outline-rail" class="border-l border-border/45 bg-background" style={{ width: RAIL, paddingBottom: 48 }}>
-        <ChromeBar><View class="flex-1" /><If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar>
+          it to the page. */}
+      <View testID="outline-rail" class="border-l border-border/45 bg-background pb-3" style={{ width: RAIL }}>
+        <ChromeBar><View class="flex-1" />
+          <If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar>
         <Outline />
       </View>
     </If>
     <Status />
-    <If when={!w.filesShown() && !w.focus()}><Dock floating /></If>
     <If when={w.settings()}><Preferences /></If>
     <If when={w.toast()}>{toast => <View class="absolute bottom-14 items-center" style={{
       left: w.filesShown() && !w.settings() ? prefs().sideWidth : 0,
@@ -606,5 +653,4 @@ function Status() {
     <Each of={dialog()}>{kind => kind() === 'folder' ? <FolderDialog /> : <Panels />}</Each>
     <Each of={asked()}>{() => <Confirm />}</Each>
     <Each of={menu()}>{() => <PaperMenu />}</Each>
-    <If when={lightbox()}><Lightbox /></If>
   </View><ResizeEdges /></View> }

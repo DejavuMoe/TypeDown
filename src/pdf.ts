@@ -1,5 +1,8 @@
-// A PDF made of page pictures. Each page is a PNG the canvas drew, and its compressed rows go into the file as
-// they are: PDF reads PNG's own row filters (the predictor), so nothing is inflated or compressed again here.
+import { deflateSync, inflateSync } from 'zlib'
+// A PDF made of page pictures. Each page is a PNG the canvas drew on paper it painted first, so the alpha channel
+// the canvas writes says nothing. A reader would still have to take it out of every pixel on every repaint (through
+// a color space that converts), which is what makes such a file slow to scroll: it is taken out once here, and the
+// page goes in as plain 8-bit gray or RGB, in PNG's own row filters, which PDF reads.
 export type Png = { width: number; height: number; colors: number; data: Uint8Array }
 const latin = new TextEncoder()
 const fail = (message: string): never => { throw Object.assign(Error(message), { code: 'EINVAL' }) }
@@ -22,6 +25,19 @@ export function readPng(bytes: Uint8Array): Png {
   const data = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0
   for (const part of parts) { data.set(part, at); at += part.length }; return { width, height, colors, data }
 }
+// The rows of a PNG without their alpha. A row's filter works on each channel by itself, a byte against the
+// bytes one pixel before and one row above, so the bytes of the other channels stand as they are, filtered, and
+// only the alpha's leave: nothing is unfiltered, and the rows are compressed again as they were.
+function opaque(png: Png) {
+  const { width, height, colors } = png, stride = 1 + width * colors, rows = inflateSync(png.data), keep = colors - 1
+  if (rows.length !== stride * height) fail('The PNG image does not match its size.')
+  const out = new Uint8Array((1 + width * keep) * height); let to = 0
+  for (let y = 0, at = 0; y < height; y++) { out[to++] = rows[at++]
+    if (keep === 3) for (let x = 0; x < width; x++, at += 4, to += 3) {
+      out[to] = rows[at]; out[to + 1] = rows[at + 1]; out[to + 2] = rows[at + 2] }
+    else for (let x = 0; x < width; x++, at += 2) out[to++] = rows[at] }
+  return { colors: keep, data: new Uint8Array(deflateSync(out)) }
+}
 // A string for the document's information: ASCII as it is, anything else as UTF-16 with its byte order mark.
 function text(value: string) {
   if (/^[\x20-\x7e]*$/.test(value)) return '(' + value.replace(/[\\()]/g, c => '\\' + c) + ')'
@@ -39,27 +55,24 @@ export function buildPdf(pictures: Uint8Array[], meta: { title: string; width: n
     if (!stream) return put(`${id} 0 obj\n${body}\nendobj\n`)
     put(`${id} 0 obj\n${body.replace(/>>$/, `/Length ${stream.length} >>`)}\nstream\n`); put(stream)
     put('\nendstream\nendobj\n') }
-  const pages = pictures.map(readPng), w = +meta.width.toFixed(2), h = +meta.height.toFixed(2)
+  const pages = pictures.map(picture => { const png = readPng(picture)
+    return png.colors === 1 || png.colors === 3 ? png : { ...png, ...opaque(png) } })
+  const w = +meta.width.toFixed(2), h = +meta.height.toFixed(2)
   put('%PDF-1.4\n'); put(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]))
-  // Ids: 1 the catalog, 2 the page tree, 3 the information, 4 and 5 the color spaces that read RGBA and gray
-  // with alpha as plain color (the pages are opaque), then three a page: the page, its contents, its picture.
-  const kids = pages.map((_, i) => `${6 + 3 * i} 0 R`).join(' ')
+  // Ids: 1 the catalog, 2 the page tree, 3 the information, then three a page: the page, its contents, its picture.
+  const kids = pages.map((_, i) => `${4 + 3 * i} 0 R`).join(' ')
   object(1, '<< /Type /Catalog /Pages 2 0 R >>')
   object(2, `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`)
   object(3, `<< /Title ${text(meta.title)} /Creator (TypeDown) /Producer (TypeDown) /CreationDate ` +
     `(${stamp(meta.date ?? new Date())}) >>`)
-  object(4, '<< /FunctionType 4 /Domain [0 1 0 1 0 1 0 1] /Range [0 1 0 1 0 1] >>', latin.encode('{ pop }'))
-  object(5, '<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 1] >>', latin.encode('{ pop }'))
-  pages.forEach((png, i) => { const id = 6 + 3 * i
-    const space = png.colors === 4 ? '[/DeviceN [/R /G /B /A] /DeviceRGB 4 0 R]' : png.colors === 3 ?
-      '/DeviceRGB' : png.colors === 2 ? '[/DeviceN [/L /A] /DeviceGray 5 0 R]' : '/DeviceGray'
+  pages.forEach((png, i) => { const id = 4 + 3 * i
     object(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /P ${id + 2} 0 R ` +
       `>> /ProcSet [/PDF /ImageC] >> /Contents ${id + 1} 0 R >>`)
     object(id + 1, '<< >>', latin.encode(`q ${w} 0 0 ${h} 0 0 cm /P Do Q`))
-    object(id + 2, `<< /Type /XObject /Subtype /Image /Width ${png.width} /Height ${png.height} /ColorSpace ${space} ` +
-      `/BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors ${png.colors} ` +
-      `/BitsPerComponent 8 /Columns ${png.width} >> >>`, png.data) })
-  const xref = size, count = 6 + 3 * pages.length
+    object(id + 2, `<< /Type /XObject /Subtype /Image /Width ${png.width} /Height ${png.height} /ColorSpace ` +
+      `${png.colors === 3 ? '/DeviceRGB' : '/DeviceGray'} /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms ` +
+      `<< /Predictor 15 /Colors ${png.colors} /BitsPerComponent 8 /Columns ${png.width} >> >>`, png.data) })
+  const xref = size, count = 4 + 3 * pages.length
   put(`xref\n0 ${count}\n0000000000 65535 f \n` + offsets.slice(1).map(at =>
     String(at).padStart(10, '0') + ' 00000 n \n').join(''))
   put(`trailer\n<< /Size ${count} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xref}\n%%EOF\n`)

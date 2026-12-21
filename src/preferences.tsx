@@ -4,7 +4,8 @@ import mark from '../resources/icon.png'
 import { NSH_VERSION, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { icons, type IconName } from './icons'
-import { chrome } from './chrome'; import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
+import { chrome } from './chrome'
+import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
 import { Paper } from './templates'; import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
 import { w, type Section } from './workspace'
 type Command = typeof commands[number]
@@ -19,12 +20,12 @@ const hint = 'text-xs leading-[18px] text-muted-foreground'
 const column = 'w-[196px]'
 function Group(p: { title: string; id?: string; children: JSX.Element }) {
   return <View testID={p.id} class="gap-2">
-    <Text class="px-1 text-xs font-semibold text-muted-foreground">{p.title}</Text>
-    <View class="rounded-lg border border-border bg-card px-4">{p.children}</View>
+    <Text class="text-xs font-semibold text-muted-foreground">{p.title}</Text>
+    <View>{p.children}</View>
   </View>
 } // A line of a group: its name and what it means at the left, its control at the right.
 function Line(p: { label: string; note?: string; first?: boolean; children?: JSX.Element }) {
-  return <View class={`min-h-[52px] flex-row items-center gap-6 py-3 ${p.first ? '' : 'border-t border-border/70'}`}>
+  return <View class={`min-h-[52px] flex-row items-center gap-6 py-3 ${p.first ? '' : 'border-t border-border'}`}>
     <View class="flex-1 gap-1">
       <Text class="text-[13px] text-foreground">{p.label}</Text>
       <If when={p.note}><Text class={hint}>{p.note}</Text></If>
@@ -51,7 +52,7 @@ function Stepper(p: { id: string; label: string; value: number; min: number; max
     onAccessibilityAction={e => go(e.actionName === 'increment' ? p.by : -p.by)}
     onKeyDown={e => go(e.key === 'ArrowUp' || e.key === 'ArrowRight' ? p.by : e.key === 'ArrowDown' ||
       e.key === 'ArrowLeft' ? -p.by : 0)}
-    class={`h-[30px] ${column} flex-row items-center rounded-[7px] border border-border bg-card px-0.5 ${ring}`}>
+    class={`h-[30px] w-[124px] flex-row items-center rounded-[7px] border border-border bg-background px-0.5 ${ring}`}>
     {button('minus', '−', -p.by, p.value <= p.min)}
     <Text testID={p.id + '-value'} class="flex-1 text-center text-[13px] tabular-nums text-foreground">
       {`${p.value} ${p.unit}`}</Text>
@@ -105,7 +106,7 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
   const commit = () => { if (draft() !== prefs()[key]) configure({ [key]: draft() }) }
   const options: [string, string][] = [...fontPresets[p.kind].map(o => [o.id, t(o.zh, o.en)] as [string, string]),
     ['custom', t('自定义', 'Custom')]]
-  return <View class={p.first ? '' : 'border-t border-border/70'}>
+  return <View class={p.first ? '' : 'border-t border-border'}>
     <Line first label={p.label}>
       <View class={column}><Segments id={'font-' + p.kind} value={chosen()} options={options} change={id => {
         if (id === 'custom') { draft.set(fontFor(p.kind, prefs())); custom.set(true); return }
@@ -118,7 +119,7 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
         class="mb-2 h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12px] text-foreground"
         style={{ fontFamily: mono }} />
     </If>
-    <Text testID={'font-' + p.kind + '-sample'} class="mb-3 text-[15px] text-foreground line-clamp-1"
+    <Text testID={'font-' + p.kind + '-sample'} class="mb-3 text-[15px] text-muted-foreground line-clamp-1"
       style={{ fontFamily: fontFor(p.kind, prefs()) }}>
       {p.kind === 'mono' ? 'const 字 = "TypeDown"; // 0O 1lI' : t('永和九年，岁在癸丑 · TypeDown 0123',
         'The quick brown fox · 中文排版 0123')}</Text>
@@ -137,10 +138,9 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
       {themes.map(([id, name]) => { const on = () => prefs().appearance === id
         return <View testID={'theme-' + id} role="radio" accessibilityLabel={name}
           accessibilityState={{ checked: on() }} onPress={() => configure({ appearance: id })}
-          class={`min-w-[112px] flex-1 cursor-pointer gap-2 rounded-lg p-1.5 ${glide} ${on() ?
-            'bg-accent' : 'hover:bg-accent/50'} ${ring}`}>
-          <View class={`h-[84px] flex-row overflow-hidden rounded-md border-[1.5px] ${glide} ${on() ?
-            'border-foreground/70' : 'border-border'}`}>
+          class={`min-w-[112px] flex-1 cursor-pointer gap-2 rounded-lg p-1.5 ${ring}`}>
+          <View class={`h-[84px] flex-row overflow-hidden rounded-md ${glide} ${on() ?
+            'border-[1.5px] border-foreground' : 'border border-border'}`}>
             <If when={id === 'light' || id === 'kami'}><Paper look={id === 'kami' ? 'kami' : 'light'} /></If>
             <If when={id === 'system'}><Paper look={prefs().systemLight} /></If>
             <If when={id === 'dark' || id === 'system'}><Paper look="dark" /></If>
@@ -213,7 +213,7 @@ function Shortcuts() {
   const line = (row: Command, first: boolean) => {
     const id = row[1], keys = () => keysOf(row), own = () => id in prefs().keymap
     return <View testID={'shortcut-row-' + id}>
-      <View class={`min-h-10 flex-row items-center gap-3 py-1.5 ${first ? '' : 'border-t border-border/70'}`}>
+      <View class={`min-h-10 flex-row items-center gap-3 py-1.5 ${first ? '' : 'border-t border-border'}`}>
         <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{name(row)}</Text>
         <If when={recording() === id} else={<View testID={'shortcut-keys-' + id} role="button"
           accessibilityLabel={t(`修改「${name(row)}」的快捷键`, `Change the shortcut of ${name(row)}`)}
@@ -252,7 +252,7 @@ function Shortcuts() {
   }
   return [<View class="gap-2">
     <View class="flex-row items-center gap-2">
-      <View class="h-[30px] flex-1 flex-row items-center gap-2 rounded-[7px] border border-border bg-card pl-2.5">
+      <View class="h-[30px] flex-1 flex-row items-center gap-2 rounded-[7px] border border-border bg-background pl-2.5">
         <Image src={icons.search} class="size-4 tint-muted-foreground" />
         <Input testID="shortcut-search" value={query()} onChange={e => query.set(e.value)} autoCorrect={false}
           autoCapitalize="none" placeholder={t('搜索命令或按键', 'Search commands or keys')}
@@ -268,8 +268,8 @@ function Shortcuts() {
   </View>, ...menuGroups().map(group => { const rows = () => commands.filter(row => row[0] === group.id && found(row))
     return <If when={rows().length}>
       <View testID={'shortcut-group-' + group.id} class="gap-2">
-        <Text class="px-1 text-xs font-semibold text-muted-foreground">{group.label}</Text>
-        <View class="rounded-lg border border-border bg-card px-4">
+        <Text class="text-xs font-semibold text-muted-foreground">{group.label}</Text>
+        <View>
           <Each of={rows()}>{(row, i) => line(row(), i() === 0)}</Each>
         </View>
       </View>

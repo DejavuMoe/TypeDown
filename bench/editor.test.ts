@@ -164,3 +164,51 @@ test('code in 300 blocks among 100k words is colored around the view, and typing
   expect(again.length).toBe(TOKEN_LIMIT)
   console.log(`Code highlighting, ${code.length} blocks, ${text.length} UTF-16 units, milliseconds`, timings)
 }, 30000)
+
+test('the Markdown at the caret shows and goes among 3k styled paragraphs, and typing in it stays quick', () => {
+  const lines: string[] = []
+  // Where the bold words of each paragraph start in the editor.
+  const hits: { from: number }[] = []; let pos = 1
+  for (let i = 0; i < 3000; i++) { const lead = `At station ${i} the `
+    lines.push(`${lead}**last train** rolls into the _valley_ by [night](https://example.org/${i}).`)
+    hits.push({ from: pos + lead.length }); pos += lead.length + 'last train rolls into the valley by night.'.length + 2 }
+  const text = lines.join('\n\n'), timings: Record<string, number> = {}
+  const doc = createDocument(text), editor = doc.editor
+  expect(editor.textBetween(hits[2999].from, hits[2999].from + 10)).toBe('last train')
+  // The caret goes into a run far down the page and out of it again: each move reads one paragraph.
+  const moves: number[] = [], typed: number[] = []
+  for (let i = 0; i < 100; i++) {
+    const at = hits[1500 + i * 7].from + 2
+    for (const pos of [at, at - 9]) {
+      editor.run(setTextSelection(pos))
+      const t = performance.now()
+      doc.syntax.sync()
+      moves.push(performance.now() - t)
+    }
+  }
+  expect(doc.syntax.shown()).toBe(false)
+  expect(editor.undoDepth).toBe(0)
+  editor.run(setTextSelection(hits[2500].from + 2))
+  doc.syntax.sync()
+  expect(doc.syntax.shown()).toBe(true)
+  for (let i = 0; i < 100; i++) {
+    const t = performance.now()
+    editor.insertContent('x')
+    doc.syntax.sync()
+    typed.push(performance.now() - t)
+  }
+  editor.run(setTextSelection(1))
+  const start = performance.now()
+  doc.syntax.sync()
+  timings.syntaxRead = +(performance.now() - start).toFixed(3)
+  moves.sort((a, b) => a - b); typed.sort((a, b) => a - b)
+  Object.assign(timings, { syntaxMoveP50: +moves[99].toFixed(3), syntaxMoveP95: +moves[189].toFixed(3),
+    syntaxTypeP50: +typed[49].toFixed(3), syntaxTypeP95: +typed[94].toFixed(3) })
+  const saved = doc.snapshot()
+  expect(saved.includes('**la' + 'x'.repeat(100) + 'st train**')).toBe(true)
+  expect(saved.length).toBe(text.length + 100)
+  // A move or a keystroke in an open run stays well inside a frame, however long the document is.
+  expect(timings.syntaxMoveP95).toBeLessThan(8)
+  expect(timings.syntaxTypeP95).toBeLessThan(8)
+  console.log(`Markdown at the caret, ${text.length} UTF-16 units, milliseconds`, timings)
+}, 30000)

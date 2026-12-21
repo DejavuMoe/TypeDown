@@ -1,11 +1,9 @@
-import { Clipboard, Image, Text, View, cleanup, signal, windowSize } from 'nsh'
-import { Dialog, Tooltip, type RichNodeViewProps } from 'nsh/base'
+import { Clipboard, Image, Text, View, cleanup, signal } from 'nsh'
+import { Tooltip, type RichNodeViewProps } from 'nsh/base'
 import { pictureRoom, prefs, t } from './commands'; import { icons } from './icons'
 // A picture of the page. Its box takes the picture's own proportions once the picture has loaded, up to the width
 // of the text, and keeps a quiet placeholder of the same width meanwhile. A press shows it whole. A remote picture
 // is loaded only while Preferences allow it; a blocked or failed one is a small badge that names its address.
-export type Shot = { src: string; label: string; width: number; height: number }
-export const lightbox = signal<Shot>()
 export const PICTURE_WIDTH = 640
 // The width of the text in the pane that shows the page, which a picture never passes in a narrow window.
 export const textWidth = signal(668)
@@ -29,6 +27,8 @@ const nameOf = (src: string) => { const last = src.split(/[?#]/)[0].split(/[\\/]
   try { return decodeURIComponent(last) } catch { return last } }
 export function PictureView(props: RichNodeViewProps, place: (src: string) => string) {
   const failed = signal(''), learned = signal(0), copied = signal(false); let rendered: Natural | undefined
+  // The address whose size was asked for, and the one that would not tell it and is drawn to find out.
+  const unsized = signal(''); let asked = ''
   let timer: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(timer))
   async function copy(url: string) {
     if (await Clipboard.writeText(url) === 'failed') return
@@ -60,28 +60,20 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
     learned(); const known = rendered = knownSize(at), room = pictureRoom()
     const w = Number(width) || known?.width || 0, h = Number(height) || known?.height || 0
     const box = w && h ? { width: Math.min(w, room), aspectRatio: w / h } : { width: room, aspectRatio: 16 / 9 }
-    return <View testID={known ? 'picture' : 'picture-pending'} role="button" accessibilityLabel={label || nameOf(raw)}
-      accessibilityHint={t('查看大图', 'View full size')} style={{ ...box, maxWidth: '100%' }}
-      onPress={() => { if (known) lightbox.set({ src: at, label: label || nameOf(raw), width: known.width,
-        height: known.height }) }}
-      class={`self-start overflow-hidden rounded-md ${known ? 'cursor-zoom-in' : 'bg-muted/70'}`}>
-      <Image src={at} accessibilityLabel={label} style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-        onLoad={e => { rememberSize(at, e.size); const r = rendered
-          if (!r || r.width !== e.size.width || r.height !== e.size.height) learned.update(n => n + 1) }}
-        onError={() => failed.set(at)} />
+    // A picture is drawn once its proportions are known, so the host decodes it one time, for the box it stays
+    // in: drawn into a placeholder first, it would be decoded for that box and again for its own.
+    if (!(w && h) && asked !== at) { asked = at
+      Image.getSize(at).then(size => { if (rememberSize(at, size)) learned.update(n => n + 1)
+        else if (!knownSize(at)) unsized.set(at) }, () => unsized.set(at)) }
+    return <View testID={known ? 'picture' : 'picture-pending'} accessibilityLabel={label || nameOf(raw)}
+      style={{ ...box, maxWidth: '100%' }}
+      class={`self-start overflow-hidden rounded-md ${known ? '' : 'bg-muted/70'}`}>
+      <If when={!!(w && h) || unsized() === at}>
+        <Image src={at} accessibilityLabel={label} style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+          onLoad={e => { rememberSize(at, e.size); const r = rendered
+            if (!r || r.width !== e.size.width || r.height !== e.size.height) learned.update(n => n + 1) }}
+          onError={() => failed.set(at)} />
+      </If>
     </View>
   }
-}
-// The picture as large as the window lets it be, never larger than it is, with its name under it. A press
-// beside it or Escape puts it away.
-export function Lightbox() { const shot = lightbox()!, { width, height } = shot
-  const scale = () => Math.min(1, windowSize().width * 0.9 / width, (windowSize().height * 0.9 - 40) / height)
-  return <Dialog testID="lightbox" animation="fade" backdropClass="bg-black/75" accessibilityLabel={shot.label}
-    onOpenChange={e => { if (!e.open) lightbox.set(undefined) }} class="m-auto items-center gap-2.5">
-    <Image testID="lightbox-image" src={shot.src} accessibilityLabel={shot.label} style={{
-      width: Math.max(1, Math.round(shot.width * scale())), height: Math.max(1, Math.round(shot.height * scale())),
-      objectFit: 'contain' }} />
-    <Text testID="lightbox-caption" class="max-w-[640px] text-center text-xs text-white/80 line-clamp-1">
-      {shot.label}</Text>
-  </Dialog>
 }
