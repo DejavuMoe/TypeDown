@@ -11,12 +11,13 @@ import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, glid
 import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
   type Target } from './commands'
 import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, importImage, isConflict,
-  isFolder, isMarkdownFile, isMissing, listFolder, listRecoveries, listVersions, moveVersions, parentPath, pickSave,
+  isFolder, isMarkdownFile, isOpenable, isMissing, listFolder, listRecoveries, listVersions, moveVersions, parentPath,
+  pickSave,
   pictureKinds, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameStamp, saveFile, uniqueId,
   writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
 import { contextBundle, exportDocument, type Format } from './export'
 import { editorKey, openNext, pageHooks } from './diagram'
-import { createDocument, resolve, sizeOf, type MarkdownDocument } from './markdown'
+import { alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { findReference } from './notes'
 import { lightbox } from './picture'; import { isTemplate, type TemplateId } from './themes'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
@@ -45,9 +46,12 @@ type Picture = { name: string; data: Uint8Array | string }; export type Mode = R
 export type Tab = ReturnType<typeof createTab>; export type Workspace = ReturnType<typeof createWorkspace>
 const owner = (view?: Mode) => view?.kind === 'rich' ? view : view?.previous
 const rich = (text: string, path: string): Rich => ({ kind: 'rich', doc: createDocument(text, path) })
+// An editor is given back only once no view shows it: a view still on screen lets go of it as it unmounts, and the
+// document is disposed after that, never under a native view that may still lay it out or draw it.
 function release(view?: Mode) {
-  const old = owner(view); if (old?.ref) queueMicrotask(() => old.ref || old.doc.dispose());
-  else old?.doc.dispose()
+  const old = owner(view); if (!old) return; let tries = 0
+  const free = () => { if (!old.ref) old.doc.dispose(); else if (++tries < 40) setTimeout(free, 50) }
+  if (old.ref) queueMicrotask(free); else old.doc.dispose()
 }; function mapCaret(index: DocumentIndex, source: string, pos: number, toSource: boolean) {
   let cursor = 0, best = toSource ? 0 : 1; for (const run of index.runs) {
     let at = run.pos; for (const { text = '' } of run.nodes ?? [run]) {
@@ -73,10 +77,17 @@ function release(view?: Mode) {
   }; function guard() {
     const at = path(), { serial, stamp } = state, same = () => serial === state.serial && stamp === state.stamp
     return () => !state.closed && !state.composing && at === path() && same()
-  }; const title = () => path() ? basename(path()) : draftName() || t('未命名', 'Untitled'); function view() {
+  }; const title = () => path() ? basename(path()) : draftName() || t('未命名', 'Untitled')
+  // A text file that is not Markdown (code, configuration, a log) is only ever shown as its source.
+  const plain = () => !!path() && !isMarkdownFile(path())
+  function sourceOf(original: string): Source { const bom = original.startsWith('\uFEFF') ? '\uFEFF' : ''
+    const text = original.slice(bom.length).replace(/\r\n?/g, '\n'), eol = /\r\n?|\n/.exec(original)?.[0] ?? '\n'
+    return { kind: 'source', original, bom, text, eol, initial: text, start: 0, previousOffset: 0 } }
+  function view() {
     if (pending === null) throw Error('Document has not loaded.')
     // A document opens with its caret in the first block, so the outline marks that section from the start. One
     // woken from its rest gets back the caret it had.
+    if (!mode() && plain()) { mode.set(sourceOf(pending ?? '')); asleep = false } else
     if (!mode()) { const first = rich(pending ?? '', path())
       if (asleep) jumpTo(first.doc.editor, state.position); else state.position = first.doc.editor.selection.head ?? 0
       asleep = false; mode.set(first) } pending = undefined; return mode()!
@@ -87,7 +98,7 @@ function release(view?: Mode) {
     cancelReach(); stale = true; state.position = v.kind === 'rich' ? v.doc.editor.selection.head ?? 0 : v.start
     Object.assign(state, { offset, anchor }); batch(() => { mode.set(v); refresh() })
   } // The other view opens on what this one showed: the text in the middle of the page stays in its middle.
-  function changeMode() { const v = view(); if (state.composing) return; if (v.kind === 'rich') {
+  function changeMode() { const v = view(); if (state.composing || plain()) return; if (v.kind === 'rich') {
       const original = snapshot(), bom = original.startsWith('\uFEFF') ? '\uFEFF' : '', index = refresh()
       const text = original.slice(bom.length).replace(/\r\n?/g, '\n'), eol = /\r\n?|\n/.exec(original)?.[0] ?? '\n'
       const start = mapCaret(index, text, v.doc.editor.selection.head ?? 0, true), seen = v.extent
@@ -104,12 +115,14 @@ function release(view?: Mode) {
   }; function reload(source: string, next: Stamp) {
     const old = mode(); Object.assign(state, { serial: state.serial + 1, saved: source, stamp: next })
     pending = undefined; asleep = false; batch(() => { dirty.set(false); conflict.set(false); gone.set(false) })
-    switchView(rich(source, path())); release(old)
+    switchView(plain() ? sourceOf(source) : rich(source, path())); release(old)
   }; function changed() { const v = mode(); if (v?.kind === 'source' && v.previous && v.text !== v.initial) {
        release(v); v.previous = undefined
     }; state.serial++; dirty.set(true); stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
   }; function refresh() { const v = view()
-    clearTimeout(indexing); if (stale) index.set(buildIndex(v.kind === 'source' ? v.text : v.doc.editor))
+    // A plain text file has lines to count and jump to, and no Markdown headings for the outline.
+    clearTimeout(indexing); if (stale) { const made = buildIndex(v.kind === 'source' ? v.text : v.doc.editor)
+      index.set(plain() ? { ...made, headings: [] } : made) }
     if (stale) select(state.position); stale = false; return index()!
   }; function select(pos: number) {
     state.position = pos; outlineRow.set(activeHeading(index()?.headings ?? [], pos))
@@ -139,7 +152,7 @@ function release(view?: Mode) {
     release(mode())
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName,
     deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump,
-    checkpoint, hibernate, asleep: () => asleep, dispose })
+    checkpoint, hibernate, asleep: () => asleep, plain, dispose })
 }; export const home = () => { try { return homedir() || '/' } catch { return '/' } }
 const paths = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter(v => typeof v === 'string' && isAbsolute(v)).slice(0, 32) : []
@@ -235,7 +248,7 @@ export function createWorkspace(system = desktop) {
         if (!tab.path() && d.name) tab.draftName.set(d.name)
         tab.dirty.set(true); tabs.update(list => [...list, tab]); if (tab.path()) await checkDisk(tab).catch(fail)
         if (lost) { orphans++; await tab.checkpoint().catch(fail) }
-      }; const rest = kept.filter(p => !byPath(p) && isMarkdownFile(p)).map(p => createTab(null, p))
+      }; const rest = kept.filter(p => !byPath(p) && isOpenable(p)).map(p => createTab(null, p))
       tabs.update(list => [...list, ...rest])
       const restored = tabs().find(tab => tab.id === session.activeId) ?? byPath(session.active ?? '') ?? tabs()[1]
       if (restored) await activate(restored)
@@ -281,7 +294,7 @@ export function createWorkspace(system = desktop) {
   async function open(input: string) {
     const path = normalize(input); if (!input) return; if (byPath(path)) return activate(byPath(path)!)
     try { if (await isFolder(path)) return showFolder(path)
-      if (!isMarkdownFile(path)) throw Error(t('请选择 Markdown 文件', 'Choose a Markdown file'))
+      if (!isOpenable(path)) throw Error(t('请选择 Markdown 或纯文本文件', 'Choose a Markdown or plain text file'))
       const { source, stamp } = await readDocument(path), existing = byPath(path)
       if (existing) return activate(existing); add(createTab(source, path, stamp)); record(path)
     } catch (e) { if (isMissing(e)) forget(path); throw e }
@@ -299,7 +312,8 @@ export function createWorkspace(system = desktop) {
     batch(() => { folder.set(''); folders.set(new Map()); chosen.set(null); naming.set(undefined)
       namingProblem.set('') }); remember()
   } async function browse(dir = folder(), root = false) { if (!dir) return
-    const request = root ? ++rootRequest : rootRequest, list = await listFolder(dir, 1000, prefs().showHidden)
+    const request = root ? ++rootRequest : rootRequest, list = await listFolder(dir, 1000, prefs().showHidden,
+      prefs().showAllFiles, madeFolders)
       .catch(e => { if (isMissing(e)) forget(dir); if (isMissing(e) && dir === folder()) closeFolder(); throw e })
     if (request !== rootRequest) return
     batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list))
@@ -307,6 +321,8 @@ export function createWorkspace(system = desktop) {
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
     remember() } // The tree lists again what it shows, once Preferences changed which folders it keeps out.
   function rescan() { for (const dir of folders().keys()) invoke(() => browse(dir)) }
+  // Text files other than Markdown, and folders without Markdown, join the tree or leave it.
+  function toggleAllFiles() { configure({ showAllFiles: !prefs().showAllFiles }); rescan() }
   // A folder opened before leaves the list, or every one but the folder open now does. No folder is touched.
   function forgetFolder(path: string) { recentFolders.update(all => all.filter(p => p !== path)); remember() }
   function clearRecentFolders() { recentFolders.set(folder() ? [folder()] : []); remember() }
@@ -368,7 +384,8 @@ export function createWorkspace(system = desktop) {
   } async function write(tab: Tab, as: boolean) { const original = tab.path()
     const path = original && !as ? original : await pickSave(original ? basename(original) : saveName(tab))
     if (!path || tab.closed) return false
-    if (!isMarkdownFile(path)) throw Error(t('请使用 Markdown 文件扩展名', 'Use a Markdown extension'))
+    if (!isMarkdownFile(path) && !(tab.plain() && path === original))
+      throw Error(t('请使用 Markdown 文件扩展名', 'Use a Markdown extension'))
     if (byPath(path) && byPath(path) !== tab) throw Error(t('这个文件已作为另一份文稿打开',
       'The file is already open as another document'))
     const expected = path === original ? tab.stamp : await documentStamp(path)
@@ -525,12 +542,12 @@ export function createWorkspace(system = desktop) {
     const { from, to } = v.kind === 'source' ? { from: at, to: at + query.length } :
       findMatches(tab.refresh(), query).find(r => r.to > pos) ?? { from: pos, to: pos }
     tab.jump(from, to, true, 'center'); if (tab !== shown) tab.reveal = [from, to]; glow(tab, from)
-  } function glow(tab: Tab, pos: number) { const editor = tab.editor(); if (!editor) return
+  } function glow(tab: Tab, pos: number) { const editor = tab.editor(); if (!alive(editor)) return
     try { const at = resolve(editor, pos), attrs = { class: 'bg-amber-400/25' }
-      editor.setDecorations('typedown-reveal', [{ from: at.start, to: at.end, kind: 'inline', attrs }])
+      if (!decorate(editor, 'typedown-reveal', [{ from: at.start, to: at.end, kind: 'inline', attrs }])) return
     } catch { return }; setTimeout(() => { const v = tab.mode()
       // The glow fades from the editor it was put on, if the document is still open, awake and in that view.
-      if (!tab.closed && v?.kind === 'rich' && v.doc.editor === editor) editor.setDecorations('typedown-reveal', [])
+      if (!tab.closed && v?.kind === 'rich' && v.doc.editor === editor) decorate(editor, 'typedown-reveal', [])
     }, 1800) } async function image(list?: Picture[]) {
     const tab = active(), stop = () => tab.closed || tab.composing || active() !== tab
     list ??= await Promise.all((await Picker.pickFiles({ multiple: true, limit: 16, maxSize: 8 << 20,
@@ -577,11 +594,13 @@ export function createWorkspace(system = desktop) {
   function alignment() { const { textAlign } = (active().editor()?.getAttributes('paragraph') ?? {}) as {
     textAlign?: string }; return textAlign === 'center' || textAlign === 'right' ? textAlign : 'left'
   } // What the tree's menu does. A name is asked for in a card that stays open until the disk takes the name.
+  // Folders made in this session stay in the tree while they are still empty, so a new folder never vanishes.
+  const madeFolders = new Set<string>()
   async function createIn(dir: string, directory = false) { let made = ''
     const { choice } = await ask({ title: directory ? t('新建文件夹', 'New Folder') : t('新建文稿', 'New Note'),
       description: dir, primary: t('创建', 'Create'), input: '',
       placeholder: directory ? t('文件夹名称', 'Folder name') : t('文稿名称', 'Note name'),
-      act: async name => { made = await createEntry(dir, name, directory) } })
+      act: async name => { made = await createEntry(dir, name, directory); if (directory) madeFolders.add(made) } })
     if (choice !== 'primary' || !made) return
     await browse(dir); batch(() => { chosen.set(made); revealed.set(made) }); if (!directory) await open(made)
   } // A new note or folder inside the open folder is named in a row of its own in the tree, the part before the
@@ -596,7 +615,7 @@ export function createWorkspace(system = desktop) {
   } function cancelNaming() { if (!naming()) return; batch(() => { naming.set(undefined); namingProblem.set('') })
     if (!held()) active().view().ref?.focus()
   } async function finishNaming(input: string) { const at = naming(); if (!at) return; let made = ''
-    try { made = await createEntry(at.dir, input, at.directory) } catch (e) {
+    try { made = await createEntry(at.dir, input, at.directory); if (at.directory) madeFolders.add(made) } catch (e) {
       if (naming() === at) namingProblem.set(friendlyError(e)); return }
     if (naming() === at) batch(() => { naming.set(undefined); namingProblem.set('') })
     await browse(at.dir); batch(() => { chosen.set(made); revealed.set(made) }); if (!at.directory) await open(made)
@@ -606,7 +625,8 @@ export function createWorkspace(system = desktop) {
     const { choice } = await ask({ title: t(`重命名「${old}」`, `Rename “${old}”`), primary: t('重命名', 'Rename'),
       input: old, stem: target.directory ? old.length : old.length - extname(old).length, act: async name => {
         await Promise.all(within().map(tab => tab.saveTask)); to = await renameEntry(from, name) } })
-    if (choice !== 'primary' || !to || to === from) return; await moved(from, to, target.directory)
+    if (choice !== 'primary' || !to || to === from) return; if (madeFolders.delete(from)) madeFolders.add(to)
+    await moved(from, to, target.directory)
   } // The name in the title bar: a saved document's file is renamed on disk, a draft keeps the name for its
   // first save. A name that cannot be taken is said, and the title shows the name the document still has.
   async function renameActive(input: string) { const tab = active(), name = input.trim(); try {
@@ -682,7 +702,7 @@ export function createWorkspace(system = desktop) {
   } // A footnote's reference glides to its note and the note back to its reference, in the document shown.
   Object.assign(pageHooks, { jump(key: string, pos: number, select = true) {
     const tab = active(), v = tab.mode(); if (v?.kind !== 'rich' || editorKey(v.doc.editor) !== key) return
-    if (select) return tab.jump(pos, pos, true, 'center')
+    if (pos < 0 || pos > contentSize(v.doc.editor)) return; if (select) return tab.jump(pos, pos, true, 'center')
     v.ref?.scrollToPosition(pos, { block: 'center', animated: true }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
@@ -691,8 +711,9 @@ export function createWorkspace(system = desktop) {
     activate, cycle,
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFolder, closeFolder, chooseFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, forgetFolder, clearRecentFolders, showMenu,
-    held, answer, changed, toggleSource, checkDisk, reload, save, saveName, openCopy, compare, exportFile, close,
-    quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext, copyPath, perform,
+    held, answer, changed, toggleSource, toggleAllFiles, checkDisk, reload, save, saveName, openCopy, compare,
+    exportFile, close, quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext,
+    copyPath, perform,
     pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
     createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, trash, detach,
     revealInFolder: (path: string) => system.reveal(path) }

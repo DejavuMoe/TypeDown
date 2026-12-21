@@ -4,6 +4,7 @@ import { Input, Popover, insertContentAt, setTextSelection, type RichEditorSessi
   type RichNodeViewProps } from 'nsh/base'
 import { look, mono, prefs, t } from './commands'; import { icons, type IconName } from './icons'
 import { cjkFaces, renderMathSvg } from './math'; import { lookName, type Look } from './themes'
+import { alive } from './live'
 import type { TextMeasurer } from './vendor/pele.js'
 // Diagrams fenced as `mermaid` or `pele` are drawn by pele as SVG and made concrete here: every CSS variable
 // becomes the paper's own color, and nothing that could load, link or run stays in the picture. The editor and
@@ -232,7 +233,8 @@ function claim(props: RichNodeViewProps, value: string) { const o = opening
 // The attribute as the document holds it now. A node view's props follow an update a moment later, so a second
 // commit in the same turn (the field's blur, then Escape) would otherwise put the same text in again, as a change.
 function stored(props: RichNodeViewProps, attr: string) {
-  const pos = props.getPos(); return pos == null ? undefined : String(props.editor.nodeAt(pos)?.attrs?.[attr] ?? '')
+  if (!alive(props.editor)) return; try { const pos = props.getPos()
+    return pos == null ? undefined : String(props.editor.nodeAt(pos)?.attrs?.[attr] ?? '') } catch { return }
 }
 // How long typing rests before it goes into the document, and how long after opening a field ignores losing the
 // focus: the palette or the list that inserted the node gives the focus back to the page as it closes.
@@ -242,7 +244,7 @@ export const LIVE_DELAY = 150, OPEN_GRACE = 600
 // Where the caret goes as a source closes: before or after the node, and below it on a new line when the down arrow
 // leaves the last block. Escape after the last block leaves the document as it is.
 type Exit = 'before' | 'after' | 'below'
-function leave(editor: Editor, pos: number, exit: Exit, gone: boolean, inline: boolean) {
+function leave(editor: Editor, pos: number, exit: Exit, gone: boolean, inline: boolean) { if (!alive(editor)) return
   try { if (inline) editor.run(setTextSelection(exit === 'before' || gone ? pos : pos + 1))
     else if (exit === 'before') editor.run(setTextSelection(Math.max(0, pos - 1)))
     else { const after = gone ? pos : pos + 1
@@ -250,7 +252,7 @@ function leave(editor: Editor, pos: number, exit: Exit, gone: boolean, inline: b
       else if (exit === 'below') { editor.run(insertContentAt(after, { type: 'paragraph' }))
         editor.run(setTextSelection(after + 1)) } }
   } catch { /* The document changed under it. */ }
-  editor.focus()
+  try { editor.focus() } catch { /* Gone. */ }
 }
 type LiveOptions = { attr: string; clean?: (draft: string) => string; toDraft?: (value: string) => string
   keepEmpty?: boolean; inline?: boolean }
@@ -263,16 +265,20 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
   const clean = o.clean ?? ((s: string) => s.replace(/\s+$/, '')), toDraft = o.toDraft ?? ((s: string) => s)
   const open = signal(claim(props, value())), draft = signal(toDraft(value()))
   let caret = 0, opened = open() ? Date.now() : 0, timer: ReturnType<typeof setTimeout> | undefined
-  cleanup(() => clearTimeout(timer))
+  // A card that left the page (its node deleted, its document closed or resting) changes nothing any more: a timer
+  // or a draft flushed late finds it gone.
+  let unmounted = false; cleanup(() => { unmounted = true; clearTimeout(timer) })
   // A source opened and closed again unchanged stays the bytes it was read from.
   function keep() { clearTimeout(timer); const next = clean(draft()), now = stored(props, o.attr)
     if (!open() || now == null || draft() === toDraft(now) || !next && !o.keepEmpty || next === now) return
-    props.updateAttributes({ [o.attr]: next }) }
-  effect(() => { draft(); if (!untracked(open)) return; clearTimeout(timer); timer = setTimeout(keep, LIVE_DELAY) })
+    try { props.updateAttributes({ [o.attr]: next }) } catch { /* The node is gone. */ } }
+  effect(() => { draft(); if (!untracked(open)) return; clearTimeout(timer)
+    timer = setTimeout(() => unmounted || keep(), LIVE_DELAY) })
   function begin() { if (open()) return; draft.set(toDraft(value())); caret = 0; opened = Date.now(); open.set(true) }
   function done(exit?: Exit) { if (!open()) return
-    const pos = props.getPos(), gone = pos != null && !clean(draft()) && !o.keepEmpty
-    if (pos != null) { if (gone) props.deleteNode(); else keep() }
+    const pos = !unmounted && alive(props.editor) ? props.getPos() : null
+    const gone = pos != null && !clean(draft()) && !o.keepEmpty
+    if (pos != null) { if (gone) try { props.deleteNode() } catch { /* Already gone. */ } else keep() }
     open.set(false); if (exit && pos != null) leave(props.editor, pos, exit, gone, !!o.inline)
   } // The field lost the focus: the source closes, unless it has only just opened and nothing is typed yet.
   function blurred(refocus?: () => void) {

@@ -78,7 +78,8 @@ export function TemplatePicker(p: { value: TemplateId; change: (id: TemplateId) 
         accessibilityState={{ checked: on() }} onPress={() => p.change(id)}
         class={`min-w-[112px] flex-1 cursor-pointer gap-1.5 rounded-lg p-1.5 transition duration-[130ms] ${on() ?
           'bg-accent' : 'hover:bg-accent/50'} ${ring}`}>
-        <View class={`h-[116px] overflow-hidden rounded-md border-2 ${on() ? 'border-primary' : 'border-border'}`}>
+        <View class={`h-[116px] overflow-hidden rounded-md border-2 ${on() ? 'border-foreground/70' :
+          'border-border'}`}>
           <Page id={id} />
         </View>
         <Text class={`text-center text-xs ${on() ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>

@@ -42,8 +42,10 @@ export const radius = '0.5rem'
 // The theme `setTheme` is given: the light section is the paper the light appearance shows, the dark section
 // always Charcoal Ink. Kami Editorial lives in the light section, so the system's own appearance still decides
 // between it and the night page.
-export const themeOf = (paper: 'light' | 'kami') => ({ cssVars: { theme: { radius }, light: { ...palettes[paper] },
-  dark: { ...dark } } })
+// The faces chosen go in as Tailwind's `font-sans` and `font-mono`, which the app's own text is set in.
+export const themeOf = (paper: 'light' | 'kami', fonts?: { sans: string; mono: string }) => ({ cssVars: {
+  theme: { radius, ...fonts ? { 'font-sans': fonts.sans, 'font-mono': fonts.mono } : {} },
+  light: { ...palettes[paper] }, dark: { ...dark } } })
 // Which paper the editor wears: the appearance chosen, and for System the light paper preferred, over the
 // appearance the system shows.
 export type Scheme = 'light' | 'dark'
@@ -55,8 +57,6 @@ export const paperOf = (appearance: Appearance, systemLight: 'light' | 'kami'): 
   appearance === 'kami' ? 'kami' : appearance === 'system' ? systemLight : 'light'
 export const schemeOf = (appearance: Appearance): 'light' | 'dark' | 'system' =>
   appearance === 'kami' ? 'light' : appearance
-// Headings of the Kami paper are set in a CJK-aware serif, ahead of Georgia, for the editor and for every export.
-export const serif = '"Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif'
 // The miniature of a paper that Preferences draw: paper, ink, a sand rule, the accent and a tint for code and
 // table heads, and whether its title is set in serif.
 export type Swatch = { paper: string; ink: string; rule: string; accent: string; tint: string; serif: boolean }
@@ -75,10 +75,10 @@ export type Template = { id: TemplateId; zh: string; en: string; aboutZh: string
   // The colors of the miniature that stands for the template in the Export sheet.
   frame?: string }
 export const templates: Record<TemplateId, Template> = {
-  editorial: { id: 'editorial', zh: '纸墨长文', en: 'Editorial', aboutZh: '书页般的长文：暖纸、宋体标题、墨蓝细线，PDF 带页眉页码。',
-    aboutEn: 'Book-like essays: warm paper, serif headings, ink-blue rules; PDF gets a running header and ' +
+  editorial: { id: 'editorial', zh: '纸墨长文', en: 'Editorial', aboutZh: '书页般的长文：近白纸面、深墨正文、墨蓝细线，PDF 带页眉页码。',
+    aboutEn: 'Book-like essays: near-white paper, deep ink, ink-blue rules; PDF gets a running header and ' +
       'page numbers.',
-    swatch: { paper: '#FBF8F1', ink: '#1F2430', rule: '#E5DEC9', accent: '#2B4C7E', tint: '#F1EBDB', serif: true } },
+    swatch: { paper: '#FDFCF9', ink: '#1E2229', rule: '#E5E3DC', accent: '#2B4C7E', tint: '#F3F1EC', serif: true } },
   tech: { id: 'tech', zh: '技术文档', en: 'Tech Spec', aboutZh: '清爽的白纸与紧凑层级：整宽表格、带语言徽标的代码块。',
     aboutEn: 'Crisp paper and a dense hierarchy: full-width tables and code blocks with language badges.',
     swatch: { paper: '#FFFFFF', ink: '#15181E', rule: '#D5DBE3', accent: '#0B5FC4', tint: '#EDF2F9', serif: false } },

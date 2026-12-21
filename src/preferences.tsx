@@ -6,6 +6,7 @@ import { NSH_VERSION, canonical, commands, configure, keysOf, mac, menuGroups, m
 import { listVersions } from './disk'; import { icons, type IconName } from './icons'
 import { Action, Segments, Tool, bar, ring } from './panels'
 import { Paper, TemplatePicker, chooseTemplate } from './templates'
+import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
 import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
@@ -66,6 +67,13 @@ function General() { const versions = signal<number>(), path = w.active().path()
       <Toggle id="show-hidden" label={t('显示隐藏与构建目录', 'Show Hidden and Build Folders')} on={prefs().showHidden}
         change={() => { configure({ showHidden: !prefs().showHidden }); w.invoke(() => w.rescan()) }} />
     </Line>
+    <Line label={t('显示非 Markdown 文件', 'Show Non-Markdown Files')} note={t('默认只列出 Markdown 文件和含有 Markdown ' +
+      '的文件夹（向下查找六层）。开启后也列出代码、配置等纯文本文件，它们只以源码模式打开。', 'By default the sidebar lists ' +
+      'Markdown files and the folders that hold some, six levels down. When on, it lists plain text files such as ' +
+      'code and configuration too, which open in Source Mode only.')}>
+      <Toggle id="show-all-files" label={t('显示非 Markdown 文件', 'Show Non-Markdown Files')} on={prefs().showAllFiles}
+        change={() => w.toggleAllFiles()} />
+    </Line>
   </Group>, <Group id="history" title={t('本地历史', 'Local History')}>
     <Prose>{t('每次保存都会在本机为文稿留一个版本，最多 100 个；超过 10 个后，90 天前的版本会被清理。未保存的编辑约每秒' +
       '写入恢复草稿，意外退出后再次打开即可找回。这些数据只存在这台电脑上。', 'Each save keeps a version of the document ' +
@@ -76,6 +84,33 @@ function General() { const versions = signal<number>(), path = w.active().path()
         onPress={() => run(w, 'versions')} />
     </Line>
   </Group>]
+} // A face of the document: a preset, or a family list typed in, which goes in once Return is pressed or the field
+// is left. A line in that face shows what it looks like.
+const fontKeys = { body: 'bodyFont', heading: 'headingFont', mono: 'monoFont' } as const
+function FontLine(p: { kind: FontKind; label: string; note: string; first?: boolean }) {
+  const key = fontKeys[p.kind], custom = signal(presetOf(p.kind, prefs()[key]) === 'custom')
+  const chosen = () => custom() ? 'custom' : presetOf(p.kind, prefs()[key]), draft = signal(prefs()[key])
+  const commit = () => { if (draft() !== prefs()[key]) configure({ [key]: draft() }) }
+  const options: [string, string][] = [...fontPresets[p.kind].map(o => [o.id, t(o.zh, o.en)] as [string, string]),
+    ['custom', t('自定义', 'Custom')]]
+  return <View class={p.first ? '' : 'border-t border-border/70'}>
+    <Line first label={p.label} note={p.note}>
+      <View class="w-[360px] shrink"><Segments id={'font-' + p.kind} value={chosen()} options={options} change={id => {
+        if (id === 'custom') { draft.set(fontFor(p.kind, prefs())); custom.set(true); return }
+        custom.set(false); configure({ [key]: fontPresets[p.kind].find(o => o.id === id)?.value ?? '' }) }} /></View>
+    </Line>
+    <If when={chosen() === 'custom'}>
+      <Input testID={'font-' + p.kind + '-input'} value={draft()} autoCorrect={false} autoCapitalize="none"
+        accessibilityLabel={p.label} placeholder={'Inter, "PingFang SC", sans-serif'}
+        onChange={e => draft.set(e.value)} onSubmit={commit} onBlur={commit}
+        class="mb-2 h-8 rounded-lg border border-input bg-background px-2.5 text-[12px] text-foreground"
+        style={{ fontFamily: mono }} />
+    </If>
+    <Text testID={'font-' + p.kind + '-sample'} class="mb-3 text-[15px] text-foreground line-clamp-1"
+      style={{ fontFamily: fontFor(p.kind, prefs()), fontWeight: p.kind === 'heading' ? '700' : '400' }}>
+      {p.kind === 'mono' ? 'const 字 = "TypeDown"; // 0O 1lI' : t('永和九年，岁在癸丑 · TypeDown 0123',
+        'The quick brown fox · 中文排版 0123')}</Text>
+  </View>
 } function Appearance() {
   // The papers the page can be written on, each as a small sheet of itself. System pairs the light paper chosen
   // below it with Charcoal Ink.
@@ -130,6 +165,12 @@ function General() { const versions = signal<number>(), path = w.active().path()
       <View class="w-60"><Segments id="line" value={height()} change={id => configure({ lineHeight:
         heights.find(([key]) => key === id)![1] })} options={heights.map(([id, , name]) => [id, name])} /></View>
     </Line>
+  </Group>, <Group id="fonts" title={t('字体', 'Fonts')}>
+    <FontLine first kind="body" label={t('正文字体', 'Body')} note={t('正文、界面文字与所有导出。',
+      'The page, the app and every export.')} />
+    <FontLine kind="heading" label={t('标题字体', 'Headings')} note={t('默认跟随正文字体。', 'Follows the body unless set.')} />
+    <FontLine kind="mono" label={t('代码字体', 'Code')} note={t('代码块、行内代码和源码模式。',
+      'Code blocks, inline code and Source Mode.')} />
   </Group>, <Group title={t('动态效果', 'Motion')}>
     <Line first label={t('减少动态效果', 'Reduce Motion')} note={t('跟随系统的辅助功能设置。开启后，淡入、指示器滑动和平滑' +
       '滚动都会停用，界面立即到位。', 'Follows the system’s accessibility setting. When on, fades, sliding indicators ' +

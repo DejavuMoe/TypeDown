@@ -1,4 +1,5 @@
 import { expect, test } from 'nsh/test'
+import { configure } from '../src/commands'
 import { loadPele } from '../src/diagram'
 import { exportDocument, renderHtml, snapshotNodes } from '../src/export'
 import { A4, LONG, column, colophonOf, inInks, layout, night, paginate, paint, printOf, sheetOf, skinOf,
@@ -35,16 +36,18 @@ function drawn(print: Print, index = 0, text = sample, foot = '1 / 1') {
   inInks(print.skin, () => paint(ctx, list[index], sheet, { text: foot }, print.skin.running && index > 0 ?
     print.title : undefined))
   return { pages: list.length, fonts: of('font').map(c => String(c[0])), fills: of('fillStyle').map(c => String(c[0])),
-    rects: of('fillRect') as number[][], texts: of('fillText').map(c => String(c[0])), round: of('roundRect') }
+    rects: of('fillRect') as number[][], texts: of('fillText').map(c => String(c[0])), round: of('roundRect'),
+    arcs: of('arcTo') }
 }
 
 test('there are four templates, each with a sheet and a skin for PDF pages and for a long picture', () => {
   expect(templateIds).toEqual(['editorial', 'tech', 'social', 'minimal'])
   expect(templateIds.map(id => [templates[id].zh, templates[id].en])).toEqual([['纸墨长文', 'Editorial'],
     ['技术文档', 'Tech Spec'], ['分享长图', 'Social Card'], ['极简打印', 'Minimal Print']])
-  // Editorial: parchment for a picture and a page of HTML, white paper for the printer.
+  // Editorial: near-white paper for a picture and a page of HTML, white for the printer, deep ink and stone rules.
   expect([skinOf('editorial', 'png').paper, skinOf('editorial', 'pdf').paper, skinOf('editorial', 'png').accent])
-    .toEqual(['#FBF8F1', '#FFFFFF', '#2B4C7E'])
+    .toEqual(['#FDFCF9', '#FFFFFF', '#2B4C7E'])
+  expect([skinOf('editorial', 'pdf').ink, skinOf('editorial', 'pdf').border]).toEqual(['#1E2229', '#E5E3DC'])
   expect([skinOf('minimal', 'pdf').paper, skinOf('minimal', 'png').paper, skinOf('minimal', 'pdf').ink]).toEqual([
     '#FFFFFF', '#FFFFFF', '#111111'])
   expect([sheetOf('editorial', 'pdf'), sheetOf('tech', 'pdf'), sheetOf('minimal', 'pdf')].map(s => [s.width, s.height]))
@@ -63,20 +66,26 @@ test('there are four templates, each with a sheet and a skin for PDF pages and f
     .toEqual([true, ''])
 })
 
-test('Editorial sets serif headings in ink-blue rules, a running header from the second page, and the page number', () => {
+test('Editorial sets headings in the heading face over ink-blue rules, a running header from the second page, and the page number', () => {
   const print = printOf('editorial', 'pdf', { title: '季度笔记' }), first = drawn(print, 0), second = drawn(print, 1, sample, '2 / 3')
   expect(first.pages).toBeGreaterThan(1)
-  expect(first.fonts.some(f => f.includes('Songti SC') && f.includes('Georgia'))).toBe(true)
+  expect(first.fonts.some(f => /songti|simsun/i.test(f))).toBe(false)
+  expect(first.fonts.some(f => f.startsWith('700 ') && f.includes('Inter, -apple-system'))).toBe(true)
   // The title's tab and the quote's rail are the accent; a hairline of sand rules the heading.
   expect(first.fills).toContain('#2B4C7E'); expect(first.fills).toContain('rgba(43, 76, 126, 0.85)')
-  expect(first.fills).toContain('#E5DEC9'); expect(first.fills).toContain('#FFFFFF')
+  expect(first.fills).toContain('#E5E3DC'); expect(first.fills).toContain('#FFFFFF')
   expect(first.texts).toContain('1 / 1'); expect(first.texts).not.toContain('季度笔记')
   expect(second.texts).toContain('季度笔记'); expect(second.texts).toContain('2 / 3')
-  // Body text stays in the sans; only headings are serif.
-  const body = first.fonts.filter(f => !f.includes('Songti SC'))
-  expect(body.length).toBeGreaterThan(0)
+  // A heading face chosen in Preferences draws the headings, and the body keeps its own.
+  configure({ headingFont: 'Georgia, serif' })
+  const chosen = drawn(printOf('editorial', 'pdf', { title: 'T' }))
+  expect(chosen.fonts.some(f => f.startsWith('700 ') && f.includes('Georgia'))).toBe(true)
+  expect(chosen.fonts.some(f => !f.includes('Georgia') && f.includes('Inter'))).toBe(true)
+  configure({ headingFont: '' })
   const png = drawn(printOf('editorial', 'png', { title: 'T' }))
-  expect([png.fills[0], png.fonts.some(f => f.includes('Songti SC'))]).toEqual(['#FBF8F1', true])
+  expect([png.fills[0], png.fonts.some(f => /songti|simsun/i.test(f))]).toEqual(['#FDFCF9', false])
+  // The note ends in a return arrow drawn in strokes, never the emoji-prone character.
+  expect([png.texts.some(s => s.includes('↩')), png.arcs.length]).toEqual([false, 1])
 })
 
 test('Tech Spec runs tight: sans headings with a heavy rule, a full-width table, and code under a language pill', () => {
@@ -130,7 +139,7 @@ test('each template exports a page that is offline, escaped, marked and carries 
   await loadPele()
   const nodes = snapshotNodes(sample), ids = new Set<string>()
   const markers: Record<TemplateId, string[]> = {
-    editorial: ['h1::after', '@top-center', '@page:first', 'font-family:"Songti SC"', 'background:#FBF8F1'],
+    editorial: ['h1::after', '@top-center', '@page:first', 'font-family:Inter, -apple-system', 'background:#FDFCF9'],
     tech: ['width:100%', 'border-radius:99px', 'border-bottom:2px solid #0B5FC4', '@bottom-center', 'background:#E8EFF9'],
     social: ['class="colophon"', 'box-shadow:', 'radial-gradient', 'border-radius:22px'],
     minimal: ['print-color-adjust:economy', 'border-bottom:2px solid #111111', 'background:none'] }
