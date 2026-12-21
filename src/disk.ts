@@ -303,6 +303,12 @@ export async function importImage(document: string, source: Uint8Array | string,
 // slashes, under a name that carries the time so that no two shots meet.
 export async function stashImage(source: Uint8Array | string, name = '', base = process.dataDir ?? process.cacheDir) {
   const { bytes, kind, stem } = await read(source, name), dir = tempImages(base)
+  // The same picture pasted again is the file it was kept in, whenever that was: the last few of its name are read.
+  const kept = (await readdir(dir).catch(() => [] as string[])).filter(file => file.startsWith(stem + '-') &&
+    file.endsWith(kind) && /^\d{8}-\d{6}(-\d+)?$/.test(file.slice(stem.length + 1, -kind.length))).sort().slice(-8)
+  for (const file of kept.reverse()) { const path = join(dir, file), info = await lstat(path).catch(missing)
+    if (info?.isFile() && info.size === bytes.length && Buffer.from((await stable(path)).bytes).toString('base64')
+      === Buffer.from(bytes).toString('base64')) return path.replace(/\\/g, '/') }
   const file = await place(dir, bytes, `${stem}-${stampOf()}`, kind, 'temp-images')
   return join(dir, file).replace(/\\/g, '/')
 }
