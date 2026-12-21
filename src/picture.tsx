@@ -1,9 +1,12 @@
-import { Clipboard, Image, Text, View, cleanup, signal } from 'nsh'
-import { Tooltip, type RichNodeViewProps } from 'nsh/base'
-import { pictureRoom, prefs, t } from './commands'; import { icons } from './icons'
+import { Clipboard, Image, Overlay, Text, View, cleanup, effect, keymap, signal, untracked, type ViewRef } from 'nsh'
+import { Input, Tooltip, setTextSelection, type RichNodeViewProps } from 'nsh/base'
+import { mono, pictureRoom, prefs, t } from './commands'; import { icons } from './icons'
+import { alive } from './live'
 // A picture of the page. Its box takes the picture's own proportions once the picture has loaded, up to the width
-// of the text, and keeps a quiet placeholder of the same width meanwhile. A press shows it whole. A remote picture
-// is loaded only while Preferences allow it; a blocked or failed one is a small badge that names its address.
+// of the text, and keeps a quiet placeholder of the same width meanwhile. A remote picture is loaded only while
+// Preferences allow it; a blocked or failed one is a small badge that names its address. A press on either shows
+// its Markdown on a small card under it, to be typed over: nothing on the page moves, and Return, Escape or a
+// press elsewhere puts the card away with what was typed read as the picture it names.
 export const PICTURE_WIDTH = 640
 // The width of the text in the pane that shows the page, which a picture never passes in a narrow window.
 export const textWidth = signal(668)
@@ -23,6 +26,9 @@ export function rememberSize(src: string, size: Natural) { const old = pictureSi
   pictureSizes.delete(src); pictureSizes.set(src, { width: size.width, height: size.height })
   for (const key of pictureSizes.keys()) if (pictureSizes.size > PICTURE_SIZES) pictureSizes.delete(key); else break
   return true }
+// The Markdown of a picture: its description, its address (in angle brackets when it holds a space or a
+// bracket) and its title.
+const written = /^!\[((?:[^\[\]\\]|\\.)*)\]\(\s*(?:<([^<>\n]*)>|([^\s()]*))(?:\s+"((?:[^"\\]|\\.)*)")?\s*\)$/
 const nameOf = (src: string) => { const last = src.split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).at(-1) ?? src
   try { return decodeURIComponent(last) } catch { return last } }
 export function PictureView(props: RichNodeViewProps, place: (src: string) => string) {
@@ -30,6 +36,36 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
   // The address whose size was asked for, and the one that would not tell it and is drawn to find out.
   const unsized = signal(''); let asked = ''
   let timer: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(timer))
+  // Its Markdown, shown at a press and read again when the card closes. A source that reads as no picture
+  // leaves the picture as it was; an empty one takes it out.
+  const open = signal(false), draft = signal(''); let anchor: ViewRef | undefined, was = props.selected
+  const spell = () => { const { markdownSrc, src, alt, title } = props.node.attrs
+    const raw = String(markdownSrc ?? src ?? '')
+    return `![${String(alt ?? '')}](${/[\s()]/.test(raw) ? `<${raw}>` : raw}` +
+      (title ? ` "${String(title).replace(/"/g, '\\"')}"` : '') + ')' }
+  const begin = () => { if (!open()) { draft.set(spell()); open.set(true) } }
+  function done(back = false) { if (!open()) return; open.set(false); const text = draft().trim()
+    if (!alive(props.editor)) return
+    try { const pos = props.getPos()
+      if (!text) props.deleteNode()
+      else if (text !== spell()) { const m = written.exec(text), raw = m ? m[2] ?? m[3] ?? '' : ''
+        if (m) props.updateAttributes({ alt: m[1], title: m[4] ? m[4].replace(/\\"/g, '"') : null,
+          markdownSrc: raw, src: place(raw) }) }
+      if (back && pos != null) { props.editor.run(setTextSelection(text ? pos + 1 : pos)); props.editor.focus() }
+    } catch { /* The picture is gone. */ } }
+  effect(() => { const now = props.selected; if (now && !was && !untracked(open)) begin(); was = now })
+  function Source() { keymap.bind('escape', () => done(true), { scope: 'app', when: 'always', overFocused: true })
+    return <Overlay anchor={anchor ?? null} placement="bottom" align="start" offset={6} margin={8}
+      onCancel={() => done(true)} onPressOutside={() => done()}>
+      <View testID="picture-card" style={{ backdropFilter: 'blur(14px)' }} class="h-9 w-[440px] max-w-[92%] flex-row
+        items-center rounded-lg border border-border/70 bg-popover/90 px-2.5 shadow-md">
+        <Input testID="picture-source" autoFocus autoCorrect={false} autoCapitalize="none" value={draft()}
+          accessibilityLabel={t('图片的 Markdown', 'The picture’s Markdown')} onChange={e => draft.set(e.value)}
+          onSubmit={() => done(true)} class="h-7 flex-1 border-0 bg-transparent p-0 text-[12.5px] text-foreground"
+          style={{ fontFamily: mono }} />
+      </View>
+    </Overlay> }
+  const source = () => <If when={open()}><Source /></If>
   async function copy(url: string) {
     if (await Clipboard.writeText(url) === 'failed') return
     copied.set(true); clearTimeout(timer); timer = setTimeout(() => copied.set(false), 1500)
@@ -40,7 +76,8 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
     if (remote && !prefs().remoteImages || at === failed()) {
       const off = remote && !prefs().remoteImages, why = off ? t('远程图片已在设置中关闭', 'Remote pictures are off') :
         t('图片无法加载', 'The picture did not load')
-      return <View testID="picture-badge" tooltip={<Tooltip class="max-w-[420px] rounded-lg border border-border
+      return <View testID="picture-badge" ref={node => { anchor = node }} onPress={begin}
+        tooltip={<Tooltip class="max-w-[420px] rounded-lg border border-border
         bg-popover px-2 py-1 shadow-md"><Text class="text-xs text-popover-foreground">{raw}</Text></Tooltip>}
         accessibilityLabel={`${label || nameOf(raw)}: ${why}`} class="max-w-full flex-row items-center gap-2
         self-start rounded-lg border border-border bg-card py-1 pl-2.5 pr-1">
@@ -55,6 +92,7 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
             </Text>
           </View>
         </If>
+        {source()}
       </View>
     }
     learned(); const known = rendered = knownSize(at), room = pictureRoom()
@@ -66,14 +104,15 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
       Image.getSize(at).then(size => { if (rememberSize(at, size)) learned.update(n => n + 1)
         else if (!knownSize(at)) unsized.set(at) }, () => unsized.set(at)) }
     return <View testID={known ? 'picture' : 'picture-pending'} accessibilityLabel={label || nameOf(raw)}
-      style={{ ...box, maxWidth: '100%' }}
-      class={`self-start overflow-hidden rounded-md ${known ? '' : 'bg-muted/70'}`}>
+      ref={node => { anchor = node }} onPress={begin} style={{ ...box, maxWidth: '100%' }}
+      class={`self-start cursor-pointer overflow-hidden rounded-md ${known ? '' : 'bg-muted/70'}`}>
       <If when={!!(w && h) || unsized() === at}>
         <Image src={at} accessibilityLabel={label} style={{ width: '100%', height: '100%', objectFit: 'contain' }}
           onLoad={e => { rememberSize(at, e.size); const r = rendered
             if (!r || r.width !== e.size.width || r.height !== e.size.height) learned.update(n => n + 1) }}
           onError={() => failed.set(at)} />
       </If>
+      {source()}
     </View>
   }
 }

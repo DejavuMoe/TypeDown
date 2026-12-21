@@ -6,7 +6,7 @@ import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteR
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
   openNext } from './diagram'; import { FrontMatter, NoteDef, NoteRef, sizeOf } from './notes'
 import { HtmlCard } from './htmlview'; import { retire } from './live'; import { PictureView } from './picture'
-import { createSyntax, settled, syntaxMarks } from './syntax'
+import { HTML, createSyntax, htmlMarks, settled, syntaxMarks } from './syntax'
 export { sizeOf }; export { alive, contentSize, decorate } from './live'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
@@ -215,7 +215,42 @@ const isCode = (n: Node) => !!n.marks?.some(m => m.type === 'code'); function to
     } }; return content
 }; function walk(nodes: Node[], visit: (n: Node) => void) { for (const n of nodes) {
     visit(n); if (n.content) walk(n.content, visit) } }
-// The `$...$` spans the shield set aside become formula atoms, and the `[^label]` spans references to notes. A
+// A pair of HTML tags the shield set aside in one line becomes a style on what stands between them, which keeps
+// the two tags as written. A tag with no partner, one that holds nothing, and one that stands alone by its nature
+// (`<br>`, `<img>`) stay the text they are. Whether any pair was found is returned.
+const tagName = /^<(\/?)([a-z][\w-]*)(?:\s[^<>]*)?>$/i, lone = /^(?:br|hr|img|input|wbr|col|area|source|embed)$/i
+function spans(nodes: Node[], saved: string[]) { let found = false
+  walk(nodes, n => { if (n.type === 'codeBlock' || !n.content?.some(c => c.text?.includes('\ue000'))) return
+    const out: Node[] = [], open: { name: string; raw: string; hold: Node }[] = []; let paired = false
+    for (const c of n.content) {
+      if (c.text == null || isCode(c) || !c.text.includes('\ue000')) { out.push(c); continue }
+      let last = 0; const put = (text: string) => { if (text) out.push({ ...c, text }) }
+      for (const m of c.text.matchAll(/\ue000(\d+)\ue001/g)) { const tag = tagName.exec(saved[+m[1]] ?? '')
+        if (!tag || lone.test(tag[2]) || tag[0].endsWith('/>')) continue
+        put(c.text.slice(last, m.index)); last = m.index + m[0].length
+        const name = tag[2].toLowerCase(), hold: Node = { ...c, text: m[0] }
+        if (!tag[1]) { open.push({ name, raw: tag[0], hold }); out.push(hold); continue }
+        const at = open.findLastIndex(o => o.name === name), from = at < 0 ? -1 : out.indexOf(open[at].hold)
+        if (from < 0 || from === out.length - 1) { out.push(hold); continue }
+        const mark = { type: HTML, attrs: { open: open[at].raw, close: tag[0], tag: name } }
+        for (let i = from + 1; i < out.length; i++) out[i] = { ...out[i], marks: [...out[i].marks ?? [], mark] }
+        out.splice(from, 1); open.length = at; paired = true
+      } put(c.text.slice(last)) }
+    if (paired) { n.content = out; found = true } }); return found
+} // Written again, the tags stand around their text as they were, set aside so nothing in them is escaped.
+function tags(content: Node[], mask: (s: string) => string): Node[] { const out: Node[] = []
+  const own = (n?: Node) => n?.marks?.find(m => m.type === HTML)
+  for (let i = 0; i < content.length; i++) { const mark = own(content[i]); if (!mark) { out.push(content[i]); continue }
+    let j = i; while (content[j + 1]?.marks?.some(m => sameTree(m, mark))) j++
+    const run = content.slice(i, j + 1), rest = (n: Node) => (n.marks ?? []).filter(m => !sameTree(m, mark))
+    const shared = rest(run[0]).filter(m => m.type !== HTML && m.type !== 'code' &&
+      run.every(n => n.marks?.some(o => sameTree(m, o))))
+    const tag = (raw: unknown): Node => ({ type: 'text', text: mask(String(raw ?? '')),
+      ...(shared.length ? { marks: shared } : {}) })
+    out.push(tag(mark.attrs?.open), ...tags(run.map(n => { const marks = rest(n)
+      return { ...n, marks: marks.length ? marks : undefined } }), mask), tag(mark.attrs?.close)); i = j
+  } return out
+} // The `$...$` spans the shield set aside become formula atoms, and the `[^label]` spans references to notes. A
 // dollar the shield let through (an escape, a price, code) stays text.
 const reference = /^\[\^([^\[\]\s]+)\]$/
 function formulas(nodes: Node[], saved: string[]) { walk(nodes, n => {
@@ -251,7 +286,7 @@ let shared: Editor | undefined, idle: ReturnType<typeof setTimeout> | undefined
 export const CODEC_IDLE = 30_000
 export function codec() { clearTimeout(idle); idle = setTimeout(releaseCodec, CODEC_IDLE)
   return shared ??= createRichEditor({
-    extensions: [StarterKit.configure({ ...settings, history: false }), tables, origin], plugins: [] }) }
+    extensions: [StarterKit.configure({ ...settings, history: false }), tables, origin, htmlMarks], plugins: [] }) }
 export function releaseCodec() { clearTimeout(idle); idle = undefined; shared?.dispose(); shared = undefined }
 function encodeMarkdown(nodes: Node[]) { codec().setContent(nodes); return codec().getMarkdown().replace(/\n$/, '')
 }; function sameTree(a: any, b: any): boolean {
@@ -296,7 +331,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
     if (!code && /==|<u>/.test(raw)) {
       walk(nodes, n => { if (n.type !== 'codeBlock' && n.content?.some(c => c.text)) style(n.content) })
       codec().setContent(nodes); nodes = codec().doc.content!
-    }; if (!code && saved.length) formulas(nodes, saved)
+    }; if (!code && saved.length && spans(nodes, saved)) { codec().setContent(nodes); nodes = codec().doc.content! }
+    if (!code && saved.length) formulas(nodes, saved)
     walk(nodes, n => { if (n.text) n.text = restore(n.text); for (const { attrs } of [n, ...n.marks ?? []])
         for (const k in attrs) if (typeof attrs[k] === 'string') attrs[k] = restore(attrs[k])
       if (n.type === 'image') Object.assign(n.attrs!, imageAttrs(String(n.attrs!.src ?? '')))
@@ -363,8 +399,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
       if (n.type === 'table') n = { ...n, content: n.content!.map((row, i) => ({ ...row,
         content: row.content!.map(cell => ({ ...cell, type: i ? 'tableCell' : 'tableHeader' })) })) }
       // A formula with no TeX yet is still being written, and is nothing to write.
-      if (n.type !== 'image') return { ...n, content: spell(n.content!.filter(c => c.type !== 'mathInline' ||
-        String(c.attrs?.tex ?? '').trim()).map(c => encode(c, table || n.type === 'table'))) }
+      if (n.type !== 'image') return { ...n, content: spell(tags(n.content!.filter(c => c.type !== 'mathInline' ||
+        String(c.attrs?.tex ?? '').trim()).map(c => encode(c, table || n.type === 'table')), mask)) }
       const image = { ...n, attrs: { ...n.attrs, src: n.attrs?.markdownSrc ?? n.attrs?.src } }
       return !table ? image : { type: 'text',
         text: mask(encodeMarkdown([{ type: 'paragraph', content: [image] }]).replace(/(?<!\\)\|/g, '\\|')) }
@@ -381,7 +417,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
   const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front,
     htmlBlock(raw => imageAttrs(raw).src)].map(card => card.configure({ doc: key }))
   const editor: Editor = createRichEditor({ doc: tree, editable: !readOnly,
-    extensions: [typing, slash, kit, localImage, tables, origin, syntaxMarks, ...cards],
+    extensions: [typing, slash, kit, localImage, tables, origin, syntaxMarks, htmlMarks, ...cards],
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
       new RichEditorPlugin('typedown-find').filterTransaction(tr => observe(editor, tr)),
       new RichEditorPlugin('code-highlight'), new RichEditorPlugin('typedown-reveal')] })

@@ -107,8 +107,13 @@ test('HTML carries each diagram and formula as SVG in the page, and colors code 
 test('underline and highlight are exported as their HTML elements, and as plain words in text', () => {
   const nodes = snapshotNodes('甲 ==高 *亮*== 与 <u>下划线</u>，\\==字面\\== 和 <mark>原样</mark>')
   expect(renderHtml(nodes, 'T')).toContain(
-    '<p>甲 <mark>高 </mark><em><mark>亮</mark></em> 与 <u>下划线</u>，==字面== 和 &lt;mark&gt;原样&lt;/mark&gt;</p>')
-  expect(renderText(nodes)).toBe('甲 高 亮 与 下划线，==字面== 和 <mark>原样</mark>')
+    '<p>甲 <mark>高 </mark><em><mark>亮</mark></em> 与 <u>下划线</u>，==字面== 和 <mark>原样</mark></p>')
+  expect(renderText(nodes)).toBe('甲 高 亮 与 下划线，==字面== 和 原样')
+  // A pair of tags in a line is its element with no attribute but a title; one the page has no use for is text.
+  const pairs = snapshotNodes('<abbr title="a &quot;b" onclick="x()">**名**</abbr> <kbd>Ctrl</kbd> <a href="javascript:x">链</a><br>')
+  expect(renderHtml(pairs, 'T')).toContain('<p><strong><abbr title="a &quot;b">名</abbr></strong> <kbd>Ctrl</kbd> ' +
+    '&lt;a href=&quot;javascript:x&quot;&gt;链&lt;/a&gt;&lt;br&gt;</p>')
+  expect(renderText(pairs)).toBe('名 Ctrl 链<br>')
 })
 
 test('plain text keeps image labels, code examples, formulas, diagram sources and table text', () => {

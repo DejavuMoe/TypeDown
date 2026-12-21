@@ -5,7 +5,7 @@ import { basename, exportStamp, pickSave, saveFile } from './disk'
 import { count } from './analysis'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { htmlNodes, parseHtml } from './html'
-import { createDocument } from './markdown'; import { renderMathSvg } from './math'
+import { HTML } from './syntax'; import { createDocument } from './markdown'; import { renderMathSvg } from './math'
 import { noteContent } from './notes'
 import { buildPdf } from './pdf'
 import { Cancelled, colophonOf, drawLong, drawPages, localPictures, prepareAssets, printOf, releaseAssets, skinOf,
@@ -87,12 +87,23 @@ const csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-
 const escape = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const tags: Record<string, string> = { bold: 'strong', italic: 'em', underline: 'u', strike: 's', highlight: 'mark',
   code: 'code' }
+// A pair of HTML tags in a line is exported as its element when it is one of these, with no attribute but a
+// title; any other is written out as the text it was.
+const plain = /^(abbr|b|cite|code|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|u|var)$/
 function open(mark: { type: string; attrs?: Record<string, unknown> }) {
+  if (mark.type === HTML) { const raw = String(mark.attrs?.open ?? ''), tag = String(mark.attrs?.tag ?? '')
+    if (!plain.test(tag)) return escape(raw)
+    const title = /\stitle\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(raw)
+    return `<${tag}${title ? ` title="${escape((title[1] ?? title[2]).replace(/&(?:amp|quot|lt|gt|#39);/g, c =>
+      ({ '&amp;': '&', '&quot;': '"', '&lt;': '<', '&gt;': '>', '&#39;': "'" })[c]!))}"` : ''}>` }
   if (mark.type !== 'link') return tags[mark.type] ? `<${tags[mark.type]}>` : ''
   const href = String(mark.attrs?.href ?? '')
   return /^(?:https?:|mailto:|#)/i.test(href) ? `<a href="${escape(href)}" rel="noopener noreferrer">` : '<a>'
 }
-const close = (mark: { type: string }) => mark.type === 'link' ? '</a>' : tags[mark.type] ? `</${tags[mark.type]}>` : ''
+const close = (mark: { type: string; attrs?: Record<string, unknown> }) => mark.type === HTML ?
+  plain.test(String(mark.attrs?.tag ?? '')) ? `</${String(mark.attrs?.tag)}>` :
+    escape(String(mark.attrs?.close ?? '')) :
+  mark.type === 'link' ? '</a>' : tags[mark.type] ? `</${tags[mark.type]}>` : ''
 type HtmlAssets = { images: Assets['images']; diagrams: number; look: Look; ink: string; muted: string }
 // The body of a page as HTML of its own: marks nest as the editor nests them, code is colored by the same
 // scanner, a diagram is its drawing and a formula its picture, both as SVG in the page.

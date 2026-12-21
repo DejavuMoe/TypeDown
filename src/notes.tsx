@@ -1,6 +1,6 @@
 import { Text, View, signal, type InputRef, type JSX } from 'nsh'
 import { Input, Tooltip, type RichNodeJSON as Node, type RichNodeViewProps } from 'nsh/base'
-import { mono, monoFont, prefs, t } from './commands'
+import { bodyFont, mac, mono, monoFont, prefs, t } from './commands'
 import { keyOf, pageHooks, useLiveSource } from './diagram'
 import { alive } from './live'
 // Footnotes and front matter as the page shows them. A reference `[^1]` is a small raised label in the line that
@@ -97,16 +97,28 @@ export function NoteRef(props: RichNodeViewProps): JSX.Element {
       lineHeight: Math.round(size() * 0.8) }}>{label()}</Text>
   </View>
 }
-// The spans of a note's text, its links pressable.
-function spansOf(nodes: Node[], pressed: () => void) {
+// A field sets a line at the foot of its height where the page centres it, so a field that opens over text is
+// raised by half the room its line has over the face's own height, which a hidden word of the face measures.
+// The height is measured by the window, outside the page, where no line height of the text reaches the word.
+const noteSize = () => Math.round(prefs().fontSize * 0.84), own = { body: signal(0), mono: signal(0) }
+const lift = (face: keyof typeof own, lead: number) => own[face]() ?
+  -Math.max(0, Math.floor(lead - own[face]() - 1) / 2) : 0
+export function Faces() {
+  const word = (face: keyof typeof own, fontFamily: string, fontSize: number) => <Text accessibilityElementsHidden
+    class="absolute self-start opacity-0" style={{ fontFamily, fontSize, pointerEvents: 'none' }}
+    onLayout={e => own[face].set(e.bounds.size.height)}>Xg字</Text>
+  return [word('body', bodyFont(), noteSize()), word('mono', monoFont(), 13)]
+} // The spans of a note's text. A link is followed as one in the text is: with ⌘ on a Mac, Ctrl elsewhere.
+function spansOf(nodes: Node[], pressed: () => void, bare: () => void) {
   return nodes.map(n => { if (n.type === 'hardBreak') return '\n'
     const marks = (n.marks ?? []) as Mark[], on = (type: string) => marks.some(m => m.type === type)
     const href = String(marks.find(m => m.type === 'link')?.attrs?.href ?? '')
     return <Text class={`${on('bold') ? 'font-bold' : ''} ${on('italic') ? 'italic' : ''}
-      ${on('strike') ? 'line-through' : ''} ${href ? 'cursor-pointer text-primary underline' : ''}
+      ${on('strike') ? 'line-through' : ''} ${href ? 'text-primary underline' : ''}
       ${on('code') ? 'rounded bg-muted' : ''}`} style={on('code') ? { fontFamily: mono, fontSize: '0.9em' } : undefined}
       role={href ? 'link' : undefined} accessibilityLabel={href ? n.text : undefined}
-      onPress={href ? () => { pressed(); pageHooks.openLink(href) } : undefined}>{n.text}</Text> })
+      onPress={href ? e => { if (!(mac ? e.modifiers.platform : e.modifiers.control)) return bare()
+        pressed(); pageHooks.openLink(href) } : undefined}>{n.text}</Text> })
 }
 // A note: its label, its text in smaller type, and an arrow back to where it is referred to. A press on the text
 // opens its Markdown where it stands, in the same type and with no box around it, so nothing on the page moves;
@@ -114,7 +126,7 @@ function spansOf(nodes: Node[], pressed: () => void) {
 export function NoteDef(props: RichNodeViewProps): JSX.Element {
   const label = () => String(props.node.attrs.label ?? '')
   const live = useLiveSource(props, { attr: 'text', keepEmpty: true })
-  const small = () => Math.round(prefs().fontSize * 0.84), lead = () => Math.round(small() * 1.62)
+  const small = noteSize, lead = () => Math.round(small() * 1.62)
   let input: InputRef | undefined, linked = false
   const shown = () => lit() === `${keyOf(props)}\n${label()}`
   function back() { if (!alive(props.editor)) return; const pos = findReference(props.editor.doc, label())
@@ -125,21 +137,24 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
       placeholder={t('脚注内容，支持链接和强调', 'The note, with links and emphasis')}
       onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
       onBlur={() => live.blurred(() => input?.focus())}
-      class="border-0 bg-transparent p-0 text-foreground/85" style={{ fontSize: small(), lineHeight: lead() }} />
+      class="border-0 bg-transparent p-0 text-foreground/85" style={{ fontFamily: bodyFont(), fontSize: small(),
+        lineHeight: lead(), marginTop: lift('body', lead()), marginBottom: -lift('body', lead()) }} />
   }
   return <View testID="note-def" class={`group flex-row items-start gap-2 rounded-lg px-1.5 transition duration-300
     motion-reduce:transition-none
-    ${shown() || props.selected ? 'bg-primary/10' : ''}`} style={{ marginTop: 2, marginBottom: 2 }}>
+    ${shown() ? 'bg-primary/10' : ''}`} style={{ marginTop: 2, marginBottom: 2 }}>
     <Text testID="note-label" class="tabular-nums text-muted-foreground" style={{ fontSize: small(),
       lineHeight: lead(), minWidth: Math.round(small() * 1.1) }}>{label()}.</Text>
     <View class="flex-1 gap-1">
       <If when={live.open()} else={<Text testID="note-text" role="button"
         accessibilityHint={t('编辑脚注', 'Edit note')}
         onPress={() => setTimeout(() => { if (!linked) live.begin() }, 0)}
-        class="cursor-text text-foreground/85" style={{ fontSize: small(), lineHeight: lead() }}>
+        class="cursor-text text-foreground/85" style={{ fontFamily: bodyFont(), fontSize: small(),
+          lineHeight: lead() }}>
         <If when={live.value().trim()} else={<Text class="text-muted-foreground">
           {t('空脚注，点按填写', 'Empty note: press to write it')}</Text>}>
-          {spansOf(noteContent(live.value()), () => { linked = true; setTimeout(() => { linked = false }, 60) })}
+          {spansOf(noteContent(live.value()), () => { linked = true; setTimeout(() => { linked = false }, 60) },
+            () => live.begin())}
         </If></Text>}>
         <Editing />
       </If>
@@ -185,7 +200,8 @@ export function FrontMatter(props: RichNodeViewProps): JSX.Element {
       placeholder={format() === 'toml' ? 'title = ""' : 'title: '} onChange={e => live.draft.set(e.value)}
       onSelectionChange={e => live.caretAt(e.start)} onBlur={() => live.blurred(() => input?.focus())}
       class="border-0 bg-transparent p-0 text-[13px] text-foreground"
-      style={{ fontFamily: monoFont(), lineHeight: 20 }} />
+      style={{ fontFamily: monoFont(), lineHeight: 20, marginTop: lift('mono', 20),
+        marginBottom: -lift('mono', 20) }} />
   }
   const tint = { key: 'text-primary', mark: 'text-muted-foreground', value: 'text-foreground/85',
     comment: 'italic text-muted-foreground' }

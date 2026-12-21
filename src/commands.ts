@@ -342,7 +342,7 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
     t('在资源管理器中显示', 'Reveal in Explorer') : t('在文件管理器中显示', 'Reveal in File Manager')
   const bin = mac ? t('移到废纸篓', 'Move to Trash') : windows ? t('移到回收站', 'Move to Recycle Bin') :
     t('移到回收站', 'Move to Trash')
-  return [{ id: 'newNote', icon: 'filePlus', label: t('新建文稿', 'New Note'), run: () => w.startNaming(dir) },
+  return [{ id: 'newNote', icon: 'squarePen', label: t('新建文稿', 'New Note'), run: () => w.startNaming(dir) },
     { id: 'newFolder', icon: 'folderPlus', label: t('新建文件夹', 'New Folder'), run: () => w.startNaming(dir, true) },
     ...(root ? [...up !== path ? [null, { id: 'parent', icon: 'arrowUp' as const, label: t('打开上级文件夹',
       'Open Parent Folder'), run: () => w.browse(up, true) }] : [], null, { id: 'showHidden',
@@ -354,15 +354,6 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
     { id: 'copyAiContext', icon: 'sparkles', label: t('复制为 AI 上下文', 'Copy for AI Context'),
       run: () => w.copyAiContext(target) },
     { id: 'reveal', icon: 'externalLink', label: shown, run: () => w.revealInFolder(path) }]
-} // A folder opened before: open it again, show it in the system's file manager, or let the list forget it. The
-// folder itself is never touched.
-export function recentMenu(w: Workspace, path: string): Item[] {
-  const shown = mac ? t('在访达中显示', 'Reveal in Finder') : windows ?
-    t('在资源管理器中显示', 'Reveal in Explorer') : t('在文件管理器中显示', 'Reveal in File Manager')
-  return [{ id: 'openRecent', icon: 'folderOpen', label: t('打开文件夹', 'Open Folder'),
-    run: () => w.chooseFolder(path) },
-  { id: 'revealRecent', icon: 'externalLink', label: shown, run: () => w.revealInFolder(path) }, null,
-  { id: 'forgetRecent', icon: 'x', label: t('从历史移除', 'Remove from History'), run: () => w.forgetFolder(path) }]
 } // The palette is for what the window does: files, views, export. What shapes the text under the caret (the
 // paragraph, format and table commands) has the menu, the selection's bar and its keys, and is left out of it.
 const typed = ['paragraph', 'format', 'table']

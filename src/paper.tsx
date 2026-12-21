@@ -1,9 +1,9 @@
 import { Image, List, Overlay, Scroll, Text, View, batch, cleanup, computed, keymap, signal, windowSize,
   type ViewRef } from 'nsh'
-import { Dialog, Input } from 'nsh/base'
-import { fileMenu, friendlyError, menuGroups, mono, paperMenu, recentMenu, t, tableMenu, type Item } from './commands'
+import { Dialog, Input, Tab, Tabs } from 'nsh/base'
+import { fileMenu, friendlyError, menuGroups, mono, paperMenu, t, tableMenu, type Item } from './commands'
 import { createEntry, isMarkdownFile, listFolder, listPlaces, nameOf, parentPath, type Entry, type Place } from './disk'
-import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, ring, tip } from './panels'
+import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, glide, ring, tip } from './panels'
 import { TemplatePicker, chooseTemplate } from './templates'
 import { isTemplate, templates, type TemplateId } from './themes'
 import { home, w } from './workspace'
@@ -67,11 +67,15 @@ export function PaperMenu() {
   const group = signal(main ? lastGroup : state.kind), at = signal(-1), refs: (ViewRef | undefined)[] = []
   let box: ViewRef | undefined, chosen = false
   const rows = computed(() => state.kind === 'file' ? fileMenu(w, state.target!) : state.kind === 'table' ?
-    tableMenu(w) : state.kind === 'recent' ? recentMenu(w, state.target!.path) : paperMenu(w, group()))
+    tableMenu(w) : paperMenu(w, group()))
   const live = () => rows().flatMap((row, i) => row && !row.disabled ? [i] : [])
   const sides = () => rows().flatMap((row, i) => row?.segment ? [{ row, i }] : [])
   const lead = () => rows().some(row => row && !row.segment && (row.icon || row.checked != null))
   const tall = () => rows().reduce((sum, row) => sum + (row?.segment ? 0 : row ? 28 : 9), 12)
+  // Where each row starts, for the one tile that lies under the row walked to and glides to the next.
+  const tops = computed(() => { let y = 0
+    return rows().map(row => { const top = y; y += row?.segment ? 0 : row ? 28 : 9; return top }) })
+  const tiled = () => { const row = rows()[at()]; return !!row && !row.segment }
   const room = () => Math.max(96, windowSize().height - (main ? 104 : 24)), close = () => w.showMenu()
   function show(i: number) { at.set(i)
     refs[i]?.reveal({ vertical: 'nearest', horizontal: 'nearest', animated: false })
@@ -95,9 +99,9 @@ export function PaperMenu() {
   const line = (row: NonNullable<Item>, i: () => number) => <View testID={'menu-' + row.id}
     ref={node => { refs[i()] = node }} role={row.checked == null ? 'menuitem' : 'menuitemcheckbox'}
     accessibilityLabel={row.label} accessibilityState={{ checked: !!row.checked, disabled: !!row.disabled }}
-    focusable={false} disabled={row.disabled} onPress={() => pick(row)} onMouseEnter={() => at.set(i())}
-    class={`h-7 cursor-pointer flex-row items-center gap-2 rounded-lg px-2 hover:bg-accent disabled:opacity-40
-      ${at() === i() ? 'bg-accent' : ''}`}>
+    focusable={false} disabled={row.disabled} onPress={() => pick(row)}
+    onMouseEnter={() => { if (!row.disabled) at.set(i()) }}
+    class="h-7 cursor-pointer flex-row items-center gap-2 rounded-lg px-2 disabled:opacity-40">
     <If when={lead()}>
       <Image src={icons[row.icon ?? 'check']} class={`size-4 ${row.icon ? 'tint-muted-foreground' :
         row.checked ? 'tint-foreground' : 'opacity-0'}`} />
@@ -133,17 +137,19 @@ export function PaperMenu() {
         </View>
       </If>
       <If when={main}>
-        <View role="tablist" class="flex-row gap-0.5 border-b border-border p-1.5">
-          {groups.map(g => <View testID={'menu-tab-' + g.id} role="tab" accessibilityLabel={g.label}
-            accessibilityState={{ selected: group() === g.id }} focusable={false} onPress={() => turn(g.id)}
-            class={`h-7 grow cursor-pointer items-center justify-center rounded-lg px-1.5
-              ${group() === g.id ? 'bg-accent' : 'hover:bg-accent/60'}`}>
-            <Text class={`text-xs ${group() === g.id ? 'font-semibold text-foreground' :
-              'text-muted-foreground'}`}>{g.label}</Text>
-          </View>)}
-        </View>
+        <Tabs class="flex-row gap-0.5 border-b border-border p-1.5" indicatorClass="top-1.5 bottom-1.5 rounded-lg
+          bg-accent">
+          {groups.map(g => <Tab testID={'menu-tab-' + g.id} accessibilityLabel={g.label} selected={group() === g.id}
+            focusable={false} onPress={() => turn(g.id)}
+            class="group h-7 grow cursor-pointer items-center justify-center rounded-lg px-1.5">
+            <Text class="text-xs text-muted-foreground group-selected:font-semibold group-selected:text-foreground">
+              {g.label}</Text>
+          </Tab>)}
+        </Tabs>
       </If>
       <Scroll testID="menu-rows" role="menu" style={{ height: Math.min(tall(), room()) }} contentClass="p-1.5">
+        <View testID="menu-tile" class={`absolute left-1.5 right-1.5 top-1.5 h-7 rounded-lg bg-accent ${glide}
+          ${tiled() ? '' : 'opacity-0'}`} style={{ translate: [0, tops()[at()] ?? 0] }} />
         <Each of={rows()}>{(row, i) => row()?.segment ? null : row() ? line(row()!, i) :
           <View class="mx-2 my-1 h-px bg-border" />}</Each>
       </Scroll>
@@ -196,8 +202,14 @@ function Chip(p: { id: string; icon: IconName; label: string; path: string; go: 
       <If when={w.recentFolders().length}>
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Text class="pl-1 pr-0.5 text-[11px] font-medium text-muted-foreground">{t('最近', 'Recent')}</Text>
-          <Each of={w.recentFolders().slice(0, 5)}>{(path, i) => <Chip id={`recent-place-${i()}`} icon="folder"
+          <Each of={w.recentFolders().slice(0, 8)}>{(path, i) => <Chip id={`recent-place-${i()}`} icon="folder"
             path={path()} label={nameOf(path())} go={go} />}</Each>
+          <View testID="recent-clear" role="button" accessibilityLabel={t('清空最近的文件夹', 'Clear Recent Folders')}
+            tooltip={tip(t('只清空这个列表，不会删除任何文件', 'Clears this list only. No file is deleted.'))}
+            onPress={() => w.clearRecentFolders()} class={`h-7 cursor-pointer justify-center rounded-lg px-2
+              hover:bg-accent ${ring}`}>
+            <Text class="text-[11px] text-muted-foreground">{t('清空', 'Clear')}</Text>
+          </View>
         </View>
       </If>
       <View class="flex-row items-center gap-0.5">

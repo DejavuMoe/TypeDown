@@ -9,10 +9,10 @@ import './resources/lucide/LICENSE?url'; import './resources/pele/LICENSE?url'
 // paper itself, as no system material shows there.
 // The scroll bars are a thin line of ink that comes with a scroll and goes soon after: the outline already says
 // where the page is, so nothing stands beside the text at rest.
-const bar = { class: 'absolute inset-y-0 right-0 w-2.5 p-[3px]',
+const bar = { class: 'absolute inset-y-0 right-[3px] w-2.5 p-[3px]',
   thumbClass: 'w-full rounded-full bg-foreground/25 hover:bg-foreground/40' }
-Scrollbar.setTheme({ mode: 'scrolling', motion: { idle: 900, enter: 120, exit: 320 }, minThumbLength: 36,
-  vertical: bar, horizontal: { class: 'absolute inset-x-0 bottom-0 h-2.5 p-[3px]',
+Scrollbar.setTheme({ mode: 'scrolling', motion: { idle: 900, enter: 120, exit: 160, entrance: 'fade' },
+  minThumbLength: 36, vertical: bar, horizontal: { class: 'absolute inset-x-0 bottom-0 h-2.5 p-[3px]',
     thumbClass: 'h-full rounded-full bg-foreground/25' } })
 startChrome().then(() => mount(() => { const started = w.start(), launch = Application.launch()
   const receive = (paths: string[], cwd?: string) => started.then(() => w.receive(paths, cwd)); installCommands(w)

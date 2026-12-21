@@ -14,8 +14,8 @@ import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Stats, Tool, WindowControls, card, figure, minutesOf, ring, settle, tip } from './panels'
 import { Confirm, FolderDialog, PaperMenu } from './paper'; import { textWidth } from './picture'
-import { Preferences } from './preferences'; import { sourceMarks } from './source'
-import { MARKER, QUIET } from './syntax'
+import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
+import { HTML, MARKER, QUIET } from './syntax'
 import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
@@ -68,8 +68,9 @@ function pageStyles(pane: Size): RichEditorStyles {
         backgroundColor: soft, borderRadius: 8 },
       horizontalRule: { backgroundColor: rule, height: 1, marginVertical: 16 }, bulletList: { paddingLeft: 24 },
       orderedList: { paddingLeft: 30 }, taskList: { paddingLeft: 26 },
-      // Above a table is room for its bar while the caret is in it.
-      table: { borderColor: rule, marginTop: 30, marginBottom: 14 }, tableCell: cell,
+      // A table has as much room above it as below, the paragraph before it adding its own; its bar lies over
+      // that room while the caret is in it.
+      table: { borderColor: rule, marginTop: 5, marginBottom: 14 }, tableCell: cell,
       tableHeader: { ...cell, backgroundColor: kami ? token('secondary') : soft, fontWeight: '600',
         ...(kami ? { fontFamily: headingFont() } : {}) },
       'paragraph[textAlign=center]': { textAlign: 'center' }, 'paragraph[textAlign=right]': { textAlign: 'right' },
@@ -80,6 +81,17 @@ function pageStyles(pane: Size): RichEditorStyles {
       code: { fontFamily: code, fontSize: '0.88em', backgroundColor: soft, borderRadius: 4, paddingHorizontal: 5,
         paddingVertical: 1.5 },
       link: { color: accent, textDecorationLine: 'underline' },
+      // What a pair of HTML tags in a line says of its text, for the tags that say how it looks.
+      ...Object.fromEntries(Object.entries({ 'kbd code samp': { fontFamily: code, fontSize: '0.88em',
+        backgroundColor: soft, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1.5 },
+      'sup sub': { fontSize: '0.75em' }, small: { fontSize: '0.85em' }, 'b strong': { fontWeight: '700' },
+      'i em cite dfn var': { fontStyle: 'italic' },
+      u: { textDecorationLine: 'underline' },
+      'ins abbr': { textDecorationLine: 'underline', textDecorationStyle: 'dotted' },
+      's del strike': { textDecorationLine: 'line-through' },
+      mark: { backgroundColor: token('warning').slice(0, 7) + '59', borderRadius: 3 },
+      } as Record<string, object>).flatMap(([names, look]) =>
+        names.split(' ').map(name => [`${HTML}[tag=${name}]`, look]))),
       // The Markdown shown around the styled text the caret is in.
       [MARKER]: { color: quiet, fontWeight: '400', fontStyle: 'normal', textDecorationLine: 'none' } }, }
 }; type Box = { x: number; y: number; width: number; height?: number }
@@ -175,9 +187,6 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
               motion-reduce:transition-none ${copied() === b().pos ? 'scale-100 opacity-100' :
               'scale-50 opacity-0'}`} />
           </View>
-          <If when={copied() === b().pos}>
-            <Text class="text-[11px] text-muted-foreground">{t('已复制', 'Copied')}</Text>
-          </If>
         </View>
       </View>
     </View>}</Each>
@@ -301,7 +310,7 @@ function useTableBar(editor: Session, refocus: () => void) {
       <If when={p.text}><Text class="text-[11px] text-muted-foreground">{p.text}</Text></If>
     </View>
   const bar = <If when={box() && !w.focus()}>{() => <View class="flex-row justify-end"
-    style={{ position: 'absolute', left: box()!.x, top: box()!.y - 28, width: box()!.width,
+    style={{ position: 'absolute', left: box()!.x, top: box()!.y - 27, width: box()!.width,
       pointerEvents: 'box-none' }}>
     <View testID="table-bar" role="toolbar" accessibilityLabel={t('表格', 'Table')}
       style={{ backdropFilter: 'blur(12px)' }}
@@ -492,23 +501,22 @@ function TitleInput() { const doc = w.active(), own = doc.title(), value = signa
 function MenuButton() { let menu: ViewRef | undefined
   return <Tool plain icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
     view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
-} // The window's tools stand in one row at its top left, after the menu: the outline's switch, the source's and
-// Preferences, and last the switch of the files. In the files' bar that last one keeps to the bar's far end, where
-// the bar folds; once the files are away the row is in the page's bar and the switch closes it. Focus leaves the
-// menu alone.
-const TOOLS = 5 * 28
-function Tools(p: { side?: boolean }) {
-  return <View testID="dock" role="toolbar" accessibilityLabel={t('工具', 'Tools')}
-    class={`flex-row items-center ${p.side ? 'flex-1' : ''}`}>
-    <MenuButton />
-    <If when={!w.focus()}>
+} // What floats in the window's lower corners is a small capsule of glass: the page shows through it, blurred, and
+// it stays faint until the pointer or the keyboard comes to it, so nothing stands between a writer and the text.
+const glass = `absolute bottom-3 h-8 flex-row items-center rounded-full border border-border/50 bg-background/60
+  shadow-sm ${settle} hover:opacity-100 focus-within:opacity-100`
+const frost = { backdropFilter: 'blur(14px)' }
+// At the lower left: the switch of the files, the outline's, the source's and Preferences. Focus puts them away.
+function Dock() {
+  return <If when={!w.focus()}>
+    <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost}
+      class={glass + ' left-3 px-0.5 opacity-60'}>
+      <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} />
       <Do plain id="outline" icon="indent" on={w.outlineShown()} />
       <Do plain id="source" icon="code" on={!w.active().editor()} />
       <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()} />
-      <If when={p.side}><View class="flex-1" /></If>
-      <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} />
-    </If>
-  </View>
+    </View>
+  </If>
 } // The bar over the page. At the left the menu while the files are away; in the middle the document's name, which a
 // press lets be typed over; at the right nothing but the window's buttons, the system's or, in a frame the app draws,
 // its own. The name is centered on the page, not on what the buttons leave of the bar: the space beside the name on
@@ -518,12 +526,14 @@ function Header() { const doc = () => w.active()
   const right = () => chrome.custom() ? CONTROLS : titleBar().right, left = () => chrome.custom() ? 0 : titleBar().left
   const lean = () => (w.outlineShown() ? 0 : right()) - (w.filesShown() ? 0 : left())
   // What stands at the left of the name is matched at its right, so the name stays in the middle of the page.
-  const beside = () => w.filesShown() || w.focus() ? 36 : TOOLS
+  const beside = () => 36
   const space = (by: () => number) => <View style={{ flexGrow: 1, flexShrink: 1000, flexBasis: Math.max(0, by()),
     minWidth: 6 }} />
   return <ChromeBar>
     <View class="flex-1 flex-row items-center px-2">
-      <View class="flex-row items-center" style={{ width: beside() }}><If when={!w.filesShown()}><Tools /></If></View>
+      <View class="flex-row items-center" style={{ width: beside() }}>
+        <If when={!w.filesShown()}><MenuButton /></If>
+      </View>
       {space(lean)}
       <If when={w.renaming()} else={<View testID="doc-title" role="button" accessibilityLabel={doc().title()}
         accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
@@ -540,17 +550,13 @@ function Header() { const doc = () => w.active()
     </View>
     <If when={chrome.custom() && !w.outlineShown() && !w.settings()}><WindowControls /></If>
   </ChromeBar>
-} // The only thing in the window's bottom left corner: the count, which opens the numbers and the ways to see the
-// page. It belongs to the window, not to the page: with the files open it rests at the foot of their column,
-// clear of the text and the diagrams, and the count stays on one line. While the typewriter keeps the line
+} // At the lower right: the count, which opens the numbers and the ways to see the page. It belongs to the window,
+// not to the page: with the outline open it rests at the foot of that column. While the typewriter keeps the line
 // in the middle it says so, and a press on its name turns it off.
 function Status() {
   const words = () => w.active().index()?.words ?? 0
-  // On the files' paper it is words alone. Over the page, with the files folded away, it keeps paper of its own
-  // under it, so a line of the text that runs beneath stays apart from it.
-  return <View testID="status" class={`absolute left-3.5 bottom-3 shrink-0 flex-row items-center rounded-full
-    ${w.filesShown() ? '' : 'bg-background/85'} ${settle}
-    hover:opacity-100 ${w.focus() ? 'opacity-0' : w.typewriter() ? 'opacity-90' : 'opacity-[0.68]'}`}>
+  return <View testID="status" style={frost} class={`${glass} right-3 shrink-0
+    ${w.focus() ? 'opacity-0' : w.typewriter() ? 'opacity-90' : 'opacity-60'}`}>
     <If when={w.typewriter()}>
       <View testID="typewriter-badge" role="button" accessibilityLabel={t('关闭打字机模式', 'Turn Off Typewriter Mode')}
         tooltip={tip(t('关闭打字机模式', 'Turn Off Typewriter Mode'), keysOf(rowOf('typewriter'))[0])}
@@ -563,7 +569,7 @@ function Status() {
       </View>
     </If>
     <Popover open={w.panel() === 'stats'} onOpenChange={e => w.showPanel(e.open ? 'stats' : null)} placement="top"
-      align="start" offset={10} popupClass={card + ' w-64 p-3 transition duration-150 motion-reduce:transition-none'}
+      align="end" offset={10} popupClass={card + ' w-64 p-3 transition duration-150 motion-reduce:transition-none'}
       popupStartingClass="translate-y-1 opacity-0"
       trigger={<View testID="stats" role="button" accessibilityLabel={t('字数统计', 'Word Count')}
         class={`h-7 shrink-0 cursor-pointer justify-center rounded-full pr-3 ${w.typewriter() ? 'pl-1' : 'pl-3'}
@@ -589,7 +595,7 @@ function Status() {
       <View testID="side" class={chrome.backdrop() ? 'bg-sidebar/90' : 'bg-sidebar'}
         style={{ width: prefs().sideWidth }}>
         <ChromeBar>
-          <View class="flex-1 flex-row items-center px-2"><Tools side /></View>
+          <View class="flex-1 flex-row items-center px-2"><MenuButton /></View>
         </ChromeBar>
         <Sidebar />
       </View>
@@ -631,13 +637,13 @@ function Status() {
     <If when={w.outlineShown()}>
       {/* The bar over the rail is empty: only the window's buttons stand in it. A hairline at its left edge holds
           it to the page. */}
-      <View testID="outline-rail" class="border-l border-border/45 bg-background pb-3" style={{ width: RAIL }}>
+      <View testID="outline-rail" class="border-l border-border/45 bg-background pb-12" style={{ width: RAIL }}>
         <ChromeBar><View class="flex-1" />
           <If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar>
         <Outline />
       </View>
     </If>
-    <Status />
+    <Dock /><Status /><Faces />
     <If when={w.settings()}><Preferences /></If>
     <If when={w.toast()}>{toast => <View class="absolute bottom-14 items-center" style={{
       left: w.filesShown() && !w.settings() ? prefs().sideWidth : 0,

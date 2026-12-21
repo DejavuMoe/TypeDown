@@ -1,5 +1,5 @@
 import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, type JSX } from 'nsh'
-import { Input, Switch } from 'nsh/base'
+import { Input, Switch, Tab, Tabs } from 'nsh/base'
 import mark from '../resources/icon.png'
 import { NSH_VERSION, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type Preferences as Prefs } from './commands'
@@ -316,19 +316,17 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
           </View>
         </View>
       </ChromeBar>
-      <View role="tablist" accessibilityLabel={t('偏好设置', 'Preferences')} class="gap-0.5 px-2.5 pt-2">
-        {sections.map(([id, icon, zh, en]) => { const on = () => section() === id
-          return <View testID={'prefs-' + id} role="tab" accessibilityLabel={t(zh, en)}
-            accessibilityState={{ selected: on() }} onPress={() => w.showSettings(id)}
-            class={`group relative h-8 cursor-pointer flex-row items-center gap-2.5 rounded-lg px-2.5
-              ${on() ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
-            <If when={on()}><View class="absolute left-0 top-[8px] bottom-[8px] w-[2px] rounded-full bg-foreground" />
-            </If>
-            <Image src={icons[icon]} class={`size-4 ${on() ? 'tint-foreground' : 'tint-muted-foreground'}`} />
-            <Text class={`text-[13px] ${on() ? 'font-medium text-foreground' : 'text-sidebar-foreground'}`}>
-              {t(zh, en)}</Text>
-          </View> })}
-      </View>
+      {/* One tile lies under the section shown and glides to the next. */}
+      <Tabs orientation="vertical" accessibilityLabel={t('偏好设置', 'Preferences')} class="gap-0.5 px-2.5 pt-2"
+        indicatorClass="left-2.5 right-2.5 rounded-lg bg-sidebar-accent">
+        {sections.map(([id, icon, zh, en]) => <Tab testID={'prefs-' + id} accessibilityLabel={t(zh, en)}
+          selected={section() === id} onPress={() => w.showSettings(id)}
+          class={`group h-8 cursor-pointer flex-row items-center gap-2.5 rounded-lg px-2.5 ${ring}`}>
+          <Image src={icons[icon]} class="size-4 tint-muted-foreground group-selected:tint-foreground" />
+          <Text class="text-[13px] text-sidebar-foreground group-selected:font-medium group-selected:text-foreground">
+            {t(zh, en)}</Text>
+        </Tab>)}
+      </Tabs>
     </View>
     <View class="flex-1">
       <ChromeBar><View class="flex-1" /><If when={chrome.custom()}><WindowControls /></If></ChromeBar>
