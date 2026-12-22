@@ -7,6 +7,7 @@
 | 项目 | 说明 |
 | --- | --- |
 | 自定义字体（[#6](https://github.com/DejavuMoe/TypeDown/issues/6)） | 换到预设再换回「自定义」，之前填的字体还在，重启后也在；正文与代码各记一份 |
+| AppImage 更新信息（[#5](https://github.com/DejavuMoe/TypeDown/issues/5)） | 镜像内写入 `gh-releases-zsync` 更新信息和 `X-AppImage-*` 字段，版本取自 `nsh.json`，发布多一个 `.AppImage.zsync`。用 `zsync` 0.6.2 从 0.1.19 的 AppImage 出发，对本机打的包实测：下载后逐字节一致，复用约 20%。AppManager 和 AppImageUpdate 要等带 `.zsync` 的版本发布后才能实测 |
 
 ## 0.1.19 新增
 

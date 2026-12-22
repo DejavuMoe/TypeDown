@@ -145,12 +145,16 @@ function verifyLinux() {
 // The AppImage, one file to run on a Linux with GTK 4: NSH lays the package out for it and calls appimagetool, which
 // on its own would fetch whatever start-up code is newest. Both are of one release here and checked, and AppRun is
 // ours. The files are the ones of the archive, which stays what an installed TypeDown updates from.
+// AppImage managers and AppImageUpdate read where new versions are from the image itself, and download only what
+// changed by the `.zsync` published beside it, whose name holds the version.
 const APPIMAGE = [
   ['appimagetool', 'https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage',
     'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'],
   ['runtime', 'https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64',
     '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'],
 ]
+const imageName = version => `TypeDown-${version}-linux-x86_64.AppImage`
+const updateInfo = (owner, name) => `gh-releases-zsync|${owner}|${name}|latest|${imageName('*')}.zsync`
 async function appImageTool() {
   const folder = resolve('.tools/appimage'), hash = data => createHash('sha256').update(data).digest('hex')
   mkdirSync(folder, { recursive: true })
@@ -165,23 +169,39 @@ async function appImageTool() {
     }
     chmodSync(file, 0o755)
   }
-  // NSH calls it with --no-appstream, the folder and the file to write.
+  const { version, id, updater } = JSON.parse(readFileSync('nsh.json', 'utf8')), [owner, name] = updater.github.split('/')
+  const home = `https://github.com/${updater.github}`, entry = { Homepage: home, Name: 'TypeDown', Version: version,
+    Arch: 'x86_64', UpdateURL: home }
+  const keys = Object.entries(entry).map(([key, value]) => `X-AppImage-${key}=${value}\\n`).join('')
+  // NSH calls it with --no-appstream, the folder and the file to write. The image is made under the name it is
+  // released with, which its .zsync gives as the address, and then moved to where NSH looks for it.
   const tool = resolve(folder, 'tool.sh'), quoted = path => `'${path.replaceAll("'", "'\\''")}'`
   writeFileSync(tool, `#!/bin/sh\nset -e\ninstall -m 755 ${quoted(resolve('scripts/AppRun'))} "$2/AppRun"\n` +
-    `exec ${quoted(resolve(folder, 'appimagetool'))} --runtime-file ${quoted(resolve(folder, 'runtime'))} "$@"\n`)
+    `sed -i 's|^\\[Desktop Entry\\]$|&\\n${keys.slice(0, -2)}|' "$2/${id}.desktop"\nfrom="$(realpath "$2")"\ncd "$(dirname "$3")"\n` +
+    `${quoted(resolve(folder, 'appimagetool'))} "$1" --runtime-file ${quoted(resolve(folder, 'runtime'))} ` +
+    `-u ${quoted(updateInfo(owner, name))} "$from" ${imageName(version)}\nmv ${imageName(version)} "$(basename "$3")"\n`)
   chmodSync(tool, 0o755)
   process.env.NSH_APPIMAGETOOL = tool
 }
 // Named as the other files of a release, and unpacked again to see that it holds the package file by file.
 function appImage() {
-  const { version } = JSON.parse(readFileSync('nsh.json', 'utf8')), cwd = resolve('dist/linux')
-  const image = resolve(cwd, `TypeDown-${version}-linux-x86_64.AppImage`)
+  const { version, updater } = JSON.parse(readFileSync('nsh.json', 'utf8')), cwd = resolve('dist/linux')
+  const image = resolve(cwd, imageName(version))
   renameSync(resolve(cwd, 'TypeDown-x86_64.AppImage'), image)
+  const told = execFileSync(image, ['--appimage-updateinformation'], { encoding: 'utf8' }).trim()
+  if (told !== updateInfo(...updater.github.split('/'))) throw Error(`The AppImage says it updates from ${told}`)
+  // The head of a .zsync is lines of text up to an empty one. It has to be of this very image.
+  const head = Object.fromEntries(readFileSync(`${image}.zsync`).toString('latin1').split('\n\n')[0].split('\n')
+    .map(line => line.split(': ')))
+  deepStrictEqual([head.Filename, head.URL, head.Length, head['SHA-1']], [imageName(version), imageName(version),
+    String(statSync(image).size), createHash('sha1').update(readFileSync(image)).digest('hex')])
   const check = mkdtempSync(resolve('.tools/verify-appimage-'))
   try {
     execFileSync(image, ['--appimage-extract'], { cwd: check, stdio: 'ignore' })
     const root = resolve(check, 'squashfs-root'), held = resolve(root, 'usr/lib/com.packr2.typedown')
     deepStrictEqual(readFileSync(resolve(root, 'AppRun')), readFileSync(resolve('scripts/AppRun')))
+    if (!readFileSync(resolve(root, 'com.packr2.typedown.desktop'), 'utf8').includes(`\nX-AppImage-Version=${version}\n`))
+      throw Error('The desktop entry of the AppImage has no version')
     const files = readdirSync(held, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
       .map(entry => resolve(entry.parentPath, entry.name).slice(held.length + 1))
     for (const file of ['TypeDown', 'nsh/capabilities.json', 'nsh/assets/nsh-updater.json'])
@@ -279,7 +299,7 @@ function verifyPackage(platform) {
 function updateArchive(platform) {
   const { version } = JSON.parse(readFileSync('nsh.json', 'utf8'))
   const found = readdirSync(resolve('dist', platform)).filter(name => name.startsWith(`TypeDown-${version}-${platform}-`) &&
-    !name.endsWith('.AppImage'))
+    !/\.AppImage(?:\.zsync)?$/.test(name))
   if (found.length !== 1) throw Error(`Expected one update archive for ${platform}, found ${found.length}`)
   if (platform === 'windows') cpSync(resolve('dist/windows/TypeDown.zip'), resolve('dist/windows', found[0]))
   console.log(`Update archive: ${found[0]}`)

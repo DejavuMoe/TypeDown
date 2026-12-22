@@ -21,6 +21,7 @@ TypeDown 0.1.17（build 18）是一款本地 Markdown 编辑器，面向 macOS�
 ## 下一版的变化
 
 - **自定义字体**　在「外观 → 字体」里点过预设之后，再点「自定义」会找回之前填的字体；没按回车就点预设，填了一半的内容也会留着。
+- **AppImage 更新**　AppImage 里带有更新信息，发布时附 `.zsync`，AppManager、AppImageUpdate 等工具可以发现新版本并只下载变化的部分。应用自己仍不替换 AppImage。
 
 ## 0.1.19 的变化
 
