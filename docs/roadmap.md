@@ -8,7 +8,7 @@
 | --- | --- |
 | 标题级别（[#4](https://github.com/DejavuMoe/TypeDown/issues/4)） | 光标在标题里时，左侧页边对着第一行显示 `H1` 到 `H6`，引用和列表里的标题也显示在页边；专注模式下不显示。三种纸张和 680 点的最窄窗口在 Windows 上验证 |
 | 自定义字体（[#6](https://github.com/DejavuMoe/TypeDown/issues/6)） | 换到预设再换回「自定义」，之前填的字体还在，重启后也在；正文与代码各记一份 |
-| AppImage 更新信息（[#5](https://github.com/DejavuMoe/TypeDown/issues/5)） | 镜像内写入 `gh-releases-zsync` 更新信息和 `X-AppImage-*` 字段，版本取自 `nsh.json`，发布多一个 `.AppImage.zsync`。用 `zsync` 0.6.2 从 0.1.19 的 AppImage 出发，对本机打的包实测：下载后逐字节一致，复用约 20%。AppManager 和 AppImageUpdate 要等带 `.zsync` 的版本发布后才能实测 |
+| AppImage 更新信息（[#5](https://github.com/DejavuMoe/TypeDown/issues/5)） | 镜像内写入 `gh-releases-zsync` 更新信息和 `X-AppImage-*` 字段，版本取自 `nsh.json`，发布多一个 `.AppImage.zsync`。用 `zsync` 0.6.2 从 0.1.19 的 AppImage 出发，对本机打的包实测：下载后逐字节一致，复用约 20%。发布后用 AppImageUpdate 在 Debian 13 上从本机打的、带更新信息的 0.1.19 升级到 0.1.20：能发现新版本，结果与发布的文件一致，复用约 20%。0.1.19 发布的 AppImage 没有更新信息，要手动更新一次；AppManager 没有实测 |
 
 ## 0.1.19 新增
 
@@ -280,6 +280,10 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 NSH 0.10.1 在 2026-12-21 核对时是最新的正式版（NSH 之后只有 nightly），没有可升的版本。每版开工前再核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。
 
+### v0.1.21：Linux 的 deb 包
+
+- 用 `nsh package --format deb` 生成 x86-64 的 `.deb`，随归档和 AppImage 一起发布（[#2](https://github.com/DejavuMoe/TypeDown/issues/2) 里的请求）。deb 装在系统目录，应用不能替换自己，所以它的「检查更新」像 AppImage 一样只带到下载页。
+
 ### 之后的版本：按需排期
 
 下面的待办按这个顺序取用，不预先分配版本号。
@@ -312,3 +316,5 @@ NSH 0.10.1 在 2026-12-21 核对时是最新的正式版（NSH 之后只有 nigh
 15. 图片的已解码缓存由原生宿主持有，应用没有接口限额（多图文稿的内存见 0.1.16 新增）：需要 NSH 一侧提供限额的接口，再收紧。
 16. 没有测量 Chrome 查看器里 PDF 的翻页耗时：0.1.16 只改了页面图的色彩空间，等有数字再记。
 17. 真实的 GitHub 更新源和真实的签名密钥要等 0.1.17 的发布本身才第一次用到，用户能收到的第一次更新是 0.1.17 到下一个版本；macOS 和 Linux 上的更新替换只有 CI 的打包，没有实机验证。
+18. 等 NSH 修复：Linux 上窗口圆角外露出页面底色（[#2](https://github.com/DejavuMoe/TypeDown/issues/2)）。NSH 0.10.1 和 2026-12-22 的主分支都在透明窗口里铺一层不透明的主题底色，GTK 因此把整个窗口声明成不透明；在 Debian 13（Wayland）上复现。
+19. Ubuntu 26.04 的 Dock 把 AppImage 显示成齿轮图标（[#2](https://github.com/DejavuMoe/TypeDown/issues/2)），还没有复现。在 Debian 13 上核对过，应用标识与桌面条目一致；等反馈者确认重新打开后是否正常。
