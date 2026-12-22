@@ -76,3 +76,32 @@ jobs:
       - name: Package desktop app
         if: matrix.lane == 'package'
         run: node scripts/nsh.mjs package
+      # A push to master keeps what it packaged: the release of this commit publishes these very files, so nothing
+      # is built or tested twice. The archive NSH names for the version, system and processor is what a person
+      # downloads and what an installed TypeDown updates from: one file for both.
+      - name: Collect the archive
+        if: matrix.lane == 'package' && github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./nsh.json').version")"
+          cp dist/*/TypeDown-"$version"-*-*.* .
+          ls -l TypeDown-"$version"-*
+      - name: Build the Windows installer
+        if: matrix.lane == 'package' && github.event_name == 'push' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' (Resolve-Path dist/windows/TypeDown.iss)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = Get-ChildItem dist/windows -Filter 'TypeDown-setup.exe' -Recurse | Select-Object -First 1
+          if (-not $installer) { throw 'Inno Setup completed without TypeDown-setup.exe' }
+          $version = (Get-Content nsh.json -Raw | ConvertFrom-Json).version
+          Copy-Item $installer.FullName "TypeDown-$version-windows-x86_64-setup.exe"
+      - uses: actions/upload-artifact@v7
+        if: matrix.lane == 'package' && github.event_name == 'push'
+        with:
+          name: release-${{ matrix.host }}
+          path: TypeDown-*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

@@ -28,6 +28,6 @@
 - 修改用户体验或存储策略时同步更新 `README.md`、`README_CN.md` 与 `docs/`。两份 README 讲同一件事，只写测得的数字和已发布的版本，改一份必须改另一份。`docs/` 里的每张图片都要被两份 README 或 `docs/*.md` 引用，截图只来自打包应用和隔离的示例文稿，没人引用的图片随改动删除。README 和文档里的相对链接与图片路径要能解析。
 - 用打包应用截图或做界面验证时，设环境变量 `APPDATA` 指向临时目录，不碰真实的 `%APPDATA%\com.packr2.typedown`，结束后删掉临时目录。
 - 不要提交 `.tools`、`.nsh`、构建产物、真实用户文档和路径。测试数据只放在隔离目录。
-- 版本号只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布分两步：先只推 `master`，等 `ci.yml` 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签触发 `release.yml`，不要把分支和标签一起推。打标签之前先写好 `release/<版本>.md`（英文）和 `release/<版本>.zh.md`，它们是更新说明和 GitHub 发布正文。更新签名的私钥不进仓库，只放在 Actions 密钥 `NSH_UPDATER_KEY` 里，`release.yml` 用 `node scripts/nsh.mjs manifest` 签 `latest.json`；打包本身不需要私钥。派生仓库要同时改 `nsh.json` 的 `updater` 和 `verifyPackage` 里的常量，没有密钥时发布只含归档，其应用找不到更新。
+- 版本号只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布分两步：先只推 `master`，等 `ci.yml` 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签触发 `release.yml`，不要把分支和标签一起推。`release.yml` 不构建也不测试：它找到同一提交在 `master` 上通过的 `ci.yml` 运行，取那次运行留下的归档和安装程序（保留 14 天），签名后发布；找不到就失败。打标签之前先写好 `release/<版本>.md`（英文）和 `release/<版本>.zh.md`，它们是更新说明和 GitHub 发布正文。更新签名的私钥不进仓库，只放在 Actions 密钥 `NSH_UPDATER_KEY` 里，`release.yml` 用 `node scripts/nsh.mjs manifest` 签 `latest.json`；打包本身不需要私钥。派生仓库要同时改 `nsh.json` 的 `updater` 和 `verifyPackage` 里的常量，没有密钥时发布只含归档，其应用找不到更新。
 - 跨平台的界面测试不写死单一系统的像素偏移（顶栏在 macOS 是 40 点、其他系统 36 点，Linux 默认是自绘外框），按相对几何断言，需要某种外框时用存储项 `frame` 强制。
 - git 提交信息和标签说明保持干净，不加 `Co-Authored-By:` 之类的 AI 共同作者署名。
