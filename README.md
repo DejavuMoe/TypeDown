@@ -16,11 +16,11 @@
 ## Why TypeDown
 
 - **Pure native.** Windows, macOS and Linux draw the editor with system controls. No WebView, no DOM, no browser engine, no local server.
-- **Small.** The Windows `TypeDown.exe` is 18.1 MB (17.3 MiB); the portable ZIP is 9.0 MB.
-- **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.176 ms at P50 and 0.322 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
+- **Small.** The Windows `TypeDown.exe` is 19.9 MB (19.0 MiB); the portable ZIP is 9.8 MB.
+- **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.174 ms at P50 and 0.421 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
 - **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. `Ctrl+/` (`⌘/`) shows the source and back.
 - **Lossless Markdown.** What you did not edit is written back byte for byte: BOM, line endings, trailing whitespace, fences, lists, tables. Syntax it cannot parse losslessly stays as editable source.
-- **Private by default.** No account, telemetry, cloud sync, online fonts or auto-update. The network is used for two things, both switchable in *Preferences → General*: loading `http(s)` pictures and handing a link you Ctrl/⌘-click to your browser. Switch both off for a strictly offline editor.
+- **Private by default.** No account, telemetry, cloud sync or online fonts. The network is used for three things. Two can be switched off in *Preferences → General*: loading `http(s)` pictures and handing a link you Ctrl/⌘-click to your browser. The third is the update check, which asks nothing of the network until you press *Check for Updates* (or switch on *Check for Updates at Start*, off by default). It reads only the release manifest from GitHub, accepts it only with a valid Ed25519 signature, and sends nothing about you. Switch the first two off and never check for updates for a strictly offline editor.
 
 ## Key features
 
@@ -39,6 +39,8 @@
 | **Keyboard first** | `/` slash commands, a command palette, folder-wide search, find and replace with regex, and every shortcut remappable. |
 | **Copy for AI** | Gather a selection, a document or a folder into one clean context bundle on the clipboard. |
 | **Safe saving** | Atomic writes, conflict detection against outside edits, recovery drafts and local version history. |
+| **Signed updates** | *Preferences → About → Check for Updates* finds a newer release on GitHub, shows its notes, and installs it and restarts, installs when you quit, or skips that version. An update is accepted only when its manifest carries a valid Ed25519 signature of the key built into the app and the archive's size and SHA-256 match. Unsaved text is kept and comes back after the restart. A small dot on the Settings tool and the About tab marks a newer version. |
+| **Diagnostics** | *Preferences → General → Diagnostics → Keep a Log* (off by default) writes `typedown.log` in the app's data folder: commands, file and folder names without paths, update states, warnings and errors, never document content. It keeps the latest 256 KB and is sent nowhere. |
 
 <table>
 <tr>
@@ -66,28 +68,28 @@ Get the latest build from [GitHub Releases](https://github.com/DejavuMoe/TypeDow
 
 | Platform | File |
 | --- | --- |
-| macOS (Apple Silicon) | `TypeDown-<version>-macos-arm64.zip`, unzip and open `TypeDown.app` (locally ad-hoc signed, not notarized) |
-| Windows (x64) | `TypeDown-<version>-windows-x64-setup.exe` installer, or `TypeDown-<version>-windows-x64.zip` portable (keep the whole unpacked folder) |
-| Linux (x64, GTK 4) | `TypeDown-<version>-linux-x64.tar.gz`, unpack and launch the app from the unpacked folder (keep the whole folder) |
+| macOS (Apple Silicon) | `TypeDown-<version>-macos-aarch64.tar.gz`, unpack it and open `TypeDown.app` (locally ad-hoc signed, not notarized) |
+| Windows (x64) | `TypeDown-<version>-windows-x86_64-setup.exe` installer, or `TypeDown-<version>-windows-x86_64.zip` portable (keep the whole unpacked folder) |
+| Linux (x64, GTK 4) | `TypeDown-<version>-linux-x86_64.tar.gz`, unpack and launch the app from the unpacked folder (keep the whole folder) |
 
-Each release lists `SHA256SUMS.txt`. Check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux), `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS) or `Get-FileHash` (Windows). TypeDown does not check for updates; download new versions from the same page.
+Each release lists `SHA256SUMS.txt`. Check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux), `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS) or `Get-FileHash` (Windows). From v0.1.17 on, TypeDown can update itself (*Preferences → About*); the releases also carry `latest.json`, `latest.json.sig` and `notes.zh.md` for that. Versions up to v0.1.16 have no updater, so update those by hand once from the same page.
 
 macOS and Linux builds come from CI. The Windows build is the one tested by hand on a real machine for every release; see the [checklist](docs/roadmap.md) for what is still unverified on macOS and Linux.
 
 ## Architecture and performance snapshot
 
-Numbers are for `v0.1.16`, release-mode benchmarks on a Windows 11 workstation, median of three runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
+Numbers are for `v0.1.17`, release-mode benchmarks on a Windows 11 workstation, median of three runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
 
 | Measure | Result |
 | --- | --- |
-| `TypeDown.exe` (Windows) | 19,590,656 bytes; `TypeDown.zip` 9,619,762 bytes |
-| Typing in a 100k-word document | P50 0.178 ms, P95 0.457 ms |
-| Parse that document | 144 ms |
-| Rebuild index, find, jump | 21 ms, 34 ms, 2.2 ms |
-| Search a folder of 400 notes | 252 ms |
-| Typing inside a highlighted code block | P50 0.272 ms, P95 0.692 ms |
-| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.25 ms, P95 0.66 ms; typing in an open run P50 0.08 ms, P95 0.10 ms |
-| Tests | 345 headless, 52 native UI, 4 benchmarks |
+| `TypeDown.exe` (Windows) | 19,922,432 bytes; `TypeDown.zip` 9,789,865 bytes |
+| Typing in a 100k-word document | P50 0.174 ms, P95 0.421 ms |
+| Parse that document | 147 ms |
+| Rebuild index, find, jump | 18 ms, 40 ms, 2.1 ms |
+| Search a folder of 400 notes | 259 ms |
+| Typing inside a highlighted code block | P50 0.272 ms, P95 0.586 ms |
+| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.25 ms, P95 0.77 ms; typing in an open run P50 0.09 ms, P95 0.17 ms |
+| Tests | 358 headless, 52 native UI, 4 benchmarks |
 
 How it stays small and quiet:
 
@@ -112,11 +114,11 @@ mise run bench      # release-mode 100k-word and writing benchmarks
 mise run build      # package this platform and verify the final permissions
 ```
 
-Build on the target system. The CI workflow runs `check`, `native`, `bench` and `package` in parallel on `macos-15`, `windows-2025` and `ubuntu-24.04`; pushing a `v*` tag publishes the archives and checksums. Project rules live in [AGENTS.md](AGENTS.md) (Chinese).
+Build on the target system. The CI workflow runs `check`, `native`, `bench` and `package` in parallel on `macos-15`, `windows-2025` and `ubuntu-24.04`; pushing a `v*` tag publishes the archives, the checksums and the signed update manifest. Project rules live in [AGENTS.md](AGENTS.md) (Chinese).
 
 ## Roadmap and credits
 
-`v0.1.0` to `v0.1.16` are shipped. Next is `v0.1.17`, an optional signed auto-update from GitHub Releases that stays off unless you ask; later versions are scheduled as needed, and a Rust native module comes only if profiling demands it. Details are in [docs/roadmap.md](docs/roadmap.md).
+`v0.1.0` to `v0.1.17` are shipped. Later versions are scheduled as needed, and a Rust native module comes only if profiling demands it. Details are in [docs/roadmap.md](docs/roadmap.md).
 
 Built on [NSH](https://nsh.dev/) (Apache-2.0), [pele](https://github.com/obsidianmd/pele) (MIT) for diagrams and [Lucide](https://lucide.dev/) icons (ISC). The Kami Editorial theme and export templates take their cue from printed editorial layouts; they copy no one's assets. Shortcuts follow common Markdown-editor conventions. Full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

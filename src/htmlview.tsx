@@ -187,7 +187,7 @@ export function HtmlCard(props: RichNodeViewProps, place: (src: string) => strin
   const open = () => setTimeout(() => { if (!inner && !gone && alive(props.editor)) live.begin() }, 0)
   function Editing() { live.bindKeys()
     return <View class="gap-2.5 p-3">
-      <Input testID="html-input" ref={ref => { input = ref }} multiline autoFocus autoCorrect={false}
+      <Input testID="html-input" ref={ref => { input = ref }} multiline scrollbar={false} autoFocus autoCorrect={false}
         autoCapitalize="none" value={live.draft()} accessibilityLabel="HTML"
         onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
         onBlur={() => live.blurred(() => input?.focus())}

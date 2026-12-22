@@ -69,26 +69,30 @@ jobs:
       - name: Package desktop app
         if: matrix.lane == 'package'
         run: node scripts/nsh.mjs package
-      - name: Prepare Windows archives
+      # The archive NSH names for the version, system and processor is what a person downloads and what an
+      # installed TypeDown updates from: one file for both.
+      - name: Collect the archive
+        if: matrix.lane == 'package'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          [ "$(node -p "require('./nsh.json').version")" = "$version" ] || { echo "The tag is not nsh.json's version"; exit 1; }
+          cp dist/*/TypeDown-"$version"-*-*.* .
+          ls -l TypeDown-"$version"-*
+      - name: Build the Windows installer
         if: matrix.lane == 'package' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          Copy-Item dist/windows/TypeDown.zip "TypeDown-${{ github.ref_name }}-windows-x64.zip"
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
           if (Test-Path $iscc) {
             & $iscc (Resolve-Path dist/windows/TypeDown.iss)
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $installer = Get-ChildItem dist/windows -Filter 'TypeDown-setup.exe' -Recurse | Select-Object -First 1
             if (-not $installer) { throw 'Inno Setup completed without TypeDown-setup.exe' }
-            Copy-Item $installer.FullName "TypeDown-${{ github.ref_name }}-windows-x64-setup.exe"
+            $version = '${{ github.ref_name }}'.TrimStart('v')
+            Copy-Item $installer.FullName "TypeDown-$version-windows-x86_64-setup.exe"
           }
-      - name: Prepare macOS archive
-        if: matrix.lane == 'package' && runner.os == 'macOS'
-        shell: bash
-        run: ditto -c -k --sequesterRsrc --keepParent dist/macos/TypeDown.app "TypeDown-${{ github.ref_name }}-macos-arm64.zip"
-      - name: Prepare Linux archive
-        if: matrix.lane == 'package' && runner.os == 'Linux'
-        run: cp dist/linux/TypeDown.tar.gz "TypeDown-${{ github.ref_name }}-linux-x64.tar.gz"
       - uses: actions/upload-artifact@v7
         if: matrix.lane == 'package'
         with:
@@ -103,20 +107,36 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.1'
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
+      # What installed apps read: the versions' archives with their sizes and SHA-256, signed with the key whose
+      # public half is in nsh.json. The key is a secret of this repository; a fork without it publishes the
+      # archives alone, and its apps find no update.
+      - name: Sign the update manifest
+        env:
+          NSH_UPDATER_KEY: ${{ secrets.NSH_UPDATER_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$NSH_UPDATER_KEY" ]; then echo "::warning::No NSH_UPDATER_KEY: the release has no update manifest"; exit 0; fi
+          node scripts/nsh.mjs manifest artifacts
       - name: Generate SHA-256 checksums
         working-directory: artifacts
         shell: bash
         run: |
           set -euo pipefail
-          find . -maxdepth 1 -type f -name 'TypeDown-*' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo "notes=release/${GITHUB_REF_NAME#v}.md" >> "$GITHUB_ENV"
       - name: Publish release and assets
         uses: softprops/action-gh-release@v3
         with:
+          body_path: ${{ env.notes }}
           generate_release_notes: true
-          files: |
-            artifacts/TypeDown-*
-            artifacts/SHA256SUMS.txt
+          files: artifacts/*
