@@ -5,14 +5,15 @@ id=com.packr2.typedown
 app="$here/usr/lib/$id/TypeDown"
 
 # The app puts itself in Open With under the path it runs from, and an AppImage's is gone when it quits. An entry that
-# starts the AppImage itself is written first, which the app then leaves alone. One a person wrote stays theirs.
+# starts the AppImage itself is written first, which the app then leaves alone. The one a run of the source leaves has
+# no icon and hides this one from the dock, so it is written over as well. One a person wrote stays theirs.
 entry() {
   data="${XDG_DATA_HOME:-$HOME/.local/share}"
   file="$data/applications/$id.desktop"
   [ -f "$APPIMAGE" ] || return 0
   case "$APPIMAGE" in *"
 "*) return 0 ;; esac
-  if [ -e "$file" ] && ! grep -qE '^X-(NSH-Generated|TypeDown-AppImage)=true' "$file"; then return 0; fi
+  if [ -e "$file" ] && ! grep -qE '^X-(NSH-Generated|NSH-Development|TypeDown-AppImage)=true' "$file"; then return 0; fi
   mkdir -p "$data/applications" "$data/$id" || return 0
   cmp -s "$here/$id.png" "$data/$id/icon.png" || cp "$here/$id.png" "$data/$id/icon.png"
   plain="$(printf '%s' "$APPIMAGE" | sed 's/\\/\\\\/g')"

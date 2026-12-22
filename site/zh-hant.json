@@ -59,7 +59,7 @@
   "docAgain": "重新測量",
   "image": "zh",
   "facts": [
-    ["裡面沒有瀏覽器", "TypeDown 用系統自己的控制項繪製，不帶 WebView。Windows 版的主程式是 19.9 MB。"],
+    ["裡面沒有瀏覽器", "TypeDown 用系統自己的控制項繪製，不帶 WebView。Windows 版的主程式是 30.3 MB。"],
     ["十萬詞，依然跟手", "在十萬詞的文稿裡，半數按鍵在 0.174 毫秒內處理完，95% 不超過 0.421 毫秒。這是 0.1.17 在 Windows 11 工作站上三次測量的中位數。"],
     ["沒動過的字，一個位元組也不改", "換行字元和行尾空格也原樣留著。別的程式改過同一個檔案，TypeDown 會先問你，不會悄悄覆蓋。"],
     ["寫下的，只在你的電腦上", "沒有帳號、遙測和雲端同步。只有載入網路圖片、開啟連結和檢查更新會連網，都可以不用。"],
@@ -72,7 +72,8 @@
   "macos": "macOS，Apple 晶片",
   "linux": "Linux x64，GTK 4",
   "appimage": "Linux x64，AppImage",
-  "macNote": "介面目前提供簡體中文和英文。Mac 版沒有經過 Apple 公證。可攜版和 Linux 壓縮檔解壓縮後請保留整個資料夾。AppImage 是單一檔案，加上執行權限就能開啟。Linux 需要 GTK 4.14 或更新的版本。",
+  "deb": "Linux x64，deb",
+  "macNote": "介面目前提供簡體中文和英文。Mac 版沒有經過 Apple 公證。可攜版和 Linux 壓縮檔解壓縮後請保留整個資料夾。AppImage 是單一檔案，加上執行權限就能開啟。deb 適用於 Debian 13、Ubuntu 24.04 或更新的版本。Linux 需要 GTK 4.14 或更新的版本。",
   "macRun": "把 TypeDown 移到「應用程式」，第一次開啟前在終端機執行：",
   "copy": "複製指令",
   "copied": "已複製",

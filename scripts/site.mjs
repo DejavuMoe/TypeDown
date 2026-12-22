@@ -29,6 +29,9 @@ const downloads = [['windows', `TypeDown-${version}-windows-x86_64-setup.exe`], 
 // 0.1.18 and before have no AppImage, and site.yml makes the pages again around whichever release is out.
 const image = `TypeDown-${version}-linux-x86_64.AppImage`
 if (!folder || files.includes(image)) downloads.push(['appimage', image])
+// Nor has 0.1.20 a Debian package.
+const deb = `TypeDown-${version}-linux-x86_64.deb`
+if (!folder || files.includes(deb)) downloads.push(['deb', deb])
 const hash = name => createHash('sha256').update(readFileSync(resolve(folder, name))).digest('hex')
 for (const name of files) if (statSync(resolve(folder, name)).size > LIMIT)
   throw Error(`${name} is over the 25 MiB Cloudflare Pages takes: move the mirror's archives to R2`)
