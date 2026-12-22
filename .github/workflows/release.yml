@@ -55,10 +55,10 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           ls -l
-          for file in macos-*.tar.gz windows-x86_64.zip windows-x86_64-setup.exe linux-*.tar.gz linux-*.AppImage; do
+          for file in macos-*.tar.gz windows-x86_64.zip windows-x86_64-setup.exe linux-*.tar.gz linux-*.AppImage linux-*.AppImage.zsync; do
             compgen -G "TypeDown-$version-$file" > /dev/null || { echo "::error::Missing TypeDown-$version-$file"; exit 1; }
           done
-          [ "$(find . -type f | wc -l)" = 5 ] || { echo "::error::Expected five files"; exit 1; }
+          [ "$(find . -type f | wc -l)" = 6 ] || { echo "::error::Expected six files"; exit 1; }
       # An app of the release before downloads a patch instead of the whole archive. Without that release there is
       # no patch, and every app takes the archive.
       - name: Fetch the archives of the release before
