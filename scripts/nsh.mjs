@@ -113,6 +113,7 @@ function leanRunner(env) {
 
 // The Linux runner asks the input method about a key before the app's own bindings (scripts/linux-ime.c says why).
 // NSH links it from the objects of its link kit; one more object and the linker's --wrap put that in between.
+const wrapped = ['gtk_callback_action_new', 'gtk_widget_add_controller'].map(name => `"--wrap=${name}"`)
 const IME = 'typedown: the input method sees a key first'
 function inputMethodFirst() {
   // The store Nix keeps NSH in is read-only: the kit is added to in a copy, which NSH is told to take.
@@ -131,9 +132,9 @@ function inputMethodFirst() {
   const [compiler, ...to] = target === 'linux' ? [process.env.CC || 'cc'] : ['clang', '--target=x86_64-unknown-linux-gnu']
   const built = spawnSync(compiler, [...to, '-c', '-O2', '-fPIC', '-Wall', '-Werror', source, '-o', object], { stdio: 'inherit' })
   if (built.status !== 0) throw built.error ?? Error(`${compiler} did not compile ${source}`)
-  const own = /^"(?:--wrap=gtk_callback_action_new|.*linux-ime\.o)"$/
+  const own = /^"(?:--wrap=gtk_\w+|.*linux-ime\.o)"$/
   const lines = readFileSync(kit, 'utf8').split('\n').filter(line => line && !own.test(line))
-  writeFileSync(kit, [...lines, '"--wrap=gtk_callback_action_new"', `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
+  writeFileSync(kit, [...lines, ...wrapped, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
 }
 function verifyLinux() {
   if (!readFileSync(resolve('dist/linux/TypeDown/TypeDown')).includes(IME))

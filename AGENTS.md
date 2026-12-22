@@ -25,7 +25,7 @@
 - `mise install`、`mise run setup` 准备 Node 和校验过的 NSH 工具。`mise run dev` 启动。`mise exec -- node scripts/nsh.mjs --help` 查看原生工具命令。升级 NSH 时同步六个平台架构的官方摘要与接口测试。
 - `mise run check` 执行类型检查和无界面测试。涉及 UI 跑 `mise run native`，涉及解析、索引、编辑性能跑 `mise run bench`。`mise run build` 生成本机包。各桌面原生行为以相应系统的验证为准。原生宿主不支持的测试步骤（如 `wheel`、`failImages`）返回 `ERR_NSH_TEST_UNSUPPORTED` 时，只把依赖它的断言留给无界面运行。
 - Windows 打包时 `scripts/nsh.mjs` 让 NSH 经 `scripts/cargo.mjs` 调用 cargo，只为运行器去掉 `highlight` 与 `math`（代码着色和公式由 TypeScript 完成），`net`、`webp` 等 NSH 按应用需要保留的特性不动，并检查 `TypeDown.exe` 不含 syntect、能读网络图片和解码 WebP。CI 把每个系统拆成 `check`、`native`、`bench`、`package` 四条并行通道，只有 `package` 需要 Rust 和 Cargo 缓存。
-- Linux 打包时 `scripts/nsh.mjs` 编译 `scripts/linux-ime.c`，链接进 NSH 的运行器，让输入法先于快捷键收到按键，并检查成品带有它；它依赖 GTK 的 `gtk_callback_action_new`，升级 NSH 时要用 Fcitx 的候选窗模式重新验证退格、回车和方向键，上游修好后删掉。在 x86-64 的 Linux 上打包还会生成 AppImage：appimagetool 和运行时的版本与 SHA-256 固定在 `scripts/nsh.mjs`，启动脚本是 `scripts/AppRun`，它不进 `latest.json`，应用内更新只用归档。
+- Linux 打包时 `scripts/nsh.mjs` 编译 `scripts/linux-ime.c`，链接进 NSH 的运行器，让输入法先于快捷键收到按键，也让只带 Alt 的方向键每次都有效，并检查成品带有它；它包住 GTK 的 `gtk_callback_action_new` 和 `gtk_widget_add_controller`，升级 NSH 时要用 Fcitx 的候选窗模式重新验证退格、回车和方向键，并连按几次 `Alt+↑`，上游修好后删掉。在 x86-64 的 Linux 上打包还会生成 AppImage：appimagetool 和运行时的版本与 SHA-256 固定在 `scripts/nsh.mjs`，启动脚本是 `scripts/AppRun`，它不进 `latest.json`，应用内更新只用归档。
 - 修改用户体验或存储策略时同步更新 `README.md`、`README_CN.md` 与 `docs/`。两份 README 讲同一件事，只写测得的数字和已发布的版本，改一份必须改另一份。`docs/` 里的每张图片都要被两份 README 或 `docs/*.md` 引用，截图只来自打包应用和隔离的示例文稿，没人引用的图片随改动删除。README 和文档里的相对链接与图片路径要能解析。
 - 用打包应用截图或做界面验证时，设环境变量 `APPDATA` 指向临时目录，不碰真实的 `%APPDATA%\com.packr2.typedown`，结束后删掉临时目录。
 - 不要提交 `.tools`、`.nsh`、构建产物、真实用户文档和路径。测试数据只放在隔离目录。
