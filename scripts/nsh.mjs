@@ -15,7 +15,8 @@ const windowsTar = resolve(process.env.SystemRoot || 'C:/Windows', 'System32/tar
 const tar = windows && existsSync(windowsTar) ? windowsTar : 'tar'
 const runnerFlags = '-C opt-level=z -C panic=abort -C debuginfo=0 -C strip=symbols'
 const dir = resolve('.tools/nsh')
-const binary = resolve(dir, 'nsh/bin', windows ? 'nsh.exe' : 'nsh')
+// Nix supplies the verified CLI and its runtime together in the read-only store.
+const binary = process.env.TYPEDOWN_NSH || resolve(dir, 'nsh/bin', windows ? 'nsh.exe' : 'nsh')
 async function install(id, directory) {
   const zip = id.startsWith('windows-')
   const name = `nsh-${id}.${zip ? 'zip' : 'tar.gz'}`
@@ -47,6 +48,7 @@ async function runtime(platform) {
     cpSync(resolve(folder, 'nsh/runtime', platform), destination, { recursive: true })
     writeFileSync(stamp, release.hashes[id])
   }
+  if (process.env.TYPEDOWN_NSH) process.env.NSH_RUNTIME = resolve(dir, 'nsh/runtime')
   // The target's linker is not executable on the host. Prefer an explicit
   // host linker (for Linux it also needs the target GTK shared libraries).
   if (!process.env.NSH_LLD) {
@@ -57,12 +59,12 @@ async function runtime(platform) {
     }
   }
 }
-if (!existsSync(binary)) {
+if (!process.env.TYPEDOWN_NSH && !existsSync(binary)) {
   rmSync(resolve(dir, 'nsh'), { recursive: true, force: true })
   await install(machine, dir)
 }
 const actual = execFileSync(binary, ['--version'], { encoding: 'utf8' }).split(/\s+/)[1]
-if (actual !== release.version) throw Error(`Expected nsh ${release.version}, found ${actual} in ${dir}`)
+if (actual !== release.version) throw Error(`Expected nsh ${release.version}, found ${actual} at ${binary}`)
 
 function run(...args) {
   const env = { ...process.env }
