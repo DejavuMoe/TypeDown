@@ -16,7 +16,8 @@ const windowsTar = resolve(process.env.SystemRoot || 'C:/Windows', 'System32/tar
 const tar = windows && existsSync(windowsTar) ? windowsTar : 'tar'
 const runnerFlags = '-C opt-level=z -C panic=abort -C debuginfo=0 -C strip=symbols'
 const dir = resolve('.tools/nsh')
-const binary = resolve(dir, 'nsh/bin', windows ? 'nsh.exe' : 'nsh')
+// Nix supplies the verified CLI and its runtime together in the read-only store.
+const binary = process.env.TYPEDOWN_NSH || resolve(dir, 'nsh/bin', windows ? 'nsh.exe' : 'nsh')
 async function install(id, directory) {
   const zip = id.startsWith('windows-')
   const name = `nsh-${id}.${zip ? 'zip' : 'tar.gz'}`
@@ -48,6 +49,7 @@ async function runtime(platform) {
     cpSync(resolve(folder, 'nsh/runtime', platform), destination, { recursive: true })
     writeFileSync(stamp, release.hashes[id])
   }
+  if (process.env.TYPEDOWN_NSH) process.env.NSH_RUNTIME = resolve(dir, 'nsh/runtime')
   // The target's linker is not executable on the host. Prefer an explicit
   // host linker (for Linux it also needs the target GTK shared libraries).
   if (!process.env.NSH_LLD) {
@@ -58,12 +60,12 @@ async function runtime(platform) {
     }
   }
 }
-if (!existsSync(binary)) {
+if (!process.env.TYPEDOWN_NSH && !existsSync(binary)) {
   rmSync(resolve(dir, 'nsh'), { recursive: true, force: true })
   await install(machine, dir)
 }
 const actual = execFileSync(binary, ['--version'], { encoding: 'utf8' }).split(/\s+/)[1]
-if (actual !== release.version) throw Error(`Expected nsh ${release.version}, found ${actual} in ${dir}`)
+if (actual !== release.version) throw Error(`Expected nsh ${release.version}, found ${actual} at ${binary}`)
 
 function run(...args) {
   const env = { ...process.env }
@@ -114,7 +116,17 @@ function leanRunner(env) {
 const wrapped = ['gtk_callback_action_new', 'gtk_widget_add_controller'].map(name => `"--wrap=${name}"`)
 const IME = 'typedown: the input method sees a key first'
 function inputMethodFirst() {
-  const kit = resolve(dir, 'nsh/runtime/linux/nsh-linux-app.link/link.rsp')
+  // The store Nix keeps NSH in is read-only: the kit is added to in a copy, which NSH is told to take.
+  if (process.env.TYPEDOWN_NSH) {
+    const copy = resolve('.tools/runtime')
+    if (!existsSync(copy)) {
+      cpSync(resolve(binary, '../../runtime'), copy, { recursive: true })
+      for (const path of ['.', ...readdirSync(copy, { recursive: true })].map(name => resolve(copy, name)))
+        chmodSync(path, statSync(path).mode | 0o200)
+    }
+    process.env.NSH_RUNTIME = copy
+  }
+  const kit = resolve(process.env.NSH_RUNTIME || resolve(dir, 'nsh/runtime'), 'linux/nsh-linux-app.link/link.rsp')
   if (!existsSync(kit)) throw Error('NSH has no link kit for the Linux runner.')
   const object = resolve('.tools/linux-ime.o'), source = resolve('scripts/linux-ime.c')
   const [compiler, ...to] = target === 'linux' ? [process.env.CC || 'cc'] : ['clang', '--target=x86_64-unknown-linux-gnu']
@@ -341,8 +353,10 @@ switch (task) {
     if (!['macos', 'windows', 'linux'].includes(platform)) throw Error(`Unsupported target ${platform}`)
     await runtime(platform)
     if (platform === 'linux') inputMethodFirst()
-    // Only a Linux of the same processor runs the tools that make it, which is what CI packages on.
-    const image = platform === 'linux' && machine === 'linux-x86_64' && !args.some(arg => /^--format(?:=|$)/.test(arg))
+    // Only a Linux of the same processor runs the tools that make it, which is what CI packages on. A Nix build has
+    // no network to fetch them with, and no use for it.
+    const image = platform === 'linux' && machine === 'linux-x86_64' && !process.env.TYPEDOWN_NSH &&
+      !args.some(arg => /^--format(?:=|$)/.test(arg))
     if (image) await appImageTool()
     run('package', '--target', platform, '-o', `dist/${platform}`, ...(platform === 'macos' ? ['--sign', '-'] : []),
       ...(image ? ['--format', 'appimage'] : []), ...args.slice(1))

@@ -3,4 +3,6 @@
 /.nsh/
 /target/
 /dist/
+/result
+/result-*
 *.log
