@@ -1586,7 +1586,7 @@ test('the files and the outline fold on their own, and a narrow window or Focus 
 
 test('the outline is as wide as it is dragged, a title it cuts is told whole, and a small window keeps its page',
   async () => {
-  const app = await launch(), long = '正文版本 A（真实博主安利，适合第一次发布时使用）'
+  const app = await launch(), long = '正文版本 A: for the first release of all'
   await app.paste('id:rich', { text: `# 短\n\ntext\n\n## ${long}\n\nLake` })
   await app.waitFor('id:heading-1')
   const width = () => box(app, 'outline-rail').width, before = width()
@@ -1598,7 +1598,7 @@ test('the outline is as wide as it is dragged, a title it cuts is told whole, an
   await app.hover('id:rich')
   await app.waitFor('id:outline-title', { state: 'gone' })
   // Its edge moves with the pointer: to the left makes it wider, and the rows and the page follow. The window of a
-  // CI host is 1024 points wide, where the page leaves the rail 126 more than it had.
+  // CI host is 1024 points wide, where the page leaves the rail 360 at most: the title is one that fits there.
   const row = box(app, 'heading-1').width
   await app.drag('id:rail-splitter', { x: -200 })
   await app.waitUntil(() => width() > before + 100)
