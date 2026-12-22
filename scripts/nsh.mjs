@@ -115,7 +115,17 @@ function leanRunner(env) {
 // NSH links it from the objects of its link kit; one more object and the linker's --wrap put that in between.
 const IME = 'typedown: the input method sees a key first'
 function inputMethodFirst() {
-  const kit = resolve(dir, 'nsh/runtime/linux/nsh-linux-app.link/link.rsp')
+  // The store Nix keeps NSH in is read-only: the kit is added to in a copy, which NSH is told to take.
+  if (process.env.TYPEDOWN_NSH) {
+    const copy = resolve('.tools/runtime')
+    if (!existsSync(copy)) {
+      cpSync(resolve(binary, '../../runtime'), copy, { recursive: true })
+      for (const path of ['.', ...readdirSync(copy, { recursive: true })].map(name => resolve(copy, name)))
+        chmodSync(path, statSync(path).mode | 0o200)
+    }
+    process.env.NSH_RUNTIME = copy
+  }
+  const kit = resolve(process.env.NSH_RUNTIME || resolve(dir, 'nsh/runtime'), 'linux/nsh-linux-app.link/link.rsp')
   if (!existsSync(kit)) throw Error('NSH has no link kit for the Linux runner.')
   const object = resolve('.tools/linux-ime.o'), source = resolve('scripts/linux-ime.c')
   const [compiler, ...to] = target === 'linux' ? [process.env.CC || 'cc'] : ['clang', '--target=x86_64-unknown-linux-gnu']
@@ -342,8 +352,10 @@ switch (task) {
     if (!['macos', 'windows', 'linux'].includes(platform)) throw Error(`Unsupported target ${platform}`)
     await runtime(platform)
     if (platform === 'linux') inputMethodFirst()
-    // Only a Linux of the same processor runs the tools that make it, which is what CI packages on.
-    const image = platform === 'linux' && machine === 'linux-x86_64' && !args.some(arg => /^--format(?:=|$)/.test(arg))
+    // Only a Linux of the same processor runs the tools that make it, which is what CI packages on. A Nix build has
+    // no network to fetch them with, and no use for it.
+    const image = platform === 'linux' && machine === 'linux-x86_64' && !process.env.TYPEDOWN_NSH &&
+      !args.some(arg => /^--format(?:=|$)/.test(arg))
     if (image) await appImageTool()
     run('package', '--target', platform, '-o', `dist/${platform}`, ...(platform === 'macos' ? ['--sign', '-'] : []),
       ...(image ? ['--format', 'appimage'] : []), ...args.slice(1))
