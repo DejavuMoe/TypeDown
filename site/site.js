@@ -1,4 +1,5 @@
 import { line } from './marks.js'
+import { systemOf } from './system.js'
 const $ = (query, from = document) => from.querySelector(query), all = (query, from = document) => [...from.querySelectorAll(query)]
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches, root = document.documentElement
 const wait = ms => new Promise(done => setTimeout(done, ms))
@@ -29,7 +30,7 @@ function draw(text, at) {
 function light(at) { [...sheet.children].forEach((row, i) => { if (at) row.classList.toggle('lit', at[0] === i)
   for (const run of all('.run', row)) run.classList.toggle('open', at?.[0] === i && at[1] >= +run.dataset.at && at[1] <= +run.dataset.to) }) }
 // The outline and the count follow what is written, as in the application.
-const below = all('h2', rest).map(h => h.textContent), under = $('.set', rest).textContent
+const below = all('.h2', rest).map(h => h.textContent), under = $('.set', rest).textContent
 function measure(text) { const heads = text.map(one => /^(#{1,3}) (.+)/.exec(one)).filter(Boolean).map(m => ['h' + m[1].length, m[2].replace(/\*\*|~~|==|[`*]/g, '')])
   rail.replaceChildren(...[...heads, ...below.map(h => ['h2', h])].map(([kind, name]) => { const li = document.createElement('li'); li.className = kind; li.textContent = name; return li }))
   const n = (text.join(' ') + ' ' + under).match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]|[\p{L}\p{N}]+/gu)?.length ?? 0
@@ -96,29 +97,35 @@ function stroll(on) { clearInterval(walking); walking = 0; sheet.classList.toggl
   step = 0; here(null); go(); if (!still) walking = setInterval(go, 1500) }
 
 // The scroll tells the window what to show. Its own buttons do the same, until the scroll moves on.
-const stage = $('.stage'), says = all('.says div'), names = ['files', 'outline', 'source', 'focus'], own = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+const stage = $('.stage'), hold = $('.hold'), says = all('.says div'), names = ['files', 'outline', 'source', 'focus'], own = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 const views = [[], ['marks'], ['down'], ['source'], ['files', 'outline'], ['focus'], ['dark'], ['kami']]
 let at = 0, chosen = null
-const wear = paper => { root.dataset.paper = paper; for (const one of all('.papers button')) one.setAttribute('aria-pressed', one.dataset.paper === paper) }
+const wear = paper => { root.dataset.paper = paper; for (const one of all('.papers button')) one.setAttribute('aria-pressed', one.dataset.paper === paper)
+  // A phone paints its own bars in the color of the page.
+  const page = getComputedStyle(root).getPropertyValue('--page').trim(); for (const meta of all('meta[name=theme-color]')) meta.content = page }
 function set(name, on) { win.classList.toggle(name + '-on', on); $(`[data-tool=${name}]`)?.setAttribute('aria-pressed', on) }
-function scrolled() { const box = stage.getBoundingClientRect(), far = -box.top / (box.height - innerHeight)
+function scrolled() { const box = stage.getBoundingClientRect(), far = -box.top / (box.height - hold.offsetHeight)
   const next = far <= .015 || far >= 1.1 ? 0 : Math.min(views.length - 1, 1 + Math.floor(far * (views.length - 1)))
   if (next === at) return; at = next; const view = views[at]
   says.forEach((one, i) => one.classList.toggle('on', i === at - 1)); for (const name of names) set(name, view.includes(name))
   wear(view.find(name => name === 'dark' || name === 'kami') ?? chosen ?? own); $('.papers').hidden = true
   if (sheet.classList.contains('typing')) { show++; finished() }
   if (!writing) { stroll(view.includes('marks')); if (view.includes('focus') || !at) here(sheet.children[1]) }
-  page.scrollTo({ top: view.includes('down') ? $('h2', rest).offsetTop - page.offsetTop - 24 : 0, behavior: still ? 'instant' : 'smooth' }) }
+  page.scrollTo({ top: view.includes('down') ? $('.h2', rest).offsetTop - page.offsetTop - 24 : 0, behavior: still ? 'instant' : 'smooth' }) }
 addEventListener('scroll', scrolled, { passive: true }); addEventListener('resize', scrolled); wear(own); scrolled()
 for (const tool of all('[data-tool]')) { tool.addEventListener('pointerdown', e => e.preventDefault()); tool.addEventListener('click', () => { const name = tool.dataset.tool
   if (name !== 'paper') return set(name, !win.classList.contains(name + '-on'))
   const card = $('.papers'); card.hidden = !card.hidden; tool.setAttribute('aria-expanded', !card.hidden) }) }
 for (const one of all('.papers button')) one.addEventListener('click', () => { chosen = one.dataset.paper; wear(chosen) })
 
-// The button gets the file for this computer. A phone, and what is not known, goes to the list.
-const agent = navigator.userAgent, phone = /android|iphone|ipad|mobile/i.test(agent) || navigator.maxTouchPoints > 1 && /mac/i.test(agent)
-const system = phone ? '' : /windows/i.test(agent) ? 'windows' : /mac os/i.test(agent) ? 'macos' : /linux/i.test(agent) ? 'linux' : ''
-if (system) { const file = $(`.files [data-file=${system}]`), get = $('.hero .get'); file.classList.add('mine'); get.href = file.href; get.textContent = file.dataset.get }
+// The button gets the file for this computer. A phone, and what there is no build for, goes to the list.
+const get = $('.hero .get'), list = get.textContent
+function offer(system) { for (const one of all('.files a')) one.classList.toggle('mine', one.dataset.file === system)
+  const file = system && $(`.files [data-file=${system}]`); get.href = file ? file.href : '#download'; get.textContent = file ? file.dataset.get : list
+  $('.go').classList.toggle('one', !file) }
+offer(systemOf(navigator.userAgent, navigator.maxTouchPoints))
+navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then(hints => offer(systemOf(navigator.userAgent, navigator.maxTouchPoints, hints)), () => {})
+
 // The command is copied by its button, and is left selected where the clipboard is closed.
 const copy = $('.command button'), label = copy.title; let copied = 0
 copy.addEventListener('click', async () => { const code = $('.command code')
