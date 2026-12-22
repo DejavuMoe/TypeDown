@@ -71,7 +71,7 @@
 | --- | --- |
 | macOS（Apple Silicon） | `TypeDown-<版本>-macos-aarch64.tar.gz`，解压后打开 `TypeDown.app`（本机临时签名，未公证）。移到「应用程序」后，第一次打开前在终端运行 `xattr -dr com.apple.quarantine /Applications/TypeDown.app` |
 | Windows（x64） | `TypeDown-<版本>-windows-x86_64-setup.exe` 安装程序，或 `TypeDown-<版本>-windows-x86_64.zip` 便携包（保留解压后的完整目录） |
-| Linux（x64，GTK 4） | `TypeDown-<版本>-linux-x86_64.tar.gz`，解压后从目录里启动（保留完整目录）。从 v0.1.19 起还有 `TypeDown-<版本>-linux-x86_64.AppImage`：单个文件，`chmod +x` 后直接打开。两者都用系统的 GTK 4.14 或更新版本（Ubuntu 24.04、Debian 13 或更新）。AppImage 不会自己更新，有新版本时带你去下载页 |
+| Linux（x64，GTK 4） | `TypeDown-<版本>-linux-x86_64.tar.gz`，解压后从目录里启动（保留完整目录）。从 v0.1.19 起还有 `TypeDown-<版本>-linux-x86_64.AppImage`：单个文件，`chmod +x` 后直接打开。两者都用系统的 GTK 4.14 或更新版本（Ubuntu 24.04、Debian 13 或更新）。AppImage 不会自己更新，有新版本时带你去下载页；从 v0.1.20 起可以用 AppImage 管理工具更新 |
 
 每个版本都附 `SHA256SUMS.txt`。用 `sha256sum -c SHA256SUMS.txt --ignore-missing`（Linux）、`shasum -a 256 -c SHA256SUMS.txt --ignore-missing`（macOS）或 `Get-FileHash`（Windows）校验下载。从 v0.1.17 起，TypeDown 可以自己更新（「偏好设置 → 关于」），发布里的 `latest.json`、`latest.json.sig` 和 `notes.zh.md` 就是为此附上的。v0.1.16 及更早的版本没有更新功能，请回到同一页面手动更新一次。
 

@@ -1,11 +1,12 @@
-# TypeDown 0.1.19 功能与验证清单
+# TypeDown 0.1.20 功能与验证清单
 
-这是 `0.1.19`（build 20）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.1.20`（build 21）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
 
-## 下一版（未发布）
+## 0.1.20 新增
 
 | 项目 | 说明 |
 | --- | --- |
+| 标题级别（[#4](https://github.com/DejavuMoe/TypeDown/issues/4)） | 光标在标题里时，左侧页边对着第一行显示 `H1` 到 `H6`，引用和列表里的标题也显示在页边；专注模式下不显示。三种纸张和 680 点的最窄窗口在 Windows 上验证 |
 | 自定义字体（[#6](https://github.com/DejavuMoe/TypeDown/issues/6)） | 换到预设再换回「自定义」，之前填的字体还在，重启后也在；正文与代码各记一份 |
 | AppImage 更新信息（[#5](https://github.com/DejavuMoe/TypeDown/issues/5)） | 镜像内写入 `gh-releases-zsync` 更新信息和 `X-AppImage-*` 字段，版本取自 `nsh.json`，发布多一个 `.AppImage.zsync`。用 `zsync` 0.6.2 从 0.1.19 的 AppImage 出发，对本机打的包实测：下载后逐字节一致，复用约 20%。AppManager 和 AppImageUpdate 要等带 `.zsync` 的版本发布后才能实测 |
 
@@ -271,6 +272,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 | 0.1.17 | 可选的带签名自更新（「关于」里的「检查更新」，安装并重启、退出时安装、跳过此版本，默认只在你点按时联网，「启动时检查更新」默认关闭），八个文件的发布产物和 `latest.json` 签名，展开子文件夹不再先空一下，退出文件夹同时关闭其中的文稿，文件夹开关换成 `list-filter` 图标，可选的运行日志 |
 | 0.1.18 | 官网镜像与 GitHub 两个更新来源，可选的检查频率，增量更新，再次展开文件夹时第一行立刻出现，官网 |
 | 0.1.19 | 可点击的 `[TOC]`，后退与前进，可拖宽并按级折叠的大纲，拖动滚动条不再被拉回，两种视图同一口径的字数，Linux 输入法先收到按键，Linux AppImage |
+| 0.1.20 | 光标在标题里时页边显示级别，自定义字体不再被预设覆盖，AppImage 的更新信息与 `.zsync` |
 
 ## 接下来的版本
 
