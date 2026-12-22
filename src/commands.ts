@@ -9,7 +9,7 @@ import type { IconName } from './icons'
 import { blockPlace, resolve } from './markdown'; import { PICTURE_WIDTH, textWidth } from './picture'
 import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
-import { MONO, cleanFont, fontFor } from './fonts'; import { log, setLogging } from './log'
+import { MONO, cleanFont, fontFor, presetOf } from './fonts'; import { log, setLogging } from './log'
 type Run<T = unknown> = (w: Workspace) => T
 type Row = [group: string, id: string, zh: string, en: string, keys: string, run: Run, on?: Run<boolean>]
 // A row of a menu TypeDown draws itself. A gap between two groups of rows is null. The rows of a `segment` sit
@@ -31,8 +31,9 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668,
   // The light paper System pairs with Charcoal Ink, and the template exports start from: the last one chosen.
   systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId,
   // The faces of the body and the code, empty for the defaults (headings follow the body); and whether the files
-  // sidebar lists text files other than Markdown, and folders without any Markdown.
-  bodyFont: '', monoFont: '', showAllFiles: false,
+  // sidebar lists text files other than Markdown, and folders without any Markdown. The last list typed in for each
+  // face is kept beside the choice, so a look at a preset does not cost it.
+  bodyFont: '', monoFont: '', ownBody: '', ownMono: '', showAllFiles: false,
   // Where the pictures of a note in the open folder go: `assets/` beside it, a folder of its name, or where they lie.
   imageStore: 'assets' as ImageStore,
   // Whether a newer version is looked for on its own, which is off until asked for, and how often; when that was
@@ -80,7 +81,8 @@ export function persistPreferences() {
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
     sideWidth: clamp(p.sideWidth, 224, 390), railWidth: clamp(p.railWidth, 200, 480),
     lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
-  for (const key of ['bodyFont', 'monoFont'] as const) p[key] = cleanFont(p[key])
+  for (const [kind, key, own] of [['body', 'bodyFont', 'ownBody'], ['mono', 'monoFont', 'ownMono']] as const) {
+    p[key] = cleanFont(p[key]); p[own] = presetOf(kind, p[key]) === 'custom' ? p[key] : cleanFont(p[own]) }
   dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance)); setLogging(p.log)
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
 }; export function loadPreferences(raw: string | null) {

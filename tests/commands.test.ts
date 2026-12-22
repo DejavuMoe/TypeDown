@@ -326,7 +326,7 @@ test('settings are validated the same way from storage and from the panel', () =
     showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true,
     showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
-    bodyFont: '', monoFont: 'Fira Code', showAllFiles: false, imageStore: 'assets', checkUpdates: false,
+    bodyFont: '', monoFont: 'Fira Code', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets', checkUpdates: false,
     updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false })
   // Where a note's pictures go is one of the four places, and anything else is `assets`.
   loadPreferences('{"imageStore":"sibling"}')

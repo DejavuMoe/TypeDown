@@ -126,18 +126,22 @@ function General() { const versions = signal<number>(), path = w.active().path()
   </Group>]
 } // A face of the document: a preset, or a family list typed in, which goes in once Return is pressed or the field
 // is left. A line in that face shows what it looks like.
-const fontKeys = { body: 'bodyFont', mono: 'monoFont' } as const
+const fontKeys = { body: 'bodyFont', mono: 'monoFont' } as const, ownKey = { body: 'ownBody', mono: 'ownMono' } as const
 function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
   const key = fontKeys[p.kind], custom = signal(presetOf(p.kind, prefs()[key]) === 'custom')
   const chosen = () => custom() ? 'custom' : presetOf(p.kind, prefs()[key]), draft = signal(prefs()[key])
-  const commit = () => { if (draft() !== prefs()[key]) configure({ [key]: draft() }) }
+  // A preset puts the field away, which leaves it as well: only what was typed while it was the choice goes in.
+  const commit = () => { if (custom() && draft() !== prefs()[key]) configure({ [key]: draft() }) }
   const options: [string, string][] = [...fontPresets[p.kind].map(o => [o.id, t(o.zh, o.en)] as [string, string]),
     ['custom', t('自定义', 'Custom')]]
   return <View class={p.first ? '' : 'border-t border-border'}>
     <Line first label={p.label}>
       <View class={column}><Segments id={'font-' + p.kind} value={chosen()} options={options} change={id => {
-        if (id === 'custom') { draft.set(fontFor(p.kind, prefs())); custom.set(true); return }
-        custom.set(false); configure({ [key]: fontPresets[p.kind].find(o => o.id === id)?.value ?? '' }) }} /></View>
+        if (id === chosen()) return
+        // The list typed in before comes back as it was; the first time, the field starts from the face in use.
+        if (id === 'custom') { const own = prefs()[ownKey[p.kind]]; draft.set(own || fontFor(p.kind, prefs()))
+          custom.set(true); if (own) configure({ [key]: own }); return }
+        commit(); custom.set(false); configure({ [key]: fontPresets[p.kind].find(o => o.id === id)?.value ?? '' }) }} /></View>
     </Line>
     <If when={chosen() === 'custom'}>
       <Input testID={'font-' + p.kind + '-input'} value={draft()} autoCorrect={false} autoCapitalize="none"

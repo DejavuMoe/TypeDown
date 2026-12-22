@@ -46,7 +46,11 @@ test('faces: no list names a Song bitmap face, headings follow the body, and a t
   configure({ bodyFont: 'Lora, serif', monoFont: 'SimSun' })
   expect([prefs().bodyFont, prefs().monoFont, headingFont()]).toEqual(['Lora, serif', '', 'Lora, serif'])
   expect('headingFont' in prefs()).toBe(false)
-  configure({ bodyFont: '', monoFont: '' })
+  // A preset chosen after it leaves the list that was typed in where Custom finds it again.
+  configure({ bodyFont: SERIF })
+  configure({ bodyFont: '' })
+  expect([prefs().bodyFont, prefs().ownBody, prefs().ownMono]).toEqual(['', 'Lora, serif', ''])
+  configure({ bodyFont: '', monoFont: '', ownBody: '' })
 })
 
 test('every paper keeps its text readable: ink, quiet ink, accent and buttons meet WCAG contrast', () => {
