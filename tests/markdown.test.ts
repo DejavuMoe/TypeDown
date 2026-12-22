@@ -256,16 +256,38 @@ test("new inline draft delimiters, footnote labels and TOC are never backslash e
     expect(doc.snapshot()).toBe(raw);
     // A reference read from the file is an atom of its line, written back as it was typed.
     const back = createDocument(doc.snapshot());
-    expect(back.editor.doc.content?.[0].content).toEqual(raw === "[^Foo]" ?
+    if (/toc/i.test(raw)) expect(back.editor.doc.content?.[0]).toMatchObject({ type: "toc", attrs: { source: raw } });
+    else expect(back.editor.doc.content?.[0].content).toEqual(raw === "[^Foo]" ?
       [{ type: "footnoteRef", attrs: { label: "Foo" } }] : [{ type: "text", text: raw }]);
     expect(back.snapshot()).toBe(raw);
   }
   const source = "Text\n[TOC]\n# Title\n\n[toc]: /file";
   const doc = createDocument(source);
-  expect(doc.editor.doc.content?.[1].content).toEqual([{ type: "text", text: "[TOC]" }]);
-  doc.editor.run(setTextSelection(8, 11));
-  doc.editor.run(insertText("ToC"));
+  expect(doc.editor.doc.content?.[1]).toMatchObject({ type: "toc", attrs: { source: "[TOC]" } });
+  doc.editor.run(setNodeAttribute(6, "source", "[ToC]"));
   expect(doc.snapshot()).toBe(source.replace("TOC", "ToC"));
+});
+
+test("a table of contents keeps its line as written, and one typed is made with Return", async () => {
+  const source = "# 甲\r\n\r\n  [toc]  \r\n\r\n## 乙\r\n\r\n- [TOC]\r\n\r\n文\r\n";
+  const doc = createDocument(source);
+  expect(doc.editor.doc.content?.map(n => n.type)).toEqual(["heading", "toc", "heading", "bulletList", "paragraph"]);
+  expect(doc.snapshot()).toBe(source);
+  doc.editor.run(setTextSelection(2));
+  doc.editor.run(insertText("X"));
+  expect(doc.snapshot()).toBe(source.replace("甲", "甲X"));
+  // The titles it repeats are no words of the document's, and it is a heading of none.
+  const plain = buildIndex(createDocument(source.replace("  [toc]  \r\n\r\n", "")).editor), own = buildIndex(createDocument(source).editor);
+  expect([own.words, own.characters, own.headings.length]).toEqual([plain.words, plain.characters, 2]);
+  const app = await open("../App.tsx", { platform: "macos", reducedMotion: true });
+  await app.type("id:rich", "[toc]");
+  expect(app.shows("id:toc")).toBe(false);
+  await app.keyboard.press("enter");
+  await app.waitFor("id:toc");
+  await app.type("id:rich", "Text");
+  await app.keyboard.press("mod+/");
+  await app.waitFor("id:source");
+  expect(app.value("id:source")).toBe("[toc]\n\nText");
 });
 
 test("a formatting range around a whole formula leaves its source intact", () => {
@@ -333,7 +355,7 @@ test("new literal blocks, original formulae and actual code fences coexist", () 
   expect(doc.snapshot()).toBe(saved);
   const back = createDocument(saved);
   // Both `$$` blocks read as formulas now, and the fenced block stays the code it is.
-  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["frontmatter", "paragraph", "footnoteDef", "mathBlock", "mathBlock", "latex"]);
+  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["frontmatter", "toc", "footnoteDef", "mathBlock", "mathBlock", "latex"]);
   doc.editor.run(undo());
   expect(doc.snapshot()).toBe(raw);
 });
@@ -362,7 +384,7 @@ test("pasting extended Markdown into the native editor round trips through sourc
   await app.waitFor("id:source");
   expect(app.value("id:source")).toBe(raw.trimEnd());
   const back = createDocument(app.value("id:source")!);
-  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["frontmatter", "paragraph", "paragraph", "footnoteDef", "mathBlock"]);
+  expect(back.editor.doc.content?.map(n => n.attrs?.language ?? n.type)).toEqual(["frontmatter", "toc", "paragraph", "footnoteDef", "mathBlock"]);
   expect(back.editor.getText()).toContain("H~2~O x^2^ note ");
   expect(back.editor.doc.content?.[2].content?.filter(n => n.type === "mathInline")).toEqual([{ type: "mathInline", attrs: { tex: "a_1 * b_2 \\pi" } }]);
   expect(back.snapshot()).toBe(raw.trimEnd());

@@ -4,9 +4,10 @@ import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotio
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'; import { count } from './analysis'
 import { chrome, framed } from './chrome'
-import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Target } from './commands'
+import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
 import { isMarkdownFile, nameOf, parentPath, searchFolder, type Hit } from './disk'
-import { icons, type IconName } from './icons'; import { under, w, type Naming, type Tab as Doc } from './workspace'
+import { icons, type IconName } from './icons'; import { measure } from './pages'
+import { under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the word count capsule, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
 export const row = 'flex-row items-center justify-between gap-4', label = 'text-[13px] text-foreground'
@@ -144,8 +145,32 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
 const folds = new WeakMap<Doc, Signal<string[]>>()
 const foldsOf = (doc: Doc) => { let own = folds.get(doc); if (!own) folds.set(doc, own = signal<string[]>([]))
   return own }
+// The headings of a document as rows of the outline, with those that lie under a folded one.
+function sections(doc: Doc) { const list = doc.index()?.headings ?? [], seen = new Map<string, number>()
+  return list.map((h, i) => { const name = `${h.level}:${h.title}`, n = (seen.get(name) ?? 0) + 1; seen.set(name, n)
+    return { h, i, key: `${name}#${n}`, parent: (list[i + 1]?.level ?? 0) > h.level } }) }
+function shownRows(doc: Doc) { const shut = new Set(foldsOf(doc)()); let hide = Infinity
+  return sections(doc).flatMap(row => { if (row.h.level > hide) return []; hide = Infinity
+    const folded = row.parent && shut.has(row.key); if (folded) hide = row.h.level; return [{ ...row, folded }] }) }
+// A right press on the outline folds it to a level at once: what lies deeper goes under its headings, each to be
+// opened on its own. Only the levels that have something under them are offered.
+export function outlineMenu(): Item[] { const doc = w.active(), own = foldsOf(doc)
+  const parents = sections(doc).filter(row => row.parent), shut = new Set(own())
+  const deep = [...new Set(parents.map(row => row.h.level))].sort()
+  const to = (level: number) => parents.filter(row => row.h.level >= level).map(row => row.key)
+  const is = (keys: string[]) => keys.length === parents.filter(row => shut.has(row.key)).length &&
+    keys.every(key => shut.has(key))
+  const named = ['一', '二', '三', '四', '五', '六']
+  return [{ id: 'fold-none', label: t('全部展开', 'Expand All'), checked: is([]), run: () => own.set([]) },
+    ...deep.map(level => ({ id: 'fold-' + level, label: t(`只显示到${named[level - 1]}级标题`, `Show to Heading ${level}`),
+      checked: is(to(level)), run: () => own.set(to(level)) }))]
+}
+// The width at which the longest title shown is whole, for a double press on the rail's edge: a row's indent, its
+// margins and the rail's hairline.
+export const fitRail = () => Math.max(0, ...shownRows(w.active()).slice(0, 500).map(({ h }) => Math.ceil(measure(h.title,
+  { size: h.level > 2 ? 12 : 13 }) + (h.level - 1) * 12 + 14 + 28 + 2)))
 // The outline is a column of headings with no rule beside it: the section being read or written sits on a soft
-// rounded pill in bold ink. The pill is one view at the head of the list, which glides from row to row unless
+// rounded pill in ink. The pill is one view at the head of the list, which glides from row to row unless
 // motion is reduced. Rows stand two points apart, so the pill and the tint under the pointer never touch. A heading
 // with headings under it folds them away with its chevron; a section folded away is marked on the heading that
 // holds it.
@@ -153,13 +178,7 @@ const PITCH = 32
 export function Outline() {
   const doc = () => w.active(), visible = signal<[number, number]>([0, -1]), ready = signal(false)
   let ref: ListRef | undefined
-  const rows = computed(() => { const list = doc().index()?.headings ?? [], shut = new Set(foldsOf(doc())())
-    const seen = new Map<string, number>(), out = []; let hide = Infinity
-    for (const [i, h] of list.entries()) { const name = `${h.level}:${h.title}`, n = (seen.get(name) ?? 0) + 1
-      seen.set(name, n); if (h.level > hide) continue; hide = Infinity
-      const key = `${name}#${n}`, parent = (list[i + 1]?.level ?? 0) > h.level, folded = parent && shut.has(key)
-      if (folded) hide = h.level; out.push({ h, i, key, parent, folded })
-    } return out })
+  const rows = computed(() => shownRows(doc()))
   // The row marked: the heading of the section, or the one its section is folded under.
   const marked = computed(() => { const at = doc().outlineRow(); let found = -1
     for (const [n, row] of rows().entries()) if (row.i <= at) found = n; else break; return at < 0 ? -1 : found })
@@ -168,7 +187,8 @@ export function Outline() {
   effect(() => { const row = marked(), [first, last] = visible()
     if (ready() && first <= last && row >= 0 && (row < first || row > last))
       ref?.scrollToIndex({ index: row, viewPosition: 0.5, animated: false })
-  }); return <View class="flex-1"><List testID="outline" ref={node => { ref = node }} onLayout={() => ready.set(true)}
+  }); return <View class="flex-1" onContextMenu={e => { if (rows().some(row => row.parent))
+    w.showMenu({ kind: 'outline', at: e.pagePosition }) }}><List testID="outline" ref={node => { ref = node }} onLayout={() => ready.set(true)}
     header={<View class="h-0"><View testID="outline-pill" class={`absolute left-3 right-2 top-0 h-[30px] rounded-lg
       bg-accent/65 transition duration-200 motion-reduce:transition-none ${marked() < 0 ? 'opacity-0' : ''}`}
       style={{ translate: [0, Math.max(0, marked()) * PITCH] }} /></View>}
@@ -177,15 +197,22 @@ export function Outline() {
       if (indexes.length) visible.set([Math.min(...indexes), Math.max(...indexes)])
     }} class="flex-1" contentClass="py-1">
     {(r, n) => { const at = () => marked() === n(), indent = () => (r()!.h.level - 1) * 12
+      // A title the rail cuts short is told whole beside its row; one that fits has nothing to add.
+      const small = () => r()!.h.level > 2, room = signal(0), cut = () => room() > 0 && room() - 14 - indent() + 0.5 <
+        measure(r()!.h.title, { size: small() ? 12 : 13 })
       return <View testID={`heading-${r()!.i}`} role="button" accessibilityLabel={r()!.h.title}
         accessibilityState={{ selected: at(), ...r()!.parent ? { expanded: !r()!.folded } : {} }}
-        onPress={() => {
-          const pos = r()!.h.pos; doc().jump(pos, pos, true, w.typewriter() ? 'center' : 'start') }}
+        tooltip={<Tooltip placement="left" disabled={!cut()} class="max-w-[420px] rounded-lg border border-border
+          bg-popover px-2 py-1 shadow-md"><Text testID="outline-title" class="text-xs text-popover-foreground">
+          {r()!.h.title}</Text></Tooltip>}
+        onPress={() => w.goHeading(doc(), r()!.i)}
         class={`group relative mb-0.5 ml-3 mr-2 h-[30px] cursor-pointer justify-center rounded-lg pr-2 transition
           duration-[130ms] motion-reduce:transition-none ${at() ? '' : 'hover:bg-accent/30'} ${ring}`}>
-        {/* The section read lies on the pill, its title in bold ink; no rule runs down the list. */}
-        <Text testID={at() ? 'outline-mark' : undefined} style={{ paddingLeft: 14 + indent() }} class={`line-clamp-1
-          ${r()!.h.level > 2 ? 'text-[12px]' : 'text-[13px]'} ${at() ? 'font-bold text-foreground' :
+        {/* The section read lies on the pill, its title in ink and in the weight of the others, so a title that fits
+            is not cut as it is reached; no rule runs down the list. */}
+        <Text testID={at() ? 'outline-mark' : undefined} style={{ paddingLeft: 14 + indent() }}
+          onLayout={e => room.set(e.bounds.size.width)} class={`line-clamp-1
+          ${small() ? 'text-[12px]' : 'text-[13px]'} ${at() ? 'text-foreground' :
           'text-muted-foreground group-hover:text-foreground'}`}>{r()!.h.title}</Text>
         {/* After the title, so the chevron lies over its indent and takes the press there. */}
         <If when={r()!.parent}>

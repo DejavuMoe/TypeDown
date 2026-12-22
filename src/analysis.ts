@@ -1,7 +1,7 @@
 import { reduceMotion, signal, type InputRef } from 'nsh'
 import type { EditorRef, EditorSearchResult, RichEditorRef, RichEditorSession as Editor, RichNodeJSON as Node,
   RichRange as Range, RichStepJSON } from 'nsh/base'
-import { alive, codec, contentSize, decorate, richTree, sizeOf } from './markdown'
+import { alive, blocksOf, codec, contentSize, createDocument, decorate, richTree, sizeOf } from './markdown'
 import type { Tab } from './workspace'
 type Heading = { level: number; title: string; pos: number }
 type Matches = Range[] & { index?: DocumentIndex; truncated?: boolean }
@@ -37,6 +37,8 @@ function richIndex(editor: Editor): DocumentIndex {
       if (type === 'diagram' || type === 'mathBlock' || type === 'frontmatter' || type === 'htmlBlock')
         atoms.push(String(attrs?.source ?? attrs?.tex ?? ''))
       else if (type === 'footnoteDef') atoms.push(String(attrs?.text ?? ''))
+      // The titles a table of contents repeats are counted where they stand.
+      else if (type === 'toc') atoms.push('')
       content?.forEach(visit); if (content) pos++; return
     } lines++; for (let i = 0, from = 0; content && i <= content.length; i++) {
       if (content[i]?.text != null) continue
@@ -58,7 +60,7 @@ function frontMatter(flat: string) {
   close.lastIndex = open[0].length; const found = close.exec(flat); if (!found) return 0
   const body = flat.slice(open[0].length, found.index)
   return /^[ \t\r]*(?:\n|$)/.test(body) && /^#{1,6}[^\S\n]/m.test(body) ? 0 : found.index + found[0].length
-} function sourceIndex(flat: string): DocumentIndex {
+} function sourceIndex(flat: string, counts = count(flat)): DocumentIndex {
   const headings: Heading[] = [], lineStarts = [0], head = frontMatter(flat); let fence = '', above = -1
   for (let pos = 0, end = 0; end < flat.length; pos = end + 1) {
     end = flat.indexOf('\n', pos); if (end < 0) end = flat.length; else lineStarts.push(end + 1)
@@ -73,8 +75,24 @@ function frontMatter(flat: string) {
       headings.push({ level: line.includes('=') ? 1 : 2, title: titleOf(flat.slice(above, pos - 1)), pos: above })
     above = !fence && !line && end > pos ? pos : -1
   }; return { flat, offsets: [0], runs: [{ pos: 0, text: flat }], headings, lineStarts, lines: lineStarts.length,
-    ...count(flat) } }; export const buildIndex = (input: Editor | string) =>
-  typeof input === 'string' ? sourceIndex(input) : richIndex(input)
+    words: counts.words, characters: counts.characters } }
+export const buildIndex = (input: Editor | string, counts?: { words: number; characters: number }) =>
+  typeof input === 'string' ? sourceIndex(input, counts) : richIndex(input)
+// What the source of a document counts: what the page counts, and not the marks of its Markdown. It starts from the
+// page's own count, and an edit reads again only the blocks it changed, before and after.
+export type Tally = { text: string; words: number; characters: number; raws?: string[] }
+export function recount(text: string, was: Tally): Tally { if (text === was.text) return was
+  const old = was.raws ?? blocksOf(was.text), raws = blocksOf(text), short = Math.min(old.length, raws.length)
+  let head = 0, tail = 0; while (head < short && old[head] === raws[head]) head++
+  while (tail < short - head && old[old.length - 1 - tail] === raws[raws.length - 1 - tail]) tail++
+  // Only the first block can be front matter: a word before the others keeps them from being read as it.
+  const read = (list: string[]) => { const part = list.slice(head, list.length - tail).join('\n\n')
+    const doc = createDocument((head ? 'x\n\n' : '') + part, '', true)
+    try { const { words, characters } = buildIndex(doc.editor); return { words, characters } } finally { doc.dispose() } }
+  const gone = read(old), come = read(raws)
+  return { text, raws, words: was.words - gone.words + come.words,
+    characters: was.characters - gone.characters + come.characters }
+}
 function bound(n: number, before: (i: number) => boolean) {
   let lo = 0; for (let mid = n >>> 1; lo < n; mid = (lo + n) >>> 1) if (before(mid)) lo = mid + 1; else n = mid
   return lo
@@ -108,9 +126,9 @@ function fold(s: string) { const lower = s.toLowerCase()
 export const cancelReach = () => { seeking++; glide = 0; clearTimeout(watch); watch = undefined }
 // While a jump glides, nothing else may scroll the view under it: typewriter centering waits for it to land.
 export const gliding = () => Date.now() < glide
-type Seek = { id: number; editor: Editor; ref: RichEditorRef; pos: number; extent?: () => Extent | undefined
+type Seek = { id: number; editor: Editor; ref: RichEditorRef; pos: number; caret: number; extent?: () => Extent | undefined
   block: 'start' | 'center'; smooth: boolean; total: number; low: number[]; high: number[]; left: number
-  tries: number; wait: number }
+  tries: number; wait: number; sent?: number }
 const rests = (s: Seek, y: number, top: number, tall: number) => s.block === 'start' ?
   y > top - 4 && y < top + tall / 2 : Math.abs(y - top - tall / 2) < tall / 4
 // Where the view would scroll to, and whether it can: a place already there, or one the ends of the document
@@ -122,10 +140,13 @@ function held(s: Seek, y: number, top: number, size: Extent) {
   s.ref.scrollToPosition(s.pos, { block: s.block, animated: s.smooth })
 } // The steps of a jump share its state and nothing else, so the last of them leaves nothing that holds the view.
 async function step(s: Seek) { const { editor, ref, pos, total } = s; watch = undefined
-  try { if (s.id !== seeking || !alive(editor) || editor.selection.anchor !== pos) return
+  try { if (s.id !== seeking || !alive(editor) || editor.selection.anchor !== s.caret) return
     const top = (await ref.scrollOffset()).y, size = s.extent?.(); if (s.id !== seeking || !size) return
     const at = editor.coordsAtPos(pos) as { y: number } | null
     if (at && (rests(s, at.y, top, size.height) || held(s, at.y, top, size))) return
+    // The place is where it was when the view was sent to it, and the view is elsewhere: the reader took it there,
+    // by the scroll bar, which tells of itself in no other way. It is not pulled back.
+    if (at && s.sent != null && Math.abs(at.y - s.sent) < 2) { glide = 0; return }
     const seen = [0.5, 0.25, 0.75].map(part => editor.posAtCoords({ x: 0, y: top + size.height * part }))
       .find(p => p != null), y = seen == null ? null : (editor.coordsAtPos(seen) as { y: number } | null)?.y
     if (y != null) seen! < pos ? s.low = [seen!, y] : s.high = [seen!, y]
@@ -133,34 +154,36 @@ async function step(s: Seek) { const { editor, ref, pos, total } = s; watch = un
     const even = gap > s.left / 2
     const guess = even ? (low[1] + end) / 2 : low[1] + (pos - low[0]) * (end - low[1]) / Math.max(1, gap)
     s.left = even ? Infinity : gap
-    if (at) s.tries = Math.min(s.tries, s.smooth ? 3 : 6), land(s)
+    if (at) s.sent = at.y, s.tries = Math.min(s.tries, s.smooth ? 3 : 6), land(s)
     else if (y != null) ref.setScrollOffset({ x: 0, y: Math.max(0, guess - size.height / 2) })
     if (--s.tries > 0) watch = setTimeout(() => step(s), s.wait) } catch { /* The view is gone. */ }
 }; function reach(editor: Editor, ref: RichEditorRef, pos: number, extent?: () => Extent | undefined,
-  block: 'start' | 'center' = 'center', smooth = false) {
+  block: 'start' | 'center' = 'center', smooth = false, caret = pos) {
   const known = editor.coordsAtPos(pos) as { y: number } | null, now = extent?.()
   const total = (editor.resolve(0) as { end: number }).end
   // A place the view has laid out is glided to in one motion, and the glide is left the time to land before
   // it is checked. A place yet to be measured is closed in on first and reached without motion: the heights
   // the view guesses on the way change under a glide, and it would overshoot.
-  const s: Seek = { id: ++seeking, editor, ref, pos, extent, block, smooth: smooth && !!known, total,
+  const s: Seek = { id: ++seeking, editor, ref, pos, caret, extent, block, smooth: smooth && !!known, total,
     low: [0, 0], high: [total, 0], left: Infinity, tries: 12, wait: 50 }
   // Nothing moves, and nothing is watched, when there is nowhere to go. A match that is found is in view
   // where it rests, while a heading of the outline is brought to its place whenever it can be.
   if (known && now && (held(s, known.y, now.top, now) || !smooth && rests(s, known.y, now.top, now.height))) return
-  if (s.smooth) land(s); watch = setTimeout(() => step(s), s.wait)
-}; export function jumpTo(input: Editor | DocumentIndex, from: number, to = from, ref?: RichEditorRef | EditorRef,
-  extent?: () => Extent | undefined, block?: 'start' | 'center') {
+  if (s.smooth) s.sent = known!.y, land(s); watch = setTimeout(() => step(s), s.wait)
+} // Puts the caret at a place and brings it into view, or, with `seen`, the place the reader was looking at.
+export function jumpTo(input: Editor | DocumentIndex, from: number, to = from, ref?: RichEditorRef | EditorRef,
+  extent?: () => Extent | undefined, block?: 'start' | 'center', seen = from) {
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < 0) return
   cancelReach()
   try { if ('dispatch' in input) { if (Math.max(from, to) > contentSize(input)) return
       input.dispatch({ steps: [], selection: { type: 'text', anchor: from, head: to },
         meta: { addToHistory: false } })
-      if (ref && 'scrollToPosition' in ref) reach(input, ref, from, extent, block, !!block && !reduceMotion())
+      if (ref && 'scrollToPosition' in ref) reach(input, ref, seen, extent, block, !!block && !reduceMotion(), from)
     } else if (ref && 'setSelections' in ref && Math.max(from, to) <= input.flat.length) {
       const starts = input.lineStarts!, line = (pos: number) => bound(starts.length, i => starts[i] <= pos) - 1
       const at = (pos: number) => ({ line: line(pos), column: pos - starts[line(pos)] })
-      ref.setSelections([{ anchor: at(from), head: at(to) }]) } } catch { /* The position no longer exists. */ }
+      ref.setSelections([{ anchor: at(from), head: at(to) }])
+      if (seen !== from) ref.revealPosition(at(Math.min(seen, input.flat.length)), true) } } catch { /* The position no longer exists. */ }
 }; export function replaceMatches(editor: Editor, hits: Matches, value: string, current?: number) {
   const list = current == null ? hits : hits.slice(current, current + 1), runs = hits.index?.runs ?? []
   const steps: RichStepJSON[] = [], pos = (list[0]?.from ?? 0) + value.length, revision = editor.revision
@@ -208,13 +231,14 @@ export function spaceCjk(editor: Editor, scope?: Range) {
     if (selection[end] != null) selection[end]! += seams.filter(s => s[0] < selection[end]!).length
   editor.dispatch({ steps: [{ stepType: 'replace', from, to, slice: { content: content.slice(first, last + 1) } }],
     selection, meta: { 'closeHistory$': true } }); return seams.length
-}; export function createFinder(tab: () => Tab, changed: (tab: Tab) => void) {
+}; export function createFinder(tab: () => Tab, changed: (tab: Tab) => void,
+  leaving = () => () => {}) {
   const visible = signal(false), replacing = signal(false), query = signal(''), replacement = signal('')
   const caseSensitive = signal(false), wholeWord = signal(false), regex = signal(false)
   const inSelection = signal(false)
   const selectionAvailable = signal(false); const total = signal(0), current = signal(-1)
   let hits: Matches = [], timer: ReturnType<typeof setTimeout> | undefined, serial = -1
-  let scope: Range | undefined
+  let scope: Range | undefined, leave: (() => void) | undefined
   const source = () => { const view = tab().view(); return view.kind === 'source' ? view.ref : undefined }
   const selection = () => { const view = tab().view(); if (view.kind === 'rich') {
       const { anchor = 0, head = 0 } = view.doc.editor.selection
@@ -228,13 +252,15 @@ export function spaceCjk(editor: Editor, scope?: Range) {
   const search = () => ({ query: query(), caseSensitive: caseSensitive(), wholeWord: wholeWord(), regex: regex(),
     inSelection: inSelection() }); function show(index: number) {
     const editor = tab().editor(); current.set(index); if (editor) highlightMatches(editor, hits, index)
+    // The place the bar was opened at is left once, with the first match, not again with each.
+    if (hits[index]) { leave?.(); leave = undefined }
     if (hits[index]) tab().jump(hits[index].from, hits[index].to, false) }; function run(pos?: number) {
     const editor = visible() ? tab().editor() : null, { anchor = 0, head = 0 } = editor?.selection ?? {}
     clearTimeout(timer); timer = undefined; if (!editor) return
     hits = findMatches(tab().refresh(), query(), { ...search(), scope: inSelection() ? scope : undefined })
     serial = tab().serial; total.set(hits.length)
     show(hits.length ? bound(hits.length, i => hits[i].from < (pos ?? Math.min(anchor, head))) % hits.length : -1)
-  }; function open(replace = false) { replacing.set(replace)
+  }; function open(replace = false) { replacing.set(replace); if (!visible()) leave = leaving()
     scope = selection(); selectionAvailable.set(!!scope); inSelection.set(false)
     visible.set(true); run(); finder.field?.focus(); finder.field?.setSelection(0, query().length)
   }; function close(focus = true) {

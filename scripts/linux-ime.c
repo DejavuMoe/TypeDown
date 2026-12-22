@@ -1,0 +1,81 @@
+// Linked into the Linux runner by scripts/nsh.mjs. NSH 0.10.1 runs the app's key bindings before the focused field
+// sees a key, and an editor binds Backspace, Return and the arrows. An input method that keeps what it composes in
+// a window of its own (Fcitx with its preedit off) tells the field nothing, so the editor took those keys from it:
+// Backspace deleted the document's text instead of the letters being typed. Here the input method of the focused
+// field is asked first, as in any other GTK application, and a binding gets the keys it leaves.
+// The few functions of GTK it calls are declared by hand, so linking needs no development package.
+#include <stddef.h>
+typedef int (*Shortcut)(void *widget, void *args, void *data);
+typedef void (*Destroy)(void *data);
+typedef struct { Shortcut run; void *data; Destroy destroy; } Held;
+
+extern void *__real_gtk_callback_action_new(Shortcut run, void *data, Destroy destroy);
+extern void *g_malloc(size_t size);
+extern void g_free(void *memory);
+extern void g_object_unref(void *object);
+extern int g_type_check_instance_is_a(void *instance, size_t type);
+extern unsigned g_list_model_get_n_items(void *list);
+extern void *g_list_model_get_item(void *list, unsigned position);
+extern void *gtk_widget_get_root(void *widget);
+extern void *gtk_root_get_focus(void *root);
+extern void *gtk_widget_observe_controllers(void *widget);
+extern size_t gtk_shortcut_controller_get_type(void);
+extern size_t gtk_event_controller_key_get_type(void);
+extern void *gtk_event_controller_get_current_event(void *controller);
+extern void *gtk_event_controller_key_get_im_context(void *controller);
+extern int gtk_im_context_filter_keypress(void *context, void *event);
+extern unsigned gdk_event_get_time(void *event);
+extern int gdk_event_get_event_type(void *event);
+
+// What `pick` finds in the first controller of `type` on the widget that has it. Controllers stay with their widget.
+static void *of_controllers(void *widget, size_t type, void *(*pick)(void *controller)) {
+  void *list = gtk_widget_observe_controllers(widget), *found = NULL;
+  unsigned count = g_list_model_get_n_items(list);
+  for (unsigned i = 0; i < count && !found; i++) {
+    void *controller = g_list_model_get_item(list, i);
+    if (g_type_check_instance_is_a(controller, type)) found = pick(controller);
+    g_object_unref(controller);
+  }
+  g_object_unref(list);
+  return found;
+}
+
+// Several bindings can match one press; the input method is asked about it once.
+static void *asked;
+static unsigned asked_at;
+
+static int input_method_takes(void *widget) {
+  void *root = gtk_widget_get_root(widget), *focus = root ? gtk_root_get_focus(root) : NULL;
+  if (!focus) return 0;
+  // Only an editable field has one.
+  void *context = of_controllers(focus, gtk_event_controller_key_get_type(), gtk_event_controller_key_get_im_context);
+  if (!context) return 0;
+  size_t shortcuts = gtk_shortcut_controller_get_type();
+  void *event = of_controllers(root, shortcuts, gtk_event_controller_get_current_event);
+  if (!event) event = of_controllers(widget, shortcuts, gtk_event_controller_get_current_event);
+  if (!event || gdk_event_get_event_type(event) != 4 /* GDK_KEY_PRESS */) return 0;
+  unsigned time = gdk_event_get_time(event);
+  if (event == asked && time == asked_at) return 0;
+  asked = event, asked_at = time;
+  return gtk_im_context_filter_keypress(context, event);
+}
+
+static int run_after_input_method(void *widget, void *args, void *data) {
+  Held *held = data;
+  return input_method_takes(widget) || held->run(widget, args, held->data);
+}
+
+static void let_go(void *data) {
+  Held *held = data;
+  if (held->destroy) held->destroy(held->data);
+  g_free(held);
+}
+
+void *__wrap_gtk_callback_action_new(Shortcut run, void *data, Destroy destroy) {
+  Held *held = g_malloc(sizeof *held);
+  held->run = run, held->data = data, held->destroy = destroy;
+  return __real_gtk_callback_action_new(run_after_input_method, held, let_go);
+}
+
+// scripts/nsh.mjs looks for this in the finished runner.
+__attribute__((used, retain)) const char typedown_ime[] = "typedown: the input method sees a key first";

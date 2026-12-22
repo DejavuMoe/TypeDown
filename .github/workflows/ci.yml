@@ -82,7 +82,7 @@ jobs:
         run: node scripts/nsh.mjs package
       # A push to master keeps what it packaged: the release of this commit publishes these very files, so nothing
       # is built or tested twice. The archive NSH names for the version, system and processor is what a person
-      # downloads and what an installed TypeDown updates from: one file for both.
+      # downloads and what an installed TypeDown updates from: one file for both. Linux has an AppImage as well.
       - name: Collect the archive
         if: matrix.lane == 'package' && github.event_name == 'push'
         shell: bash

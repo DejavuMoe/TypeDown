@@ -6,7 +6,7 @@ import { count } from './analysis'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { htmlNodes, parseHtml } from './html'
 import { HTML } from './syntax'; import { createDocument } from './markdown'; import { renderMathSvg } from './math'
-import { noteContent } from './notes'
+import { noteContent } from './notes'; import { depths, hasToc, titlesOf } from './toc'
 import { buildPdf } from './pdf'
 import { Cancelled, colophonOf, drawLong, drawPages, localPictures, prepareAssets, printOf, releaseAssets, skinOf,
   type Assets } from './pages'; import type { Look, TemplateId } from './themes'
@@ -74,7 +74,7 @@ function stylesheet(id: TemplateId, title: string) {
     `ul.tasks{list-style:none;padding-left:1.2em}ul.tasks input{margin:0 .5em 0 -1.3em}sup.fn{line-height:0}sup.fn a{` +
     `text-decoration:none}.footnote{margin:.3em 0;font-size:.9em;color:${k.quiet}}.footnote.first{margin-top:2em;` +
     `padding-top:1em;border-top:1px solid ${k.border}}.footnote b{color:${k.ink};margin-right:.4em}.footnote .back{` +
-    `margin-left:.4em}pre.frontmatter{font-size:.85em}.missing{color:${k.muted};font-style:italic}.failed{color:` +
+    `margin-left:.4em}.toc{margin:1em 0}.toc a{display:block;text-decoration:none}pre.frontmatter{font-size:.85em}.missing{color:${k.muted};font-style:italic}.failed{color:` +
     `${k.warning}}${card}${tokens}`
   // Ink is spared where the template says so; the others keep their tints on paper.
   const print = `@media print{html{-webkit-print-color-adjust:${minimal ? 'economy' : 'exact'};print-color-adjust:` +
@@ -107,7 +107,9 @@ const close = (mark: { type: string; attrs?: Record<string, unknown> }) => mark.
 type HtmlAssets = { images: Assets['images']; diagrams: number; look: Look; ink: string; muted: string }
 // The body of a page as HTML of its own: marks nest as the editor nests them, code is colored by the same
 // scanner, a diagram is its drawing and a formula its picture, both as SVG in the page.
-function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0
+function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
+  // Only a page with a table of contents gives its headings names to be linked by.
+  const titles = hasToc(nodes) ? titlesOf(nodes) : undefined
   function inline(content: Node[] = []) { let out = ''; const active: Node['marks'] & {} = []
     for (const n of content) { const marks = n.text != null || n.type === 'mathInline' || n.type === 'footnoteRef' ?
       n.marks ?? [] : []
@@ -144,7 +146,11 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0
     switch (n.type) {
       case 'paragraph': return `<p${align}>${inline(n.content)}</p>`
       case 'heading': { const level = Math.min(6, Math.max(1, Number(n.attrs?.level) || 1))
-        return `<h${level}${align}>${inline(n.content)}</h${level}>` }
+        const id = titles && titlesOf([n]).length ? ` id="h-${++at}"` : ''
+        return `<h${level}${id}${align}>${inline(n.content)}</h${level}>` }
+      case 'toc': { const deep = depths(titles ?? [])
+        return `<nav class="toc">${titles!.map((h, i) => `<a href="#h-${i + 1}" style="margin-left:${deep[i] * 1.4}em">` +
+          `${escape(h.title)}</a>`).join('')}</nav>` }
       case 'blockquote': return `<blockquote>${inner()}</blockquote>`
       case 'bulletList': return `<ul>${inner()}</ul>`
       case 'orderedList': { const start = Number(n.attrs?.start ?? 1)
@@ -192,10 +198,12 @@ export function renderHtml(nodes: Node[], title: string, images: Assets['images'
     `${colophon}</main></body></html>`
 }
 // The words of a document as the editor counts them: what a colophon says of its length.
-const wordsOf = (nodes: Node[]) => count(renderText(nodes)).words
+const wordsOf = (nodes: Node[]) => count(renderText(nodes.filter(n => n.type !== 'toc'))).words
 // The words of the document: one line a paragraph, a table row with its cells between tabs, code and formulas
 // as their source, a picture as its description.
 export function renderText(nodes: Node[]) { const lines: string[] = []
+  const contents = () => { const list = titlesOf(nodes), deep = depths(list)
+    lines.push(...list.map((h, i) => '  '.repeat(deep[i]) + h.title)) }
   const inline = (content: Node[] = []) => content.map(n => n.text ?? (n.type === 'hardBreak' ? '\n' :
     n.type === 'mathInline' ? `$${String(n.attrs?.tex ?? '')}$` : n.type === 'image' ? String(n.attrs?.alt ?? '') :
     n.type === 'footnoteRef' ? `[^${String(n.attrs?.label ?? '')}]` : '')).join('').replace(/[ \t]+$/gm, '')
@@ -207,6 +215,7 @@ export function renderText(nodes: Node[]) { const lines: string[] = []
     case 'mathBlock': return void lines.push(`$$\n${String(n.attrs?.tex ?? '')}\n$$`)
     case 'tableRow': return void lines.push((n.content ?? []).map(cell).join('\t'))
     case 'horizontalRule': return
+    case 'toc': return contents()
     case 'footnoteDef': return void lines.push(`[^${String(n.attrs?.label ?? '')}]: ${String(n.attrs?.text ?? '')}`)
     case 'frontmatter': return void lines.push(String(n.attrs?.source ?? ''))
     case 'image': return void lines.push(String(n.attrs?.alt ?? ''))

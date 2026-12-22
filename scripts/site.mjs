@@ -26,6 +26,9 @@ const version = latest?.version ?? files.map(name => /^TypeDown-([\d.]+)-windows
   project.version
 const downloads = [['windows', `TypeDown-${version}-windows-x86_64-setup.exe`], ['portable', `TypeDown-${version}-windows-x86_64.zip`],
   ['macos', `TypeDown-${version}-macos-aarch64.tar.gz`], ['linux', `TypeDown-${version}-linux-x86_64.tar.gz`]]
+// 0.1.18 and before have no AppImage, and site.yml makes the pages again around whichever release is out.
+const image = `TypeDown-${version}-linux-x86_64.AppImage`
+if (!folder || files.includes(image)) downloads.push(['appimage', image])
 const hash = name => createHash('sha256').update(readFileSync(resolve(folder, name))).digest('hex')
 for (const name of files) if (statSync(resolve(folder, name)).size > LIMIT)
   throw Error(`${name} is over the 25 MiB Cloudflare Pages takes: move the mirror's archives to R2`)
