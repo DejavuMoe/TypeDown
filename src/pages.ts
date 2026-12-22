@@ -4,7 +4,7 @@ import { OffscreenCanvas, platform, type CanvasRenderingContext2D as Context } f
 import type { RichNodeJSON as Node } from 'nsh/base'; import { bodyFont, headingFont, monoFont, t } from './commands'
 import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
-import { drawMath, layoutMath, type MathBox } from './math'; import { plainNotes } from './notes'
+import { drawMath, layoutMath, type MathBox } from './math'; import { plainNotes } from './notes'; import { plainToc } from './toc'
 import { type Look, type TemplateId } from './themes'
 // A document laid out on paper and drawn on a canvas: the pages of a PDF, or one long picture. Text wraps by
 // the platform's own measures, CJK at any character and other scripts at spaces, with punctuation kept off the
@@ -179,7 +179,7 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
   return assets
 }
 export const releaseAssets = (assets: Assets) => Promise.all(assets.files.map(path => unlink(path).catch(() => {})))
-export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = plainNotes(nodes)
+export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = plainNotes(plainToc(nodes))
   const S = sheet.size, room = sheet.height - sheet.top - sheet.bottom, slabs: Slab[] = []
   const air = skin.air, LH = S * skin.lh
   let pending = 0, frames = 0, omitted = 0; const styles = new Map<string, Style>()

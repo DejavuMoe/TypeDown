@@ -10,7 +10,7 @@ import { alive } from './live'
 type Mark = { type: string; attrs?: Record<string, unknown> }
 // How much room a node takes in the document: a text its characters, an atom one, a node with content two more.
 const leaves =
-  /^(?:image|hardBreak|horizontalRule|diagram|mathBlock|mathInline|footnoteRef|footnoteDef|frontmatter|htmlBlock)$/
+  /^(?:image|hardBreak|horizontalRule|diagram|mathBlock|mathInline|footnoteRef|footnoteDef|frontmatter|htmlBlock|toc)$/
 export const sizeOf = (n: Node): number => n.text?.length ?? (n.content ?
   n.content.reduce((sum, c) => sum + sizeOf(c), 2) : leaves.test(n.type) ? 1 : 2)
 // The Markdown of a line read for its spans: escapes, code, strong, emphasis, strikethrough, links and web

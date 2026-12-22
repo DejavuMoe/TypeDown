@@ -3,7 +3,7 @@ import { Image, List, Overlay, Scroll, Text, View, batch, cleanup, computed, key
 import { Dialog, Input, Tab, Tabs } from 'nsh/base'
 import { fileMenu, friendlyError, menuGroups, mono, paperMenu, t, tableMenu, type Item } from './commands'
 import { createEntry, isMarkdownFile, listFolder, listPlaces, nameOf, parentPath, type Entry, type Place } from './disk'
-import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, glide, ring, tip } from './panels'
+import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, glide, outlineMenu, ring, tip } from './panels'
 import { TemplatePicker, chooseTemplate } from './templates'
 import { isTemplate, templates, type TemplateId } from './themes'
 import { home, w } from './workspace'
@@ -67,7 +67,7 @@ export function PaperMenu() {
   const group = signal(main ? lastGroup : state.kind), at = signal(-1), refs: (ViewRef | undefined)[] = []
   let box: ViewRef | undefined, chosen = false
   const rows = computed(() => state.kind === 'file' ? fileMenu(w, state.target!) : state.kind === 'table' ?
-    tableMenu(w) : paperMenu(w, group()))
+    tableMenu(w) : state.kind === 'outline' ? outlineMenu() : paperMenu(w, group()))
   const live = () => rows().flatMap((row, i) => row && !row.disabled ? [i] : [])
   const sides = () => rows().flatMap((row, i) => row?.segment ? [{ row, i }] : [])
   const lead = () => rows().some(row => row && !row.segment && (row.icon || row.checked != null))
