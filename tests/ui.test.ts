@@ -1294,6 +1294,7 @@ test('long titles stay on one line in the bar and in the list of open documents,
 
 // A row drawn in a cell used before once slid in from far above the list, so a folder opened a second time showed
 // a gap where its first row belongs. The clock stands still here: a row that is on its way is seen on its way.
+// The native hosts of macOS and Linux cannot stop it, and there only where the rows end up is asked.
 test('a folder opened again shows every row in its place at once', async () => inFolder(async root => {
   for (const dir of ['甲', '乙']) { await mkdir(join(root, dir))
     for (const n of [1, 2, 3]) await writeFile(join(root, dir, `${dir}${n}.md`), '# x') }
@@ -1307,12 +1308,13 @@ test('a folder opened again shows every row in its place at once', async () => i
       .toEqual(shown ? [30, 60, 90] : [null, null, null]) }
   // What is under the folders is read ahead, a moment after they are listed.
   await app.wait(1000)
+  const stops = await (async () => { await app.clock!.pause(); await app.clock!.resume(); return true })().catch(e => {
+    if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED' || /unsupported here/.test(String(e?.message))) return false; throw e })
   for (const dir of ['甲', '乙', '甲']) for (const shown of [true, false]) {
-    app.clock!.pause()
+    if (stops) app.clock!.pause()
     await app.press('id:file-' + dir)
-    inPlace(dir, shown)
-    app.clock!.resume()
-    await app.wait(400)
+    if (stops) { inPlace(dir, shown); app.clock!.resume() }
+    await app.wait(stops ? 400 : 1000)
     inPlace(dir, shown)
   }
 }), 40000)
