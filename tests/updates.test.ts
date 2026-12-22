@@ -1,6 +1,6 @@
 import { expect, open, test } from 'nsh/test'
 import { configure, prefs } from '../src/commands'
-import { RELEASES, createUpdates } from '../src/updates'
+import { RELEASES, SITE, createUpdates } from '../src/updates'
 
 // A newer TypeDown as NSH's updater reports it. What is signed, fetched and replaced is NSH's, and is tried with a
 // packaged app against a feed on this machine; here the updater is stood in for, as it answers nothing in a run
@@ -12,9 +12,10 @@ type Progress = (p: { received: number; total?: number | null }) => void
 function fake(found: typeof newer | null = newer) {
   const calls = { check: [] as unknown[], download: 0, stage: 0, restart: 0, left: 0, opened: [] as string[] }
   let pass = () => {}, fail = (_: Error) => {}, progress: Progress = () => {}
-  const state = { found, offline: false, stuck: false }
+  const state = { found, offline: false, down: '', stuck: false }
   const api = {
-    check: async (options: unknown) => { calls.check.push(options); if (state.offline) throw Error('offline')
+    check: async (options: { channel?: string }) => { calls.check.push(options)
+      if (state.offline || state.down === (options.channel ?? 'github')) throw Error('offline')
       return state.found },
     download: (report: Progress, options: { signal: AbortSignal }) => new Promise<void>((done, refuse) => {
       calls.download++; progress = report; pass = done; fail = refuse
@@ -38,7 +39,7 @@ test('a check asked for says when the app is up to date, and a failed one keeps 
   expect(updates.phase()).toBe('checking')
   // A second press while one check runs asks nothing more.
   await updates.check(); await first
-  expect([updates.phase(), updates.found(), calls.check]).toEqual(['current', null, [{ locale: 'zh' }]])
+  expect([updates.phase(), updates.found(), calls.check]).toEqual(['current', null, [{ locale: 'zh', channel: 'mirror' }]])
   state.found = newer
   await updates.check()
   // The notes lose their heading marks and list marks, which the interface writes its own way.
@@ -51,7 +52,7 @@ test('a check asked for says when the app is up to date, and a failed one keeps 
   configure({ language: 'en' }, false)
   state.offline = false
   await updates.check()
-  expect([calls.check.at(-1), updates.problem()]).toEqual([{ locale: 'en' }, ''])
+  expect([calls.check.at(-1), updates.problem()]).toEqual([{ locale: 'en', channel: 'mirror' }, ''])
   configure({ language: 'system' }, false)
 })
 
@@ -95,8 +96,11 @@ test('a download shows how far it is, stops when asked, and is staged only once 
   expect([updates.phase(), calls.download, calls.check.length]).toEqual(['loading', 1, 1])
   updates.cancel(); await first
   expect([updates.phase(), updates.problem(), calls.stage]).toEqual(['found', '', 0])
-  // One that breaks says so and leaves the update to be taken again.
-  const second = updates.install(false); fail(Error('reset')); await second
+  // One that breaks is tried from the other place, and one that breaks there too says so and leaves the update to be
+  // taken again.
+  const second = updates.install(false); fail(Error('reset')); await turn()
+  expect([updates.phase(), calls.download, calls.check.at(-1)]).toEqual(['loading', 3, { locale: 'zh' }])
+  fail(Error('reset')); await second
   expect([updates.phase(), updates.problem(), calls.stage]).toEqual(['found', '更新没有完成，请再试一次', 0])
   const third = updates.install(false)
   expect(updates.problem()).toBe('')
@@ -104,9 +108,9 @@ test('a download shows how far it is, stops when asked, and is staged only once 
   expect([updates.phase(), calls.stage, calls.restart, calls.left, updates.pending()]).toEqual(['waiting', 1, 0, 0, true])
   // Staged, it is not downloaded again: a restart takes it at once, through the app's own way out.
   await updates.install(false)
-  expect([calls.download, calls.restart]).toEqual([3, 0])
+  expect([calls.download, calls.restart]).toEqual([4, 0])
   await updates.install(true)
-  expect([calls.download, calls.stage, calls.left, calls.restart]).toEqual([3, 1, 1, 1])
+  expect([calls.download, calls.stage, calls.left, calls.restart]).toEqual([4, 1, 1, 1])
 })
 
 test('install and restart stages first, and a restart that cannot be made leaves the update to take', async () => {
@@ -117,12 +121,59 @@ test('install and restart stages first, and a restart that cannot be made leaves
   const going = updates.install(true); await turn(); pass(); await going
   expect([calls.stage, calls.left, calls.restart, updates.phase(), updates.problem()])
     .toEqual([1, 1, 1, 'found', '没能替换应用，请从发布页下载'])
-  // Where only the system replaces the app, the releases page opens and nothing is fetched.
+  // Where only the system replaces the app, the page the updates come from opens and nothing is fetched.
   const system = fake({ ...newer, canInstall: false })
   await system.updates.check()
   await system.updates.install(true)
-  expect([system.calls.opened, system.calls.download, system.updates.phase()]).toEqual([[RELEASES], 0, 'found'])
+  expect([system.calls.opened, system.calls.download, system.updates.phase()]).toEqual([[SITE], 0, 'found'])
+  configure({ updateSource: 'github' }, false)
+  await system.updates.install(true)
+  expect(system.calls.opened.at(-1)).toBe(RELEASES)
+  configure({ language: 'system', updateSource: 'mirror' }, false)
+})
+
+test('the place Preferences choose is asked first, and the other only when it cannot be reached', async () => {
+  const asked = (calls: { check: unknown[] }) => calls.check.map(o => (o as { channel?: string }).channel ?? 'github')
+  configure({ language: 'zh', updateSource: 'github' }, false)
+  const own = fake(null)
+  await own.updates.check()
+  expect([asked(own.calls), own.updates.phase()]).toEqual([['github'], 'current'])
+  configure({ updateSource: 'mirror' }, false)
+  const { calls, state, updates, fail } = fake()
+  state.down = 'mirror'
+  await updates.check()
+  expect([asked(calls), updates.phase(), updates.problem()]).toEqual([['mirror', 'github'], 'found', ''])
+  // The place that did not answer is not tried again for the download.
+  const broken = updates.install(false); fail(Error('reset')); await broken
+  expect([asked(calls).length, calls.download, updates.phase()]).toEqual([2, 1, 'found'])
+  // Another version at the other place is not the one a person took.
+  state.down = ''; await updates.check()
+  const older = updates.install(false); state.found = { ...newer, version: '9.9.8' }; fail(Error('reset')); await older
+  expect([asked(calls).slice(2), calls.download, updates.found()?.version, updates.phase()])
+    .toEqual([['mirror', 'github'], 2, '9.9.9', 'found'])
   configure({ language: 'system' }, false)
+})
+
+test('the check nobody pressed for keeps to the days chosen', async () => {
+  const day = 864e5, now = Date.now(), { calls, state, updates } = fake(null)
+  const looks = async (starting: boolean, at = Date.now()) => { const before = calls.check.length
+    await updates.look(starting, at); return calls.check.length > before }
+  configure({ checkUpdates: false, updateChecked: 0 }, false)
+  expect(await looks(true)).toBe(false)
+  for (const [updateEvery, days] of [['day', 1], ['week', 7], ['month', 30]] as const) {
+    configure({ checkUpdates: true, updateEvery, updateChecked: now - days * day + 1000 }, false)
+    expect([await looks(true), await looks(false)]).toEqual([false, false])
+    configure({ updateChecked: now - days * day }, false)
+    // Once done it is not due again, and a clock set back is no reason to wait.
+    expect([await looks(false), await looks(true), await looks(false, now - day)]).toEqual([true, false, true])
+  }
+  configure({ updateEvery: 'start', updateChecked: now }, false)
+  expect([await looks(true), await looks(false)]).toEqual([true, false])
+  // One that could not be made does not count as made.
+  configure({ updateEvery: 'week', updateChecked: 0 }, false); state.offline = true
+  await looks(false)
+  expect([prefs().updateChecked, updates.problem()]).toEqual([0, ''])
+  configure({ checkUpdates: false, updateEvery: 'week', updateChecked: 0 }, false)
 })
 
 // The pages themselves, with `nsh/updater` stood in for in the app.
@@ -153,7 +204,7 @@ test('nothing is asked of the network until Check for Updates is pressed, and an
   await app.press('id:update-check')
   await app.waitFor('id:update-current')
   // The notes are asked for in the language of the interface.
-  expect(calls.check).toEqual([{ locale: 'zh' }])
+  expect(calls.check).toEqual([{ locale: 'zh', channel: 'mirror' }])
   expect([app.texts().includes('已是最新版本'), app.shows('id:update-version'), app.shows('id:prefs-about-mark')])
     .toEqual([true, false, false])
 })
@@ -210,12 +261,21 @@ test('where only the system replaces the app the releases page is offered, and a
     .toEqual([true, '检查更新'])
 })
 
-test('the check at start is a switch among the network settings, off until turned on', async () => {
+test('the check on its own is a switch of its own group, off until turned on, with how often and from where', async () => {
   const { calls, modules } = feed(), app = await launch(modules)
   await app.press('id:do-settings'); await app.waitFor('id:check-updates')
-  expect([app.accessibility('id:check-updates')?.checked, calls.check.length]).toEqual(['false', 0])
+  expect([app.accessibility('id:check-updates')?.checked, calls.check.length, app.shows('id:update-every-week')])
+    .toEqual(['false', 0, false])
   await app.press('id:check-updates')
   await app.waitUntil(() => stored(app).checkUpdates === true)
-  // Turning it on asks nothing now: the next start does.
+  // Turning it on asks nothing now: the next start does. How often shows only while it is on.
   expect([app.accessibility('id:check-updates')?.checked, calls.check.length]).toEqual(['true', 0])
+  await app.waitFor('id:update-every-week')
+  expect([app.accessibility('id:update-every-week')?.selected, app.accessibility('id:update-source-mirror')?.selected])
+    .toEqual([true, true])
+  await app.press('id:update-every-day'); await app.press('id:update-source-github')
+  await app.waitUntil(() => stored(app).updateSource === 'github')
+  expect(stored(app).updateEvery).toBe('day')
+  await app.press('id:check-updates')
+  await app.waitFor('id:update-every-week', { state: 'gone' })
 })

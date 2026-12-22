@@ -20,7 +20,7 @@
 - **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.174 ms at P50 and 0.421 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
 - **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. `Ctrl+/` (`⌘/`) shows the source and back.
 - **Lossless Markdown.** What you did not edit is written back byte for byte: BOM, line endings, trailing whitespace, fences, lists, tables. Syntax it cannot parse losslessly stays as editable source.
-- **Private by default.** No account, telemetry, cloud sync or online fonts. The network is used for three things. Two can be switched off in *Preferences → General*: loading `http(s)` pictures and handing a link you Ctrl/⌘-click to your browser. The third is the update check, which asks nothing of the network until you press *Check for Updates* (or switch on *Check for Updates at Start*, off by default). It reads only the release manifest from GitHub, accepts it only with a valid Ed25519 signature, and sends nothing about you. Switch the first two off and never check for updates for a strictly offline editor.
+- **Private by default.** No account, telemetry, cloud sync or online fonts. The network is used for three things. Two can be switched off in *Preferences → General*: loading `http(s)` pictures and handing a link you Ctrl/⌘-click to your browser. The third is the update check, which asks nothing of the network until you press *Check for Updates* (or switch on *Check for Updates Automatically*, off by default). It reads only the release manifest, from the website or GitHub, accepts it only with a valid Ed25519 signature, and sends nothing about you. Switch the first two off and never check for updates for a strictly offline editor.
 
 ## Key features
 
@@ -39,7 +39,7 @@
 | **Keyboard first** | `/` slash commands, a command palette, folder-wide search, find and replace with regex, and every shortcut remappable. |
 | **Copy for AI** | Gather a selection, a document or a folder into one clean context bundle on the clipboard. |
 | **Safe saving** | Atomic writes, conflict detection against outside edits, recovery drafts and local version history. |
-| **Signed updates** | *Preferences → About → Check for Updates* finds a newer release on GitHub, shows its notes, and installs it and restarts, installs when you quit, or skips that version. An update is accepted only when its manifest carries a valid Ed25519 signature of the key built into the app and the archive's size and SHA-256 match. Unsaved text is kept and comes back after the restart. A small dot on the Settings tool and the About tab marks a newer version. |
+| **Signed updates** | *Preferences → About → Check for Updates* finds a newer release on the [website](https://typedown.wz.io) mirror or GitHub (you choose which is asked first; the other is used when it cannot be reached), shows its notes, and installs it and restarts, installs when you quit, or skips that version. An update is accepted only when its manifest carries a valid Ed25519 signature of the key built into the app and the archive's size and SHA-256 match. Automatic checks are off by default and can run at every start, daily, weekly or monthly. Unsaved text is kept and comes back after the restart. A small dot on the Settings tool and the About tab marks a newer version. |
 | **Diagnostics** | *Preferences → General → Diagnostics → Keep a Log* (off by default) writes `typedown.log` in the app's data folder: commands, file and folder names without paths, update states, warnings and errors, never document content. It keeps the latest 256 KB and is sent nowhere. |
 
 <table>
@@ -64,11 +64,11 @@ The screenshots come from the packaged Windows app, rendered from an isolated sa
 
 ## Download and install
 
-Get the latest build from [GitHub Releases](https://github.com/DejavuMoe/TypeDown/releases/latest).
+Get the latest build from [typedown.wz.io](https://typedown.wz.io) or [GitHub Releases](https://github.com/DejavuMoe/TypeDown/releases/latest). Both carry the same files.
 
 | Platform | File |
 | --- | --- |
-| macOS (Apple Silicon) | `TypeDown-<version>-macos-aarch64.tar.gz`, unpack it and open `TypeDown.app` (locally ad-hoc signed, not notarized) |
+| macOS (Apple Silicon) | `TypeDown-<version>-macos-aarch64.tar.gz`, unpack it and open `TypeDown.app` (locally ad-hoc signed, not notarized). Move it to Applications and run `xattr -dr com.apple.quarantine /Applications/TypeDown.app` in Terminal before you first open it |
 | Windows (x64) | `TypeDown-<version>-windows-x86_64-setup.exe` installer, or `TypeDown-<version>-windows-x86_64.zip` portable (keep the whole unpacked folder) |
 | Linux (x64, GTK 4) | `TypeDown-<version>-linux-x86_64.tar.gz`, unpack and launch the app from the unpacked folder (keep the whole folder) |
 
@@ -114,7 +114,7 @@ mise run bench      # release-mode 100k-word and writing benchmarks
 mise run build      # package this platform and verify the final permissions
 ```
 
-Build on the target system. The CI workflow runs `check`, `native`, `bench` and `package` in parallel on `macos-15`, `windows-2025` and `ubuntu-24.04`; pushing a `v*` tag publishes the archives, the checksums and the signed update manifest. Project rules live in [AGENTS.md](AGENTS.md) (Chinese).
+Build on the target system. The CI workflow runs `check`, `native`, `bench` and `package` in parallel on `macos-15`, `windows-2025` and `ubuntu-24.04`; pushing a `v*` tag publishes the archives, the checksums and the signed update manifest, then updates the website. Project rules live in [AGENTS.md](AGENTS.md) (Chinese).
 
 ## Roadmap and credits
 

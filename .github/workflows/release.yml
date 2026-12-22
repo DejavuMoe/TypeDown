@@ -10,12 +10,15 @@ env:
 permissions:
   contents: read
 
+concurrency:
+  group: site
+
 jobs:
   # CI has tested and packaged this commit on master. The release takes the files that run kept and builds nothing.
   publish:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: write
       actions: read
@@ -56,9 +59,23 @@ jobs:
             compgen -G "TypeDown-$version-$file" > /dev/null || { echo "::error::Missing TypeDown-$version-$file"; exit 1; }
           done
           [ "$(find . -type f | wc -l)" = 4 ] || { echo "::error::Expected four files"; exit 1; }
+      # An app of the release before downloads a patch instead of the whole archive. Without that release there is
+      # no patch, and every app takes the archive.
+      - name: Fetch the archives of the release before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir previous
+          before="$(gh release list --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' | grep -vx "$GITHUB_REF_NAME" | head -n 1 || true)"
+          if [ -z "$before" ]; then echo "::notice::No release before this one: no patches"; exit 0; fi
+          gh release download "$before" -D previous -p '*-macos-*.tar.gz' -p '*-windows-*.zip' -p '*-linux-*.tar.gz' ||
+            echo "::warning::$before has no archives to make patches from"
+          ls -l previous
       # What installed apps read: the versions' archives with their sizes and SHA-256, signed with the key whose
-      # public half is in nsh.json. The key is a secret of this repository; a fork without it publishes the
-      # archives alone, and its apps find no update.
+      # public half is in nsh.json; once for GitHub and once, in `mirror`, for the site. The key is a secret of this
+      # repository; a fork without it publishes the archives alone, and its apps find no update.
       - name: Sign the update manifest
         env:
           NSH_UPDATER_KEY: ${{ secrets.NSH_UPDATER_KEY }}
@@ -66,7 +83,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$NSH_UPDATER_KEY" ]; then echo "::warning::No NSH_UPDATER_KEY: the release has no update manifest"; exit 0; fi
-          node scripts/nsh.mjs manifest artifacts
+          node scripts/nsh.mjs manifest artifacts mirror previous
       - name: Generate SHA-256 checksums
         working-directory: artifacts
         shell: bash
@@ -82,3 +99,14 @@ jobs:
           body_path: ${{ env.notes }}
           generate_release_notes: true
           files: artifacts/*
+      # The site follows once the release is out: its pages, and the same archives under the manifest of its own.
+      - name: Update the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f mirror/latest.json ]; then echo "::warning::No signed manifest: the site stays as it is"; exit 0; fi
+          cp artifacts/TypeDown-*.tar.gz artifacts/TypeDown-*.zip artifacts/TypeDown-*-setup.exe mirror/
+          node scripts/site.mjs mirror
+          bash scripts/publish-site.sh "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"

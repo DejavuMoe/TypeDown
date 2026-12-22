@@ -96,9 +96,22 @@ function General() { const versions = signal<number>(), path = w.active().path()
       <Toggle id="open-links" label={t('允许点击打开外部链接', 'Open Links in the Browser')} on={prefs().openLinks}
         change={() => configure({ openLinks: !prefs().openLinks })} />
     </Line>
-    <Line label={t('启动时检查更新', 'Check for Updates at Start')}>
-      <Toggle id="check-updates" label={t('启动时检查更新', 'Check for Updates at Start')} on={prefs().checkUpdates}
+  </Group>, <Group id="updates" title={t('更新', 'Updates')}>
+    <Line first label={t('自动检查更新', 'Check for Updates Automatically')}>
+      <Toggle id="check-updates" label={t('自动检查更新', 'Check for Updates Automatically')} on={prefs().checkUpdates}
         change={() => configure({ checkUpdates: !prefs().checkUpdates })} />
+    </Line>
+    <If when={prefs().checkUpdates}>
+      <Line label={t('检查频率', 'How Often')}>
+        <View class="w-[264px]"><Segments id="update-every" value={prefs().updateEvery}
+          change={updateEvery => configure({ updateEvery })} options={[['start', t('每次启动', 'At Start')],
+            ['day', t('每天', 'Daily')], ['week', t('每周', 'Weekly')], ['month', t('每月', 'Monthly')]]} /></View>
+      </Line>
+    </If>
+    <Line label={t('更新来源', 'Update Source')} note={t('连不上时改用另一个。', 'The other is used when this one cannot be reached.')}>
+      <View class={column}><Segments id="update-source" value={prefs().updateSource}
+        change={updateSource => configure({ updateSource })}
+        options={[['mirror', t('官网镜像', 'Website')], ['github', 'GitHub']]} /></View>
     </Line>
   </Group>, <Group id="diagnostics" title={t('诊断', 'Diagnostics')}>
     <Line first label={t('记录运行日志', 'Keep a Log')} note={t('只写在这台电脑上，不含文稿内容。',

@@ -61,6 +61,10 @@ jobs:
       - name: Type and headless tests
         if: matrix.lane == 'check'
         run: node scripts/nsh.mjs check
+      # The site needs its notes in every language before a version can be released.
+      - name: Build the pages of the site
+        if: matrix.lane == 'check' && runner.os == 'Linux'
+        run: node scripts/site.mjs --preview
       - name: Native UI tests on Linux
         if: matrix.lane == 'native' && runner.os == 'Linux'
         run: xvfb-run -a node scripts/nsh.mjs native

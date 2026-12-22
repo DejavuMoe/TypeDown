@@ -35,9 +35,10 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668,
   bodyFont: '', monoFont: '', showAllFiles: false,
   // Where the pictures of a note in the open folder go: `assets/` beside it, a folder of its name, or where they lie.
   imageStore: 'assets' as ImageStore,
-  // Whether a newer version is looked for as the app starts, which is off until asked for, and the version a
-  // person chose to pass over.
-  checkUpdates: false, skippedUpdate: '',
+  // Whether a newer version is looked for on its own, which is off until asked for, and how often; when that was
+  // last done; which of the two places is asked first; and the version a person chose to pass over.
+  checkUpdates: false, updateEvery: 'week' as 'start' | 'day' | 'week' | 'month', updateChecked: 0,
+  updateSource: 'mirror' as 'mirror' | 'github', skippedUpdate: '',
   // Whether what the app does is written to a file of its own, for finding a fault afterwards.
   log: false }
 export type Preferences = typeof defaults
@@ -72,6 +73,8 @@ export function persistPreferences() {
   if (!['light', 'kami'].includes(p.systemLight)) p.systemLight = 'light'
   if (!isTemplate(p.exportTemplate)) p.exportTemplate = 'editorial'
   if (!['assets', 'sibling', 'original', 'temp'].includes(p.imageStore)) p.imageStore = 'assets'
+  if (!['start', 'day', 'week', 'month'].includes(p.updateEvery)) p.updateEvery = 'week'
+  if (!['mirror', 'github'].includes(p.updateSource)) p.updateSource = 'mirror'
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
   if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
