@@ -14,7 +14,9 @@ if (!release.hashes[machine]) throw Error(`Unsupported build host ${machine}`)
 const windows = target === 'windows'
 const windowsTar = resolve(process.env.SystemRoot || 'C:/Windows', 'System32/tar.exe')
 const tar = windows && existsSync(windowsTar) ? windowsTar : 'tar'
-const runnerFlags = '-C opt-level=z -C panic=abort -C debuginfo=0 -C strip=symbols'
+// NSH stops a computation whose view went while it ran by unwinding out of it, and carries on: a runner built to
+// abort on a panic, as TypeDown's was until 0.1.21, closes the app there (a tree's rows while its folders change).
+const runnerFlags = '-C opt-level=z -C panic=unwind -C debuginfo=0 -C strip=symbols'
 const dir = resolve('.tools/nsh')
 // Nix supplies the verified CLI and its runtime together in the read-only store.
 const binary = process.env.TYPEDOWN_NSH || resolve(dir, 'nsh/bin', windows ? 'nsh.exe' : 'nsh')
@@ -72,7 +74,7 @@ function run(...args) {
   if (!env.HOME && !env.USERPROFILE) env.HOME = resolve('.tools/home')
   const packaging = args[0] === 'package' && !args.includes('--help')
   if (packaging) Object.assign(env, {
-    NO_COLOR: '1', RUSTFLAGS: runnerFlags, CARGO_PROFILE_RUNNER_OPT_LEVEL: 'z', CARGO_PROFILE_RUNNER_PANIC: 'abort',
+    NO_COLOR: '1', RUSTFLAGS: runnerFlags, CARGO_PROFILE_RUNNER_OPT_LEVEL: 'z', CARGO_PROFILE_RUNNER_PANIC: 'unwind',
     CARGO_PROFILE_RUNNER_STRIP: 'symbols', CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '1',
   })
   const lean = packaging && windows && args[2] === 'windows' && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
@@ -385,6 +387,13 @@ function manifest(folder, mirror, previous) {
   for (const out of [folder, mirror]) for (const name of ['latest.json', 'latest.json.sig', 'notes.zh.md'])
     if (!existsSync(resolve(out, name))) throw Error(`The manifest was written without ${name}`)
 }
+// A runner that unwinds calls the system to raise a panic, and one that aborts never does (`runnerFlags`).
+function verifyUnwinds(platform) {
+  const file = { windows: 'dist/windows/TypeDown/TypeDown.exe', macos: 'dist/macos/TypeDown.app/Contents/MacOS/TypeDown',
+    linux: 'dist/linux/TypeDown/TypeDown' }[platform]
+  if (!readFileSync(resolve(file)).includes(platform === 'windows' ? '_CxxThrowException' : '_Unwind_RaiseException'))
+    throw Error(`${file} aborts on a panic, where NSH unwinds to stop a computation`)
+}
 // The Windows runner leaves out NSH's code highlighting, loads pictures from the web and decodes WebP, and
 // carries the version, icon and manifest NSH gives its runners.
 function verifyRunner() {
@@ -426,6 +435,7 @@ switch (task) {
     run('package', '--target', platform, '-o', `dist/${platform}`, ...(platform === 'macos' ? ['--sign', '-'] : []),
       ...(image ? ['--format', 'appimage'] : []), ...args.slice(1))
     verifyPackage(platform)
+    verifyUnwinds(platform)
     const lean = windows && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
     if (platform === 'windows') { stripWindows(); if (lean) verifyRunner(); zipWindows() }
     if (platform === 'linux') verifyLinux()
