@@ -5,7 +5,6 @@ import { basename, dirname, join, resolve } from 'path'
 import { expect, open, test } from 'nsh/test'
 import { deflateSync, inflateSync } from 'zlib'
 import { codeColors } from '../src/highlight'
-import { frontLines } from '../src/notes'
 import { readPng } from '../src/pdf'
 import project from '../nsh.json'
 
@@ -174,15 +173,15 @@ test('the find bar is one row with its options beside the query, and Replace ope
   await app.press('id:toggle-replace')
   await app.waitFor('id:replacement')
   // The second row is on the grid of the first: its field begins at the query's edge and is as tall, and the
-  // two buttons are as tall as the field. The chevron spans both rows, centered on them.
+  // two buttons are as tall as the field. The chevron stays where it was, beside the query, and is no taller.
   const replacement = box('replacement'), replace = box('replace'), all = box('replace-all')
   expect(replacement.y).toBeGreaterThan(query.y + query.height - 0.5)
   expect(Math.abs(replacement.x - query.x)).toBeLessThan(0.5)
   expect([replacement.height, replace.height, all.height]).toEqual([query.height, query.height, query.height])
   expect(replace.x).toBeGreaterThan(replacement.x + replacement.width - 0.5)
   expect(all.x).toBeGreaterThan(replace.x + replace.width - 0.5)
-  expect(Math.abs(box('toggle-replace').y + box('toggle-replace').height / 2 -
-    (query.y + replacement.y + replacement.height) / 2 - 0)).toBeLessThan(1.5)
+  expect(box('toggle-replace')).toEqual(chevron)
+  expect(chevron.height).toBe(query.height)
   expect(box('find-bar').height).toBeGreaterThan(bar.height + 24)
   await app.press('id:toggle-replace')
   await app.waitFor('id:replacement', { state: 'gone' })
@@ -413,8 +412,8 @@ test('a typed formula stands on its line, and typewriter scrolling leaves the Ma
   await app.keyboard.press('f9')
   await app.press('id:stats')
   await app.waitFor('id:word-count')
-  // The counts are those of the text just typed, not of the index before it: a formula counts as its TeX.
-  expect(['字数', '3', '字符', '8', '预计阅读', '1 分钟'].every(text => app.texts().includes(text))).toBe(true)
+  // The count is that of the text just typed: a formula counts as its TeX.
+  await app.waitUntil(() => app.texts().includes('3 字 · 1 分钟'))
   expect(app.accessibility('id:typewriter')?.checked).toBe('true')
   expect(app.accessibility('id:focus')?.checked).toBe('false')
   // Writing has two ways to see the page besides the source: there is no reading mode to switch to.
@@ -603,36 +602,41 @@ test('footnotes read as raised labels and quiet notes whose links work, and a no
   expect(await source(app)).toBe(`Body[^1]x here.\n\n[^1]: ${note} too`)
 }, 22000)
 
-test('front matter shows its lines tinted on a paper box, edits in place at a press, and stays byte for byte until edited', async () => {
+test('front matter is one field on a paper box, read and typed in alike, and stays byte for byte until edited', async () => {
   const app = await launch(), head = '---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b] # two\n---'
   await app.paste('id:rich', { text: `${head}\n\nBody` })
-  await app.waitFor('id:frontmatter-body')
-  // Its keys, values and comment are tinted apart. It has no head row: no format name, no fold, no summary.
-  expect(app.texts()).toContain('title: 札记\ndate: 2026-12-01\ntags: [a, b] # two')
-  expect(frontLines('title: 札记\n# note\ntags: [a] # two', 'yaml').map(line => line.map(p => p.kind).join())).toEqual([
-    'key,mark,value', 'comment', 'key,mark,value,comment'])
-  expect(frontLines('[site]\nname = "x"', 'toml').map(line => line.map(p => p.kind).join())).toEqual(['key', 'key,mark,value'])
+  await app.waitFor('id:frontmatter-input')
+  // It has no head row: no format name, no fold, no summary.
   expect(['frontmatter-head', 'frontmatter-toggle', 'frontmatter-summary'].map(id => app.shows('id:' + id)))
     .toEqual([false, false, false])
   expect(['YAML', 'TOML', '收起 ▴'].some(text => app.texts().includes(text))).toBe(false)
-  await app.press('id:frontmatter-body')
-  await app.waitFor('id:frontmatter-input')
-  expect(app.value('id:frontmatter-input')).toBe('title: 札记\ndate: 2026-12-01\ntags: [a, b] # two')
+  // Its box is a shade deeper while the caret is in it.
+  const paper = () => app.viewStyle('id:frontmatter')?.backgroundColor, quiet = paper(), focused = () => paper() !== quiet
+  const look = () => [box(app, 'frontmatter'), box(app, 'frontmatter-input')]
+  const text = 'title: 札记\ndate: 2026-12-01\ntags: [a, b] # two'
+  expect([app.value('id:frontmatter-input'), focused()]).toEqual([text, false])
+  // The field that is read is the one typed in: a press puts the caret there, and no line moves.
+  const rest = look()
+  await app.press('id:frontmatter-input')
+  await app.waitUntil(focused)
+  expect(look()).toEqual(rest)
+  expect(app.value('id:frontmatter-input')).toBe(text)
   expect(app.texts().some(text => text.includes('自动保存') || text.includes('Esc 收起'))).toBe(false)
   // The field has no border of its own: it opens in the card's place.
   expect(app.viewStyle('id:frontmatter-input')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
   await app.keyboard.press('escape')
-  await app.waitFor('id:frontmatter-input', { state: 'gone' })
+  await app.waitUntil(() => !focused())
+  expect(look()).toEqual(rest)
   expect(await source(app)).toBe(`${head}\n\nBody`)
   await app.keyboard.press('mod+/')
-  await app.waitFor('id:frontmatter-body')
-  await app.press('id:frontmatter-body')
   await app.waitFor('id:frontmatter-input')
+  // Typed at the end, without a press before: in a real window that leaves the caret where it lands.
   await app.type('id:frontmatter-input', '\nauthor: 我')
+  await app.waitUntil(focused)
   // Escape closes the field and keeps what was typed in the document. (A press on the text below does not take the
   // focus from the field on every test host, so the closing key is used here.)
   await app.keyboard.press('escape')
-  await app.waitFor('id:frontmatter-input', { state: 'gone' })
+  await app.waitUntil(() => !focused())
   expect(await source(app)).toBe('---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b] # two\nauthor: 我\n---\n\nBody')
 }, 26000)
 
@@ -1153,7 +1157,12 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   // The capsule is round and blurs what lies under it, and its ink is whole, so it can be read; so is the count's.
   for (const id of ['dock', 'status']) expect([app.viewStyle('id:' + id)?.cornerRadii?.[0]! > 13,
     Math.round(app.viewStyle('id:' + id)!.opacity! * 100)]).toEqual([true, 100])
-  expect((await readFile(resolve('src/shell.tsx'), 'utf8'))).toContain("const frost = { backdropFilter: 'blur(14px)' }")
+  // It is seen at rest as well: an edge and a fill of its own, with nothing under the pointer.
+  for (const id of ['dock', 'status']) {
+    const style = app.viewStyle('id:' + id)!
+    expect(style.borderWidths).toEqual([1, 1, 1, 1])
+    expect(style.backgroundColor).toBeTruthy()
+  }
   expect([dock.x - side.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
   expect(dock.x + dock.width).toBeLessThan(side.x + side.width)
   // A wheel over the page ends a jump that is on its way.
@@ -1190,7 +1199,8 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   }
   await app.press('id:stats')
   await app.waitFor('id:word-count')
-  for (const label of ['字数', '字符', '行数', '预计阅读']) expect(app.texts()).toContain(label)
+  // The capsule has the numbers of the document, so they are not said again.
+  for (const label of ['字数', '字符', '行数', '预计阅读']) expect(app.texts()).not.toContain(label)
   // With nothing selected there is no row for the selection.
   expect(app.texts()).not.toContain('选区')
   expect(['focus', 'typewriter'].map(id => app.accessibility('id:' + id)?.checked)).toEqual(['false', 'false'])

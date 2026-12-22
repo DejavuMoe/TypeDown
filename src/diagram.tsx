@@ -282,7 +282,7 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
     if (pos != null) { if (gone) try { props.deleteNode() } catch { /* Already gone. */ } else keep() }
     open.set(false); if (exit && pos != null) leave(props.editor, pos, exit, gone, !!o.inline)
   } // The field lost the focus: the source closes, unless it has only just opened and nothing is typed yet.
-  function blurred(refocus?: () => void) {
+  function blurred(refocus?: () => void) { if (!open()) return
     if (Date.now() - opened < OPEN_GRACE && draft() === toDraft(value()) && refocus) setTimeout(refocus, 0)
     else done() }
   let was = props.selected

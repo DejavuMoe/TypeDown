@@ -1,11 +1,11 @@
-import { Text, View, signal, type InputRef, type JSX } from 'nsh'
+import { Text, View, effect, platform, signal, type InputRef, type JSX } from 'nsh'
 import { Input, Tooltip, type RichNodeJSON as Node, type RichNodeViewProps } from 'nsh/base'
 import { bodyFont, mac, mono, monoFont, prefs, t } from './commands'
 import { keyOf, pageHooks, useLiveSource } from './diagram'
 import { alive } from './live'
 // Footnotes and front matter as the page shows them. A reference `[^1]` is a small raised label in the line that
 // glides to its note; a note `[^1]: …` is a quiet row of smaller text whose links work, which a press opens for
-// its Markdown and whose arrow leads back to the reference. Front matter is a folded card at the head of the page.
+// its Markdown and whose arrow leads back to the reference. Front matter is a field on a box at the head of the page.
 // Each keeps its Markdown as an attribute, written back as it was read until it is edited.
 type Mark = { type: string; attrs?: Record<string, unknown> }
 // How much room a node takes in the document: a text its characters, an atom one, a node with content two more.
@@ -100,14 +100,11 @@ export function NoteRef(props: RichNodeViewProps): JSX.Element {
 // A field sets a line at the foot of its height where the page centres it, so a field that opens over text is
 // raised by half the room its line has over the face's own height, which a hidden word of the face measures.
 // The height is measured by the window, outside the page, where no line height of the text reaches the word.
-const noteSize = () => Math.round(prefs().fontSize * 0.84), own = { body: signal(0), mono: signal(0) }
-const lift = (face: keyof typeof own, lead: number) => own[face]() ?
-  -Math.max(0, Math.floor(lead - own[face]() - 1) / 2) : 0
+const noteSize = () => Math.round(prefs().fontSize * 0.84), own = signal(0)
+const lift = (lead: number) => own() ? -Math.max(0, Math.floor(lead - own() - 1) / 2) : 0
 export function Faces() {
-  const word = (face: keyof typeof own, fontFamily: string, fontSize: number) => <Text accessibilityElementsHidden
-    class="absolute self-start opacity-0" style={{ fontFamily, fontSize, pointerEvents: 'none' }}
-    onLayout={e => own[face].set(e.bounds.size.height)}>Xg字</Text>
-  return [word('body', bodyFont(), noteSize()), word('mono', monoFont(), 13)]
+  return <Text accessibilityElementsHidden class="absolute self-start opacity-0" style={{ fontFamily: bodyFont(),
+    fontSize: noteSize(), pointerEvents: 'none' }} onLayout={e => own.set(e.bounds.size.height)}>Xg字</Text>
 } // The spans of a note's text. A link is followed as one in the text is: with ⌘ on a Mac, Ctrl elsewhere.
 function spansOf(nodes: Node[], pressed: () => void, bare: () => void) {
   return nodes.map(n => { if (n.type === 'hardBreak') return '\n'
@@ -139,7 +136,7 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
       onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
       onBlur={() => live.blurred(() => input?.focus())}
       class="border-0 bg-transparent p-0 text-foreground/85" style={{ fontFamily: bodyFont(), fontSize: small(),
-        lineHeight: lead(), marginTop: lift('body', lead()), marginBottom: -lift('body', lead()) }} />
+        lineHeight: lead(), marginTop: lift(lead()), marginBottom: -lift(lead()) }} />
   }
   return <View testID="note-def" class={`group flex-row items-start gap-2 rounded-lg px-1.5 transition duration-300
     motion-reduce:transition-none
@@ -168,23 +165,10 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
     </View>
   </View>
 }
-// The lines of front matter tinted as a reader scans them: keys in the accent, values in ink, comments quiet.
-export function frontLines(body: string, format: string) {
-  return body.split('\n').map(line => {
-    if (/^\s*#/.test(line)) return [{ text: line, kind: 'comment' as const }]
-    if (format === 'toml' && /^\s*\[.*\]\s*$/.test(line)) return [{ text: line, kind: 'key' as const }]
-    const m = (format === 'toml' ? /^(\s*)([\w.\-"']+)(\s*=\s*)(.*)$/ :
-      /^(\s*(?:-\s+)?)([^:#\s][^:#]*?)(:)(\s.*|)$/).exec(line)
-    if (!m) return [{ text: line, kind: 'value' as const }]
-    const value = m[4], hash = value.search(/\s#/), [said, note] = hash < 0 ? [value, ''] :
-      [value.slice(0, hash), value.slice(hash)]
-    return [{ text: m[1], kind: 'value' as const }, { text: m[2], kind: 'key' as const },
-      { text: m[3], kind: 'mark' as const }, { text: said, kind: 'value' as const },
-      { text: note, kind: 'comment' as const }].filter(part => part.text) })
-}
-// Front matter at the head of the page, on a soft paper box with nothing above it: its lines tinted, and a press
-// on them opens the YAML or TOML to type in where it stands, which goes into the document as it is typed and closes
-// when the field is left. Its fences stay as they were.
+// Front matter at the head of the page, on a soft paper box with nothing above it. Its YAML or TOML stands in one
+// field, read and typed in alike, so nothing on the page moves or changes color as the caret comes and goes. What is
+// typed goes into the document as it is typed. Its fences stay as they were.
+const low = platform.os === 'windows' ? -2 : 0
 export function FrontMatter(props: RichNodeViewProps): JSX.Element {
   const format = () => String(props.node.attrs.format ?? 'yaml')
   const fences = () => { const lines = String(props.node.attrs.source ?? '').split('\n')
@@ -194,29 +178,20 @@ export function FrontMatter(props: RichNodeViewProps): JSX.Element {
     clean: body => { const [open, close] = fences(), kept = body.replace(/\s+$/, '')
       return [open, ...kept ? [kept] : [], close].join('\n') } })
   const body = () => String(live.value()).split('\n').slice(1, -1).join('\n')
-  let input: InputRef | undefined
-  function Editing() { live.bindKeys()
-    return <Input testID="frontmatter-input" ref={ref => { input = ref }} multiline scrollbar={false}
-      autoFocus autoCorrect={false}
-      autoCapitalize="none" value={live.draft()} accessibilityLabel={t('文稿元数据', 'Document metadata')}
-      placeholder={format() === 'toml' ? 'title = ""' : 'title: '} onChange={e => live.draft.set(e.value)}
-      onSelectionChange={e => live.caretAt(e.start)} onBlur={() => live.blurred(() => input?.focus())}
-      class="border-0 bg-transparent p-0 text-[13px] text-foreground"
-      style={{ fontFamily: monoFont(), lineHeight: 20, marginTop: lift('mono', 20),
-        marginBottom: -lift('mono', 20) }} />
-  }
-  const tint = { key: 'text-primary', mark: 'text-muted-foreground', value: 'text-foreground/85',
-    comment: 'italic text-muted-foreground' }
+  let input: InputRef | undefined, pressed = false
+  function Keys() { live.bindKeys(); return null }
+  // Opened by the keyboard or by the command that put it in, it takes the caret as at a press.
+  effect(() => { if (live.open()) setTimeout(() => { if (live.open()) input?.focus() }, 0) })
   return <View testID="frontmatter" class={`my-1.5 rounded-lg px-3 py-2 transition duration-150
     motion-reduce:transition-none ${live.open() || props.selected ? 'bg-muted/70' : 'bg-muted/45'}`}>
-    <If when={live.open()} else={
-      <Text testID="frontmatter-body" role="button" accessibilityHint={t('编辑元数据', 'Edit metadata')}
-        onPress={() => live.begin()} class="cursor-text text-[13px]" style={{ fontFamily: monoFont(), lineHeight: 20 }}>
-        <If when={body().trim()} else={<Text class="text-muted-foreground">{t('空元数据，点按填写',
-          'Empty metadata: press to write it')}</Text>}>
-          {frontLines(body(), format()).map((parts, i) => [i ? '\n' : '', ...parts.map(part =>
-            <Text class={tint[part.kind]}>{part.text}</Text>)])}
-        </If>
-      </Text>}><Editing /></If>
+    <Input testID="frontmatter-input" ref={ref => { input = ref }} multiline scrollbar={false} autoCorrect={false}
+      autoCapitalize="none" value={live.open() ? live.draft() : body()}
+      accessibilityLabel={t('文稿元数据', 'Document metadata')} placeholder={format() === 'toml' ? 'title = ""' : 'title: '}
+      onFocus={() => { pressed = !live.open(); live.begin() }} onChange={e => { live.begin(); live.draft.set(e.value) }}
+      onSelectionChange={e => live.caretAt(e.start)} onBlur={() => live.blurred(pressed ? undefined : () => input?.focus())}
+      class="border-0 bg-transparent p-0 text-[13px] text-foreground/85"
+      // Windows sets a line at the foot of its height: this puts the same room above the words as below them.
+      style={{ fontFamily: monoFont(), lineHeight: 20, marginTop: low, marginBottom: -low }} />
+    <If when={live.open()}><Keys /></If>
   </View>
 }

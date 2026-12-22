@@ -245,8 +245,7 @@ test('a footnote, a contents marker, metadata, inline math and spacing come from
   await app.clear('id:frontmatter-input')
   await app.type('id:frontmatter-input', 'title: 题')
   await app.keyboard.press('escape')
-  await app.waitFor('id:frontmatter-input', { state: 'gone' })
-  expect(app.texts().includes('title: 题')).toBe(true)
+  expect(app.value('id:frontmatter-input')).toBe('title: 题')
   const text = await source(app) ?? ''
   expect(text.startsWith('---\ntitle: 题\n---\n\n')).toBe(true)
   expect(text.includes('\n\n[TOC]\n\n')).toBe(true)
