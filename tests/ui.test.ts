@@ -630,14 +630,17 @@ test('front matter is one field on a paper box, read and typed in alike, and sta
   expect(await source(app)).toBe(`${head}\n\nBody`)
   await app.keyboard.press('mod+/')
   await app.waitFor('id:frontmatter-input')
-  // Typed at the end, without a press before: in a real window that leaves the caret where it lands.
   await app.type('id:frontmatter-input', '\nauthor: 我')
   await app.waitUntil(focused)
   // Escape closes the field and keeps what was typed in the document. (A press on the text below does not take the
   // focus from the field on every test host, so the closing key is used here.)
   await app.keyboard.press('escape')
   await app.waitUntil(() => !focused())
-  expect(await source(app)).toBe('---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b] # two\nauthor: 我\n---\n\nBody')
+  // A real window types at the end of the line it pressed, and a headless one at the end of the field: the line is
+  // there once, and the rest is byte for byte what it was.
+  const typed = await source(app) ?? ''
+  expect(typed.split('\nauthor: 我\n').length).toBe(2)
+  expect(typed.replace('\nauthor: 我\n', '\n')).toBe(`${head}\n\nBody`)
 }, 26000)
 
 test('HTML draws as static content: a table, a disclosure and a link work, a script shows as words, and its source edits in place',
