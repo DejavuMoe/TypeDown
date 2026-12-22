@@ -1,3 +1,4 @@
+import { cleanup, effect } from 'nsh'
 import type { RichDecoration, RichEditorSession as Editor } from 'nsh/base'
 // Editors given back (a closed or resting document, a snapshot's copy). Nothing reaches across to the native side
 // for one of them again: not a decoration, not a measure, not a change from a timer or a card that outlived it.
@@ -18,4 +19,12 @@ export function decorate(editor: Editor, key: string, list: RichDecoration[]) {
   const fits = list.filter(d => Number.isInteger(d.from) && d.from >= 0 && d.from <= size &&
     (d.to == null || Number.isInteger(d.to) && d.from <= d.to && d.to <= size))
   try { editor.setDecorations(key, fits); return true } catch { return false }
+}
+// The fields open in the page that shows: the source of a node, a picture's Markdown, the language of a code block.
+// The keys are theirs while they are open, so the page does not take the focus as it is laid out again. A key typed
+// after the window changed size would otherwise go into the document, in place of the node when that is selected.
+let fields = 0
+export const typedIn = () => fields > 0
+export function holdKeys(open: () => boolean) {
+  effect(() => { if (open()) { fields++; cleanup(() => { fields-- }) } })
 }

@@ -4,7 +4,7 @@ import { Input, Popover, insertContentAt, setTextSelection, type RichEditorSessi
   type RichNodeViewProps } from 'nsh/base'
 import { look, mono, prefs, t } from './commands'
 import { cjkFaces, renderMathSvg } from './math'; import { lookName, type Look } from './themes'
-import { alive } from './live'
+import { alive, holdKeys } from './live'
 import type { TextMeasurer } from './vendor/pele.js'
 // Diagrams fenced as `mermaid` or `pele` are drawn by pele as SVG and made concrete here: every CSS variable
 // becomes the paper's own color, and nothing that could load, link or run stays in the picture. The editor and
@@ -287,7 +287,7 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
     else done() }
   let was = props.selected
   effect(() => { const now = props.selected; if (now && !was && !untracked(open)) begin(); was = now })
-  holdDraft(keyOf(props), keep)
+  holdDraft(keyOf(props), keep); holdKeys(open)
   // Bound while the source shows: the keys that close it, and the arrows that leave it from its edges.
   function bindKeys() { const options = { scope: 'app' as const, when: 'always' as const, overFocused: true }
     keymap.bind({ escape: () => done('after'), 'mod+enter': () => done('after') }, options)

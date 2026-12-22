@@ -6,7 +6,7 @@ import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
 import { titleBar, windowState } from 'nsh/desktop'; import { cancelReach, gliding, type Run } from './analysis'
 import { chrome, framed } from './chrome'
-import { alive, decorate } from './live'
+import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono, monoFont, prefs, rowOf, run,
   slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
@@ -220,6 +220,7 @@ function LanguagePill(p: { badge: () => Badge; editor: Session; typing: Signal<B
   refocus: () => void }) {
   const value = signal(p.badge().language), focused = signal(false)
   let timer: ReturnType<typeof setTimeout> | undefined, pos = p.badge().pos; cleanup(() => clearTimeout(timer))
+  holdKeys(focused)
   effect(() => { const b = p.badge(); untracked(() => { if (b.pos !== pos || !focused()) {
     pos = b.pos; value.set(b.language) } }) })
   const matches = computed(() => focused() ? languageMatches(value()) : [])
@@ -503,7 +504,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         <If when={slash.shown()} else={<View class={card + ' flex-row gap-0.5 p-1'}>
           {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
         </View>}>{slash.menu}</If>
-      </If>} onLayout={() => { if (!w.held()) view.ref?.focus() }}
+      </If>} onLayout={() => { if (!w.held() && !typedIn()) view.ref?.focus() }}
       onFocus={() => { w.editing.set(true); inspect() }} onBlur={() => w.editing.set(false)}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
         moved = Date.now(); selected.set(selection.kind === 'text' && !selection.empty); tab.select(selection.head)

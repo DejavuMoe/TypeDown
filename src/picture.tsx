@@ -1,7 +1,7 @@
 import { Clipboard, Image, Overlay, Text, View, cleanup, effect, keymap, signal, untracked, type ViewRef } from 'nsh'
 import { Input, Tooltip, setTextSelection, type RichNodeViewProps } from 'nsh/base'
 import { mono, pictureRoom, prefs, t } from './commands'; import { icons } from './icons'
-import { alive } from './live'
+import { alive, holdKeys } from './live'
 // A picture of the page. Its box takes the picture's own proportions once the picture has loaded, up to the width
 // of the text, and keeps a quiet placeholder of the same width meanwhile. A remote picture is loaded only while
 // Preferences allow it; a blocked or failed one is a small badge that names its address. A press on either shows
@@ -54,6 +54,7 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
       if (back && pos != null) { props.editor.run(setTextSelection(text ? pos + 1 : pos)); props.editor.focus() }
     } catch { /* The picture is gone. */ } }
   effect(() => { const now = props.selected; if (now && !was && !untracked(open)) begin(); was = now })
+  holdKeys(open)
   function Source() { keymap.bind('escape', () => done(true), { scope: 'app', when: 'always', overFocused: true })
     return <Overlay anchor={anchor ?? null} placement="bottom" align="start" offset={6} margin={8}
       onCancel={() => done(true)} onPressOutside={() => done()}>
