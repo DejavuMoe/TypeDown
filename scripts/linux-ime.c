@@ -7,6 +7,8 @@
 // controller's mnemonic modifier is held, which is Alt, GTK takes the bindings of a key in turns, so the app's ran at
 // every other press. The window's controller, which runs them all, gets a modifier no key press has instead, and the
 // newest binding goes first at every press, as NSH means it to.
+// Reported as https://github.com/longbridge/nsh/issues/7330 (the input method) and
+// https://github.com/longbridge/nsh/issues/7329 (Alt); the nightly of 2026-12-22 still has both.
 // The few functions of GTK it calls are declared by hand, so linking needs no development package.
 #include <stddef.h>
 typedef int (*Shortcut)(void *widget, void *args, void *data);
