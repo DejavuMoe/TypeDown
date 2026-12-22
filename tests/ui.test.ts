@@ -7,6 +7,7 @@ import { deflateSync, inflateSync } from 'zlib'
 import { codeColors } from '../src/highlight'
 import { frontLines } from '../src/notes'
 import { readPng } from '../src/pdf'
+import project from '../nsh.json'
 
 // Without --target this requests the simulated desktop. A native --target
 // uses its own OS, regardless of the desktop platform chosen here.
@@ -1125,14 +1126,14 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect(boxes.slice(1).every(b => Math.abs(b.y - boxes[1].y) < 0.5 && b.x >= dock.x && b.y >= dock.y &&
     b.x + b.width <= dock.x + dock.width && b.y + b.height <= dock.y + dock.height)).toBe(true)
   expect(tools.map(id => app.accessibility('id:' + id)?.label)).toEqual(['菜单', '文件侧栏', '大纲', '源码模式', '设置'])
-  // The capsule is round, faint until the pointer comes, and blurs what lies under it; so is the count's.
+  // The capsule is round and blurs what lies under it, and its ink is whole, so it can be read; so is the count's.
   for (const id of ['dock', 'status']) expect([app.viewStyle('id:' + id)?.cornerRadii?.[0]! > 13,
-    Math.round(app.viewStyle('id:' + id)!.opacity! * 100)]).toEqual([true, 60])
+    Math.round(app.viewStyle('id:' + id)!.opacity! * 100)]).toEqual([true, 100])
   expect((await readFile(resolve('src/shell.tsx'), 'utf8'))).toContain("const frost = { backdropFilter: 'blur(14px)' }")
   expect([dock.x - side.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
   expect(dock.x + dock.width).toBeLessThan(side.x + side.width)
   // A wheel over the page ends a jump that is on its way.
-  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onLayout={relayout} onWheel={cancelReach}>')
+  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onLayout={relayout} onWheel={cancelReach}')
   // The four of the capsule stand side by side with no gap, and find is not among them.
   expect([2, 3, 4].map(i => boxes[i].x - boxes[i - 1].x)).toEqual([28, 28, 28])
   expect(app.shows('id:do-find')).toBe(false)
@@ -1583,6 +1584,140 @@ test('the files and the outline fold on their own, and a narrow window or Focus 
   expect(app.shows('id:side')).toBe(true)
 }, 30000)
 
+test('the outline is as wide as it is dragged, a title it cuts is told whole, and a small window keeps its page',
+  async () => {
+  const app = await launch(), long = '正文版本 A（真实博主安利，适合第一次发布时使用）'
+  await app.paste('id:rich', { text: `# 短\n\ntext\n\n## ${long}\n\nLake` })
+  await app.waitFor('id:heading-1')
+  const width = () => box(app, 'outline-rail').width, before = width()
+  await app.hover('id:heading-0')
+  await new Promise(done => setTimeout(done, 700))
+  expect(app.shows('id:outline-title')).toBe(false)
+  await app.hover('id:heading-1')
+  await app.waitFor('id:outline-title')
+  await app.hover('id:rich')
+  await app.waitFor('id:outline-title', { state: 'gone' })
+  // Its edge moves with the pointer: to the left makes it wider, and the rows and the page follow.
+  const row = box(app, 'heading-1').width
+  await app.drag('id:rail-splitter', { x: -200 })
+  await app.waitUntil(() => width() > before + 180)
+  await app.waitUntil(() => box(app, 'heading-1').width > row + 180)
+  const page = box(app, 'rich'), rail = box(app, 'outline-rail')
+  expect(page.x + page.width).toBeLessThan(rail.x + 0.5)
+  await app.waitUntil(() => /"railWidth":4\d\d/.test(app.storage().preferences ?? ''))
+  // Wide enough, the title is whole in its row and nothing comes up beside it.
+  await app.hover('id:heading-1')
+  await new Promise(done => setTimeout(done, 700))
+  expect(app.shows('id:outline-title')).toBe(false)
+  // Two presses on the edge make the rail as wide as its longest title, no wider, and that title is whole.
+  await app.drag('id:rail-splitter', { x: 400 })
+  await app.waitUntil(() => width() < before - 20)
+  const narrow = width()
+  await app.drag('id:rail-splitter', { x: 1 })
+  await app.drag('id:rail-splitter', { x: 1 })
+  await app.waitUntil(() => width() > narrow + 10)
+  await app.hover('id:heading-1')
+  await new Promise(done => setTimeout(done, 700))
+  expect(app.shows('id:outline-title')).toBe(false)
+  await app.drag('id:rail-splitter', { x: -400 })
+  await app.waitUntil(() => width() > before + 180)
+  // A smaller window narrows the rail, not the page, and gives the width back when it grows.
+  const wide = width()
+  await app.setViewport(990, 700)
+  await app.waitUntil(() => width() < wide - 40)
+  expect(box(app, 'rich').width).toBeGreaterThan(400)
+  await app.setViewport(1090, 750)
+  await app.waitUntil(() => Math.abs(width() - wide) < 1)
+}, 30000)
+
+// Eight sections of thirty lines, for jumps across a page that has to scroll.
+const long = (titles: string[], lead = '') => lead + titles.map(title => title + '\n\n' + Array.from({ length: 30 },
+  (_, i) => `${title.replace(/^#+ /, '')} 的第 ${i + 1} 段。`).join('\n\n')).join('\n\n')
+
+test('Go Back returns from a jump to the caret and the lines that were read, across views and notes, and Go Forward undoes it',
+  () => inFolder(async root => {
+  // The keys differ by system, and a native run is on its own: a headless one takes the same.
+  const platform = ({ win32: 'windows', darwin: 'macos' } as const)[process.platform as 'win32' | 'darwin'] ?? 'linux'
+  const [back, forward] = platform === 'macos' ? ['mod+[', 'mod+]'] : ['alt+left', 'alt+right']
+  const app = await open('../App.tsx', { platform, width: 1090, height: 750, locale: 'zh-CN' })
+  await app.waitFor('id:shell')
+  const other = join(root, 'other.md'), first = join(root, 'first.md')
+  await writeFile(other, '# 别处\n\nThere')
+  await writeFile(first, long(['# 甲', '# 乙', '# 丙', '# 丁'], '[去别处](other.md)\n\n'))
+  await openPath(app, first)
+  await app.waitFor('id:heading-3')
+  const at = (i: number) => app.waitUntil(() => app.accessibility('id:heading-' + i)?.selected === true)
+  await app.press('id:heading-1')
+  await at(1)
+  await app.type('id:rich', '甲')
+  await app.press('id:heading-3')
+  await at(3)
+  await app.wait(1200)
+  // What was typed here moves nothing before it, and the caret is where it was: typing goes on there.
+  await app.type('id:rich', '丁')
+  await app.keyboard.press(back)
+  await at(1)
+  await app.wait(900)
+  await app.type('id:rich', '乙')
+  await app.keyboard.press(forward)
+  await at(3)
+  await app.wait(900)
+  await app.type('id:rich', '戊')
+  const text = await source(app)
+  expect(text).toContain('# 甲乙乙\n')
+  expect(text).toContain('# 丁戊丁\n')
+  // In the other view the place is found again, and a search leaves one mark however many matches it goes through.
+  await app.keyboard.press(back)
+  await app.waitUntil(() => app.accessibility('id:heading-1')?.selected === true)
+}), 40000)
+
+test('a jump lets go of the page when the reader takes it elsewhere on the way', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: long(['# 甲', '# 乙', '# 丙', '# 丁']) })
+  await app.waitFor('id:heading-3')
+  await app.press('id:heading-0')
+  await app.wait(1500)
+  await app.press('id:heading-1')
+  await app.wait(150)
+  await app.scroll('id:rich', 1500)
+  await app.wait(1200)
+  // Reading on marks the section the page was taken to. Had the jump pulled it back, its own would be marked.
+  await app.scroll('id:rich', 40)
+  await app.waitUntil(() => app.accessibility('id:heading-2')?.selected === true)
+}, 30000)
+
+test('a table of contents lists the headings, follows them as they are typed and goes to the one pressed', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '[TOC]\n\n' + long(['# 甲', '## 乙', '# 丙']) })
+  await app.waitFor('id:toc-2')
+  expect(box(app, 'toc-1').x).toBeGreaterThan(box(app, 'toc-0').x + 8)
+  expect(Math.abs(box(app, 'toc-2').x - box(app, 'toc-0').x)).toBeLessThan(0.5)
+  await app.press('id:toc-2')
+  await app.waitUntil(() => app.accessibility('id:heading-2')?.selected === true)
+  await app.type('id:rich', '新')
+  await app.waitUntil(() => app.accessibility('id:toc-2')?.label === '新丙')
+  expect((await source(app))?.startsWith('[TOC]\n\n# 甲\n')).toBe(true)
+}, 30000)
+
+test('a right press on the outline folds it to a level, and each heading opens on its own again', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '# 甲\n\n## 甲一\n\n### 细\n\n## 甲二\n\n# 乙\n\ntext' })
+  await app.waitFor('id:heading-4')
+  const shown = () => [0, 1, 2, 3, 4].filter(i => app.shows('id:heading-' + i))
+  const fold = async (id: string) => { await app.rightClick('id:heading-0'); await app.waitFor('id:menu-' + id)
+    await app.press('id:menu-' + id); await app.waitFor('id:paper-menu', { state: 'gone' }) }
+  await fold('fold-1')
+  await app.waitUntil(() => shown().join() === '0,4')
+  await app.press('id:heading-fold-0')
+  await app.waitUntil(() => shown().join() === '0,1,3,4')
+  await app.rightClick('id:heading-0')
+  await app.waitFor('id:menu-fold-2')
+  expect(app.shows('id:menu-fold-3')).toBe(false)
+  await app.keyboard.press('escape')
+  await fold('fold-none')
+  await app.waitUntil(() => shown().join() === '0,1,2,3,4')
+}, 30000)
+
 test('a heading with headings under it folds them in the outline, and the mark follows the page as it is read',
   async () => {
   const app = await launch()
@@ -1892,7 +2027,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.18 \(19\) · NSH \d+\.\d+\.\d+$/)
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(new RegExp(`^版本 ${project.version.replaceAll('.', '\\.')} \\(${project.build}\\) · NSH \\d+\\.\\d+\\.\\d+$`))
   expect(app.shows('id:about-link')).toBe(true)
   expect(app.accessibility('id:about-link')?.label).toBe('https://github.com/DejavuMoe/TypeDown')
   await app.press('id:prefs-shortcuts')

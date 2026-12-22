@@ -241,16 +241,17 @@ test('a footnote takes the first free number, and its note leads back to its mar
 test('a contents marker goes in as its own block, and metadata opens the document once', () => {
   const { tab, editor, press } = editing('\n\n# 标题\n\n正文', 6)
   press('toc')
-  expect(tab.snapshot()).toBe('\n\n# 标题\n\n正\n\n[TOC]\n\n文')
-  expect(editor.doc.content![2]).toMatchObject({ type: 'paragraph', content: [{ type: 'text', text: '[TOC]' }] })
+  // It goes in after the paragraph the caret is in, which stays whole.
+  expect(tab.snapshot()).toBe('\n\n# 标题\n\n正文\n\n[TOC]')
+  expect(editor.doc.content![2]).toMatchObject({ type: 'toc', attrs: { source: '[TOC]' } })
   press('frontMatter')
-  expect(tab.snapshot()).toBe('---\ntitle: \n---\n\n# 标题\n\n正\n\n[TOC]\n\n文')
+  expect(tab.snapshot()).toBe('---\ntitle: \n---\n\n# 标题\n\n正文\n\n[TOC]')
   expect(editor.doc.content![0]).toMatchObject({ type: 'frontmatter', attrs: { source: '---\ntitle: \n---' } })
   editor.run(setNodeAttribute(0, 'source', '---\ntitle: 山\n---'))
-  editor.run(setTextSelection(30))
+  editor.run(setTextSelection(4))
   press('frontMatter')
   expect(editor.selection).toMatchObject({ type: 'node', anchor: 0 })
-  expect(tab.snapshot()).toBe('---\ntitle: 山\n---\n\n# 标题\n\n正\n\n[TOC]\n\n文')
+  expect(tab.snapshot()).toBe('---\ntitle: 山\n---\n\n# 标题\n\n正文\n\n[TOC]')
   // Taken back, the document opens with its own blank lines again.
   while (editor.undoDepth) editor.run(undo())
   expect(tab.snapshot()).toBe('\n\n# 标题\n\n正文')
@@ -321,7 +322,7 @@ test('settings are validated the same way from storage and from the panel', () =
     '"lineHeight":3,"restore":false,"exportAsk":false,"embedImages":"always","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
     '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"},"headingFont":"SimSun","monoFont":"Fira;}Code",' +
     '"bodyFont":7,"showAllFiles":"yes","imageStore":"cloud","updateEvery":"hour","updateSource":"cdn"}')
-  expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244,
+  expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244, railWidth: 232,
     showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true,
     showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
@@ -347,9 +348,9 @@ test('settings are validated the same way from storage and from the panel', () =
   expect('showSide' in prefs()).toBe(false)
   loadPreferences('{"showSide":false,"showFiles":true}')
   expect(prefs().showFiles).toBe(true)
-  configure({ sideWidth: 9999, fontSize: 1, width: 5000, language: 'tlh' as 'en', lineHeight: 1.234,
+  configure({ sideWidth: 9999, railWidth: 9999, fontSize: 1, width: 5000, language: 'tlh' as 'en', lineHeight: 1.234,
     keymap: [] as unknown as Record<string, string> }, false)
-  expect(prefs()).toMatchObject({ sideWidth: 390, fontSize: 13, width: 1040, language: 'system', lineHeight: 1.4,
+  expect(prefs()).toMatchObject({ sideWidth: 390, railWidth: 480, fontSize: 13, width: 1040, language: 'system', lineHeight: 1.4,
     keymap: {} })
   configure({ lineHeight: 1.904 }, false)
   expect(prefs().lineHeight).toBe(1.9)

@@ -1,6 +1,6 @@
 import { basename, extname } from 'path'
-import { Image, Scroll, Text, View, cleanup, computed, effect, signal, token, untracked, type Point, type Signal,
-  type ViewRef } from 'nsh'
+import { Image, Scroll, Text, View, cleanup, computed, effect, signal, token, untracked, windowSize, type AuxClickEvent, type Point,
+  type Signal, type ViewRef } from 'nsh'
 import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
@@ -12,15 +12,36 @@ import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono,
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
-  Sidebar, Stats, Tool, WindowControls, card, figure, minutesOf, ring, settle, tip } from './panels'
+  Sidebar, Stats, Tool, WindowControls, card, figure, fitRail, minutesOf, ring, settle, tip } from './panels'
 import { Confirm, FolderDialog, PaperMenu } from './paper'; import { textWidth } from './picture'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
 import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
-// The outline rail at the right, as wide as a column of headings needs.
-export const RAIL = 232
+// The outline rail at the right is as wide as it was dragged to. A window too small for that leaves the page
+// PAGE points and narrows the rail instead, though never below the width it starts with; the width chosen is kept.
+const RAIL = 232, PAGE = 420
+const railWidth = () => Math.min(prefs().railWidth,
+  Math.max(RAIL, windowSize().width - (w.filesShown() ? prefs().sideWidth : 0) - PAGE))
+// The edge of a side column, dragged or moved with the arrow keys. `at` is the pointer's place across the window,
+// `by` moves the edge to the right, and `fit`, on a second press right after the first, makes the column as wide as
+// what it holds.
+function Splitter(p: { id: string; label: string; class: string; at: (x: number) => void
+  by: (points: number) => void; grows: 1 | -1; fit?: () => void }) {
+  let pressed = 0, from = 0
+  return <View testID={p.id} role="adjustable" focusable accessibilityLabel={p.label}
+    accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+    onAccessibilityAction={e => p.by((e.actionName === 'increment' ? 12 : -12) * p.grows)}
+    onStartShouldSetResponder={() => true} onResponderMove={e => { if (Math.abs(e.pageX - from) > 2) p.at(e.pageX) }}
+    onResponderGrant={e => { const again = Date.now() - pressed < 450 && Math.abs(e.pageX - from) < 4
+      pressed = again ? 0 : Date.now(); from = e.pageX; if (again) p.fit?.() }}
+    onKeyDown={e => { if (e.key === 'ArrowLeft') p.by(-12); else if (e.key === 'ArrowRight') p.by(12) }}
+    class={'group z-10 w-[5px] ' + p.class} style={{ cursor: 'col-resize' }}>
+    <View class="w-px flex-1 transition duration-150
+      motion-reduce:transition-none group-hover:bg-primary group-focus-visible:bg-primary" />
+  </View>
+}
 const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary checked:bg-primary',
   taskCheckmark: 'text-primary-foreground' }
 // The text stands in the middle of the pane, as wide as Preferences say, with margins that narrow with the pane.
@@ -350,7 +371,10 @@ function useLinkTip(editor: Session) {
     </If>
   </View></If>
   return { hover, tip, move, leave: () => { page = undefined; if (hover()) hover.set(undefined) } }
-} function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
+} // The side buttons of a mouse go back and forward, as they do in a browser.
+const aside = ({ button }: AuxClickEvent) => { if (button === 'back') run(w, 'back')
+  else if (button === 'forward') run(w, 'forward') }
+function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const { tab, view } = p, f = w.finder, on = signal<string[]>([])
   const selected = signal(false); let frame = 0, probe = 0, restore = tab.offset, positioned = false, moved = 0
   let seen = false, gone = false
@@ -385,7 +409,7 @@ function useLinkTip(editor: Session) {
     // text changed, and carried along with it by the editor until then. A plain text file has none.
     const drawn = signal(tab.plain() ? [] : sourceMarks(view.text)); let redraw: ReturnType<typeof setTimeout>
     cleanup(() => clearTimeout(redraw))
-    return <View class="flex-1 bg-background">
+    return <View class="flex-1 bg-background" onAuxClick={aside}>
       <Editor testID="source" decorations={drawn()}
         accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
         language={tab.plain() ? basename(tab.path()) : "markdown"} lineNumbers={tab.plain()} folding={false} softWrap
@@ -446,7 +470,7 @@ function useLinkTip(editor: Session) {
     settle = setTimeout(() => { if (!gone) { code.measure(); placeTable() } }, 220) }
   // A wheel or a touchpad over the page is the reader's own scroll: a jump on its way lets go at once, and its
   // later corrections do not pull the view back. The view around the editor only observes the wheel.
-  return <View class="flex-1" onLayout={relayout} onWheel={cancelReach}>
+  return <View class="flex-1" onLayout={relayout} onWheel={cancelReach} onAuxClick={aside}>
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
       accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={t('开始写作，或输入 / 插入块…',
         'Start writing, or type / for blocks…')}
@@ -501,16 +525,17 @@ function TitleInput() { const doc = w.active(), own = doc.title(), value = signa
 function MenuButton() { let menu: ViewRef | undefined
   return <Tool plain icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
     view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
-} // What floats in the window's lower corners is a small capsule of glass: the page shows through it, blurred, and
-// it stays faint until the pointer or the keyboard comes to it, so nothing stands between a writer and the text.
-const glass = `absolute bottom-3 h-8 flex-row items-center rounded-full border border-border/50 bg-background/60
-  shadow-sm ${settle} hover:opacity-100 focus-within:opacity-100`
+} // What floats in the window's lower corners is a small capsule of glass: the page shows through it, blurred. Its ink
+// is quiet and always whole, since fainter words could not be read; its edge and shadow come with the pointer or the
+// keyboard.
+const glass = `absolute bottom-3 h-8 flex-row items-center rounded-full border border-transparent bg-background/60
+  ${settle} hover:border-border/50 hover:shadow-sm focus-within:border-border/50 focus-within:shadow-sm`
 const frost = { backdropFilter: 'blur(14px)' }
 // At the lower left: the switch of the files, the outline's, the source's and Preferences. Focus puts them away.
 function Dock() {
   return <If when={!w.focus()}>
     <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost}
-      class={glass + ' left-3 px-0.5 opacity-60'}>
+      class={glass + ' left-3 px-0.5'}>
       <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} />
       <Do plain id="outline" icon="indent" on={w.outlineShown()} />
       <Do plain id="source" icon="code" on={!w.active().editor()} />
@@ -557,7 +582,7 @@ function Header() { const doc = () => w.active()
 function Status() {
   const words = () => w.active().index()?.words ?? 0
   return <View testID="status" style={frost} class={`${glass} right-3 shrink-0
-    ${w.focus() ? 'opacity-0' : w.typewriter() ? 'opacity-90' : 'opacity-60'}`}>
+    ${w.focus() ? 'opacity-0 hover:opacity-100 focus-within:opacity-100' : ''}`}>
     <If when={w.typewriter()}>
       <View testID="typewriter-badge" role="button" accessibilityLabel={t('关闭打字机模式', 'Turn Off Typewriter Mode')}
         tooltip={tip(t('关闭打字机模式', 'Turn Off Typewriter Mode'), keysOf(rowOf('typewriter'))[0])}
@@ -586,7 +611,6 @@ function Status() {
   const dialog = computed(() => ['link', 'stats', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
-  const nudge = (by: number) => configure({ sideWidth: prefs().sideWidth + by })
   effect(() => { const state = windowState(); if (state) chrome.mode.set(state.mode) })
   // A frame the app draws has a soft border all round and rounded corners, until the window fills the screen.
   const frame = () => framed() ? 'rounded-[10px] border border-border/90 overflow-hidden' : ''
@@ -600,15 +624,8 @@ function Status() {
         </ChromeBar>
         <Sidebar />
       </View>
-      <View testID="splitter" role="adjustable" focusable accessibilityLabel={t('调整侧栏宽度', 'Resize sidebar')}
-        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-        onAccessibilityAction={e => nudge(e.actionName === 'increment' ? 12 : -12)}
-        onStartShouldSetResponder={() => true} onResponderMove={e => configure({ sideWidth: e.pageX })}
-        onKeyDown={e => nudge(e.key === 'ArrowLeft' ? -12 : e.key === 'ArrowRight' ? 12 : 0)}
-        class="group z-10 -mx-[2.5px] w-[5px] items-center" style={{ cursor: 'col-resize' }}>
-        <View class="w-px flex-1 transition duration-150
-          motion-reduce:transition-none group-hover:bg-primary group-focus-visible:bg-primary" />
-      </View>
+      <Splitter id="splitter" label={t('调整侧栏宽度', 'Resize sidebar')} grows={1} class="-mx-[2.5px] items-center"
+        at={x => configure({ sideWidth: x })} by={d => configure({ sideWidth: prefs().sideWidth + d })} />
     </If>
     <View class="flex-1">
       <Header />
@@ -637,8 +654,12 @@ function Status() {
     </View>
     <If when={w.outlineShown()}>
       {/* The bar over the rail is empty: only the window's buttons stand in it. A hairline at its left edge holds
-          it to the page. */}
-      <View testID="outline-rail" class="border-l border-border/45 bg-background pb-12" style={{ width: RAIL }}>
+          it to the page, and the edge to drag lies on the rail's side of it, clear of the page's scroll bar. */}
+      <Splitter id="rail-splitter" label={t('调整大纲宽度', 'Resize outline')} grows={-1} class="-mr-[5px] items-start"
+        at={x => configure({ railWidth: windowSize().width - x })} by={d => configure({ railWidth: railWidth() - d })}
+        fit={() => { const wide = fitRail(); if (wide) configure({ railWidth: wide }) }} />
+      <View testID="outline-rail" class="border-l border-border/45 bg-background pb-12"
+        style={{ width: railWidth() }}>
         <ChromeBar><View class="flex-1" />
           <If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar>
         <Outline />
@@ -648,7 +669,7 @@ function Status() {
     <If when={w.settings()}><Preferences /></If>
     <If when={w.toast()}>{toast => <View class="absolute bottom-14 items-center" style={{
       left: w.filesShown() && !w.settings() ? prefs().sideWidth : 0,
-      right: w.outlineShown() && !w.settings() ? RAIL : 0, pointerEvents: 'box-none' }}>
+      right: w.outlineShown() && !w.settings() ? railWidth() : 0, pointerEvents: 'box-none' }}>
       <Rise id="toast" class="flex-row items-center gap-2 rounded-lg border border-border bg-popover px-3.5 py-2
         shadow-md">
         <If when={!toast().warning}><Image src={icons.check} class="size-4 tint-muted-foreground" /></If>

@@ -6,8 +6,8 @@ import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
   type RichNodeJSON, type TreeItem } from 'nsh/base'
 import { Application, Menu, moveToTrash, revealPath } from 'nsh/desktop'
-import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, gliding, jumpTo, spaceCjk,
-  type DocumentIndex, type Extent } from './analysis'
+import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, gliding, jumpTo, recount, spaceCjk,
+  type DocumentIndex, type Extent, type Tally } from './analysis'
 import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
   type Target } from './commands'
 import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, importImage, isConflict,
@@ -23,7 +23,8 @@ import { isTemplate, type TemplateId } from './themes'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 // `middle` is where the text in the middle of the source view starts, once it was scrolled.
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
-  text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string; middle?: number }
+  text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string; middle?: number
+  tally?: Tally }
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
 type Panel = 'open' | 'folder' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'stats' | null
 // The pages of Preferences, which take the window's place while they are open.
@@ -36,11 +37,14 @@ export type Slash = { query: string; from: number; to: number }
 // value the one chosen.
 export type Ask = { title: string; description?: string; primary: string; discard?: string; input?: string
   placeholder?: string; stem?: number; template?: TemplateId; act?: (value: string) => unknown }
-export type MenuState = { kind: 'main' | 'table' | 'file'; at: ViewRef | Point | Bounds; target?: Target }
+export type MenuState = { kind: 'main' | 'table' | 'file' | 'outline'; at: ViewRef | Point | Bounds; target?: Target }
 // A note or a folder being named in its row of the tree, before it exists, with the name it is offered.
 export type Naming = { dir: string; directory: boolean; name: string }
 // A link shown under the pointer, to be copied or opened, when it is not followed at once.
 export type Peek = { href: string; at?: Point }
+// Where the reader was before a jump: the caret, the text in the middle of the page and how long the document was.
+type Place = { tab: Tab; path: string; kind: Mode['kind']; from: number; to: number; seen: number; size: number }
+const PLACES = 64
 export type EditRole = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
 type Picture = { name: string; data: Uint8Array | string }; export type Mode = Rich | Source
 export type Tab = ReturnType<typeof createTab>; export type Workspace = ReturnType<typeof createWorkspace>
@@ -104,7 +108,9 @@ function release(view?: Mode) {
       const text = original.slice(bom.length).replace(/\r\n?/g, '\n'), eol = /\r\n?|\n/.exec(original)?.[0] ?? '\n'
       const start = mapCaret(index, text, v.doc.editor.selection.head ?? 0, true), seen = v.extent
       const middle = v.ref && seen ? v.doc.editor.posAtCoords({ x: 0, y: seen.top + seen.height / 2 }) : null
+      const { words, characters } = index
       return switchView({ kind: 'source', original, bom, text, eol, initial: text, start, previous: v,
+        tally: { text, words, characters },
         previousOffset: state.offset }, 0, middle == null ? undefined : mapCaret(index, text, middle, true))
     }; const previous = v.text === v.initial ? v.previous : undefined, next = previous ?? rich(snapshot(), path())
     const head = v.selections?.at(-1)?.head
@@ -124,7 +130,8 @@ function release(view?: Mode) {
   function shifted() { stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
   }; function refresh() { const v = view()
     // A plain text file has lines to count and jump to, and no Markdown headings for the outline.
-    clearTimeout(indexing); if (stale) { const made = buildIndex(v.kind === 'source' ? v.text : v.doc.editor)
+    clearTimeout(indexing); if (stale) { const made = v.kind === 'rich' ? buildIndex(v.doc.editor) :
+        buildIndex(v.text, v.tally &&= recount(v.text, v.tally))
       index.set(plain() ? { ...made, headings: [] } : made) }
     if (stale) select(state.position); stale = false; return index()!
   }; function select(pos: number) {
@@ -137,6 +144,39 @@ function release(view?: Mode) {
   function jump(from: number, to = from, focus = true, glide?: 'start' | 'center') {
     const v = view(); if (state.composing) return; if (focus) v.ref?.focus()
     jumpTo(editor() ?? refresh(), from, to, v.ref, () => v.kind === 'rich' ? v.extent : undefined, glide)
+    state.jumped = Date.now(); select(to)
+  } // The caret and what the page shows, to come back to. The Markdown shown around the caret is put away first, so
+  // the places are those of the document itself.
+  function place(settle = true) { const v = view()
+    if (v.kind === 'source') { const { anchor, head } = v.selections?.at(-1) ?? {}, starts = refresh().lineStarts ?? []
+      const at = (p?: { line: number; column: number }) => p ? (starts[p.line] ?? 0) + p.column : state.position
+      return { kind: v.kind, from: at(anchor), to: at(head), seen: v.middle ?? at(head), size: v.text.length } }
+    if (settle && v.doc.syntax.shown()) { v.doc.syntax.settle(); stale = true; refresh() }
+    const editor = v.doc.editor, { anchor = 0, head = 0 } = editor.selection, { top, height } = v.extent ?? {}
+    const seen = v.ref && top != null ? editor.posAtCoords({ x: 0, y: top + height! / 2 }) : null
+    return { kind: v.kind, from: anchor, to: head, seen: seen ?? head, size: contentSize(editor) }
+  } // Places left in this view are carried along by what was written since: those past the caret, where the writing
+  // was, by as much as the document grew. It is done before each jump, while the caret is still there.
+  function carryPlaces(list: Place[]) { const v = mode(); if (!v) return
+    const size = v.kind === 'rich' ? contentSize(v.doc.editor) : v.text.length
+    const at = v.kind === 'rich' ? v.doc.editor.selection.head ?? 0 : state.position
+    for (const p of list) if (p.kind === v.kind && p.size !== size) { const by = size - p.size; p.size = size
+      for (const key of ['from', 'to', 'seen'] as const) if (p[key] > at) p[key] = Math.max(at, p[key] + by) }
+  } // Back at a place. One left in the other view is found in this one. In a document just switched to, the page
+  // opens there.
+  function comeBack(p: Omit<Place, 'tab' | 'path'>, shown: boolean) { const v = view(); if (state.composing) return
+    if (v.kind === 'rich' && v.doc.syntax.shown()) { v.doc.syntax.settle(); stale = true }
+    const index = refresh(), size = v.kind === 'rich' ? contentSize(v.doc.editor) : v.text.length
+    let map = (pos: number) => pos
+    if (p.kind !== v.kind) { const text = v.kind === 'source' ? v.text : snapshot().replace(/^\ufeff/, '')
+        .replace(/\r\n?/g, '\n'), other = v.kind === 'source' ? rich(text, path()) : undefined
+      const runs = other ? buildIndex(other.doc.editor) : index; other?.doc.dispose()
+      map = pos => mapCaret(runs, text, pos, v.kind === 'source') }
+    const [from, to, seen] = [p.from, p.to, p.seen].map(pos => Math.max(0, Math.min(size, map(pos))))
+    if (shown) v.ref?.focus()
+    jumpTo(editor() ?? index, from, to, shown ? v.ref : undefined, () => v.kind === 'rich' ? v.extent : undefined,
+      'center', seen)
+    if (!shown) { state.anchor = seen; if (v.kind === 'source') v.selections = undefined }
     state.jumped = Date.now(); select(to)
   }; function checkpoint(clear = false) {
     clearTimeout(state.recoveryTimer); return recovery = recovery.catch(() => {}).then(async () => {
@@ -154,7 +194,7 @@ function release(view?: Mode) {
     state.closed = true; for (const timer of [indexing, state.autoTimer, state.recoveryTimer]) clearTimeout(timer)
     release(mode())
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName,
-    deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump,
+    deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump, place, carryPlaces, comeBack,
     checkpoint, hibernate, shifted, asleep: () => asleep, plain, dispose })
 }; export const home = () => { try { return homedir() || '/' } catch { return '/' } }
 const paths = (value: unknown): string[] =>
@@ -185,7 +225,25 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
   const confirmDialog = signal<Ask>(), problem = signal(''), menuState = signal<MenuState>()
   // Why the disk refused the name typed in the tree, shown under the folder's name until it is typed again.
   const naming = signal<Naming>(), namingProblem = signal(''), renaming = signal(false), linkPeek = signal<Peek>()
-  const finder = createFinder(active, tab => changed(tab))
+  const finder = createFinder(active, tab => changed(tab), () => { const at = here(); return () => leave(at) })
+  // The places jumps were made from, the last one last, and those gone back from. A jump by the outline, a link, a
+  // footnote, a table of contents or a search leaves one; typing, scrolling and changing documents leave none.
+  const behind: Place[] = [], beyond: Place[] = []
+  const here = (settle?: boolean): Place => { const tab = active(); carried(tab); return { tab, path: tab.path(), ...tab.place(settle) } }
+  const carried = (tab: Tab) => tab.carryPlaces([...behind, ...beyond].filter(p => p.tab === tab))
+  function leave(at = here()) { const last = behind.at(-1); beyond.length = 0
+    if (last?.tab === at.tab && last.kind === at.kind && last.from === at.from && last.seen === at.seen) return
+    behind.push(at); if (behind.length > PLACES) behind.shift()
+  } async function travel(from: Place[], to: Place[]) { if (active().composing) return; carried(active())
+    for (let p = from.pop(); p; p = from.pop()) { const now = here()
+      // A document closed since is opened again when it has a file. A draft that is gone has no place to go to.
+      let tab: Tab | undefined = p.tab.closed ? byPath(p.path) : p.tab
+      if (!tab && !(p.path && await exists(p.path).catch(() => false))) continue
+      if (tab) await activate(tab); else { await open(p.path); tab = byPath(p.path) }
+      if (!tab || tab !== active()) return
+      to.push(now); if (tab === p.tab && tab !== now.tab) tab.carryPlaces([p]); return tab.comeBack(p, tab === now.tab)
+    }
+  }
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
   let rootRequest = 0, switchRequest = 0, compareRequest = 0, quitting = false, confirming = false
   let settle: ((choice: Choice, value: string) => void) | undefined, answering = false, used: Tab[] = []
@@ -565,12 +623,12 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     notify(count ? t(`已添加 ${count} 处间距`, `Spaces added: ${count}`) : t('没有需要添加的间距', 'No spacing needed'))
   } // A match found in the folder: its document opens, glides to it with the match selected, and the line it is
   // in glows for a moment.
-  async function reveal(hit: Hit, query: string) { const shown = active(); await open(hit.path)
+  async function reveal(hit: Hit, query: string) { const shown = active(), origin = here(); await open(hit.path)
     const tab = active(), v = tab.view(), text = tab.snapshot().replace(/^\ufeff/, '').replace(/\r\n?/g, '\n')
     const fold = text.toLowerCase(), needle = query.toLowerCase()
     const found = fold.indexOf(needle, text.split('\n').slice(0, hit.line).join('\n').length)
     const at = found < 0 ? fold.lastIndexOf(needle) : found
-    if (at < 0 || tab.path() !== normalize(hit.path)) return
+    if (at < 0 || tab.path() !== normalize(hit.path)) return; leave(origin)
     const pos = v.kind === 'source' ? at : mapCaret(tab.refresh(), text, at, false)
     const { from, to } = v.kind === 'source' ? { from: at, to: at + query.length } :
       findMatches(tab.refresh(), query).find(r => r.to > pos) ?? { from: pos, to: pos }
@@ -612,7 +670,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     const chosen = editor.nodeAt(editor.selection.anchor ?? head)
     if (editor.selection.type === 'node' && chosen?.type === 'footnoteDef') {
       const back = findReference(doc, String(chosen.attrs?.label ?? ''))
-      return back == null ? undefined : tab.jump(back + 1, back + 1, true, 'center') }
+      if (back != null) { leave(); tab.jump(back + 1, back + 1, true, 'center') }; return }
     if (resolve(editor, head).parent === 'codeBlock') return
     const used = new Set<string>(); const walk = (nodes: RichNodeJSON[]) => { for (const n of nodes) {
       if (n.type === 'footnoteRef' || n.type === 'footnoteDef') used.add(String(n.attrs?.label ?? ''))
@@ -698,13 +756,14 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     const found = tab.refresh().headings.find(h => slug(h.title) === want || h.title === unescape(anchor))
     if (found) tab.jump(found.pos, found.pos, true, 'start'); return !!found }
   async function openLink(href: string, at?: Point) { const url = href.trim(), tab = active(); if (!url) return
-    if (url.startsWith('#')) return toHeading(tab, url.slice(1)) ? undefined : linkPeek.set({ href: url, at })
+    const from = here()
+    if (url.startsWith('#')) return toHeading(tab, url.slice(1)) ? leave(from) : linkPeek.set({ href: url, at })
     if (/^(?:https?|mailto):/i.test(url)) { if (!prefs().openLinks) { await copy(url)
         return notify(t('已复制链接：打开外部链接已在偏好设置中关闭', 'Link copied: opening links is off in Preferences')) }
       const { opened } = await system.browse(url)
       return opened ? undefined : notify(t('系统没有打开这个链接', 'The system did not open the link'), true) }
     const path = linkTarget(url), anchor = /#(.+)$/.exec(url)?.[1]
-    if (path && isMarkdownFile(path)) { await open(path); const next = active()
+    if (path && isMarkdownFile(path)) { await open(path); const next = active(); if (next !== tab || anchor) leave(from)
       if (anchor && next.path() === normalize(path))
         setTimeout(() => { if (active() === next) toHeading(next, anchor) }, 120)
       return }
@@ -741,15 +800,25 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     invoke(() => tab.checkpoint()); remember()
   } async function copyPath(path: string) { await copy(path); notify(t('已复制路径', 'Path copied'))
   } // A footnote's reference glides to its note and the note back to its reference, in the document shown.
-  Object.assign(pageHooks, { jump(key: string, pos: number, select = true) {
+  // A heading of a document, by its place in the outline, glided to from wherever its name was pressed. What was
+  // typed a moment ago has moved the headings after it, so they are read again first.
+  function goHeading(tab: Tab, index: number) { leave(); const pos = tab.refresh().headings[index]?.pos
+    if (pos != null) tab.jump(pos, pos, true, typewriter() ? 'center' : 'start') }
+  const keyed = (key: string) => tabs().find(tab => { const v = tab.mode()
+    return v?.kind === 'rich' && editorKey(v.doc.editor) === key })
+  Object.assign(pageHooks, { headings: (key: string) => keyed(key)?.index()?.headings ?? [],
+    toHeading(key: string, index: number) { const tab = active(); if (tab === keyed(key)) goHeading(tab, index) },
+    jump(key: string, pos: number, select = true) {
     const tab = active(), v = tab.mode(); if (v?.kind !== 'rich' || editorKey(v.doc.editor) !== key) return
-    if (pos < 0 || pos > contentSize(v.doc.editor)) return; if (select) return tab.jump(pos, pos, true, 'center')
+    if (pos < 0 || pos > contentSize(v.doc.editor)) return; leave(here(false))
+    if (select) return tab.jump(pos, pos, true, 'center')
     v.ref?.scrollToPosition(pos, { block: 'center', animated: true }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
     tree, recentFolders, chosen, revealed, confirmDialog, problem, menuState, versions, comparison, ready, finder,
     naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start, newTab: () => add(createTab(), false),
-    activate, cycle,
+    activate, cycle, goHeading, back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
+    canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFolder, closeFolder, leaveFolder, chooseFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, toggleSource, toggleAllFiles, checkDisk, reload, save, saveName, openCopy, compare,

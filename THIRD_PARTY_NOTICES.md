@@ -24,4 +24,6 @@ TypeDown draws Mermaid diagrams with [pele](https://github.com/obsidianmd/pele) 
 
 pele includes the `rotate-ccw` icon of [Lucide](https://lucide.dev) v1.14.0, Copyright (c) 2026 Lucide Icons and Contributors, under the ISC License. Its notice follows the MIT text in [resources/pele/LICENSE](resources/pele/LICENSE).
 
+The Linux AppImage starts with the [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108), licensed under the MIT License. It is statically linked with musl, libfuse (LGPL 2.1), squashfuse, zstd and zlib; [its license file](https://github.com/AppImage/type2-runtime/blob/main/LICENSE) lists their terms.
+
 The desktop bundles include the TypeDown, NSH, Lucide and pele license texts. Development tools such as mise and Node.js run on the build machine only.

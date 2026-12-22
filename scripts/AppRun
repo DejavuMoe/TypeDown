@@ -1,0 +1,43 @@
+#!/bin/sh
+# Starts TypeDown in its AppImage, which differs from the archive in two ways.
+here="$(dirname "$(readlink -f "$0")")"
+id=com.packr2.typedown
+app="$here/usr/lib/$id/TypeDown"
+
+# The app puts itself in Open With under the path it runs from, and an AppImage's is gone when it quits. An entry that
+# starts the AppImage itself is written first, which the app then leaves alone. One a person wrote stays theirs.
+entry() {
+  data="${XDG_DATA_HOME:-$HOME/.local/share}"
+  file="$data/applications/$id.desktop"
+  [ -f "$APPIMAGE" ] || return 0
+  case "$APPIMAGE" in *"
+"*) return 0 ;; esac
+  if [ -e "$file" ] && ! grep -qE '^X-(NSH-Generated|TypeDown-AppImage)=true' "$file"; then return 0; fi
+  mkdir -p "$data/applications" "$data/$id" || return 0
+  cmp -s "$here/$id.png" "$data/$id/icon.png" || cp "$here/$id.png" "$data/$id/icon.png"
+  plain="$(printf '%s' "$APPIMAGE" | sed 's/\\/\\\\/g')"
+  quoted="$(printf '%s' "$APPIMAGE" | sed 's/[\\"`$]/\\&/g; s/\\/\\\\/g; s/%/%%/g')"
+  cat > "$file.$$" <<END && mv -f "$file.$$" "$file"
+[Desktop Entry]
+Type=Application
+Name=TypeDown
+Exec="$quoted" %U
+TryExec=$plain
+Icon=$(printf '%s' "$data/$id/icon.png" | sed 's/\\/\\\\/g')
+StartupWMClass=$id
+Terminal=false
+MimeType=text/markdown;text/x-markdown;inode/directory;
+X-TypeDown-AppImage=true
+END
+}
+entry 2>/dev/null
+
+# A mounted AppImage is read-only, so the app sends its reader to the download page for an update. Where there is no
+# FUSE it runs from a folder unpacked for this one run, and an update put in there would be gone with it: that folder
+# is made read-only as well while the app runs.
+[ -w "$here/usr/lib" ] || exec "$app" "$@"
+chmod a-w "$here/usr/lib"
+"$app" "$@"
+code=$?
+chmod u+w "$here/usr/lib"
+exit $code

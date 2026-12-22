@@ -6,6 +6,7 @@ import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteR
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
   openNext } from './diagram'; import { FrontMatter, NoteDef, NoteRef, sizeOf } from './notes'
 import { HtmlCard } from './htmlview'; import { retire } from './live'; import { PictureView } from './picture'
+import { TocCard } from './toc'
 import { HTML, createSyntax, htmlMarks, settled, syntaxMarks } from './syntax'
 export { sizeOf }; export { alive, contentSize, decorate } from './live'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
@@ -44,7 +45,7 @@ const keyed = () => ({ doc: '' })
 // A diagram keeps the word its fence was opened with (`mermaid`, `Mermaid`, `pele`), and writes it back.
 export const diagramFence = /^(?:mermaid|pele)$/i
 // The blocks written from their own attributes rather than by the Markdown writer.
-const own = /^(?:diagram|mathBlock|footnoteDef|frontmatter|htmlBlock)$/
+const own = /^(?:diagram|mathBlock|footnoteDef|frontmatter|htmlBlock|toc)$/
 // A note as Markdown. A line of it typed without an indent is given one, so it stays in the note on reading.
 const noteSource = (n: Node) => `[^${String(n.attrs?.label ?? '')}]: ${String(n.attrs?.text ?? '')
   .replace(/\r\n?/g, '\n').replace(/\n(?=[^\s])/g, '\n    ')}`.trimEnd()
@@ -66,6 +67,10 @@ const noteDef = defineExtension({ name: 'footnoteDef', node: { group: 'block', a
 const front = defineExtension({ name: 'frontmatter', node: { group: 'block', atom: true,
   attrs: { source: { default: '' }, format: { default: 'yaml', rendered: false }, sourceIndex: hidden },
   renderText: '{source}' }, addOptions: keyed, addNodeView: () => FrontMatter })
+// A line of `[TOC]` keeps its spelling, and the page shows the document's headings in its place.
+const contents = defineExtension({ name: 'toc', node: { group: 'block', atom: true,
+  attrs: { source: { default: '[TOC]' }, sourceIndex: hidden }, renderText: '{source}' }, addOptions: keyed,
+  addNodeView: () => TocCard })
 // A block of HTML keeps its text as it was read; the page draws it as safe static content, pressed to edit.
 const htmlBlock = (place: (src: string) => string) => defineExtension({ name: 'htmlBlock', node: { group: 'block',
   atom: true, attrs: { source: { default: '' }, sourceIndex: hidden }, renderText: '{source}' }, addOptions: keyed,
@@ -126,6 +131,8 @@ const literalTypes = new Map(Object.entries({ markdown: noteStart, latex: /^\$\$
 const literalCode = (n: Node, b?: Block) =>
   n.type === 'codeBlock' && !n.attrs?.fenced && !fence.test(b?.raw ?? '') &&
   (b?.literal || literalTypes.get(String(n.attrs?.language))?.test(n.content?.[0]?.text ?? ''))
+// The blocks a text is read as, each as it is written.
+export const blocksOf = (text: string) => splitSource(text).blocks.map(block => block.raw)
 function splitSource(text: string) {
   const lines = text.includes('\r') ? text.split(/\r\n?|\n/) : text.split('\n'), blocks: Block[] = []
   const skip = (at: number) => at + (text.startsWith('\r\n', at) ? 2 : 1); let offset = 0, end = 0
@@ -296,7 +303,7 @@ function encodeMarkdown(nodes: Node[]) { codec().setContent(nodes); return codec
 }; const inlineSyntax = /[*_~^\x60[\]!<$\\=&\n\r@]|:\/\/|www\.|  $/i
 const blockSyntax = /^(?:[\s>]|[+_-](?:\s|$)|-{3,}$|\d{1,9}[.)](?:\s|$))/
 function plainLine(raw: string, sourceIndex: number): Node | undefined {
-  if (!raw || (inlineSyntax.test(raw) || blockSyntax.test(raw)) && !toc.test(raw)) return
+  if (!raw || inlineSyntax.test(raw) || blockSyntax.test(raw)) return
   const h = raw[0] === '#' && /^(#{1,6})(?=[ \t]|$)(.*)$/.exec(raw)
   const text = h ? h[2].trimEnd().replace(/[ \t]#+$/, '').trim() : raw.trimEnd()
   const attrs = h ? { sourceIndex, level: h[1].length, textAlign: null } : { sourceIndex, textAlign: null }
@@ -339,7 +346,9 @@ export function createDocument(source: string, path = '', readOnly = false) {
     }); if (fence.test(raw)) for (const n of nodes) if (n.type === 'codeBlock') n.attrs!.fenced = true
     return nodes
   }; function read(block: Block, index: number) {
-    const raw = lf(block.raw), plain = !block.literal && plainLine(raw, index); if (plain) {
+    const raw = lf(block.raw); if (toc.test(raw))
+      return block.original = [{ type: 'toc', attrs: { source: raw, sourceIndex: index } }]
+    const plain = !block.literal && plainLine(raw, index); if (plain) {
       block.plainText = plain.content![0].text
       block.level = plain.attrs!.level as number | undefined; return [plain]
     }; let nodes = block.literal || /[\ue000-\ue004]/.test(raw) ? [] : parse(raw)
@@ -372,7 +381,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
         String(n.attrs?.language || 'mermaid')) :
       n.type === 'mathBlock' ? `$$\n${String(n.attrs?.tex ?? '').replace(/\s+$/, '')}\n$$` :
       n.type === 'footnoteDef' ? noteSource(n) :
-      n.type === 'frontmatter' || n.type === 'htmlBlock' ? String(n.attrs?.source ?? '') : write([n], block))
+      /^(?:frontmatter|htmlBlock|toc)$/.test(n.type) ? String(n.attrs?.source ?? '') : write([n], block))
       .join('\n\n')
     const { mask, restore } = tokens(); function encode(n: Node, table = false): Node {
       const text = table ? n.text?.replace(/\n/g, ' ') : n.text
@@ -383,7 +392,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
       if (n.type === 'footnoteRef') return { type: 'text', text: mask(`[^${String(n.attrs?.label ?? '')}]`),
         ...(n.marks?.length ? { marks: n.marks } : {}) }
       // A note or front matter moved into a list or a quote is written as the text it is made of.
-      if (n.type === 'footnoteDef' || n.type === 'frontmatter' || n.type === 'htmlBlock') return { type: 'paragraph',
+      if (/^(?:footnoteDef|frontmatter|htmlBlock|toc)$/.test(n.type)) return { type: 'paragraph',
         content: [{ type: 'text', text: mask(n.type === 'footnoteDef' ? noteSource(n) : String(n.attrs?.source)) }] }
       // Inside a list or a quote a diagram or a formula is written as the code it is made of.
       if (n.type === 'diagram' || n.type === 'mathBlock') { const value = String(n.attrs?.source ?? n.attrs?.tex ?? '')
@@ -414,7 +423,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
     if (!inline) blocks.push(...parts); return true
   }); const content = blocks.flatMap(read), tree = { type: 'doc', content }
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
-  const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front,
+  const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front, contents,
     htmlBlock(raw => imageAttrs(raw).src)].map(card => card.configure({ doc: key }))
   const editor: Editor = createRichEditor({ doc: tree, editable: !readOnly,
     extensions: [typing, slash, kit, localImage, tables, origin, syntaxMarks, htmlMarks, ...cards],
@@ -500,10 +509,14 @@ export function createDocument(source: string, path = '', readOnly = false) {
     } catch { /* The text it was typed in has changed. */ } })
   } function formulaBlockAt(at: Position) { if (at.parent !== 'paragraph' || at.start < 3) return
     const before = resolve(editor, at.start - 2)
-    if (before.parent !== 'paragraph' || before.depth !== 1 || editor.textBetween(before.start, before.end) !== '$$')
-      return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
+    const opened = editor.textBetween(before.start, before.end), list = toc.test(opened)
+    if (before.parent !== 'paragraph' || before.depth !== 1 || !list && opened !== '$$') return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
       if (!live || now.start !== at.start || now.end !== at.end ||
-        editor.textBetween(before.start, before.end) !== '$$') return; openNext(editor, 'mathBlock', '')
+        editor.textBetween(before.start, before.end) !== opened) return
+      // The list takes the place of its line, and the caret stays in the one below.
+      if (list) return void editor.run(insertContentAt({ from: before.start - 1, to: before.end + 1 }, { type: 'toc',
+        attrs: { source: opened } }, { updateSelection: false }))
+      openNext(editor, 'mathBlock', '')
       editor.run(insertContentAt({ from: before.start - 1, to: at.end + 1 }, { type: 'mathBlock', attrs: { tex: '' } }))
     })
   } function figureAt(at: Position) { if (at.depth !== 1 || at.start !== at.end) return
