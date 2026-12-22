@@ -2,7 +2,8 @@
 import { deepStrictEqual } from 'node:assert'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
+  writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 import release from './nsh-release.json' with { type: 'json' }
@@ -74,6 +75,8 @@ function run(...args) {
   })
   const lean = packaging && windows && args[2] === 'windows' && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
   if (lean) leanRunner(env)
+  // With no cargo NSH links the runner from its kit, which inputMethodFirst() adds to, on every machine alike.
+  if (packaging && target === 'linux' && args[2] === 'linux') env.CARGO = 'false'
   const result = spawnSync(binary, args, { stdio: packaging ? ['inherit', 'pipe', 'pipe'] : 'inherit', env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
   if (result.stdout) process.stdout.write(result.stdout)
   if (result.stderr) process.stderr.write(result.stderr)
@@ -104,6 +107,76 @@ function leanRunner(env) {
   // Earlier runners NSH moved aside, and the offline runner of 0.1.7, stay out of the Cargo cache.
   for (const old of globSync('target/runner/nsh-app--windows-app.old*.exe')) rmSync(old, { force: true })
   rmSync(resolve('target/lean'), { recursive: true, force: true })
+}
+
+// The Linux runner asks the input method about a key before the app's own bindings (scripts/linux-ime.c says why).
+// NSH links it from the objects of its link kit; one more object and the linker's --wrap put that in between.
+const IME = 'typedown: the input method sees a key first'
+function inputMethodFirst() {
+  const kit = resolve(dir, 'nsh/runtime/linux/nsh-linux-app.link/link.rsp')
+  if (!existsSync(kit)) throw Error('NSH has no link kit for the Linux runner.')
+  const object = resolve('.tools/linux-ime.o'), source = resolve('scripts/linux-ime.c')
+  const [compiler, ...to] = target === 'linux' ? [process.env.CC || 'cc'] : ['clang', '--target=x86_64-unknown-linux-gnu']
+  const built = spawnSync(compiler, [...to, '-c', '-O2', '-fPIC', '-Wall', '-Werror', source, '-o', object], { stdio: 'inherit' })
+  if (built.status !== 0) throw built.error ?? Error(`${compiler} did not compile ${source}`)
+  const own = /^"(?:--wrap=gtk_callback_action_new|.*linux-ime\.o)"$/
+  const lines = readFileSync(kit, 'utf8').split('\n').filter(line => line && !own.test(line))
+  writeFileSync(kit, [...lines, '"--wrap=gtk_callback_action_new"', `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
+}
+function verifyLinux() {
+  if (!readFileSync(resolve('dist/linux/TypeDown/TypeDown')).includes(IME))
+    throw Error('The Linux runner was linked without scripts/linux-ime.c.')
+  console.log('TypeDown: the input method sees a key before the app')
+}
+
+// The AppImage, one file to run on a Linux with GTK 4: NSH lays the package out for it and calls appimagetool, which
+// on its own would fetch whatever start-up code is newest. Both are of one release here and checked, and AppRun is
+// ours. The files are the ones of the archive, which stays what an installed TypeDown updates from.
+const APPIMAGE = [
+  ['appimagetool', 'https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage',
+    'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'],
+  ['runtime', 'https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64',
+    '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'],
+]
+async function appImageTool() {
+  const folder = resolve('.tools/appimage'), hash = data => createHash('sha256').update(data).digest('hex')
+  mkdirSync(folder, { recursive: true })
+  for (const [name, url, sum] of APPIMAGE) {
+    const file = resolve(folder, name)
+    if (!existsSync(file) || hash(readFileSync(file)) !== sum) {
+      const response = await fetch(url)
+      if (!response.ok) throw Error(`${name} HTTP ${response.status}`)
+      const data = await response.bytes()
+      if (hash(data) !== sum) throw Error(`Invalid checksum for ${name}`)
+      writeFileSync(file, data)
+    }
+    chmodSync(file, 0o755)
+  }
+  // NSH calls it with --no-appstream, the folder and the file to write.
+  const tool = resolve(folder, 'tool.sh'), quoted = path => `'${path.replaceAll("'", "'\\''")}'`
+  writeFileSync(tool, `#!/bin/sh\nset -e\ninstall -m 755 ${quoted(resolve('scripts/AppRun'))} "$2/AppRun"\n` +
+    `exec ${quoted(resolve(folder, 'appimagetool'))} --runtime-file ${quoted(resolve(folder, 'runtime'))} "$@"\n`)
+  chmodSync(tool, 0o755)
+  process.env.NSH_APPIMAGETOOL = tool
+}
+// Named as the other files of a release, and unpacked again to see that it holds the package file by file.
+function appImage() {
+  const { version } = JSON.parse(readFileSync('nsh.json', 'utf8')), cwd = resolve('dist/linux')
+  const image = resolve(cwd, `TypeDown-${version}-linux-x86_64.AppImage`)
+  renameSync(resolve(cwd, 'TypeDown-x86_64.AppImage'), image)
+  const check = mkdtempSync(resolve('.tools/verify-appimage-'))
+  try {
+    execFileSync(image, ['--appimage-extract'], { cwd: check, stdio: 'ignore' })
+    const root = resolve(check, 'squashfs-root'), held = resolve(root, 'usr/lib/com.packr2.typedown')
+    deepStrictEqual(readFileSync(resolve(root, 'AppRun')), readFileSync(resolve('scripts/AppRun')))
+    const files = readdirSync(held, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+      .map(entry => resolve(entry.parentPath, entry.name).slice(held.length + 1))
+    for (const file of ['TypeDown', 'nsh/capabilities.json', 'nsh/assets/nsh-updater.json'])
+      if (!files.includes(file)) throw Error(`The AppImage has no ${file}`)
+    for (const file of files) if (!readFileSync(resolve(held, file)).equals(readFileSync(resolve(cwd, 'TypeDown', file))))
+      throw Error(`${file} in the AppImage is not the package's`)
+    console.log(`AppImage: ${statSync(image).size} bytes, ${files.length} files as in the package`)
+  } finally { rmSync(check, { recursive: true, force: true }) }
 }
 
 // The portable package is small enough for classic ZIP. Keep timestamps reproducible.
@@ -192,7 +265,8 @@ function verifyPackage(platform) {
 // portable ZIP itself, as packed and verified above, so one file serves a download by hand and an update.
 function updateArchive(platform) {
   const { version } = JSON.parse(readFileSync('nsh.json', 'utf8'))
-  const found = readdirSync(resolve('dist', platform)).filter(name => name.startsWith(`TypeDown-${version}-${platform}-`))
+  const found = readdirSync(resolve('dist', platform)).filter(name => name.startsWith(`TypeDown-${version}-${platform}-`) &&
+    !name.endsWith('.AppImage'))
   if (found.length !== 1) throw Error(`Expected one update archive for ${platform}, found ${found.length}`)
   if (platform === 'windows') cpSync(resolve('dist/windows/TypeDown.zip'), resolve('dist/windows', found[0]))
   console.log(`Update archive: ${found[0]}`)
@@ -265,11 +339,18 @@ switch (task) {
     const platform = args[0] ?? target
     if (!['macos', 'windows', 'linux'].includes(platform)) throw Error(`Unsupported target ${platform}`)
     await runtime(platform)
-    run('package', '--target', platform, '-o', `dist/${platform}`, ...(platform === 'macos' ? ['--sign', '-'] : []), ...args.slice(1))
+    if (platform === 'linux') inputMethodFirst()
+    // Only a Linux of the same processor runs the tools that make it, which is what CI packages on.
+    const image = platform === 'linux' && machine === 'linux-x86_64' && !args.some(arg => /^--format(?:=|$)/.test(arg))
+    if (image) await appImageTool()
+    run('package', '--target', platform, '-o', `dist/${platform}`, ...(platform === 'macos' ? ['--sign', '-'] : []),
+      ...(image ? ['--format', 'appimage'] : []), ...args.slice(1))
     verifyPackage(platform)
     const lean = windows && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
     if (platform === 'windows') { stripWindows(); if (lean) verifyRunner(); zipWindows() }
+    if (platform === 'linux') verifyLinux()
     updateArchive(platform)
+    if (image) appImage()
     break
   }
   case 'manifest': manifest(...args); break

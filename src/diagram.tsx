@@ -211,7 +211,8 @@ export const keyOf = (props: RichNodeViewProps) => String((props.extension.optio
 // What a node view asks of the page it is on: to glide to a place of its document, to follow a link. The
 // workspace answers; until it does, nothing happens.
 export const pageHooks = { jump: (_key: string, _pos: number, _select?: boolean) => {},
-  openLink: (_href: string) => {} }
+  openLink: (_href: string) => {}, toHeading: (_key: string, _index: number) => {},
+  headings: (_key: string): { level: number; title: string; pos: number }[] => [] }
 // What is typed in an open card goes into the document a moment later. A snapshot (saving, switching to the
 // source, exporting) takes what was typed since in first, and so does a card that goes away while it is open,
 // so nothing typed there is ever left behind.

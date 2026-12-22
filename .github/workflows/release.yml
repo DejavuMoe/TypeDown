@@ -55,10 +55,10 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           ls -l
-          for file in macos-*.tar.gz windows-x86_64.zip windows-x86_64-setup.exe linux-*.tar.gz; do
+          for file in macos-*.tar.gz windows-x86_64.zip windows-x86_64-setup.exe linux-*.tar.gz linux-*.AppImage; do
             compgen -G "TypeDown-$version-$file" > /dev/null || { echo "::error::Missing TypeDown-$version-$file"; exit 1; }
           done
-          [ "$(find . -type f | wc -l)" = 4 ] || { echo "::error::Expected four files"; exit 1; }
+          [ "$(find . -type f | wc -l)" = 5 ] || { echo "::error::Expected five files"; exit 1; }
       # An app of the release before downloads a patch instead of the whole archive. Without that release there is
       # no patch, and every app takes the archive.
       - name: Fetch the archives of the release before
@@ -107,6 +107,6 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f mirror/latest.json ]; then echo "::warning::No signed manifest: the site stays as it is"; exit 0; fi
-          cp artifacts/TypeDown-*.tar.gz artifacts/TypeDown-*.zip artifacts/TypeDown-*-setup.exe mirror/
+          cp artifacts/TypeDown-*.tar.gz artifacts/TypeDown-*.zip artifacts/TypeDown-*-setup.exe artifacts/TypeDown-*.AppImage mirror/
           node scripts/site.mjs mirror
           bash scripts/publish-site.sh "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"

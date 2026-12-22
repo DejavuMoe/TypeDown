@@ -25,7 +25,7 @@ export const NSH_VERSION = '0.10.1'
 // The files sidebar at the left and the outline rail at the right open and close on their own. Remote pictures
 // and opening links in the browser are on until Preferences turn them off; build and hidden folders stay out of
 // the tree until asked for. The last session always comes back, and the Export sheet always asks.
-const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668, sideWidth: 244,
+const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668, sideWidth: 244, railWidth: 232,
   language: 'system' as 'system' | 'zh' | 'en', showFiles: true, showOutline: true, autoSave: false,
   lineHeight: 1.72, remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
   // The light paper System pairs with Charcoal Ink, and the template exports start from: the last one chosen.
@@ -78,7 +78,8 @@ export function persistPreferences() {
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
   if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
-    sideWidth: clamp(p.sideWidth, 224, 390), lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
+    sideWidth: clamp(p.sideWidth, 224, 390), railWidth: clamp(p.railWidth, 200, 480),
+    lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
   for (const key of ['bodyFont', 'monoFont'] as const) p[key] = cleanFont(p[key])
   dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance)); setLogging(p.log)
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
@@ -134,15 +135,13 @@ export function friendlyError(error: unknown): string {
     (label ? t(`（${label}）`, ` (${label})`) : '')
 }; const rich = (name: string, args?: Record<string, unknown>): Run => w => w.edit(command(name, args))
 const native = (c: RichCommand): Run => w => w.edit(c)
-const text = (value: string) => ({ type: 'text', text: value })
-const block = (node: unknown): Run => w => w.edit(insertContentAt(w.active().editor()?.selection.head, node))
 // A diagram or a formula goes in as a card of its own at the top level, open for its source. Each goes in as
 // a step of the history of its own, however soon after the last change.
 const alone = (c: RichCommand) => chain([setMeta('closeHistory$', true), c])
-const card = (type: 'diagram' | 'mathBlock', value: string): Run => w => {
+const card = (type: 'diagram' | 'mathBlock' | 'toc', value: string): Run => w => {
   const editor = w.active().editor(); if (!editor || w.active().composing) return
   openNext(editor, type, value); w.edit(alone(insertContentAt(blockPlace(editor, editor.selection.head ?? 0),
-    { type, attrs: type === 'diagram' ? { source: value } : { tex: value } })))
+    { type, attrs: type === 'mathBlock' ? { tex: value } : { source: value } })))
 }; const math: Run = w => {
   const editor = w.active().editor(), { type, anchor = 0, head = 0 } = editor?.selection ?? {}
   const from = Math.min(anchor, head), to = Math.max(anchor, head)
@@ -200,7 +199,7 @@ export const commands: Row[] = [
     card('diagram', 'flowchart LR\n  A[Start] --> B[Finish]')],
   ['paragraph', 'footnote', '插入脚注', 'Insert Footnote', '', w => w.footnote()],
   ['paragraph', 'toc', '插入目录 [TOC]', 'Table of Contents', '',
-    block({ type: 'paragraph', content: [text('[TOC]')] })],
+    card('toc', '[TOC]')],
   ['paragraph', 'frontMatter', '文稿元数据', 'Front Matter', '', frontMatter],
   ['paragraph', 'rule', '分隔线', 'Horizontal Rule', '', rich('setHorizontalRule')],
   ['paragraph', 'table', '插入表格', 'Insert Table', 'mod+t|mod+alt+t',
@@ -233,6 +232,8 @@ export const commands: Row[] = [
   ['view', 'focus', '专注模式', 'Focus Mode', 'f8', flip('focus'), w => w.focus()],
   ['view', 'typewriter', '打字机模式', 'Typewriter Mode', 'f9', flip('typewriter'), w => w.typewriter()],
   ['view', 'stats', '字数统计', 'Word Count', '', w => w.showPanel('stats')],
+  ['view', 'back', '后退到上一处', 'Go Back', 'alt+left|mod+[', w => w.back()],
+  ['view', 'forward', '前进到下一处', 'Go Forward', 'alt+right|mod+]', w => w.forward()],
   ['view', 'nextTab', '下一个文稿', 'Next Document', 'ctrl+tab', w => w.cycle(1)],
   ['view', 'previousTab', '上一个文稿', 'Previous Document', 'ctrl+shift+tab', w => w.cycle(-1)],
   ['view', 'zoomIn', '放大字号', 'Zoom In', 'mod+shift+=', w => w.zoomIn()],
@@ -324,6 +325,7 @@ export function paperMenu(w: Workspace, group: string): Item[] {
   // Plain paste and a picture work in the source too, where the picture goes in as its Markdown.
   const off = (row: Row) => row[1] !== 'pastePlain' && (editing.includes(row[0]) && !editor && row[1] !== 'image' ||
     row[0] === (inTable ? 'paragraph' : 'table') || row[1] === 'closeFolder' && !w.folder() ||
+    row[1] === 'back' && !w.canGo(-1) || row[1] === 'forward' && !w.canGo(1) ||
     ['versions', 'compare', 'reload'].includes(row[1]) && !w.active().path())
   const own = edits.map(([role, zh, en, keys]): Item => ({ id: role, label: t(zh, en), keys,
     run: () => w.perform(role) }))

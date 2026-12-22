@@ -1131,3 +1131,67 @@ test('a folder listed again and found as it was keeps its rows, and leaving a fo
     expect([w.folder(), w.tabs().map(tab => tab.path()), await readFile(file, 'utf8')]).toEqual(['', [resolve(other)], 'lake'])
   } finally { await unlink(other).catch(() => {}) }
 })
+
+test('Go Back crosses documents: to the one a link was followed from, opened again if it was closed, past a draft that is gone', async () => {
+  const other = join(root, '岸.md'), text = '# 甲\n\n[岸](岸.md#two) **bold** text\n\n# 乙\n\nLake lake lake\n\n# 丙\n\nEnd'
+  await writeFile(file, text)
+  await writeFile(other, '# One\n\nSee\n\n# Two\n\nThere')
+  await w.start()
+  expect([w.canGo(-1), w.canGo(1)]).toEqual([false, false])
+  await w.back()
+  await w.open(file)
+  const from = w.active(), at = () => w.active().editor()!.selection.head
+  from.editor()!.run(setTextSelection(9))
+  await w.openLink('岸.md#two')
+  await until(() => w.active().outlineRow() === 1)
+  expect(w.active().path()).toBe(other)
+  // The document left was closed since: it is opened again, with the caret where it was.
+  await w.close(from)
+  await w.back()
+  expect([w.active().path(), at(), w.canGo(-1), w.canGo(1)]).toEqual([file, 9, false, true])
+  await w.forward()
+  expect([w.active().path(), w.canGo(1)]).toEqual([other, false])
+  await w.back()
+  // A heading, then another: two places. What is written before a place moves it along.
+  w.goHeading(w.active(), 1)
+  w.goHeading(w.active(), 2)
+  const editor = w.active().editor()!, heading = (title: string) => w.active().refresh().headings.find(h => h.title === title)!.pos
+  editor.run(insertContentAt(heading('甲'), 'XYZ '))
+  w.changed(w.active())
+  editor.run(setTextSelection(1))
+  await w.back()
+  expect(at()).toBe(heading('乙'))
+  await w.back()
+  expect(at()).toBe(13)
+  // A search leaves the place it was opened at, once, however many matches it goes through.
+  await w.back()
+  expect(w.canGo(-1)).toBe(false)
+  editor.run(setTextSelection(3))
+  w.finder.query.set('lake')
+  w.finder.open()
+  w.finder.move(1)
+  w.finder.move(1)
+  w.finder.close()
+  expect(w.canGo(-1)).toBe(true)
+  await w.back()
+  expect([at(), w.canGo(-1)]).toEqual([3, false])
+  // Left on the page, a place is found in the source.
+  w.goHeading(w.active(), 2)
+  w.active().changeMode()
+  await w.back()
+  const view = w.active().view()
+  expect([view.kind, w.active().position]).toEqual(['source', 4])
+  w.active().changeMode()
+  // An untitled draft that was closed has no place to go back to.
+  w.newTab()
+  const draft = w.active()
+  draft.editor()!.run(insertContentAt(0, '# 草稿'))
+  w.goHeading(draft, 0)
+  await w.open(file)
+  draft.dirty.set(false)
+  await w.close(draft)
+  const here = [w.active(), at()]
+  await w.back()
+  expect([w.active(), at()]).toEqual(here)
+  expect(w.canGo(-1)).toBe(false)
+})

@@ -9,12 +9,26 @@ import { codeColors, codeInk } from '../src/highlight'; import { noteContent } f
 import { A4, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
   releaseAssets, type Assets } from '../src/pages'
 import { buildPdf, readPng } from '../src/pdf'
+import { plainToc } from '../src/toc'
 import { createTab } from '../src/workspace'
 
 const figure = (code: string) => '```mermaid\n' + code + '\n```'
 const source = '# A & B\n\n![local <b>picture</b>](https://invalid.test/a.png) and ![](b.png)\n\n- [x] done\n\n' +
   '| a | b |\n| --- | --- |\n| 1 | 2 |\n\n$$\nx^2\n$$\n\n```js\n<script>evil()</script>\n```'
 const none = (): Assets => ({ diagrams: new Map(), images: new Map(), files: [], skipped: 0 })
+test('a table of contents is links in a page, titles in plain text and a list on paper', () => {
+  const nodes = snapshotNodes('# 春 & A\n\n[TOC]\n\n### *Deep*\n\n## Mid\n\n# 夏')
+  const page = renderHtml(nodes, 't')
+  expect(page).toContain('<nav class="toc"><a href="#h-1" style="margin-left:0em">春 &#38; A</a>'.replace('&#38;', '&amp;'))
+  expect(page).toContain('<a href="#h-2" style="margin-left:1.4em">Deep</a><a href="#h-3" style="margin-left:1.4em">Mid</a>' +
+    '<a href="#h-4" style="margin-left:0em">夏</a></nav>')
+  for (const [id, title] of [[1, '春'], [3, 'Mid'], [4, '夏']]) expect(page).toContain(` id="h-${id}">${title}`)
+  expect(renderText(nodes)).toBe('春 & A\n春 & A\n  Deep\n  Mid\n夏\nDeep\nMid\n夏')
+  expect(plainToc(nodes)[1]).toMatchObject({ type: 'bulletList', content: [{ content: [{}, { type: 'bulletList',
+    content: [{}, {}] }] }, { content: [{ content: [{ text: '夏' }] }] }] })
+  expect(renderHtml(snapshotNodes('# 春'), 't')).not.toContain('id="h-')
+  expect(plainToc(snapshotNodes('[TOC]\n\n文')).map(n => n.type)).toEqual(['paragraph'])
+})
 const gone = (path: string) => lstat(path).then(() => false, () => true)
 // A small PNG with stored (uncompressed) rows, as any reader takes it.
 const table = Array.from({ length: 256 }, (_, n) => { let c = n

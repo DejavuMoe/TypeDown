@@ -1,8 +1,8 @@
 import { expect, test } from 'nsh/test'
 import { createRichEditor, RichEditorPlugin, StarterKit, TableKit, undo, type EditorRef, type EditorSelection,
   type RichNodeJSON } from 'nsh/base'
-import { activeHeading, buildIndex, cancelReach, count, findMatches, gliding, highlightMatches, jumpTo,
-  replaceMatches, spaceCjk } from '../src/analysis'
+import { activeHeading, buildIndex, cancelReach, count, findMatches, gliding, highlightMatches, jumpTo, recount,
+  replaceMatches, spaceCjk, type Tally } from '../src/analysis'
 import { createDocument } from '../src/markdown'
 
 const editorFor = (doc: RichNodeJSON) => createRichEditor({ doc,
@@ -38,6 +38,21 @@ test('front matter at the head of a file, YAML or TOML, holds no heading in eith
     .toEqual([[[2, '二']], [[1, '一']], [[2, 'Intro']]])
   // Rules around a heading after a blank line are rules, not front matter.
   expect(titles('---\n\n# 一\n\n---\n')).toEqual([[1, '一']])
+})
+
+test('the source counts what the page counts, and an edit reads again only what it changed', () => {
+  const text = '---\ntitle: 山\n---\n\n# 春 *spring*\n\n[TOC]\n\nA **bold** [link](https://example.org/a/b) 和 `code`。\n\n' +
+    '- one\n- two\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n```ts\nconst a = 1\n```\n\n$$\nx^2\n$$\n\n---\n\n[^1]: 注 note\n\n末尾 end'
+  const page = (source: string) => { const { words, characters } = buildIndex(createDocument(source).editor)
+    return { words, characters } }
+  let was: Tally = { text, ...page(text) }
+  const edits: ((s: string) => string)[] = [s => s.replace('bold', 'very bold'), s => s.replace('- two', '- two\n- three 三'),
+    s => s.replace('---\n\n[^1]', '---\n\n新的一段 with words\n\n[^1]'), s => s.replace('```ts', '```'), s => 'New **first**\n\n' + s,
+    s => s + '\n\nmore _words_', s => s.replace('# 春 *spring*\n\n', ''), s => s.replace(/^New.*\n\n/, ''), () => '', () => text]
+  for (const edit of edits) { const next = edit(was.text); was = recount(next, was)
+    expect([next, was.words, was.characters]).toEqual([next, ...Object.values(page(next))]) }
+  expect(buildIndex(text, was).words).toBe(was.words)
+  expect(buildIndex(text).words).toBeGreaterThan(was.words)
 })
 
 test('words and code points are counted alike in source and rich text, apart from UTF-16 match ranges', () => {
