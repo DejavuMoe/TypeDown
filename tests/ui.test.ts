@@ -643,6 +643,39 @@ test('front matter is one field on a paper box, read and typed in alike, and sta
   expect(typed.replace('\nauthor: 我\n', '\n')).toBe(`${head}\n\nBody`)
 }, 26000)
 
+test('what is typed in a field of the page stays in it when the window changes size, and replaces nothing', async () => {
+  const app = await launch(), pages: [text: string, press: string, field: string][] = [
+    ['---\ntitle: a\n---\n\nBody', 'id:frontmatter-input', 'id:frontmatter-input'],
+    ['Body\n\n<p align="right">a</p>\n\nEnd', 'id:html-view >> nth=0', 'id:html-input'],
+    ['Body\n\n$$\na\n$$\n\nEnd', 'id:math-view', 'id:math-input'],
+    ['Body\n\n![a](none.png)\n\nEnd', 'id:picture-badge', 'id:picture-source'],
+    ['Body\n\n```ts\na\n```', 'id:code-language', 'id:code-language']]
+  for (const [i, [text, press, field]] of pages.entries()) {
+    if (i) await app.keyboard.press('mod+n')
+    await app.paste('id:rich', { text })
+    await app.waitFor(press)
+    await app.press(press)
+    await app.waitFor(field)
+    // The field is typed in before the window changes, so it is known to have the keys.
+    await app.type(field, 'x')
+    await app.waitUntil(() => app.value(field)?.includes('x') === true)
+    await app.setViewport(1000, 700)
+    await app.wait(200)
+    await app.keyboard.press('y')
+    await app.waitUntil(() => app.value(field)?.includes('xy') === true)
+    await app.setViewport(1090, 750)
+    await app.wait(200)
+    await app.keyboard.press('z')
+    await app.waitUntil(() => app.value(field)?.includes('xyz') === true)
+    await app.keyboard.press('escape')
+    // Typed where the press put the caret, and nothing else of the document changed. (Words that name no picture leave
+    // it as it was.)
+    const now = await source(app) ?? ''
+    expect([i, now.replace('xyz', '')]).toEqual([i, text])
+    await app.keyboard.press('mod+/')
+  }
+}, 60000)
+
 test('HTML draws as static content: a table, a disclosure and a link work, a script shows as words, and its source edits in place',
   async () => {
   const app = await launch(), url = 'https://example.org/paper'
