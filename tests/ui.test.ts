@@ -7,6 +7,7 @@ import { deflateSync, inflateSync } from 'zlib'
 import { codeColors } from '../src/highlight'
 import { frontLines } from '../src/notes'
 import { readPng } from '../src/pdf'
+import project from '../nsh.json'
 
 // Without --target this requests the simulated desktop. A native --target
 // uses its own OS, regardless of the desktop platform chosen here.
@@ -2026,7 +2027,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.18 \(19\) · NSH \d+\.\d+\.\d+$/)
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(new RegExp(`^版本 ${project.version.replaceAll('.', '\\.')} \\(${project.build}\\) · NSH \\d+\\.\\d+\\.\\d+$`))
   expect(app.shows('id:about-link')).toBe(true)
   expect(app.accessibility('id:about-link')?.label).toBe('https://github.com/DejavuMoe/TypeDown')
   await app.press('id:prefs-shortcuts')
