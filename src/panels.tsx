@@ -307,7 +307,9 @@ function Files() {
           <Text testID="naming-problem" role="alert" class="px-4 pb-1 text-xs leading-5 text-destructive">
             {w.namingProblem()}</Text>
         </If>
-        <Tree testID="tree" ref={node => { tree = node }} items={w.tree()} reveal={ready()}
+        {/* No `reveal`: it slides a row drawn in a reused cell in from where the cell was parked, far above the
+          list, so the first row of a folder opened again was missing for a third of a second. */}
+        <Tree testID="tree" ref={node => { tree = node }} items={w.tree()}
           onLayout={e => { span.set(e.bounds.size.width); ready.set(true) }} selected={w.chosen()}
           onSelectedChange={({ selected }) => w.chosen.set(selected)} accessibilityLabel={t('文件', 'Files')}
           itemClass={entry} class="flex-1" listClass="gap-0.5 px-2 pb-2"

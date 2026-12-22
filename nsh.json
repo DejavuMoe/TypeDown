@@ -1,11 +1,12 @@
 {
   "name": "TypeDown",
   "id": "com.packr2.typedown",
-  "version": "0.1.17",
-  "build": 18,
+  "version": "0.1.18",
+  "build": 19,
   "icon": "resources/icon.png",
   "singleInstance": true,
-  "updater": { "github": "DejavuMoe/TypeDown", "publicKey": "ZuVGFtGG9K4oW5zUwuAy9sv3Pue9LCQDX8MSqYmv904=" },
+  "updater": { "github": "DejavuMoe/TypeDown", "publicKey": "ZuVGFtGG9K4oW5zUwuAy9sv3Pue9LCQDX8MSqYmv904=",
+    "channels": { "mirror": "https://typedown.wz.io/download/latest.json" } },
   "fileTypes": [
     { "name": "Markdown", "role": "editor", "extensions": ["md", "markdown", "mdown", "mkd"], "mimeTypes": ["text/markdown", "text/x-markdown"] },
     { "name": "Folder", "contentTypes": ["public.folder"], "mimeTypes": ["inode/directory"] }

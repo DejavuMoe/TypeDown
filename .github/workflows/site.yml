@@ -1,0 +1,38 @@
+name: Site
+
+# The pages again, from master, around the files the branch `site` already serves: for a change of wording between
+# releases. A release rebuilds the site by itself (release.yml).
+on:
+  workflow_dispatch: {}
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: site
+
+jobs:
+  pages:
+    name: Rebuild the pages
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.1'
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin site
+          mkdir served
+          git archive FETCH_HEAD download | tar -x -C served
+          node scripts/site.mjs served/download
+          bash scripts/publish-site.sh "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"

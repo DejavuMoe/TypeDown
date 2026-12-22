@@ -163,6 +163,8 @@ function stripWindows() {
   console.warn('COFF symbols remain. Install llvm-strip to trim the Windows package.')
 }
 
+// Where the site keeps the latest release's files: scripts/site.mjs puts them there.
+const MIRROR = 'https://typedown.wz.io/download'
 // Check the effective manifest in the finished application, including NSH's
 // defaults. A new capability or a change in defaults needs explicit review.
 function verifyPackage(platform) {
@@ -176,12 +178,14 @@ function verifyPackage(platform) {
     statusBar: false, clipboard: true, picker: true, application: true, homeDir: true,
     openUrl: { schemes: ['http', 'https', 'mailto'] }, windows: { kinds: ['normal', 'dialog'] },
   })
-  // Updates come from the project's own releases, and only with a manifest this key signed. The app's code cannot
-  // name another source, and a fork that ships its own releases changes both here and in nsh.json.
+  // Updates come from the project's own releases or their mirror on its site, and only with a manifest this key
+  // signed. The app's code cannot name another source, and a fork that ships its own releases changes both here and
+  // in nsh.json.
   const { version, build } = JSON.parse(readFileSync('nsh.json', 'utf8'))
   deepStrictEqual(JSON.parse(readFileSync(resolve('dist', platform, app, 'nsh/assets/nsh-updater.json'), 'utf8')), {
     id: 'com.packr2.typedown', version, name: 'TypeDown', github: 'DejavuMoe/TypeDown',
     publicKey: 'ZuVGFtGG9K4oW5zUwuAy9sv3Pue9LCQDX8MSqYmv904=', build,
+    channels: { mirror: MIRROR + '/latest.json' },
   })
 }
 // The archive an installed TypeDown updates from is named by NSH for its version and platform. On Windows it is the
@@ -196,10 +200,13 @@ function updateArchive(platform) {
 // The signed manifest of a release, from the archives of the three systems in one folder: `latest.json`, its
 // signature and the notes in Chinese, written beside them. The notes are `release/<version>.md` and
 // `release/<version>.zh.md`. The key is the file NSH_UPDATER_KEY names, or its contents in that variable, and it
-// is written nowhere but a file of its own that is removed again.
-function manifest(folder) {
+// is written nowhere but a file of its own that is removed again. With a folder of the release before, a patch from
+// each of its archives is written too, which an app of that version downloads instead of the whole archive. The
+// manifest says where its files are, so the mirror has one of its own, written with its patches to `mirror`.
+function manifest(folder, mirror, previous) {
   const { version } = JSON.parse(readFileSync('nsh.json', 'utf8')), secret = process.env.NSH_UPDATER_KEY?.trim()
-  if (!folder || !secret) throw Error('Usage: NSH_UPDATER_KEY=<key or its file> nsh.mjs manifest <folder>')
+  if (!folder || !mirror || !secret)
+    throw Error('Usage: NSH_UPDATER_KEY=<key or its file> nsh.mjs manifest <folder> <mirror folder> [<previous folder>]')
   const notes = [`release/${version}.md`, `release/${version}.zh.md`]
   for (const file of notes) if (!existsSync(file) || !readFileSync(file, 'utf8').trim()) throw Error(`Write ${file} first`)
   const archives = ['macos', 'windows', 'linux'].map(system => {
@@ -208,18 +215,23 @@ function manifest(folder) {
     if (found.length !== 1) throw Error(`Expected one ${system} archive of ${version} in ${folder}, found ${found.length}`)
     return resolve(folder, found[0])
   })
+  const before = previous && existsSync(previous) ? readdirSync(previous).filter(name =>
+    /^TypeDown-[\d.]+-(?:macos|windows|linux)-\w+\.(?:zip|tar\.gz)$/.test(name)).map(name => resolve(previous, name)) : []
   const held = existsSync(secret) ? null : mkdtempSync(resolve('.tools/key-'))
   try {
     const key = held ? resolve(held, 'update.secret') : secret
     if (held) writeFileSync(key, secret + '\n', { mode: 0o600 })
-    // Not through run(), which ends the process on a failure and would leave the key's file behind.
-    const made = spawnSync(binary, ['update-manifest', ...archives, '--notes', notes[0], '--notes', `zh=${notes[1]}`,
-      '--key', key, '--base-url', `https://github.com/DejavuMoe/TypeDown/releases/download/v${version}`,
-      '-o', folder], { stdio: 'inherit' })
-    if (made.status !== 0) throw made.error ?? Error('nsh update-manifest failed')
+    mkdirSync(mirror, { recursive: true })
+    for (const [base, out] of [[`https://github.com/DejavuMoe/TypeDown/releases/download/v${version}`, folder],
+      [MIRROR, mirror]]) {
+      // Not through run(), which ends the process on a failure and would leave the key's file behind.
+      const made = spawnSync(binary, ['update-manifest', ...archives, '--notes', notes[0], '--notes', `zh=${notes[1]}`,
+        ...before.flatMap(file => ['--previous', file]), '--key', key, '--base-url', base, '-o', out], { stdio: 'inherit' })
+      if (made.status !== 0) throw made.error ?? Error('nsh update-manifest failed')
+    }
   } finally { if (held) rmSync(held, { recursive: true, force: true }) }
-  for (const name of ['latest.json', 'latest.json.sig', 'notes.zh.md'])
-    if (!existsSync(resolve(folder, name))) throw Error(`The manifest was written without ${name}`)
+  for (const out of [folder, mirror]) for (const name of ['latest.json', 'latest.json.sig', 'notes.zh.md'])
+    if (!existsSync(resolve(out, name))) throw Error(`The manifest was written without ${name}`)
 }
 // The Windows runner leaves out NSH's code highlighting, loads pictures from the web and decodes WebP, and
 // carries the version, icon and manifest NSH gives its runners.
@@ -260,6 +272,6 @@ switch (task) {
     updateArchive(platform)
     break
   }
-  case 'manifest': manifest(args[0]); break
+  case 'manifest': manifest(...args); break
   default: run(task ?? '--version', ...args)
 }

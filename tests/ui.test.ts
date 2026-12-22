@@ -1292,6 +1292,31 @@ test('long titles stay on one line in the bar and in the list of open documents,
     check(680, 0)
   }), 40000)
 
+// A row drawn in a cell used before once slid in from far above the list, so a folder opened a second time showed
+// a gap where its first row belongs. The clock stands still here: a row that is on its way is seen on its way.
+test('a folder opened again shows every row in its place at once', async () => inFolder(async root => {
+  for (const dir of ['甲', '乙']) { await mkdir(join(root, dir))
+    for (const n of [1, 2, 3]) await writeFile(join(root, dir, `${dir}${n}.md`), '# x') }
+  await writeFile(join(root, '末.md'), '# x')
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN', clock: {} })
+  await app.waitFor('id:shell')
+  await openPath(app, root)
+  await app.waitFor('id:file-甲')
+  const inPlace = (dir: string, shown: boolean) => { const top = box(app, 'file-' + dir).y
+    expect([1, 2, 3].map(n => app.layout(`id:file-${dir}${n}.md`)).map(row => row && Math.round(row.y - top)))
+      .toEqual(shown ? [30, 60, 90] : [null, null, null]) }
+  // What is under the folders is read ahead, a moment after they are listed.
+  await app.wait(1000)
+  for (const dir of ['甲', '乙', '甲']) for (const shown of [true, false]) {
+    app.clock!.pause()
+    await app.press('id:file-' + dir)
+    inPlace(dir, shown)
+    app.clock!.resume()
+    await app.wait(400)
+    inPlace(dir, shown)
+  }
+}), 40000)
+
 test('a folder is chosen in TypeDown’s own browser, left with one press, and its notes are made and renamed in the tree',
   async () => inFolder(async root => {
     await mkdir(join(root, '归档'))
@@ -1865,7 +1890,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.17 \(18\) · NSH \d+\.\d+\.\d+$/)
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(/^版本 0\.1\.18 \(19\) · NSH \d+\.\d+\.\d+$/)
   expect(app.shows('id:about-link')).toBe(true)
   expect(app.accessibility('id:about-link')?.label).toBe('https://github.com/DejavuMoe/TypeDown')
   await app.press('id:prefs-shortcuts')
