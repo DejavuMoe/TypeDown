@@ -41,6 +41,7 @@ if (latest) for (const item of [...Object.values(latest.localizedNotes ?? {}), .
 // The languages: the page's path, its `lang`, and the release notes it reads, the first that is there.
 const languages = [['en', '', 'en', ['']], ['zh-hans', 'zh-hans/', 'zh-Hans', ['.zh']],
   ['zh-hant', 'zh-hant/', 'zh-Hant', ['.zh-Hant', '.zh']], ['ja', 'ja/', 'ja', ['.ja', '']]]
+const locales = { en: 'en_US', 'zh-hans': 'zh_CN', 'zh-hant': 'zh_TW', ja: 'ja_JP' }
 const names = { en: 'English', 'zh-hans': '简体中文', 'zh-hant': '繁體中文', ja: '日本語' }
 const parts = text => text.split('.').map(Number)
 const newer = (a, b) => { const [x, y] = [parts(a), parts(b)]; return y[0] - x[0] || y[1] - x[1] || y[2] - x[2] }
@@ -82,7 +83,7 @@ flowchart LR
  A[${say.docSample}] --> B{${say.docValid}}
  B -->|${say.docYes}| C[(${say.docRecord})]
  B -->|${say.docNo}| D[${say.docAgain}]
-${'```'}`, `<h2 class="h2">${say.docTitle}</h2><p>${say.docText}</p>
+${'```'}`, `<div class="h2">${say.docTitle}</div><p>${say.docText}</p>
 <math display="block"><mi>V</mi><mo>≈</mo><mfrac><mi>h</mi><mn>3</mn></mfrac><mrow><mo>(</mo><msub><mi>A</mi><mn>1</mn></msub><mo>+</mo><msub><mi>A</mi><mn>2</mn></msub><mo>+</mo><msqrt><msub><mi>A</mi><mn>1</mn></msub><msub><mi>A</mi><mn>2</mn></msub></msqrt><mo>)</mo></mrow></math>
 <table><tr><th>${say.docPlace}</th><th>${say.docWarm}</th><th>${say.docDeep}</th></tr><tr><td>${say.docEast}</td><td>18 °C</td><td>3.2 m</td></tr><tr><td>${say.docSouth}</td><td>17 °C</td><td>5.7 m</td></tr></table>
 <svg class="chart" viewBox="0 0 640 150" role="img" aria-label="${say.docSample}, ${say.docValid}, ${say.docRecord}, ${say.docAgain}">
@@ -94,10 +95,20 @@ ${'```'}`, `<h2 class="h2">${say.docTitle}</h2><p>${say.docText}</p>
 const icon = name => readFileSync(`resources/lucide/${name}.svg`, 'utf8').trim().replace(/^<svg[^>]*>/, '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">')
 // The papers of the application as CSS, and round the window a page a shade off the paper, so its edge is seen.
 const shades = { light: '#F3F1EB', dark: '#101215', kami: '#F1EBDC' }
+// Colors seen through, written out for the browsers without `color-mix`.
+const thin = t => Object.entries({ 'primary-25': t.primary + '40', 'primary-40': t.primary + '66', 'quiet-60': t['muted-foreground'] + '99',
+  'warning-35': t.warning + '59', 'popover-72': t.popover + 'B8' }).map(([key, color]) => `--${key}: ${color};`).join(' ')
 const papers = Object.entries(palettes).map(([name, tokens]) => `${name === 'light' ? ':root, ' : ''}[data-paper=${name}] { color-scheme: ${
-  name === 'dark' ? 'dark' : 'light'}; --page: ${shades[name]}; ${Object.entries(tokens).map(([key, color]) => `--${key}: ${color};`).join(' ')} }`).join('\n')
+  name === 'dark' ? 'dark' : 'light'}; --page: ${shades[name]}; ${thin(tokens)} ${Object.entries(tokens).map(([key, color]) => `--${key}: ${color};`).join(' ')} }`).join('\n')
 // The Mac app is not notarized: this takes off the mark that keeps macOS from opening a downloaded copy.
 const quarantine = say => `<div class="command"><p>${say.macRun}</p><div><code>xattr -dr com.apple.quarantine /Applications/TypeDown.app</code><button type="button" data-copied="${say.copied}" title="${say.copy}" aria-label="${say.copy}">${icon('clipboard-copy')}${icon('check')}</button></div></div>`
+// What search engines read about the program. Nothing here that the page does not say.
+const facts = (say, url, lang) => ({ '@context': 'https://schema.org', '@graph': [
+  { '@type': 'WebSite', '@id': `${SITE}/#site`, name: 'TypeDown', url: `${SITE}/` },
+  { '@type': 'SoftwareApplication', '@id': `${SITE}/#app`, name: 'TypeDown', description: say.description, url, inLanguage: lang,
+    applicationCategory: 'UtilitiesApplication', operatingSystem: 'Windows, macOS, Linux', softwareVersion: version,
+    downloadUrl: `${url}#download`, image: `${SITE}/icon-192.png`, screenshot: `${SITE}/images/${shot(`hero-${say.image}.png`)}`,
+    license: `${REPO}/blob/master/LICENSE`, sameAs: REPO, isAccessibleForFree: true, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' } }] })
 function page([id, path, lang, suffixes]) { const say = strings(id), url = `${SITE}/${path}`
   if (JSON.stringify(Object.keys(say)) !== keys) throw Error(`site/${id}.json does not have the strings of site/en.json`)
   for (const key of ['steps', 'facts', 'doc']) if (say[key].length !== strings('en')[key].length) throw Error(`site/${id}.json: ${key} is not as long as in site/en.json`)
@@ -114,18 +125,33 @@ function page([id, path, lang, suffixes]) { const say = strings(id), url = `${SI
 <link rel="canonical" href="${url}">
 ${languages.map(([, p, l]) => `<link rel="alternate" hreflang="${l}" href="${SITE}/${p}">`).join('\n')}
 <link rel="alternate" hreflang="x-default" href="${SITE}/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="application-name" content="TypeDown">
+<meta name="theme-color" content="${shades.light}" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="${shades.dark}" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="TypeDown">
 <meta property="og:title" content="${escape(say.title)}">
 <meta property="og:description" content="${escape(say.description)}">
 <meta property="og:url" content="${url}">
-<meta property="og:image" content="${SITE}/images/${shot(`hero-${say.image}.png`)}">
-<link rel="icon" href="/icon.png">
+<meta property="og:locale" content="${locales[id]}">
+${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="og:locale:alternate" content="${locales[other]}">`).join('\n')}
+<meta property="og:image" content="${SITE}/cards/${id}.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${escape(say.headline)}">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script type="application/ld+json">${JSON.stringify(facts(say, url, lang)).replaceAll('<', '\\u003c')}</script>
 <script src="/language.js"></script>
 <link rel="stylesheet" href="/site.css">
 <script type="module" src="/site.js"></script>
 </head>
 <body>
 <header class="top">
-<a class="home" href="/${path}"><img src="/icon.png" alt="" width="26" height="26">TypeDown</a>
+<a class="home" href="/${path}"><img src="/icon-192.png" alt="" width="26" height="26">TypeDown</a>
 <nav><a href="${REPO}">${say.source}</a><details class="languages"><summary aria-label="${say.languages}">${names[id]}</summary><div>${
     languages.map(([other, p, l]) => `<a href="/${p}" lang="${l}" hreflang="${l}"${other === id ? ' aria-current="page"' : ''}>${names[other]}</a>`).join('')}</div></details></nav>
 </header>
@@ -148,7 +174,7 @@ ${languages.map(([, p, l]) => `<link rel="alternate" hreflang="${l}" href="${SIT
 </div></div></section>
 <section class="part"><h2>${say.factsTitle}</h2><dl class="facts">${say.facts.map(([head, text]) => `<div><dt>${head}</dt><dd>${text}</dd></div>`).join('')}</dl></section>
 <section class="part" id="download"><div><h2>${say.downloadTitle}</h2><p class="quiet">${say.version} ${version}</p></div>
-<div><ul class="files">${downloads.map(([kind, name]) => `<li><a href="/download/${name}" data-file="${kind}"${gets[kind] ? ` data-get="${gets[kind]}"` : ''}>${icon('download')}${say[kind]}<span>${size(name)}</span></a>${kind === 'macos' ? quarantine(say) : ''}</li>`).join('')}</ul>
+<div><ul class="files">${downloads.map(([kind, name]) => `<li${kind === 'macos' ? ' class="told"' : ''}><a href="/download/${name}" data-file="${kind}"${gets[kind] ? ` data-get="${gets[kind]}"` : ''}>${icon('download')}${say[kind]}<span>${size(name)}</span></a>${kind === 'macos' ? quarantine(say) : ''}</li>`).join('')}</ul>
 <p class="fine">${say.macNote} ${inline(say.sumsNote)}</p></div></section>
 <section class="part changes" id="changes"><h2>${say.changes}</h2><div>
 ${versions.map((one, i) => `<details${i ? '' : ' open'}><summary>${one}</summary>${list(notesOf(one, suffixes))}</details>`).join('\n')}
@@ -163,8 +189,19 @@ const pages = languages.map(page)
 rmSync(root, { recursive: true, force: true }); mkdirSync(resolve(root, 'images'), { recursive: true })
 for (const [path, html] of pages) { mkdirSync(resolve(root, path), { recursive: true }); writeFileSync(resolve(root, path, 'index.html'), html) }
 for (const file of used) cpSync(`docs/${file}`, resolve(root, 'images', file))
-cpSync('resources/icon.png', resolve(root, 'icon.png'))
-for (const name of ['site.js', 'marks.js', 'language.js', '_headers', '404.html']) cpSync(`site/${name}`, resolve(root, name))
+for (const name of readdirSync('site/icons')) cpSync(`site/icons/${name}`, resolve(root, name))
+for (const [id] of languages) { const card = readFileSync(`site/cards/${id}.png`)
+  if (card.readUInt32BE(16) !== 1200 || card.readUInt32BE(20) !== 630) throw Error(`site/cards/${id}.png is not 1200 by 630`) }
+cpSync('site/cards', resolve(root, 'cards'), { recursive: true })
+const alternates = [...languages.map(([, path, lang]) => [lang, path]), ['x-default', '']].map(([lang, path]) =>
+  `<xhtml:link rel="alternate" hreflang="${lang}" href="${SITE}/${path}"/>`).join('')
+writeFileSync(resolve(root, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+${languages.map(([, path]) => `<url><loc>${SITE}/${path}</loc>${alternates}</url>`).join('\n')}
+</urlset>
+`)
+writeFileSync(resolve(root, 'robots.txt'), `User-agent: *\nDisallow: /download/\n\nSitemap: ${SITE}/sitemap.xml\n`)
+for (const name of ['site.js', 'marks.js', 'system.js', 'language.js', '_headers', '404.html']) cpSync(`site/${name}`, resolve(root, name))
 const sheet = readFileSync('site/site.css', 'utf8'), slot = '/* papers */'; if (!sheet.includes(slot)) throw Error('site/site.css has no place for the papers')
 writeFileSync(resolve(root, 'site.css'), sheet.replace(slot, papers))
 writeFileSync(resolve(root, 'latest-version.txt'), version + '\n')

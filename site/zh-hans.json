@@ -1,6 +1,6 @@
 {
-  "title": "TypeDown，专心写 Markdown 的地方",
-  "description": "Windows、macOS 和 Linux 上的原生 Markdown 编辑器。边写，边成页。免费开源，不需要账号。",
+  "title": "TypeDown - 专心写作的 Markdown 编辑器，支持 Windows、macOS 和 Linux",
+  "description": "TypeDown 是免费开源的原生 Markdown 编辑器，支持 Windows、macOS 和 Linux。所见即所得，公式、表格和 Mermaid 图表在原处排好，可导出 PDF、长图和 HTML。不需要账号，文稿只在你的电脑上。",
   "languages": "语言",
   "headline": "专心写 Markdown 的地方",
   "lead": "Windows、macOS 和 Linux 上的原生编辑器。边写，边成页。免费开源，不需要账号。",
