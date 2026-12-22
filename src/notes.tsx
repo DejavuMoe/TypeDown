@@ -132,7 +132,8 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
   function back() { if (!alive(props.editor)) return; const pos = findReference(props.editor.doc, label())
     if (pos != null) pageHooks.jump(keyOf(props), pos + 1, true) }
   function Editing() { live.bindKeys()
-    return <Input testID="note-input" ref={ref => { input = ref }} multiline autoFocus autoCorrect={false}
+    return <Input testID="note-input" ref={ref => { input = ref }} multiline scrollbar={false}
+      autoFocus autoCorrect={false}
       autoCapitalize="none" value={live.draft()} accessibilityLabel={t(`脚注 ${label()}`, `Footnote ${label()}`)}
       placeholder={t('脚注内容，支持链接和强调', 'The note, with links and emphasis')}
       onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
@@ -195,7 +196,8 @@ export function FrontMatter(props: RichNodeViewProps): JSX.Element {
   const body = () => String(live.value()).split('\n').slice(1, -1).join('\n')
   let input: InputRef | undefined
   function Editing() { live.bindKeys()
-    return <Input testID="frontmatter-input" ref={ref => { input = ref }} multiline autoFocus autoCorrect={false}
+    return <Input testID="frontmatter-input" ref={ref => { input = ref }} multiline scrollbar={false}
+      autoFocus autoCorrect={false}
       autoCapitalize="none" value={live.draft()} accessibilityLabel={t('文稿元数据', 'Document metadata')}
       placeholder={format() === 'toml' ? 'title = ""' : 'title: '} onChange={e => live.draft.set(e.value)}
       onSelectionChange={e => live.caretAt(e.start)} onBlur={() => live.blurred(() => input?.focus())}

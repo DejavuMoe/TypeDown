@@ -337,7 +337,8 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
   function Editing() { live.bindKeys()
     const picture = () => preview().ok ? preview() : good()
     return <View class="gap-2.5 p-3">
-      <Input testID={card.id + '-input'} ref={ref => { input = ref }} multiline autoFocus autoCorrect={false}
+      <Input testID={card.id + '-input'} ref={ref => { input = ref }} multiline scrollbar={false}
+        autoFocus autoCorrect={false}
         autoCapitalize="none" value={live.draft()} placeholder={card.empty()} accessibilityLabel={card.title()}
         onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
         onBlur={() => live.blurred(() => input?.focus())}

@@ -15,7 +15,7 @@ import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outl
   Sidebar, Stats, Tool, WindowControls, card, figure, minutesOf, ring, settle, tip } from './panels'
 import { Confirm, FolderDialog, PaperMenu } from './paper'; import { textWidth } from './picture'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
-import { HTML, MARKER, QUIET } from './syntax'
+import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
 import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
@@ -514,7 +514,8 @@ function Dock() {
       <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} />
       <Do plain id="outline" icon="indent" on={w.outlineShown()} />
       <Do plain id="source" icon="code" on={!w.active().editor()} />
-      <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()} />
+      <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
+        mark={updates.pending()} />
     </View>
   </If>
 } // The bar over the page. At the left the menu while the files are away; in the middle the document's name, which a

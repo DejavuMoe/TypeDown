@@ -9,7 +9,7 @@ import type { IconName } from './icons'
 import { blockPlace, resolve } from './markdown'; import { PICTURE_WIDTH, textWidth } from './picture'
 import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
-import { MONO, cleanFont, fontFor } from './fonts'
+import { MONO, cleanFont, fontFor } from './fonts'; import { log, setLogging } from './log'
 type Run<T = unknown> = (w: Workspace) => T
 type Row = [group: string, id: string, zh: string, en: string, keys: string, run: Run, on?: Run<boolean>]
 // A row of a menu TypeDown draws itself. A gap between two groups of rows is null. The rows of a `segment` sit
@@ -34,7 +34,12 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668,
   // sidebar lists text files other than Markdown, and folders without any Markdown.
   bodyFont: '', monoFont: '', showAllFiles: false,
   // Where the pictures of a note in the open folder go: `assets/` beside it, a folder of its name, or where they lie.
-  imageStore: 'assets' as ImageStore }
+  imageStore: 'assets' as ImageStore,
+  // Whether a newer version is looked for as the app starts, which is off until asked for, and the version a
+  // person chose to pass over.
+  checkUpdates: false, skippedUpdate: '',
+  // Whether what the app does is written to a file of its own, for finding a fault afterwards.
+  log: false }
 export type Preferences = typeof defaults
 export const prefs = signal(defaults)
 // The room a picture has: the width of the text, never past what Preferences or PICTURE_WIDTH allow. A sidebar that
@@ -72,7 +77,7 @@ export function persistPreferences() {
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
     sideWidth: clamp(p.sideWidth, 224, 390), lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
   for (const key of ['bodyFont', 'monoFont'] as const) p[key] = cleanFont(p[key])
-  dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance))
+  dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance)); setLogging(p.log)
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
 }; export function loadPreferences(raw: string | null) {
   const p: Record<string, unknown> = { ...defaults }; let saved: Record<string, unknown> = {}
@@ -154,7 +159,7 @@ export const commands: Row[] = [
   ['file', 'new', '新建', 'New', 'mod+n|mod+n mod+t', w => w.newTab()],
   ['file', 'open', '快速打开…', 'Quick Open…', 'mod+p mod+o', w => w.showPanel('open')],
   ['file', 'openFolder', '打开文件夹…', 'Open Folder…', '', w => w.openFolder()],
-  ['file', 'closeFolder', '退出文件夹', 'Close Folder', '', w => w.closeFolder()],
+  ['file', 'closeFolder', '退出文件夹', 'Close Folder', '', w => w.leaveFolder()],
   ['file', 'save', '保存', 'Save', 'mod+s', w => w.save()],
   ['file', 'saveAs', '另存为…', 'Save As…', 'mod+shift+s', w => w.save(w.active(), true)],
   ['file', 'versions', '本地版本…', 'Local Versions…', '', w => w.showPanel('versions')],
@@ -295,7 +300,7 @@ export const resetShortcut = (id?: string) => id ? assign({ ...prefs().keymap },
   configure({ keymap: {} })
 // The keystroke being recorded in Preferences, if any: meanwhile no command takes a key.
 export const recording = signal('')
-export function run(w: Workspace, id: string) { const row = rowOf(id)
+export function run(w: Workspace, id: string) { const row = rowOf(id); log('command', id)
   if (w.settings() && id !== 'settings') w.showSettings(null)
   // A command works on the text as it is written, not on the Markdown shown around the caret.
   const shown = w.active().mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()

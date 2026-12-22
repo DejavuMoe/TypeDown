@@ -84,7 +84,8 @@ export const settle = 'transition duration-150 motion-reduce:transition-none'
 // `plain` is for the window's tools: one look, the ink alone. On is the text's ink, off the quiet one, and no
 // tile comes under the pointer.
 export function Tool(p: { icon: IconName; label: string; id?: string; keys?: string; on?: boolean; class?: string
-  text?: string; plain?: boolean; small?: boolean; view?: (node: ViewRef) => void; onPress: () => void }) {
+  text?: string; plain?: boolean; small?: boolean; mark?: boolean; view?: (node: ViewRef) => void
+  onPress: () => void }) {
   return <View testID={p.id} ref={p.view} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
     onPress={() => p.onPress()} class={`group cursor-pointer flex-row items-center justify-center gap-1.5
       rounded-lg ${glide} active:scale-[0.95] ${ring}
@@ -96,12 +97,16 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
     <If when={p.text}>
       <Text class="text-xs text-muted-foreground group-hover:text-foreground">{p.text}</Text>
     </If>
+    {/* Something waits behind this tool: a point of the accent at its corner, and nothing that moves. */}
+    <If when={p.mark}>
+      <View testID={p.id + '-mark'} class="absolute right-1 top-1 size-1.5 rounded-full bg-primary" />
+    </If>
   </View>
 }; export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean; label?: string
-  plain?: boolean }) {
+  plain?: boolean; mark?: boolean }) {
   const command = rowOf(p.id), name = () => p.label ?? t(command[2], command[3]).replace(/…$/, '')
   return <Tool icon={p.icon} id={'do-' + p.id} label={name()} keys={keysOf(command)[0]} on={p.on} plain={p.plain}
-    text={p.text ? name() : undefined} onPress={() => run(w, p.id)} />
+    mark={p.mark} text={p.text ? name() : undefined} onPress={() => run(w, p.id)} />
 }; export function Action(p: { label: string; id?: string; primary?: boolean; danger?: boolean; class?: string
   disabled?: boolean; compact?: boolean; name?: string; onPress: () => void }) {
   return <View testID={p.id} role="button" accessibilityLabel={p.name ?? p.label} disabled={p.disabled}
@@ -272,16 +277,9 @@ function Files() {
   const entryOf = (id: string | null) => [...w.folders().values()].flat().find(e => e.path === id)
   let tree: TreeRef | undefined; effect(() => { const id = w.revealed()
     if (id && ready() && has(w.tree(), id)) { tree?.revealItem(id); w.revealed.set('') } })
-  // With no folder open the sidebar holds the open documents and one quiet row that opens a folder: the folders
-  // opened before are offered where a folder is chosen.
-  const empty = <View class="flex-1 px-2">
-    <View testID="open-folder-row" role="button" accessibilityLabel={t('打开文件夹…', 'Open Folder…')}
-      onPress={() => w.openFolder()} class={`h-[30px] cursor-pointer flex-row items-center gap-2 rounded-lg px-2
-        hover:bg-sidebar-accent/45 ${ring}`}>
-      <Image src={icons.folderOpen} class="size-4 tint-folder" />
-      <Text class="text-[13px] text-sidebar-foreground">{t('打开文件夹…', 'Open Folder…')}</Text>
-    </View>
-  </View>
+  // With no folder open the sidebar holds the open documents alone: the one way to a folder is the button at
+  // their head, and the folders opened before are offered where a folder is chosen.
+  const empty = <View class="flex-1" />
   return <View class="flex-1">
     <Documents />
     <If when={w.folder()} else={empty}>
@@ -299,10 +297,11 @@ function Files() {
             onPress={() => w.invoke(() => w.startNaming(w.folder(), true))} />
           <Tool small icon="folderOpen" id="open-folder" label={t('切换文件夹…', 'Switch Folder…')}
             onPress={() => w.openFolder()} />
-          <Tool small plain icon="files" id="all-files" on={prefs().showAllFiles} label={prefs().showAllFiles ?
+          <Tool small plain icon="listFilter" id="all-files" on={prefs().showAllFiles} label={prefs().showAllFiles ?
             t('只显示 Markdown 文件', 'Show Markdown Files Only') : t('显示非 Markdown 文件', 'Show Non-Markdown Files')}
             onPress={() => w.toggleAllFiles()} />
-          <Tool small icon="x" id="close-folder" label={t('退出文件夹', 'Close Folder')} onPress={() => w.closeFolder()} />
+          <Tool small icon="x" id="close-folder" label={t('退出文件夹', 'Close Folder')}
+            onPress={() => w.invoke(() => w.leaveFolder())} />
         </View>
         <If when={w.naming() && w.namingProblem()}>
           <Text testID="naming-problem" role="alert" class="px-4 pb-1 text-xs leading-5 text-destructive">

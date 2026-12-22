@@ -3,11 +3,11 @@ import { Input, Switch, Tab, Tabs } from 'nsh/base'
 import mark from '../resources/icon.png'
 import { NSH_VERSION, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type Preferences as Prefs } from './commands'
-import { listVersions } from './disk'; import { icons, type IconName } from './icons'
+import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
 import { chrome } from './chrome'
 import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
 import { Paper } from './templates'; import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
-import { w, type Section } from './workspace'
+import { updates } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
 // returns to the document as it was left. Four pages, and no switch that does not earn its place.
@@ -96,6 +96,20 @@ function General() { const versions = signal<number>(), path = w.active().path()
       <Toggle id="open-links" label={t('允许点击打开外部链接', 'Open Links in the Browser')} on={prefs().openLinks}
         change={() => configure({ openLinks: !prefs().openLinks })} />
     </Line>
+    <Line label={t('启动时检查更新', 'Check for Updates at Start')}>
+      <Toggle id="check-updates" label={t('启动时检查更新', 'Check for Updates at Start')} on={prefs().checkUpdates}
+        change={() => configure({ checkUpdates: !prefs().checkUpdates })} />
+    </Line>
+  </Group>, <Group id="diagnostics" title={t('诊断', 'Diagnostics')}>
+    <Line first label={t('记录运行日志', 'Keep a Log')} note={t('只写在这台电脑上，不含文稿内容。',
+      'Kept on this computer only, without a word of your documents.')}>
+      <If when={prefs().log && logPath()}>
+        <Action id="log-reveal" label={t('显示日志文件', 'Show the Log File')}
+          onPress={() => w.invoke(() => w.revealInFolder(logPath()))} />
+      </If>
+      <Toggle id="log" label={t('记录运行日志', 'Keep a Log')} on={prefs().log}
+        change={() => configure({ log: !prefs().log })} />
+    </Line>
   </Group>]
 } // A face of the document: a preset, or a family list typed in, which goes in once Return is pressed or the field
 // is left. A line in that face shows what it looks like.
@@ -121,7 +135,7 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
     </If>
     <Text testID={'font-' + p.kind + '-sample'} class="mb-3 text-[15px] text-muted-foreground line-clamp-1"
       style={{ fontFamily: fontFor(p.kind, prefs()) }}>
-      {p.kind === 'mono' ? 'const 字 = "TypeDown"; // 0O 1lI' : t('永和九年，岁在癸丑 · TypeDown 0123',
+      {p.kind === 'mono' ? 'function save(note) { return note.path }' : t('永和九年，岁在癸丑 · TypeDown 0123',
         'The quick brown fox · 中文排版 0123')}</Text>
   </View>
 } function Appearance() {
@@ -278,13 +292,66 @@ function Shortcuts() {
   </If>]
 } // The project's page, which the About page links to.
 const REPO = 'https://github.com/DejavuMoe/TypeDown'
+// The way to a newer version: one button, and once a version is found what it brings and how to take it. Taking
+// it later needs no button: the page is left, and the point on Settings stays.
+function Update() { const u = updates, version = () => u.found()?.version ?? ''
+  const percent = () => `${Math.round(u.share() * 100)}%` as const
+  return <View testID="update" class="items-center gap-2.5">
+    <If when={u.found()} else={<View class="items-center gap-2">
+      <Action id="update-check" disabled={u.phase() === 'checking'} onPress={() => u.check()}
+        label={u.phase() === 'checking' ? t('正在检查…', 'Checking…') : t('检查更新', 'Check for Updates')} />
+      <If when={u.phase() === 'current'}>
+        <Text testID="update-current" class={hint}>{t('已是最新版本', 'TypeDown is up to date')}</Text>
+      </If>
+    </View>}>
+      <View class="w-full max-w-[440px] gap-3 border-y border-border py-4">
+        <Text testID="update-version" class="text-[13px] font-medium text-foreground">
+          {t(`新版本 ${version()}`, `Version ${version()}`)}</Text>
+        <If when={u.notes()}>
+          <Text testID="update-notes" class="text-[13px] leading-5 text-muted-foreground">{u.notes()}</Text>
+        </If>
+        <If when={u.phase() === 'loading'}>
+          <View class="flex-row items-center gap-3">
+            <View class="h-1 flex-1 overflow-hidden rounded-full bg-border">
+              <View testID="update-progress" class="h-1 rounded-full bg-foreground" style={{ width: percent() }} />
+            </View>
+            <Text class="w-9 text-right text-xs tabular-nums text-muted-foreground">{percent()}</Text>
+            <Action compact id="update-cancel" label={t('取消', 'Cancel')} onPress={() => u.cancel()} />
+          </View>
+        </If>
+        <If when={u.phase() === 'waiting'}>
+          <View class="flex-row items-center gap-3">
+            <Text testID="update-waiting" class={hint + ' flex-1'}>
+              {t('退出 TypeDown 时安装', 'Installs when TypeDown quits')}</Text>
+            <Action id="update-restart" primary label={t('现在重启', 'Restart Now')} onPress={() => u.install(true)} />
+          </View>
+        </If>
+        <If when={u.phase() === 'found' || u.phase() === 'checking'}>
+          <View class="flex-row items-center gap-2">
+            <If when={u.found()?.canInstall} else={<Action id="update-open" primary
+              label={t('前往下载页', 'Open the Releases Page')} onPress={() => u.install(true)} />}>
+              <Action id="update-now" primary label={t('安装并重启', 'Install and Restart')}
+                onPress={() => u.install(true)} />
+              <Action id="update-later" label={t('退出时安装', 'Install on Quit')} onPress={() => u.install(false)} />
+            </If>
+            <View class="flex-1" />
+            <Action id="update-skip" label={t('跳过此版本', 'Skip This Version')} onPress={() => u.skip()} />
+          </View>
+        </If>
+      </View>
+    </If>
+    <If when={u.problem()}>
+      <Text testID="update-problem" role="alert" class="text-xs text-warning">{u.problem()}</Text>
+    </If>
+  </View>
+}
 function About() { const info = appInfo(), version = info.version ?? '—'
   return [<View class="items-center gap-2 pb-2 pt-6">
     <Image src={mark} accessibilityLabel="TypeDown" class="size-[72px]" />
     <Text class="text-[22px] font-semibold text-foreground">TypeDown</Text>
     <Text testID="about-version" class="text-xs tabular-nums text-muted-foreground">
       {t(`版本 ${version}`, `Version ${version}`) + (info.build ? ` (${info.build})` : '')} · NSH {NSH_VERSION}</Text>
-  </View>, <View class="items-center gap-1.5 pt-2">
+  </View>, <Update />, <View class="items-center gap-1.5 pt-2">
     <Text testID="about-credit" class="text-center text-[13px] leading-5 text-muted-foreground">{t(
       'MIT 开源 · 图标 Lucide · 图表 pele · 运行时 NSH', 'Open source under MIT · Icons Lucide · ' +
       'Diagrams pele · Runtime NSH')}</Text>
@@ -323,8 +390,11 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
           selected={section() === id} onPress={() => w.showSettings(id)}
           class={`group h-8 cursor-pointer flex-row items-center gap-2.5 rounded-lg px-2.5 ${ring}`}>
           <Image src={icons[icon]} class="size-4 tint-muted-foreground group-selected:tint-foreground" />
-          <Text class="text-[13px] text-sidebar-foreground group-selected:font-medium group-selected:text-foreground">
-            {t(zh, en)}</Text>
+          <Text class="flex-1 text-[13px] text-sidebar-foreground group-selected:font-medium
+            group-selected:text-foreground">{t(zh, en)}</Text>
+          <If when={id === 'about' && updates.pending()}>
+            <View testID="prefs-about-mark" class="size-1.5 rounded-full bg-primary" />
+          </If>
         </Tab>)}
       </Tabs>
     </View>

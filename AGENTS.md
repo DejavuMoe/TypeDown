@@ -4,7 +4,7 @@
 
 - 产品是 macOS、Windows、Linux 的本地 Markdown 编辑器。用 NSH、TypeScript、TSX 和系统原生控件实现。运行时不需要 Node、浏览器、账号、云同步服务或本地服务器。
 - 禁止 WebView、DOM、远程页面、动态执行文档脚本、遥测与在线字体。新增能力先核对 `nsh.json` 与原生宿主的实际授权。外部 Markdown、HTML、链接和路径均视为用户数据。
-- 网络只用于两件事，都可在「偏好设置 → 通用」关闭：正文里 `http(s)` 图片用 `GET` 读取后交给原生 `<Image>` 解码（`network.http` 只放行 `GET` 与 `http`、`https`）；用户按 ⌘ 或 Ctrl 点按链接、或在链接卡片里选择打开时，把 `http`、`https`、`mailto` 地址交给系统浏览器（`openUrl` 只放行这三种）。导出、搜索和 AI 上下文不读取网络内容，`verifyPackage` 断言打包后的授权与此一致。
+- 网络只用于三件事，前两件可在「偏好设置 → 通用」关闭，第三件只在用户点「检查更新」或打开了「启动时检查更新」之后发生：正文里 `http(s)` 图片用 `GET` 读取后交给原生 `<Image>` 解码（`network.http` 只放行 `GET` 与 `http`、`https`）；用户按 ⌘ 或 Ctrl 点按链接、或在链接卡片里选择打开时，把 `http`、`https`、`mailto` 地址交给系统浏览器（`openUrl` 只放行这三种）；检查更新时经 NSH 的 `nsh/updater` 读 GitHub 最新发布的 `latest.json`，只在 `latest.json.sig` 是 `nsh.json` 里 `updater.publicKey` 的 Ed25519 签名、版本更新、归档的大小和 SHA-256 都对得上时才替换，请求不经 `capabilities.network`，代码里不得指定别的来源，也不得发出任何关于用户的信息。导出、搜索和 AI 上下文不读取网络内容，`verifyPackage` 断言打包后的授权与此一致，并断言包里 `nsh/assets/nsh-updater.json` 的 id、版本、build、GitHub 仓库和公钥。
 - Markdown 是文件格式。编辑器模型、目录、版本和恢复数据均可从文件或明确的用户编辑获得。禁止静默覆盖外部改动、用空内容兜底写回、因切换视图丢弃未提交输入。
 - 快捷键、常见痛点和公开产品交互可作设计参考。不得复制其他产品的私有实现或资产。图标从 Lucide 选取，固定一个版本，线宽统一为 1.75，提交本地 SVG 和许可，清掉未引用资源。图标不做装饰性的动效，只在表达状态时变化（如箭头随展开转向）。
 
@@ -28,6 +28,6 @@
 - 修改用户体验或存储策略时同步更新 `README.md`、`README_CN.md` 与 `docs/`。两份 README 讲同一件事，只写测得的数字和已发布的版本，改一份必须改另一份。`docs/` 里的每张图片都要被两份 README 或 `docs/*.md` 引用，截图只来自打包应用和隔离的示例文稿，没人引用的图片随改动删除。README 和文档里的相对链接与图片路径要能解析。
 - 用打包应用截图或做界面验证时，设环境变量 `APPDATA` 指向临时目录，不碰真实的 `%APPDATA%\com.packr2.typedown`，结束后删掉临时目录。
 - 不要提交 `.tools`、`.nsh`、构建产物、真实用户文档和路径。测试数据只放在隔离目录。
-- 版本号只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布分两步：先只推 `master`，等 `ci.yml` 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签触发 `release.yml`，不要把分支和标签一起推。
+- 版本号只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布分两步：先只推 `master`，等 `ci.yml` 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签触发 `release.yml`，不要把分支和标签一起推。打标签之前先写好 `release/<版本>.md`（英文）和 `release/<版本>.zh.md`，它们是更新说明和 GitHub 发布正文。更新签名的私钥不进仓库，只放在 Actions 密钥 `NSH_UPDATER_KEY` 里，`release.yml` 用 `node scripts/nsh.mjs manifest` 签 `latest.json`；打包本身不需要私钥。派生仓库要同时改 `nsh.json` 的 `updater` 和 `verifyPackage` 里的常量，没有密钥时发布只含归档，其应用找不到更新。
 - 跨平台的界面测试不写死单一系统的像素偏移（顶栏在 macOS 是 40 点、其他系统 36 点，Linux 默认是自绘外框），按相对几何断言，需要某种外框时用存储项 `frame` 强制。
 - git 提交信息和标签说明保持干净，不加 `Co-Authored-By:` 之类的 AI 共同作者署名。

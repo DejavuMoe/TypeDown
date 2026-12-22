@@ -18,7 +18,7 @@ import { basename, collectMarkdown, createEntry, documentStamp, entryName, exist
 import { contextBundle, exportDocument, type Format } from './export'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
-import { findReference } from './notes'
+import { log, named } from './log'; import { findReference } from './notes'
 import { isTemplate, type TemplateId } from './themes'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 // `middle` is where the text in the middle of the source view starts, once it was scrolled.
@@ -191,7 +191,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
   let settle: ((choice: Choice, value: string) => void) | undefined, answering = false, used: Tab[] = []
   function notify(text: string, warning = false) { clearTimeout(toastTimer); toast.set({ text, warning })
     toastTimer = setTimeout(() => toast.set(undefined), warning ? 6000 : 2400)
-  }; const fail = (error: unknown) => notify(friendlyError(error), true)
+  }; const fail = (error: unknown) => { log('failed', error); notify(friendlyError(error), true) }
   function invoke(fn: () => unknown) { try { Promise.resolve(fn()).catch(fail) } catch (e) { fail(e) }
   }; const byPath = (path: string) => path ? tabs().find(tab => tab.path() === path) : undefined
   // One question at a time: a new one cancels the one before it. An answered one gives the keyboard back to
@@ -294,7 +294,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     for (const tab of used.slice(LIVE_TABS)) if (tab !== active()) tab.hibernate()
   } const cycle = (by: number) => activate(tabs()[(tabs().indexOf(active()) + by + tabs().length) % tabs().length])
   // A file opens in a tab and a folder becomes the one browsed. Neither follows the other on its own.
-  async function open(input: string) {
+  async function open(input: string) { log('open', named(input))
     const path = normalize(input); if (!input) return; if (byPath(path)) return activate(byPath(path)!)
     try { if (await isFolder(path)) return showFolder(path)
       if (!isOpenable(path)) throw Error(t('请选择 Markdown 或纯文本文件', 'Choose a Markdown or plain text file'))
@@ -304,21 +304,39 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
   } async function reopen() { const path = closed()[0]; if (!path) return; await open(path)
     closed.update(list => list.filter(p => p !== path)) } async function receive(list: string[], cwd = '') {
     for (const p of list) if (isMarkdownFile(p)) await open(cwd && !isAbsolute(p) ? join(cwd, p) : p).catch(fail)
-  }; function items(dir: string): TreeItem[] {
+  } // The rows of a folder are made once and kept while what it lists, and what lies under it, stay as they were:
+  // the tree is handed the same rows again and draws none of them anew. A folder that opens with what was read
+  // ahead, or is listed again and found unchanged, moves nothing on the screen.
+  const made = new Map<string, { list: Entry[]; kids: (TreeItem[] | undefined)[]; key: string; rows: TreeItem[] }>()
+  function items(dir: string): TreeItem[] {
     const list = folders().get(dir) ?? [], more = t('仅显示前 1000 项', 'First 1,000 items only')
-    const rows: TreeItem[] = list.map(e => ({ id: e.path, label: e.name, expandable: e.directory,
-      children: e.directory ? items(e.path) : undefined }))
+    const kids = list.map(e => e.directory ? items(e.path) : undefined), typing = naming()?.dir === dir
+    const key = `${typing}|${more}`, old = made.get(dir)
+    if (old && old.list === list && old.key === key && old.kids.every((kid, i) => kid === kids[i])) return old.rows
     // A name being typed for a new note or folder takes the first row of its folder.
-    const typing = naming()?.dir === dir ? [{ id: dir + '\0naming', label: '' }] : []
-    return [...typing, ...rows, ...list.length < 1000 ? [] : [{ id: dir + '\0', label: more, disabled: true }]]
-  }; const tree = () => folder() ? items(folder()) : []; function closeFolder() { rootRequest++
+    const rows: TreeItem[] = [...typing ? [{ id: dir + '\0naming', label: '' }] : [],
+      ...list.map((e, i) => ({ id: e.path, label: e.name, expandable: e.directory, children: kids[i] })),
+      ...list.length < 1000 ? [] : [{ id: dir + '\0', label: more, disabled: true }]]
+    made.set(dir, { list, kids, key, rows }); return rows
+  }; const tree = () => folder() ? items(folder()) : []; function closeFolder() { rootRequest++; made.clear()
     batch(() => { folder.set(''); folders.set(new Map()); chosen.set(null); naming.set(undefined)
       namingProblem.set('') }); remember()
-  } async function browse(dir = folder(), root = false) { if (!dir) return
+  } // Leaving the folder takes its documents along: those as they are on disk close without a word, and one with
+  // edits asks first, as closing it does. A question left unanswered keeps the folder open.
+  async function leaveFolder() { const root = folder(); if (!root) return; log('leave folder', named(root))
+    for (const tab of tabs().filter(tab => tab.path() && under(tab.path(), root))) { await close(tab)
+      if (!tab.closed) return }
+    if (folder() === root) closeFolder()
+  } const sameList = (a: Entry[], b: Entry[]) => a.length === b.length && a.every((e, i) => e.path === b[i].path &&
+    e.name === b[i].name && e.directory === b[i].directory)
+  async function browse(dir = folder(), root = false) { if (!dir) return
+    log(root ? 'folder' : 'list', named(dir))
     const request = root ? ++rootRequest : rootRequest, list = await listFolder(dir, 1000, prefs().showHidden,
       prefs().showAllFiles, madeFolders)
       .catch(e => { if (isMissing(e)) forget(dir); if (isMissing(e) && dir === folder()) closeFolder(); throw e })
     if (request !== rootRequest) return
+    // Listed again and found as it was, a folder keeps its rows.
+    const known = folders().get(dir); if (!root && known && sameList(known, list)) return ahead(known, request)
     batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list))
       if (root) naming.set(undefined)
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
@@ -464,7 +482,9 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
         }; batch(() => { tabs.set(rest.length ? rest : [next]); if (tab === active()) activate(next) }); break
       }; const path = tab.path(); tab.dispose()
       if (path) closed.update(list => [path, ...list.filter(item => item !== path)].slice(0, 20)); remember()
-      await tab.checkpoint(true) } finally { confirming = false } } async function quit() {
+      await tab.checkpoint(true) } finally { confirming = false } }
+  // `leave` is how the app goes once everything is kept: a quit, or the restart into an update.
+  async function quit(leave: () => unknown = () => Application.quit()) {
     if (quitting) return; if (confirming || !ready() || active().composing) return Application.cancelQuitRequest()
     quitting = true
     try {
@@ -472,7 +492,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
       await Promise.all(list.filter(tab => tab.dirty()).map(tab => tab.checkpoint()))
       await Promise.all([remember(true), persistPreferences()])
       if (list !== tabs() || list.some((tab, i) => tab.serial !== serials[i] || tab.composing || tab.saving()))
-        throw Error(t('文档仍在修改，请稍后再退出。', 'A document changed during quit. Try again.')); Application.quit()
+        throw Error(t('文档仍在修改，请稍后再退出。', 'A document changed during quit. Try again.')); await leave()
     } catch (e) { fail(e); Application.cancelQuitRequest()
     } finally { quitting = false } }; function edit(command: RichCommand) { const editor = active().editor()
     if (editor && !active().composing && editor.run(command)) editor.focus()
@@ -730,7 +750,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     tree, recentFolders, chosen, revealed, confirmDialog, problem, menuState, versions, comparison, ready, finder,
     naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start, newTab: () => add(createTab(), false),
     activate, cycle,
-    open, reopen, receive, browse, rescan, showPanel, showSettings, openFolder, closeFolder, chooseFolder,
+    open, reopen, receive, browse, rescan, showPanel, showSettings, openFolder, closeFolder, leaveFolder, chooseFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, toggleSource, toggleAllFiles, checkDisk, reload, save, saveName, openCopy, compare,
     exportFile, close, quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext,

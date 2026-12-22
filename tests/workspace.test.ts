@@ -1088,3 +1088,46 @@ test('a plain text file opens in Source Mode only, saves as it was typed, and jo
   w.toggleAllFiles()
   await until(() => w.tree().length === 1)
 })
+
+test('a folder listed again and found as it was keeps its rows, and leaving a folder takes its documents along', async () => {
+  const sub = join(root, 'sub'), other = join(root, '..', `.typedown-workspace-else-${randomUUID()}.md`)
+  await mkdir(sub); await mkdir(join(sub, 'deep'))
+  await writeFile(file, 'lake'); await writeFile(join(sub, 'a.md'), 'a'); await writeFile(join(sub, 'deep', 'b.md'), 'b')
+  w.chooseFolder(root)
+  // What lies one level on is read ahead, so a folder has its rows before it is opened.
+  await until(() => w.tree().find(item => item.label === 'sub')?.children?.length === 2)
+  // Opened, it is listed again, and what lies under it is read ahead in turn.
+  await w.browse(sub)
+  await until(() => w.tree()[0].children?.[0]?.children?.length === 1)
+  const rows = w.tree(), under = rows[0].children, deep = under![0].children
+  // Listed again and found unchanged, the tree is handed the very same rows and draws none anew.
+  await w.browse(sub); await w.browse(root); await w.browse(join(sub, 'deep')); await pause(30)
+  expect([w.tree() === rows, w.tree()[0].children === under]).toEqual([true, true])
+  // A change in one folder makes its rows anew and leaves its neighbours' as they were.
+  await writeFile(join(root, 'new.md'), 'n')
+  await w.browse(root)
+  expect(w.tree().map(item => item.label)).toEqual(['sub', 'new.md', '山湖.md'])
+  expect([w.tree() === rows, w.tree()[0].children === under, w.tree()[0].children![0].children === deep])
+    .toEqual([false, true, true])
+  // Leaving the folder: its documents as they are on disk close without a word; one from elsewhere stays.
+  await writeFile(other, 'else')
+  try {
+    await w.open(file); await w.open(join(sub, 'a.md')); await w.open(other)
+    expect(w.tabs().length).toBe(3)
+    await w.leaveFolder()
+    expect([w.folder(), w.tabs().map(tab => tab.path()), w.confirmDialog()]).toEqual(['', [resolve(other)], undefined])
+    // One with edits asks first, and the folder stays open while the question is not answered.
+    w.chooseFolder(root); await until(() => w.folder() === root)
+    await w.open(file)
+    w.active().editor()!.run(insertContentAt(1, 'edited ')); w.changed(w.active())
+    await until(() => w.active().dirty())
+    const leaving = w.leaveFolder()
+    await until(() => !!w.confirmDialog())
+    await w.answer('cancel'); await leaving
+    expect([w.folder(), w.tabs().length, w.active().dirty()]).toEqual([root, 2, true])
+    const again = w.leaveFolder()
+    await until(() => !!w.confirmDialog())
+    await w.answer('discard'); await again
+    expect([w.folder(), w.tabs().map(tab => tab.path()), await readFile(file, 'utf8')]).toEqual(['', [resolve(other)], 'lake'])
+  } finally { await unlink(other).catch(() => {}) }
+})

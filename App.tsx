@@ -1,7 +1,7 @@
-import { cleanup, mount } from 'nsh'; import { Scrollbar } from 'nsh/base'
+import { appInfo, cleanup, mount } from 'nsh'; import { Scrollbar } from 'nsh/base'
 import { Application, Window } from 'nsh/desktop'
-import { chrome, startChrome } from './src/chrome'; import { installCommands, mac } from './src/commands'
-import { Shell } from './src/shell'
+import { chrome, startChrome } from './src/chrome'; import { installCommands, mac, prefs } from './src/commands'
+import { log } from './src/log'; import { Shell } from './src/shell'; import { updates } from './src/updates'
 import { w } from './src/workspace'; import './LICENSE?url'; import './resources/LICENSE-NSH?url'
 import './resources/lucide/LICENSE?url'; import './resources/pele/LICENSE?url'
 // The window opens once its chrome is known. macOS and Windows 11 keep the system's hidden title bar; an older
@@ -16,6 +16,9 @@ Scrollbar.setTheme({ mode: 'scrolling', motion: { idle: 900, enter: 120, exit: 1
     thumbClass: 'h-full rounded-full bg-foreground/25' } })
 startChrome().then(() => mount(() => { const started = w.start(), launch = Application.launch()
   const receive = (paths: string[], cwd?: string) => started.then(() => w.receive(paths, cwd)); installCommands(w)
+  // A newer version is looked for at start only where Preferences ask for it, and says so with a point on Settings.
+  started.then(() => { log('start', `TypeDown ${appInfo().version} (${appInfo().build})`)
+    if (prefs().checkUpdates) updates.check(false) })
   receive(launch.args, launch.cwd); cleanup(Application.on('secondInstance', e => receive(e.args, e.cwd)))
   cleanup(Application.on('openFiles', e => receive(e.paths)))
   cleanup(Application.on('quitRequest', () => w.quit())); Application.setQuitRequestOptions({ system: true })

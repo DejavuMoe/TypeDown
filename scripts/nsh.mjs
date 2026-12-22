@@ -176,6 +176,50 @@ function verifyPackage(platform) {
     statusBar: false, clipboard: true, picker: true, application: true, homeDir: true,
     openUrl: { schemes: ['http', 'https', 'mailto'] }, windows: { kinds: ['normal', 'dialog'] },
   })
+  // Updates come from the project's own releases, and only with a manifest this key signed. The app's code cannot
+  // name another source, and a fork that ships its own releases changes both here and in nsh.json.
+  const { version, build } = JSON.parse(readFileSync('nsh.json', 'utf8'))
+  deepStrictEqual(JSON.parse(readFileSync(resolve('dist', platform, app, 'nsh/assets/nsh-updater.json'), 'utf8')), {
+    id: 'com.packr2.typedown', version, name: 'TypeDown', github: 'DejavuMoe/TypeDown',
+    publicKey: 'ZuVGFtGG9K4oW5zUwuAy9sv3Pue9LCQDX8MSqYmv904=', build,
+  })
+}
+// The archive an installed TypeDown updates from is named by NSH for its version and platform. On Windows it is the
+// portable ZIP itself, as packed and verified above, so one file serves a download by hand and an update.
+function updateArchive(platform) {
+  const { version } = JSON.parse(readFileSync('nsh.json', 'utf8'))
+  const found = readdirSync(resolve('dist', platform)).filter(name => name.startsWith(`TypeDown-${version}-${platform}-`))
+  if (found.length !== 1) throw Error(`Expected one update archive for ${platform}, found ${found.length}`)
+  if (platform === 'windows') cpSync(resolve('dist/windows/TypeDown.zip'), resolve('dist/windows', found[0]))
+  console.log(`Update archive: ${found[0]}`)
+}
+// The signed manifest of a release, from the archives of the three systems in one folder: `latest.json`, its
+// signature and the notes in Chinese, written beside them. The notes are `release/<version>.md` and
+// `release/<version>.zh.md`. The key is the file NSH_UPDATER_KEY names, or its contents in that variable, and it
+// is written nowhere but a file of its own that is removed again.
+function manifest(folder) {
+  const { version } = JSON.parse(readFileSync('nsh.json', 'utf8')), secret = process.env.NSH_UPDATER_KEY?.trim()
+  if (!folder || !secret) throw Error('Usage: NSH_UPDATER_KEY=<key or its file> nsh.mjs manifest <folder>')
+  const notes = [`release/${version}.md`, `release/${version}.zh.md`]
+  for (const file of notes) if (!existsSync(file) || !readFileSync(file, 'utf8').trim()) throw Error(`Write ${file} first`)
+  const archives = ['macos', 'windows', 'linux'].map(system => {
+    const found = readdirSync(folder).filter(name => name.startsWith(`TypeDown-${version}-${system}-`) &&
+      /\.(?:zip|tar\.gz)$/.test(name))
+    if (found.length !== 1) throw Error(`Expected one ${system} archive of ${version} in ${folder}, found ${found.length}`)
+    return resolve(folder, found[0])
+  })
+  const held = existsSync(secret) ? null : mkdtempSync(resolve('.tools/key-'))
+  try {
+    const key = held ? resolve(held, 'update.secret') : secret
+    if (held) writeFileSync(key, secret + '\n', { mode: 0o600 })
+    // Not through run(), which ends the process on a failure and would leave the key's file behind.
+    const made = spawnSync(binary, ['update-manifest', ...archives, '--notes', notes[0], '--notes', `zh=${notes[1]}`,
+      '--key', key, '--base-url', `https://github.com/DejavuMoe/TypeDown/releases/download/v${version}`,
+      '-o', folder], { stdio: 'inherit' })
+    if (made.status !== 0) throw made.error ?? Error('nsh update-manifest failed')
+  } finally { if (held) rmSync(held, { recursive: true, force: true }) }
+  for (const name of ['latest.json', 'latest.json.sig', 'notes.zh.md'])
+    if (!existsSync(resolve(folder, name))) throw Error(`The manifest was written without ${name}`)
 }
 // The Windows runner leaves out NSH's code highlighting, loads pictures from the web and decodes WebP, and
 // carries the version, icon and manifest NSH gives its runners.
@@ -213,7 +257,9 @@ switch (task) {
     verifyPackage(platform)
     const lean = windows && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
     if (platform === 'windows') { stripWindows(); if (lean) verifyRunner(); zipWindows() }
+    updateArchive(platform)
     break
   }
+  case 'manifest': manifest(args[0]); break
   default: run(task ?? '--version', ...args)
 }
