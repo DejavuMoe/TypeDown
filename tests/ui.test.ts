@@ -1659,6 +1659,37 @@ test('the outline is as wide as it is dragged, a title it cuts is told whole, an
 const long = (titles: string[], lead = '') => lead + titles.map(title => title + '\n\n' + Array.from({ length: 30 },
   (_, i) => `${title.replace(/^#+ /, '')} 的第 ${i + 1} 段。`).join('\n\n')).join('\n\n')
 
+test('the level of the heading the caret is in stands in the margin, moves no text, and goes with the caret', async () => {
+  const app = await launch(), shown = () => app.shows('id:heading-level') && app.viewStyle('id:heading-level')?.opacity === 1
+  const text = '# 湖\n\n正文\n\n#### 水位\n\n> ## 引用里的\n\n尾'
+  await app.paste('id:rich', { text })
+  await app.waitFor('id:heading-2')
+  expect(shown()).toBe(false)
+  const page = box(app, 'rich')
+  await app.press('id:heading-1')
+  await app.waitUntil(() => shown() && app.texts().includes('H4'))
+  const mark = box(app, 'heading-level')
+  expect(mark.x).toBeGreaterThan(page.x - 0.5)
+  // In a quote it stays in the margin of the page, clear of the quote's rule.
+  await app.press('id:heading-2')
+  await app.waitUntil(() => shown() && app.texts().includes('H2'))
+  expect([box(app, 'heading-level').x, box(app, 'heading-level').width]).toEqual([mark.x, mark.width])
+  expect(box(app, 'heading-level').y).toBeGreaterThan(mark.y)
+  // The level follows a command that changes it, and a paragraph has none.
+  await app.keyboard.press('mod+3')
+  await app.waitUntil(() => app.texts().includes('H3'))
+  await app.keyboard.press('mod+0')
+  await app.waitUntil(() => app.viewStyle('id:heading-level')?.opacity === 0)
+  // In the narrowest window it is still whole within the margin.
+  await app.press('id:heading-0')
+  await app.waitUntil(() => shown() && app.texts().includes('H1'))
+  await app.setViewport(680, 700)
+  await app.waitUntil(() => box(app, 'heading-level').width < mark.width)
+  expect(box(app, 'heading-level').width).toBeGreaterThan(14)
+  // None of it is in the document.
+  expect(await source(app)).toBe('# 湖\n\n正文\n\n#### 水位\n\n> 引用里的\n\n尾')
+}, 20000)
+
 test('Go Back returns from a jump to the caret and the lines that were read, across views and notes, and Go Forward undoes it',
   () => inFolder(async root => {
   // The keys differ by system, and a native run is on its own: a headless one takes the same. On Linux the test host

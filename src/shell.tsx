@@ -347,6 +347,26 @@ function useTableBar(editor: Session, refocus: () => void) {
       <Button id="deleteTable" icon="trash" label={t('删除表格', 'Delete Table')} />
     </View>
   </View>}</If>; return { bar, place }
+} // While the caret is in a heading, its level stands in the margin beside its first line, in quiet ink: sizes alone do
+// not tell a third level from a fourth. It lies over the page, so no word moves and nothing of it is copied or saved.
+// It keeps to the margin of the page, also for a heading in a quote or a list, clear of their rule and marker.
+function useLevel(editor: Session, pane: () => Size) {
+  const mark = signal({ level: 0, y: 0, height: 0 }), on = signal(false)
+  function place() { let next: { level: number; y: number; height: number } | undefined
+    if (alive(editor)) try { const found = editor.findParentNode('heading') as { pos: number } | null
+      const node = found && editor.nodeAt(found.pos), line = found && editor.coordsAtPos(found.pos + 1) as Box | null
+      if (node && line) next = { level: Number(node.attrs?.level) || 1, y: line.y, height: line.height ?? 0 }
+    } catch { /* Gone. */ }
+    const old = mark(); on.set(!!next)
+    if (next && (next.level !== old.level || next.y !== old.y || next.height !== old.height)) mark.set(next) }
+  const edge = () => insets(pane().width).paddingLeft, slim = () => edge() < 48
+  const label = <If when={mark().level && !w.focus()}><View testID="heading-level" accessibilityElementsHidden
+    class={`items-end justify-center transition duration-[130ms] motion-reduce:transition-none ${on() ? 'opacity-100' : 'opacity-0'}`}
+    style={{ position: 'absolute', left: 0, top: mark().y, width: edge() - (slim() ? 5 : 9), height: mark().height,
+      pointerEvents: 'none' }}>
+    <Text class={`text-muted-foreground ${slim() ? 'text-[10px]' : 'text-[11px]'}`} style={{ fontFamily: mono }}>
+      {'H' + mark().level}</Text>
+  </View></If>; return { label, place }
 } // Over a link the pointer is told where it goes and how it is followed, under the link's line.
 function useLinkTip(editor: Session) {
   const hover = signal<{ href: string; x: number; y: number } | undefined>(); let frame = 0, page: Point | undefined
@@ -441,7 +461,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       // finder marks its matches.
       syntax.sync(!f.visible()); const { head, anchor } = editor.selection
       on.set(head === anchor ? [] : marks.filter(mark => editor.isActive(mark))); caret.set(head ?? undefined)
-      placeTable()
+      placeOver()
       // A jump from the outline glides to its heading. Centering the caret waits until it has landed.
       if (w.typewriter() && !gliding() && !f.visible() && head != null && head === anchor)
         view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
@@ -457,17 +477,17 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const caret = signal<number | undefined>(editor.selection.head ?? undefined), refocus = () => view.ref?.focus()
   const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus)
   const slash = useSlash(tab, view), table = useTableBar(editor, refocus), links = useLinkTip(editor)
-  const placeTable = table.place
-  // The layer over the text: the code blocks' buttons, the bar of the table the caret is in, and where the link
-  // under the pointer goes.
-  const layer = [code.layer, table.bar, links.tip]
+  const level = useLevel(editor, p.pane), placeOver = () => { table.place(); level.place() }
+  // The layer over the text: the code blocks' buttons, the bar of the table the caret is in, the level of the
+  // heading it is in, and where the link under the pointer goes.
+  const layer = [code.layer, table.bar, level.label, links.tip]
   const hover = links.hover
   const quiet = () => !f.visible() && !w.panel() && !w.menuState() && !w.settings()
   // A sidebar opening or closing changes the width of the page without always changing its height: the code
   // blocks' buttons and the table bar are measured again once the text has settled into its new width.
   let settle: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settle))
-  const relayout = () => { code.measure(); placeTable(); clearTimeout(settle)
-    settle = setTimeout(() => { if (!gone) { code.measure(); placeTable() } }, 220) }
+  const relayout = () => { code.measure(); placeOver(); clearTimeout(settle)
+    settle = setTimeout(() => { if (!gone) { code.measure(); placeOver() } }, 220) }
   // A wheel or a touchpad over the page is the reader's own scroll: a jump on its way lets go at once, and its
   // later corrections do not pull the view back. The view around the editor only observes the wheel.
   return <View class="flex-1" onLayout={relayout} onWheel={cancelReach} onAuxClick={aside}>
@@ -477,7 +497,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() ? 'shallowest' : undefined}
       pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
       onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
-      contentLayer={layer} onContentSizeChange={() => { code.measure(); placeTable() }}
+      contentLayer={layer} onContentSizeChange={() => { code.measure(); placeOver() }}
       bubbleMenuPlacement={slash.shown() ? 'bottom' : 'top'} bubbleMenuOffset={slash.shown() ? 6 : 8}
       bubbleMenu={<If when={quiet() && (slash.shown() || selected())}>
         <If when={slash.shown()} else={<View class={card + ' flex-row gap-0.5 p-1'}>
