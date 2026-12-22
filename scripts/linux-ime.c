@@ -3,6 +3,10 @@
 // a window of its own (Fcitx with its preedit off) tells the field nothing, so the editor took those keys from it:
 // Backspace deleted the document's text instead of the letters being typed. Here the input method of the focused
 // field is asked first, as in any other GTK application, and a binding gets the keys it leaves.
+// The arrows, Home, End and the page keys with Alt alone are bound by NSH's editor as well as by the app. While a
+// controller's mnemonic modifier is held, which is Alt, GTK takes the bindings of a key in turns, so the app's ran at
+// every other press. The window's controller, which runs them all, gets a modifier no key press has instead, and the
+// newest binding goes first at every press, as NSH means it to.
 // The few functions of GTK it calls are declared by hand, so linking needs no development package.
 #include <stddef.h>
 typedef int (*Shortcut)(void *widget, void *args, void *data);
@@ -10,6 +14,9 @@ typedef void (*Destroy)(void *data);
 typedef struct { Shortcut run; void *data; Destroy destroy; } Held;
 
 extern void *__real_gtk_callback_action_new(Shortcut run, void *data, Destroy destroy);
+extern void __real_gtk_widget_add_controller(void *widget, void *controller);
+extern int gtk_event_controller_get_propagation_phase(void *controller);
+extern void gtk_shortcut_controller_set_mnemonics_modifiers(void *controller, unsigned modifiers);
 extern void *g_malloc(size_t size);
 extern void g_free(void *memory);
 extern void g_object_unref(void *object);
@@ -75,6 +82,22 @@ void *__wrap_gtk_callback_action_new(Shortcut run, void *data, Destroy destroy) 
   Held *held = g_malloc(sizeof *held);
   held->run = run, held->data = data, held->destroy = destroy;
   return __real_gtk_callback_action_new(run_after_input_method, held, let_go);
+}
+
+// GTK's own controller for a window's mnemonics runs in the bubble phase and stays as it is.
+static void *without_turns(void *controller) {
+  if (gtk_event_controller_get_propagation_phase(controller) == 1 /* GTK_PHASE_CAPTURE */)
+    gtk_shortcut_controller_set_mnemonics_modifiers(controller, 1u << 27 /* GDK_HYPER_MASK */);
+  return NULL;
+}
+
+// NSH adds a controller each time the app's bindings change, so the window is there before a key is pressed in it.
+void __wrap_gtk_widget_add_controller(void *widget, void *controller) {
+  size_t shortcuts = gtk_shortcut_controller_get_type();
+  int bindings = g_type_check_instance_is_a(controller, shortcuts);
+  __real_gtk_widget_add_controller(widget, controller);
+  void *root = bindings ? gtk_widget_get_root(widget) : NULL;
+  if (root) of_controllers(root, shortcuts, without_turns);
 }
 
 // scripts/nsh.mjs looks for this in the finished runner.
