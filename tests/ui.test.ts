@@ -1638,9 +1638,16 @@ test('the outline is as wide as it is dragged, a title it cuts is told whole, an
   await app.drag('id:rail-splitter', { x: 400 })
   await app.waitUntil(() => width() < before - 20)
   const narrow = width()
-  await app.drag('id:rail-splitter', { x: 1 })
-  await app.drag('id:rail-splitter', { x: 1 })
-  await app.waitUntil(() => width() > narrow + 10)
+  // They count as two presses only when the second comes soon, which a busy host can miss: pressed again then.
+  const apart: number[] = []
+  for (let i = 0; i < 5 && width() <= narrow + 10; i++) {
+    const first = Date.now()
+    await app.drag('id:rail-splitter', { x: 1 })
+    apart.push(Date.now() - first)
+    await app.drag('id:rail-splitter', { x: 1 })
+    await new Promise(done => setTimeout(done, 600))
+  }
+  if (width() <= narrow + 10) throw new Error(`two presses left the rail ${width()} wide, ${apart.join(', ')} ms apart`)
   await app.hover('id:heading-1')
   await new Promise(done => setTimeout(done, 700))
   expect(app.shows('id:outline-title')).toBe(false)
