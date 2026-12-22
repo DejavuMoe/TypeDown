@@ -7,10 +7,15 @@
 // controller's mnemonic modifier is held, which is Alt, GTK takes the bindings of a key in turns, so the app's ran at
 // every other press. The window's controller, which runs them all, gets a modifier no key press has instead, and the
 // newest binding goes first at every press, as NSH means it to.
+// Before that, a desktop entry that would hide the app's own is taken away: see `clear_entry`.
 // Reported as https://github.com/longbridge/nsh/issues/7330 (the input method) and
 // https://github.com/longbridge/nsh/issues/7329 (Alt); the nightly of 2026-12-22 still has both.
 // The few functions of GTK it calls are declared by hand, so linking needs no development package.
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 typedef int (*Shortcut)(void *widget, void *args, void *data);
 typedef void (*Destroy)(void *data);
 typedef struct { Shortcut run; void *data; Destroy destroy; } Held;
@@ -100,6 +105,34 @@ void __wrap_gtk_widget_add_controller(void *widget, void *controller) {
   __real_gtk_widget_add_controller(widget, controller);
   void *root = bindings ? gtk_widget_get_root(widget) : NULL;
   if (root) of_controllers(root, shortcuts, without_turns);
+}
+
+// The entry in a person's own folder goes before the one a package installs, and NSH leaves it alone when it starts
+// another program. Two of those have no use to an installed TypeDown, and hide its name and icon from the dock: the
+// one `nsh run` writes to run the source, which has no icon and is not to be shown, and the one an AppImage wrote
+// (scripts/AppRun) that is not there any more. NSH writes the right one a moment later. Any other entry stays.
+__attribute__((constructor)) static void clear_entry(void) {
+  char path[4096], text[8192], program[4096];
+  const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME"), *of = data && *data ? data : home;
+  if (!of || snprintf(path, sizeof path, "%s%s/applications/com.packr2.typedown.desktop", of,
+    of == data ? "" : "/.local/share") >= (int) sizeof path) return;
+  FILE *file = fopen(path, "r");
+  if (!file) return;
+  size_t length = fread(text, 1, sizeof text - 1, file);
+  fclose(file);
+  text[length] = 0;
+  int stale = strstr(text, "\nX-NSH-Development=true") != NULL;
+  const char *try = strstr(text, "\nX-TypeDown-AppImage=true") ? strstr(text, "\nTryExec=") : NULL;
+  if (try) {
+    size_t size = strcspn(try += 9, "\n");
+    // A path with a backslash is written escaped: such an entry stays.
+    if (size < sizeof program && !memchr(try, '\\', size)) {
+      memcpy(program, try, size);
+      program[size] = 0;
+      stale |= access(program, F_OK) != 0;
+    }
+  }
+  if (stale) unlink(path);
 }
 
 // scripts/nsh.mjs looks for this in the finished runner.

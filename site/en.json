@@ -59,7 +59,7 @@
   "docAgain": "Measure again",
   "image": "en",
   "facts": [
-    ["No browser inside", "TypeDown draws with the system's own controls and carries no WebView. The Windows program is 19.9 MB."],
+    ["No browser inside", "TypeDown draws with the system's own controls and carries no WebView. The Windows program is 30.3 MB."],
     ["100,000 words, no lag", "In a document that long, half of all keystrokes are handled within 0.174 ms and 95 in 100 within 0.421 ms. Medians of three runs of 0.1.17 on a Windows 11 workstation."],
     ["What you leave alone stays as it was", "Byte for byte, line endings and trailing spaces included. If another program changed the file, TypeDown asks before it saves."],
     ["Your words stay on your computer", "No account, no telemetry, no cloud. Only web pictures, links you open and update checks go online, and you can do without all three."],
@@ -72,7 +72,8 @@
   "macos": "macOS, Apple silicon",
   "linux": "Linux x64, GTK 4",
   "appimage": "Linux x64, AppImage",
-  "macNote": "The Mac app is not notarized by Apple. For the portable version and the Linux archive, keep the unpacked folder together. The AppImage is one file: make it executable and open it. Linux needs GTK 4.14 or later.",
+  "deb": "Linux x64, deb",
+  "macNote": "The Mac app is not notarized by Apple. For the portable version and the Linux archive, keep the unpacked folder together. The AppImage is one file: make it executable and open it. The deb is for Debian 13, Ubuntu 24.04 or newer. Linux needs GTK 4.14 or later.",
   "macRun": "Move TypeDown to Applications, then run this in Terminal before you first open it:",
   "copy": "Copy command",
   "copied": "Copied",

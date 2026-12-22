@@ -3,7 +3,7 @@ import { deepStrictEqual } from 'node:assert'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
-  writeFileSync } from 'node:fs'
+  symlinkSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 import release from './nsh-release.json' with { type: 'json' }
@@ -212,6 +212,51 @@ function appImage() {
   } finally { rmSync(check, { recursive: true, force: true }) }
 }
 
+// The Debian package, from the files as they are laid out for the AppImage. NSH can write one too, but it asks for
+// WebKit, which TypeDown does not use. It goes into /usr, which only the package manager writes, so an installed
+// one sends its reader to the download page for an update.
+function debian() {
+  const { version, id, updater } = JSON.parse(readFileSync('nsh.json', 'utf8')), cwd = resolve('dist/linux')
+  const root = mkdtempSync(resolve('.tools/deb-')), file = resolve(cwd, `TypeDown-${version}-linux-x86_64.deb`)
+  try {
+    chmodSync(root, 0o755)
+    cpSync(resolve(cwd, 'TypeDown.AppDir/usr'), resolve(root, 'usr'), { recursive: true, verbatimSymlinks: true })
+    // The app writes itself an entry of its own as it starts, with the icon it finds beside the program and none
+    // otherwise, and that entry goes before the package's: without this the dock shows no icon.
+    symlinkSync(`../../share/icons/hicolor/256x256/apps/${id}.png`, resolve(root, `usr/lib/${id}/${id}.png`))
+    mkdirSync(resolve(root, 'usr/share/doc/typedown'), { recursive: true })
+    cpSync('LICENSE', resolve(root, 'usr/share/doc/typedown/copyright'))
+    const files = readdirSync(resolve(root, 'usr'), { recursive: true, withFileTypes: true }).filter(e => e.isFile())
+      .map(e => resolve(e.parentPath, e.name))
+    const size = files.reduce((sum, name) => sum + Math.ceil(statSync(name).size / 1024), 0)
+    const home = `https://github.com/${updater.github}`, owner = updater.github.split('/')[0]
+    for (const name of ['.', ...readdirSync(root, { recursive: true })].map(name => resolve(root, name)))
+      if (statSync(name).isDirectory() || name === resolve(root, `usr/lib/${id}/TypeDown`)) chmodSync(name, 0o755)
+      else chmodSync(name, 0o644)
+    mkdirSync(resolve(root, 'DEBIAN'))
+    writeFileSync(resolve(root, 'DEBIAN/control'), `Package: typedown\nVersion: ${version}\nArchitecture: amd64\n` +
+      `Maintainer: ${owner} <${owner}@users.noreply.github.com>\nInstalled-Size: ${size}\n` +
+      `Depends: libgtk-4-1 (>= 4.14), libc6 (>= 2.39)\nSection: editors\nPriority: optional\nHomepage: ${home}\n` +
+      'Description: Native Markdown editor\n The page takes shape as you type: formulas, tables and Mermaid diagrams, with\n' +
+      ' export to PDF, pictures and HTML. No account and no telemetry.\n')
+    execFileSync('dpkg-deb', ['--root-owner-group', '-Zxz', '--build', root, file], { stdio: 'ignore' })
+    const check = resolve(root, 'check')
+    execFileSync('dpkg-deb', ['--extract', file, check])
+    const held = resolve(check, `usr/lib/${id}`), app = resolve(cwd, 'TypeDown')
+    const list = readdirSync(held, { recursive: true, withFileTypes: true }).filter(e => e.isFile())
+      .map(e => resolve(e.parentPath, e.name).slice(held.length + 1))
+    for (const name of ['TypeDown', 'nsh/capabilities.json', 'nsh/assets/nsh-updater.json'])
+      if (!list.includes(name)) throw Error(`The Debian package has no ${name}`)
+    for (const name of list) if (!readFileSync(resolve(held, name)).equals(readFileSync(resolve(app, name))))
+      throw Error(`${name} in the Debian package is not the package's`)
+    if (!readFileSync(resolve(held, `${id}.png`)).equals(readFileSync(resolve(app, `${id}.png`))))
+      throw Error('The Debian package has no icon beside the program')
+    if (!readFileSync(resolve(check, 'usr/bin/TypeDown')).equals(readFileSync(resolve(app, 'TypeDown'))))
+      throw Error('The Debian package puts no TypeDown on the PATH')
+    console.log(`Debian package: ${statSync(file).size} bytes, ${list.length} files as in the package`)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+}
+
 // The portable package is small enough for classic ZIP. Keep timestamps reproducible.
 function zipWindows() {
   const cwd = resolve('dist/windows'), body = [], directory = []
@@ -299,7 +344,7 @@ function verifyPackage(platform) {
 function updateArchive(platform) {
   const { version } = JSON.parse(readFileSync('nsh.json', 'utf8'))
   const found = readdirSync(resolve('dist', platform)).filter(name => name.startsWith(`TypeDown-${version}-${platform}-`) &&
-    !/\.AppImage(?:\.zsync)?$/.test(name))
+    !/\.(?:AppImage(?:\.zsync)?|deb)$/.test(name))
   if (found.length !== 1) throw Error(`Expected one update archive for ${platform}, found ${found.length}`)
   if (platform === 'windows') cpSync(resolve('dist/windows/TypeDown.zip'), resolve('dist/windows', found[0]))
   console.log(`Update archive: ${found[0]}`)
@@ -386,6 +431,8 @@ switch (task) {
     if (platform === 'linux') verifyLinux()
     updateArchive(platform)
     if (image) appImage()
+    // Where Debian's own tool is, as on the Ubuntu that CI packages on.
+    if (image && spawnSync('dpkg-deb', ['--version']).status === 0) debian()
     break
   }
   case 'manifest': manifest(...args); break
