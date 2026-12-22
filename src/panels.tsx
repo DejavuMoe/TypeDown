@@ -392,17 +392,15 @@ export function Sidebar() {
   cleanup(() => { f.field = undefined; f.typing = '' })
   const option = (id: string, icon: IconName, label: string, on: typeof f.regex) =>
     <Tool icon={icon} id={id} label={label} on={on()} onPress={() => { on.update(v => !v); f.schedule(0) }} />
-  // Two columns on one grid: the chevron at the left spans the rows, and the fields of both rows begin at the same
-  // edge in the column beside it, as the find bar of a code editor lays them out.
-  return <Rise id="find-bar" class={float + ' w-[460px] flex-row items-stretch gap-1'}>
-    <View class="w-6 items-center justify-center">
-      <View testID="toggle-replace" role="button" accessibilityLabel={t('替换', 'Replace')}
-        accessibilityState={{ expanded: f.replacing() }} tooltip={tip(t('替换', 'Replace'))}
-        onPress={() => f.replacing.update(on => !on)}
-        class={`h-full w-6 cursor-pointer items-center justify-center rounded-md ${glide} hover:bg-accent ${ring}`}>
-        <Image src={icons.chevronRight} class={`size-3.5 tint-muted-foreground transition duration-150
-          motion-reduce:transition-none ${f.replacing() ? 'rotate-90' : ''}`} />
-      </View>
+  // Two columns on one grid: the chevron stands beside the query and stays there as the second row opens, and the
+  // fields of both rows begin at the same edge in the column beside it.
+  return <Rise id="find-bar" class={float + ' w-[460px] flex-row items-start gap-1'}>
+    <View testID="toggle-replace" role="button" accessibilityLabel={t('替换', 'Replace')}
+      accessibilityState={{ expanded: f.replacing() }} tooltip={tip(t('替换', 'Replace'))}
+      onPress={() => f.replacing.update(on => !on)}
+      class={`h-7 w-6 cursor-pointer items-center justify-center rounded-md ${glide} hover:bg-accent ${ring}`}>
+      <Image src={icons.chevronRight} class={`size-3.5 tint-muted-foreground transition duration-150
+        motion-reduce:transition-none ${f.replacing() ? 'rotate-90' : ''}`} />
     </View>
     <View class="flex-1 gap-1.5">
       <View class="flex-row items-center gap-0.5">
@@ -483,22 +481,22 @@ export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPee
 }; export const figure = (n: number) => n.toLocaleString('en-US')
 // Reading runs at about 300 words, or Chinese characters, a minute.
 export const minutesOf = (words: number) => Math.max(1, Math.round(words / 300))
+// What the count opens: the ways to see the page, and the numbers of the selection while there is one. Those of the
+// document are in the capsule itself.
 export function Stats() {
-  const tab = w.active(), editor = tab.editor(), { anchor = 0, head = 0 } = editor?.selection ?? {}
+  const editor = w.active().editor(), { anchor = 0, head = 0 } = editor?.selection ?? {}
   const { words, characters } = count(editor?.textBetween(Math.min(anchor, head), Math.max(anchor, head)) ?? '')
-  const chosen = t(`${figure(words)} 字 · ${figure(characters)} 字符`,
-    `${figure(words)} words · ${figure(characters)} characters`), data = tab.refresh()
-  const rows = [[t('字数', 'Words'), figure(data.words)], [t('字符', 'Characters'), figure(data.characters)],
-    [t('行数', 'Lines'), figure(data.lines)], ...anchor === head ? [] : [[t('选区', 'Selection'), chosen]],
-    [t('预计阅读', 'Reading Time'), data.words ? t(`${minutesOf(data.words)} 分钟`, `${minutesOf(data.words)} min`) :
-      '—']]
   const named = (id: string) => { const command = rowOf(id); return t(command[2], command[3]) }
   return <View testID="word-count" class="gap-1.5">
-    {rows.map(([name, value]) => <View class={row}>
-      <Text class="text-xs text-muted-foreground">{name}</Text>
-      <Text class="text-xs font-medium tabular-nums text-foreground">{value}</Text>
-    </View>)}
-    <View class="my-1 h-px bg-border" />
+    <If when={anchor !== head}>
+      <View class={row}>
+        <Text class="text-xs text-muted-foreground">{t('选区', 'Selection')}</Text>
+        <Text class="text-xs font-medium tabular-nums text-foreground">
+          {t(`${figure(words)} 字 · ${figure(characters)} 字符`,
+            `${figure(words)} words · ${figure(characters)} characters`)}</Text>
+      </View>
+      <View class="my-1 h-px bg-border" />
+    </If>
     <Check id="focus" label={named('focus')} on={w.focus()} change={() => run(w, 'focus')} />
     <Check id="typewriter" label={named('typewriter')} on={w.typewriter()} change={() => run(w, 'typewriter')} />
   </View> }; function Chooser() {

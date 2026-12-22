@@ -545,16 +545,20 @@ function TitleInput() { const doc = w.active(), own = doc.title(), value = signa
 function MenuButton() { let menu: ViewRef | undefined
   return <Tool plain icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
     view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
-} // What floats in the window's lower corners is a small capsule of glass: the page shows through it, blurred. Its ink
-// is quiet and always whole, since fainter words could not be read; its edge and shadow come with the pointer or the
-// keyboard.
-const glass = `absolute bottom-3 h-8 flex-row items-center rounded-full border border-transparent bg-background/60
-  ${settle} hover:border-border/50 hover:shadow-sm focus-within:border-border/50 focus-within:shadow-sm`
-const frost = { backdropFilter: 'blur(14px)' }
+} // What floats in the window's lower corners is a small capsule of glass, there to be seen at rest as well: the page
+// shows through it blurred, light lies on its upper edge, a fine line runs round it and a soft shadow lifts it. It is
+// drawn alike on every system.
+const glass = `absolute bottom-3 h-8 flex-row items-center rounded-full border border-foreground/12 bg-card/50 ${settle}`
+const frost = () => { const dark = look() === 'dark'
+  return { backdropFilter: 'blur(18px) saturate(1.7)', backgroundImage: dark ?
+    'linear-gradient(180deg, rgba(255,255,255,0.13), rgba(255,255,255,0.03) 55%, rgba(255,255,255,0.06))' :
+    'linear-gradient(180deg, rgba(255,255,255,0.75), rgba(255,255,255,0.05) 55%, rgba(255,255,255,0.35))',
+  boxShadow: dark ? '0 4px 14px rgba(0,0,0,0.45), 0 1px 3px rgba(0,0,0,0.35)' :
+    '0 4px 14px rgba(37,40,45,0.13), 0 1px 3px rgba(37,40,45,0.10)' } }
 // At the lower left: the switch of the files, the outline's, the source's and Preferences. Focus puts them away.
 function Dock() {
   return <If when={!w.focus()}>
-    <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost}
+    <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost()}
       class={glass + ' left-3 px-0.5'}>
       <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} />
       <Do plain id="outline" icon="indent" on={w.outlineShown()} />
@@ -601,7 +605,7 @@ function Header() { const doc = () => w.active()
 // in the middle it says so, and a press on its name turns it off.
 function Status() {
   const words = () => w.active().index()?.words ?? 0
-  return <View testID="status" style={frost} class={`${glass} right-3 shrink-0
+  return <View testID="status" style={frost()} class={`${glass} right-3 shrink-0
     ${w.focus() ? 'opacity-0 hover:opacity-100 focus-within:opacity-100' : ''}`}>
     <If when={w.typewriter()}>
       <View testID="typewriter-badge" role="button" accessibilityLabel={t('关闭打字机模式', 'Turn Off Typewriter Mode')}
