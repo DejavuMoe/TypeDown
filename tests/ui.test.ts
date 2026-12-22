@@ -1306,8 +1306,9 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     await app.press('id:open-folder')
     await app.waitFor('id:folder-panel')
     expect(app.texts()).toContain('选择工作文件夹')
-    // The places come a moment after the panel, once the disk has been asked for them.
+    // The places and the path come a moment after the panel, each once the disk has answered, in either order.
     await app.waitFor('id:place-home')
+    await app.waitFor('id:crumb-0')
     for (const id of ['place-home', 'folder-up', 'crumbs', 'folder-list', 'folder-new', 'folder-cancel', 'folder-choose']) {
       expect(app.shows('id:' + id)).toBe(true)
     }

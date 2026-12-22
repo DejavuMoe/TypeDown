@@ -11,110 +11,51 @@ permissions:
   contents: read
 
 jobs:
-  # The lanes of CI, side by side on each host. The package lane alone uploads; the release waits for every lane.
-  build:
-    name: ${{ matrix.lane }} (${{ matrix.host }})
-    runs-on: ${{ matrix.host }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [check, native, bench, package]
-        host: [macos-15, windows-2025, ubuntu-24.04]
+  # CI has tested and packaged this commit on master. The release takes the files that run kept and builds nothing.
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '24.22.1'
-      - uses: dtolnay/rust-toolchain@stable
-        if: matrix.lane == 'package'
-      - name: Cache Cargo dependencies and targets
-        if: matrix.lane == 'package'
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin
-            target
-          key: cargo-${{ runner.os }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json') }}
-          restore-keys: cargo-${{ runner.os }}-
-      - name: Cache NSH releases
-        uses: actions/cache@v6
-        with:
-          path: |
-            .tools/nsh
-            .tools/targets
-          key: nsh-${{ runner.os }}-${{ hashFiles('scripts/nsh-release.json') }}
-      - name: Install Linux host dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-4-1 libvulkan1 xvfb xauth fonts-noto-cjk lld
-      - name: Check source
-        if: matrix.lane == 'check'
-        run: node scripts/nsh.mjs check
-      - name: Native UI tests on Linux
-        if: matrix.lane == 'native' && runner.os == 'Linux'
-        run: xvfb-run -a node scripts/nsh.mjs native
-      - name: Native UI tests
-        if: matrix.lane == 'native' && runner.os != 'Linux'
-        run: node scripts/nsh.mjs native
-      - name: Release tests
-        if: matrix.lane == 'bench'
-        run: node scripts/nsh.mjs test tests --release
-      - name: Release benchmark
-        if: matrix.lane == 'bench'
-        run: node scripts/nsh.mjs test bench --release
-      - name: Package desktop app
-        if: matrix.lane == 'package'
-        run: node scripts/nsh.mjs package
-      # The archive NSH names for the version, system and processor is what a person downloads and what an
-      # installed TypeDown updates from: one file for both.
-      - name: Collect the archive
-        if: matrix.lane == 'package'
+      # Only a push to this repository's master counts: a pull request's run has the same workflow and other code.
+      - name: Find the CI run of this commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          [ "$(node -p "require('./nsh.json').version")" = "$version" ] || { echo "The tag is not nsh.json's version"; exit 1; }
-          cp dist/*/TypeDown-"$version"-*-*.* .
-          ls -l TypeDown-"$version"-*
-      - name: Build the Windows installer
-        if: matrix.lane == 'package' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          if (Test-Path $iscc) {
-            & $iscc (Resolve-Path dist/windows/TypeDown.iss)
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $installer = Get-ChildItem dist/windows -Filter 'TypeDown-setup.exe' -Recurse | Select-Object -First 1
-            if (-not $installer) { throw 'Inno Setup completed without TypeDown-setup.exe' }
-            $version = '${{ github.ref_name }}'.TrimStart('v')
-            Copy-Item $installer.FullName "TypeDown-$version-windows-x86_64-setup.exe"
-          }
-      - uses: actions/upload-artifact@v7
-        if: matrix.lane == 'package'
-        with:
-          name: ${{ matrix.host }}
-          path: TypeDown-*
-          if-no-files-found: error
-
-  publish:
-    name: Publish GitHub Release
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24.22.1'
+          [ "$(node -p "require('./nsh.json').version")" = "$version" ] || { echo "::error::The tag is not nsh.json's version"; exit 1; }
+          commit="$(git rev-parse HEAD)"
+          run="$(gh run list --workflow ci.yml --branch master --event push --commit "$commit" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          [ -n "$run" ] || { echo "::error::CI has not passed on master for $commit: wait for it, then rerun this job"; exit 1; }
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         with:
+          run-id: ${{ steps.ci.outputs.run }}
+          github-token: ${{ github.token }}
+          pattern: release-*
           path: artifacts
           merge-multiple: true
+      - name: Check that every system is there
+        working-directory: artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          ls -l
+          for file in macos-*.tar.gz windows-x86_64.zip windows-x86_64-setup.exe linux-*.tar.gz; do
+            compgen -G "TypeDown-$version-$file" > /dev/null || { echo "::error::Missing TypeDown-$version-$file"; exit 1; }
+          done
+          [ "$(find . -type f | wc -l)" = 4 ] || { echo "::error::Expected four files"; exit 1; }
       # What installed apps read: the versions' archives with their sizes and SHA-256, signed with the key whose
       # public half is in nsh.json. The key is a secret of this repository; a fork without it publishes the
       # archives alone, and its apps find no update.
@@ -131,7 +72,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          find . -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
           cat SHA256SUMS.txt
           echo "notes=release/${GITHUB_REF_NAME#v}.md" >> "$GITHUB_ENV"
       - name: Publish release and assets
