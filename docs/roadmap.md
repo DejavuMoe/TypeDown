@@ -2,6 +2,12 @@
 
 这是 `0.1.19`（build 20）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
 
+## 下一版（未发布）
+
+| 项目 | 说明 |
+| --- | --- |
+| 自定义字体（[#6](https://github.com/DejavuMoe/TypeDown/issues/6)） | 换到预设再换回「自定义」，之前填的字体还在，重启后也在；正文与代码各记一份 |
+
 ## 0.1.19 新增
 
 | 项目 | 说明 |

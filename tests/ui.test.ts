@@ -293,6 +293,30 @@ test('the theme gallery offers four papers, and each paints its own ground on th
   expect(String(app.viewStyle('id:shell')?.backgroundColor)).toMatch(/^#fbf8f1ff$/i)
 })
 
+test('a font list typed in comes back with Custom after a preset, as it was left in the field', async () => {
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
+    storage: { preferences: JSON.stringify({ bodyFont: 'Lora, serif' }) } })
+  await app.waitFor('id:shell')
+  const saved = () => JSON.parse(app.storage().preferences ?? '{}')
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-appearance')
+  await app.waitFor('id:font-body-input')
+  await app.press('id:font-body-default')
+  await app.waitFor('id:font-body-input', { state: 'gone' })
+  await app.waitUntil(() => saved().bodyFont === '')
+  await app.press('id:font-body-custom')
+  await app.waitFor('id:font-body-input')
+  await app.waitUntil(() => saved().bodyFont === 'Lora, serif')
+  // What is in the field when a preset is pressed counts as typed, without Return.
+  await app.type('id:font-body-input', ', Charter')
+  await app.press('id:font-body-system')
+  await app.waitUntil(() => saved().bodyFont === 'system-ui, sans-serif')
+  await app.press('id:font-body-custom')
+  await app.waitUntil(() => saved().bodyFont === 'Lora, serif, Charter')
+  expect(app.value('id:font-body-input')).toBe('Lora, serif, Charter')
+})
+
 test('Preferences keep every control of the right column on one grid, and the shortcuts list only what has keys', async () => {
   const app = await launch()
   await app.press('id:do-settings')
