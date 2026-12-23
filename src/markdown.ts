@@ -434,7 +434,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
       .join('\n\n')
     const { mask, restore } = tokens(); function encode(n: Node, table = false): Node {
       const text = table ? n.text?.replace(/\n/g, ' ') : n.text
-      if (text != null) return isCode(n) ? { ...n, text: n.text!.replace(edge, mask) } : { ...n, text: shield(text, mask, true) }
+      if (text != null)
+        return { ...n, text: isCode(n) ? n.text!.replace(edge, mask) : shield(text, mask, true) }
       // A formula is set aside whole, so nothing in its TeX is escaped as Markdown.
       if (n.type === 'mathInline') return { type: 'text', text: mask(`$${String(n.attrs?.tex ?? '')
         .replace(/\s*\n\s*/g, ' ')}$`), ...(n.marks?.length ? { marks: n.marks } : {}) }
