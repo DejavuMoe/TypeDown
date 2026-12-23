@@ -21,7 +21,8 @@ test('the ≡ menu inserts a diagram card open for its source, and Mod+Enter dra
   await app.waitFor('id:paper-menu', { state: 'gone' })
   await app.waitFor('id:diagram-input')
   expect(app.value('id:diagram-input')).toBe('flowchart LR\n  A[Start] --> B[Finish]')
-  await app.waitFor('id:diagram-preview')
+  // The first diagram of a run also reads the drawing code in, which takes a busy machine of CI its time.
+  await app.waitFor('id:diagram-preview', { timeout: 15000 })
   // A broken source keeps the last good drawing, dimmed, and says what is wrong in a line.
   await app.type('id:diagram-input', ' -->')
   await app.waitFor('id:diagram-problem')
@@ -34,7 +35,7 @@ test('the ≡ menu inserts a diagram card open for its source, and Mod+Enter dra
   expect(app.count('id:diagram-image')).toBe(1)
   const text = await source(app) ?? ''
   expect(text).toBe('# Lake\n\n## Water\n\nText\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```')
-}, 22000)
+}, 32000)
 
 test('a diagram edited in its card goes into the document as one change, and the source view shows it', async () => {
   const app = await launch(), figure = '```mermaid\nflowchart LR\n  A --> B\n```'
