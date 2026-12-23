@@ -620,10 +620,10 @@ function slides(pane: () => number) {
     if (files > 0) from(side, -next.wide)
     // From beside ≡ to the end of the files' bar, and back.
     if (files) from(knob, files * (76 + (chrome.custom() ? 0 : titleBar().left) - next.wide)) })
-} // The bar over the page. At the left the menu and the files' switch while the files are away; in the middle the document's name, which a
-// press lets be typed over; at the right nothing but the window's buttons, the system's or, in a frame the app draws,
-// its own. The name is centered on the page, not on what the buttons leave of the bar: the space beside the name on
-// their side is that much narrower, and gives way first when the bar is short.
+} // The bar over the page. At the left the menu and the files' switch while the files are away; in the middle the
+// document's name, which a press lets be typed over; at the right nothing but the window's buttons, the system's or,
+// in a frame the app draws, its own. The name is centered on the page, not on what the buttons leave of the bar: the
+// space beside the name on their side is that much narrower, and gives way first when the bar is short.
 function Header() { const doc = () => w.active()
   const where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
   const right = () => chrome.custom() ? CONTROLS : titleBar().right, left = () => chrome.custom() ? 0 : titleBar().left
@@ -643,8 +643,8 @@ function Header() { const doc = () => w.active()
         accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
         onPress={() => w.renaming.set(true)} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
           at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
-        style={{ transform: page.transform }} class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row items-center justify-center gap-2 rounded-lg
-          px-3 ${settle} hover:bg-accent/70 ${ring}`}>
+        style={{ transform: page.transform }} class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row
+          items-center justify-center gap-2 rounded-lg px-3 ${settle} hover:bg-accent/70 ${ring}`}>
         <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
           {doc().title()}</Text>
         <Dot doc={doc()} id="dirty" />

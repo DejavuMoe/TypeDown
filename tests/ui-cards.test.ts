@@ -1,7 +1,7 @@
 // What draws as a card in the page and opens for its source: diagrams, formulas, footnotes, front matter and HTML.
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { expect, test } from 'nsh/test'
-import { box, launch, source, taken, undo } from './kit'
+import { box, launch, once, source, taken, undo } from './kit'
 
 test('the ≡ menu inserts a diagram card open for its source, and Mod+Enter draws it', async () => {
   const app = await launch()
@@ -204,7 +204,7 @@ test('front matter is one field on a paper box, read and typed in alike, and sta
   expect(await source(app)).toBe(`${head}\n\nBody`)
   await app.keyboard.press('mod+/')
   await app.waitFor('id:frontmatter-input')
-  await app.type('id:frontmatter-input', '\nauthor: 我')
+  await once(() => app.type('id:frontmatter-input', '\nauthor: 我'))
   await app.waitUntil(focused)
   // Escape closes the field and keeps what was typed in the document. (A press on the text below does not take the
   // focus from the field on every test host, so the closing key is used here.)
