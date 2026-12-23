@@ -9,7 +9,7 @@ import { cancelReach, gliding, restoreScroll, type Run } from './analysis'
 import { chrome, framed } from './chrome'
 import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono, monoFont, prefs, rowOf, run,
-  slashMatches, t, windows } from './commands'
+  slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
@@ -439,8 +439,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       reading(starts[end ? first + Math.floor((last - first) * 0.85) : Math.min(last, first + 2)]) }
     // The source of a page is set as the page is, in its face, size and leading, and only its code in the code face.
     // The marks of Markdown are quiet in it and a heading's words bold: read again a moment after the text changed,
-    // and carried along with it by the editor until then. A plain text file is all code and has no marks:
-    // NSH colors it, but not on Windows, whose runner leaves that out.
+    // and carried along with it by the editor until then. A plain text file is all code and has no marks.
+    // Only that one names its language: an editor with one loads NSH's own colors, whatever `highlighting` says.
     const plain = tab.plain(), read = signal(view.text), size = () => prefs().fontSize - (plain ? 2 : 0)
     const drawn = computed(() => plain ? [] : sourceMarks(read(), { fontFamily: monoFont(), fontSize: size() - 2 }))
     let redraw: ReturnType<typeof setTimeout>
@@ -448,8 +448,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     return <View class="flex-1 bg-background" onAuxClick={aside}>
       <Editor testID="source" autoFocus={!w.held()} decorations={drawn()}
         accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
-        language={plain ? basename(tab.path()) : "markdown"} lineNumbers={plain} folding={false} softWrap
-        highlighting={plain && !windows}
+        language={plain ? basename(tab.path()) : undefined} lineNumbers={plain} folding={false} softWrap
         autoClose={false} tabSize={2} activeLine={false} indentGuides={false}
         fontFamily={plain ? monoFont() : bodyFont()} fontSize={size()}
         lineHeight={Math.round(prefs().fontSize * (plain ? 1.5 : prefs().lineHeight))}
