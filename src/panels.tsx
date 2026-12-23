@@ -334,7 +334,8 @@ function Files() {
           list, so the first row of a folder opened again was missing for a third of a second. */}
         <Tree testID="tree" ref={node => { tree = node }} items={w.tree()}
           onLayout={e => { span.set(e.bounds.size.width); ready.set(true) }} selected={w.chosen()}
-          onSelectedChange={({ selected }) => w.chosen.set(selected)} accessibilityLabel={t('文件', 'Files')}
+          onSelectedChange={({ selected }) => w.chosen.set(selected)}
+          expanded={w.expanded()} onExpandedChange={e => w.expand(e.expanded)} accessibilityLabel={t('文件', 'Files')}
           itemClass={entry} class="flex-1" listClass="gap-0.5 px-2 pb-2"
           empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
             {prefs().showAllFiles ? t('这个文件夹是空的。', 'This folder is empty.') :

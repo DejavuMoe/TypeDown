@@ -197,8 +197,8 @@ function release(view?: Mode) {
     deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump, place, carryPlaces, comeBack,
     checkpoint, hibernate, shifted, asleep: () => asleep, plain, dispose })
 }; export const home = () => { try { return homedir() || '/' } catch { return '/' } }
-const paths = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter(v => typeof v === 'string' && isAbsolute(v)).slice(0, 32) : []
+const paths = (value: unknown, most = 32): string[] =>
+  Array.isArray(value) ? value.filter(v => typeof v === 'string' && isAbsolute(v)).slice(0, most) : []
 const parse = (json: string | null) => { try { return JSON.parse(json || '{}') ?? {} } catch { return {} } }
 const unescape = (text: string) => { try { return decodeURIComponent(text) } catch { return text } }
 // Whether a path is the entry itself or lies inside it. Only Windows reads a backslash as a separator.
@@ -221,6 +221,8 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
   const toast = signal<{ text: string; warning: boolean }>(), versions = signal<Version[]>([])
   const closed = signal<string[]>([]); const folder = signal(''), folders = signal(new Map<string, Entry[]>())
   const recentFolders = signal<string[]>([]), chosen = signal<string | null>(null), revealed = signal('')
+  // The folders of the tree that stand open, which are open again the next time.
+  const expanded = signal<string[]>([])
   const comparison = signal<{ before: string; after: string; label: string }>()
   const confirmDialog = signal<Ask>(), problem = signal(''), menuState = signal<MenuState>()
   // Why the disk refused the name typed in the tree, shown under the folder's name until it is typed again.
@@ -290,7 +292,8 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
   const present = async (list: string[]) => (await Promise.all(list.map(async path =>
     await exists(path).catch(() => true) ? [path] : []))).flat()
   function forget(path: string) { const keep = (list: string[]) => list.filter(p => !under(p, path))
-    batch(() => { recent.update(keep); closed.update(keep); recentFolders.update(keep) }); remember()
+    batch(() => { recent.update(keep); closed.update(keep); recentFolders.update(keep); expanded.update(keep) })
+    remember()
   } async function start() { try {
       const [raw, saved] = await Promise.all([Storage.getItem('preferences'), Storage.getItem('workspace')])
       const session = parse(saved), drafts = await listRecoveries(); loadPreferences(raw)
@@ -301,7 +304,8 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
         present(paths(session.paths))])
       batch(() => { recent.set(files); recentFolders.set(places) }); let orphans = 0
       // The folder comes back listed, as it was when chosen, while the documents open.
-      if (root[0] && await isFolder(root[0]).catch(() => false)) { folder.set(root[0]); invoke(() => browse(root[0])) }
+      if (root[0] && await isFolder(root[0]).catch(() => false)) { folder.set(root[0]); invoke(() => browse(root[0]))
+        invoke(() => unfold(paths(session.expanded, 256))) }
       for (const d of [...drafts].reverse()) {
         // A draft whose file is gone stays as an untitled one. No conflict is claimed with a file that is gone.
         const lost = !!d.path && !(await present([d.path])).length, named = !lost && !byPath(d.path)
@@ -323,7 +327,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
       if (ready()) rememberTimer = setTimeout(() => invoke(() => remember(true)), 300); return Promise.resolve()
     }; const data = JSON.stringify({ paths: tabs().map(tab => tab.path()).filter(Boolean),
       active: active().path(), activeId: active().id, folder: folder(), recent: recent(),
-      folders: recentFolders() })
+      folders: recentFolders(), expanded: expanded() })
     return sessionWrites = sessionWrites.catch(() => {}).then(() => Storage.setItem('workspace', data))
   }; function record(path: string) {
     recent.update(list => [path, ...list.filter(p => p !== path)].slice(0, 20)); remember()
@@ -377,7 +381,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
       ...list.length < 1000 ? [] : [{ id: dir + '\0', label: more, disabled: true }]]
     made.set(dir, { list, kids, key, rows }); return rows
   }; const tree = () => folder() ? items(folder()) : []; function closeFolder() { rootRequest++; made.clear()
-    batch(() => { folder.set(''); folders.set(new Map()); chosen.set(null); naming.set(undefined)
+    batch(() => { folder.set(''); folders.set(new Map()); expanded.set([]); chosen.set(null); naming.set(undefined)
       namingProblem.set('') }); remember()
   } // Leaving the folder takes its documents along: those as they are on disk close without a word, and one with
   // edits asks first, as closing it does. A question left unanswered keeps the folder open.
@@ -396,7 +400,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     // Listed again and found as it was, a folder keeps its rows.
     const known = folders().get(dir); if (!root && known && sameList(known, list)) return ahead(known, request)
     batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list))
-      if (root) naming.set(undefined)
+      if (root) { naming.set(undefined); expanded.set([]) }
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
     remember(); ahead(list, request).catch(() => {}) }
   // The folders just listed are read one level on, so a folder shows its rows the moment it is opened and no
@@ -407,6 +411,17 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
       try { found.set(e.path, await listFolder(e.path, 1000, prefs().showHidden, prefs().showAllFiles, madeFolders))
       } catch { /* Gone or closed to us: it is read when it is opened. */ } }
     if (request === rootRequest && found.size) folders.set(new Map([...found, ...folders()])) }
+  // The folders that stood open are listed and opened again, a few at a time. One that is gone since, or whose disk is
+  // away, stays shut and says nothing, and what the user opened or shut meanwhile is kept.
+  async function unfold(list: string[]) { const root = folder(), inside = list.filter(p => p !== root && under(p, root))
+    while (inside.length) { const found = new Map<string, Entry[]>(), some = inside.splice(0, 8)
+      await Promise.all(some.map(async dir => { try { if (await isFolder(dir)) found.set(dir,
+        await listFolder(dir, 1000, prefs().showHidden, prefs().showAllFiles, madeFolders)) } catch { /* Gone. */ } }))
+      if (folder() !== root) return
+      batch(() => { folders.set(new Map([...found, ...folders()]))
+        expanded.update(all => [...new Set([...all, ...some.filter(dir => found.has(dir))])]) }) }
+    remember()
+  } function expand(list: string[]) { expanded.set(list); remember() }
   // The tree lists again what it shows, once Preferences changed which folders it keeps out.
   function rescan() { for (const dir of folders().keys()) invoke(() => browse(dir)) }
   // Text files other than Markdown, and folders without Markdown, join the tree or leave it.
@@ -738,13 +753,15 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     } finally { renaming.set(false) }
   } async function moved(from: string, to: string, directory: boolean) {
     const swap = (path: string) => under(path, from) ? to + path.slice(from.length) : path
+    const opened = expanded().filter(path => under(path, from)).map(swap)
     for (const tab of tabs().filter(tab => under(tab.path(), from))) { const next = swap(tab.path())
       owner(tab.mode())?.doc.setPath(next); tab.path.set(next); if (tab.dirty()) invoke(() => tab.checkpoint()) }
     batch(() => { for (const list of [recent, closed, recentFolders]) list.update(all => all.map(swap))
+      expanded.update(all => all.filter(path => !under(path, from)))
       folders.set(new Map([...folders()].filter(([dir]) => !under(dir, from)))) })
     invoke(() => carry(from, to, directory))
     if (folders().has(parentPath(to)) || folder() && under(parentPath(to), folder())) await browse(parentPath(to))
-    batch(() => { chosen.set(to); revealed.set(to) }); remember()
+    await unfold(opened); batch(() => { chosen.set(to); revealed.set(to) }); remember()
   } // A link followed from the page: a web or mail address opens in the system's browser while Preferences allow
   // it, a Markdown file beside the document opens here and a heading of the page is glided to. Anything else is
   // shown under the pointer, to be copied.
@@ -817,8 +834,8 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     v.ref?.scrollToPosition(pos, { block: 'center', animated: true }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
-    tree, recentFolders, chosen, revealed, confirmDialog, problem, menuState, versions, comparison, ready, finder,
-    naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start, newTab: () => add(createTab(), false),
+    tree, recentFolders, chosen, revealed, expanded, expand, confirmDialog, problem, menuState, versions, comparison,
+    ready, finder, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start, newTab: () => add(createTab(), false),
     activate, cycle, goHeading, back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFolder, closeFolder, leaveFolder, chooseFolder,
