@@ -10,7 +10,7 @@ const cases = [
   ['Safari, Mac', 'macos', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15'],
   ['Firefox, Mac', 'macos', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:148.0) Gecko/20100101 Firefox/148.0'],
   ['Chrome, Apple silicon', 'macos', `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${web} ${chrome} Safari/537.36`, 0, { architecture: 'arm' }],
-  ['Chrome, Intel Mac', '', `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${web} ${chrome} Safari/537.36`, 0, { architecture: 'x86' }],
+  ['Chrome, Intel Mac', 'intel', `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${web} ${chrome} Safari/537.36`, 0, { architecture: 'x86' }],
   ['Chrome, Linux', 'linux', `Mozilla/5.0 (X11; Linux x86_64) ${web} ${chrome} Safari/537.36`],
   ['Firefox, Ubuntu', 'linux', 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0'],
   ['Chrome, Linux on Arm', '', `Mozilla/5.0 (X11; Linux x86_64) ${web} ${chrome} Safari/537.36`, 0, { architecture: 'arm' }],

@@ -70,6 +70,7 @@
   "windows": "Windows, installer",
   "portable": "Windows, portable",
   "macos": "macOS, Apple silicon",
+  "intel": "macOS, Intel",
   "linux": "Linux x64, GTK 4",
   "appimage": "Linux x64, AppImage",
   "deb": "Linux x64, deb",

@@ -54,9 +54,12 @@ jobs:
           path: |
             .nsh/rust/.built
             target/runner/nsh-app--*
+            target/*/runner/nsh-app--*
           key: runner-${{ runner.os }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json', 'scripts/nsh.mjs', 'scripts/cargo.mjs') }}
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.lane == 'package' && runner.os != 'Linux'
+        with:
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin' || '' }}
       - name: Cache Cargo dependencies and targets
         if: matrix.lane == 'package' && runner.os != 'Linux' && steps.runner.outputs.cache-hit != 'true'
         uses: actions/cache@v6
@@ -101,6 +104,10 @@ jobs:
       - name: Package desktop app
         if: matrix.lane == 'package'
         run: node scripts/nsh.mjs package
+      # The same machine packages for the Macs with an Intel processor, so no scarcer one is waited for.
+      - name: Package for Intel Macs
+        if: matrix.lane == 'package' && runner.os == 'macOS'
+        run: node scripts/nsh.mjs package macos --arch x86_64
       # A push to master keeps what it packaged: the release of this commit publishes these very files, so nothing
       # is built or tested twice. The archive NSH names for the version, system and processor is what a person
       # downloads and what an installed TypeDown updates from: one file for both. Linux has an AppImage and a Debian package as well.
