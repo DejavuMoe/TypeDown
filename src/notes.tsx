@@ -64,18 +64,17 @@ export function plainNotes(nodes: Node[]): Node[] {
         content: source ? [{ type: 'text', text: source }] : [] } }
     return n.content ? { ...n, content: n.content.map(plain) } : n })
 }
-// The note or the first reference of a label, and where it is.
-export function findNote(doc: Node, label: string) { let pos = 0
-  for (const n of doc.content ?? []) { if (n.type === 'footnoteDef' && n.attrs?.label === label)
-    return { pos, text: String(n.attrs?.text ?? '') }; pos += sizeOf(n) }
-}
-export function findReference(doc: Node, label: string) { let found: number | undefined
+// The note or the first reference of a label, and where it is, in a list or a quote too.
+function seek(doc: Node, type: string, label: string) { let found: { pos: number; node: Node } | undefined
   const walk = (nodes: Node[], start: number) => { let pos = start
-    for (const n of nodes) { if (found != null) return
-      if (n.type === 'footnoteRef' && n.attrs?.label === label) { found = pos; return }
+    for (const n of nodes) { if (found) return
+      if (n.type === type && n.attrs?.label === label) { found = { pos, node: n }; return }
       if (n.content) walk(n.content, pos + 1); pos += sizeOf(n) } }
   walk(doc.content ?? [], 0); return found
 }
+export function findNote(doc: Node, label: string) { const found = seek(doc, 'footnoteDef', label)
+  return found && { pos: found.pos, text: String(found.node.attrs?.text ?? '') } }
+export const findReference = (doc: Node, label: string) => seek(doc, 'footnoteRef', label)?.pos
 // The note a reference glided to lights up for a moment, by its document's key and its label.
 const lit = signal(''); let dim: ReturnType<typeof setTimeout> | undefined
 function light(key: string, label: string) {

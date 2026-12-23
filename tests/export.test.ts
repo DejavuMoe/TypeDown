@@ -147,6 +147,9 @@ test('footnotes export as linked raised labels and notes with a way back, and me
   for (const part of ['title: 札记', '[1]', '[note]', '1.', 'PC 版', '粗体', '第二行', 'note.', '代码'])
     expect(drawn.includes(part)).toBe(true)
   expect(drawn.includes('[^1]')).toBe(false)
+  // A note inside a quote is a row of the quote, and the line above the notes of the page is not its.
+  const quoted = renderHtml(snapshotNodes('> A[^1]\n>\n> [^1]: b\n\n[^2]: c'), 'T')
+  expect(quoted).toMatch(/<blockquote>.*<div class="footnote" id="fn-1">.*<\/blockquote>\s*<div class="footnote first" id="fn-2">/s)
   // Lines of a note run together, with no space where Chinese meets Chinese.
   expect(noteContent('半径，\n    误差 and\n    more').map(n => n.text).join('')).toBe('半径，误差 and more')
 })
