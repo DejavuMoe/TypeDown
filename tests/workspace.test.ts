@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
-import { join, resolve } from 'path'
+import { dirname, join, resolve } from 'path'
 import { pathToFileURL } from 'url'
 import { afterEach, beforeEach, expect, test } from 'nsh/test'
 import { Storage } from 'nsh'
@@ -209,6 +209,39 @@ test('searching again keeps the selected match, and replacing one moves on to th
   expect(tab.editor()!.selection).toMatchObject({ anchor: 15, head: 19 })
   f.replace(false)
   expect([f.current(), tab.snapshot()]).toEqual([0, 'Lake\n\nSea and Sea\n'])
+})
+
+test('folders that stood open in the tree are open again, and follow a rename', async () => {
+  const deep = join(root, 'a', 'b'), other = join(root, 'c')
+  await mkdir(deep, { recursive: true })
+  await mkdir(other)
+  for (const dir of [deep, other]) await writeFile(join(dir, 'note.md'), '')
+  await w.start()
+  w.chooseFolder(root)
+  await until(() => w.folder() === root)
+  w.expand([join(root, 'a'), deep, other])
+  await until(async () => (await session()).expanded?.length === 3)
+  // One of them goes away while TypeDown is closed, and one outside the folder is nobody's.
+  await remove(other)
+  await Storage.setItem('workspace', JSON.stringify({ ...await session(),
+    expanded: [join(root, 'a'), deep, other, dirname(root)] }))
+  const next = createWorkspace()
+  await next.start()
+  await until(() => next.expanded().length === 2)
+  expect(next.expanded()).toEqual([join(root, 'a'), deep])
+  const rows = () => next.tree()[0].children?.[0]
+  await until(() => rows()?.children?.length)
+  expect([rows()?.label, rows()?.children?.map(item => item.label)]).toEqual(['b', ['note.md']])
+  // A folder that is renamed stays open under its new name, with those in it.
+  const renamed = next.rename({ path: join(root, 'a'), directory: true })
+  await next.answer('primary', 'z')
+  await renamed
+  expect(next.expanded()).toEqual([join(root, 'z'), join(root, 'z', 'b')])
+  expect(rows()?.children?.map(item => item.label)).toEqual(['note.md'])
+  // Another folder starts shut, and leaving one forgets what stood open in it.
+  next.closeFolder()
+  expect(next.expanded()).toEqual([])
+  for (const tab of next.tabs()) tab.dispose()
 })
 
 test('restoration prefers unsaved content and opens an independent untitled draft', async () => {

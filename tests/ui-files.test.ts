@@ -337,6 +337,22 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     expect([app.dialogs().length, app.menu()]).toEqual([0, null])
   }), 60000)
 
+test('a folder that stood open in the tree is open again after a restart', async () =>
+  inFolder({ '归档/旧稿.md': '', '山湖.md': '' }, async root => {
+    const storage = { workspace: JSON.stringify({ paths: [], folder: root, folders: [root] }) }
+    const app = await launch({ storage })
+    await app.press('id:file-归档')
+    await app.waitFor('id:file-旧稿.md')
+    await app.waitUntil(() => JSON.parse(app.storage().workspace ?? '{}').expanded?.length === 1)
+    const kept = app.storage()
+    const again = await launch({ storage: kept })
+    await again.waitFor('id:file-旧稿.md')
+    // Shut by hand, it stays shut.
+    await again.press('id:file-归档')
+    await again.waitFor('id:file-旧稿.md', { state: 'gone' })
+    await again.waitUntil(() => JSON.parse(again.storage().workspace ?? '{}').expanded?.length === 0)
+  }), 60000)
+
 test('a file is opened by itself from a folder that is not opened with it, and the page has the keys', async () =>
   inFolder(async root => {
     await mkdir(join(root, '归档'))
