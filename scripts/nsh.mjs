@@ -339,9 +339,9 @@ function stripWindows() {
 const MIRROR = 'https://typedown.wz.io/download'
 // Check the effective manifest in the finished application, including NSH's
 // defaults. A new capability or a change in defaults needs explicit review.
-function verifyPackage(platform) {
+function verifyPackage(platform, folder = platform) {
   const app = platform === 'macos' ? 'TypeDown.app/Contents/Resources' : 'TypeDown'
-  const manifest = resolve('dist', platform, app, 'nsh/capabilities.json')
+  const manifest = resolve('dist', folder, app, 'nsh/capabilities.json')
   // Pictures on the web are fetched with GET over HTTP(S) only, and only web and mail links leave the app.
   deepStrictEqual(JSON.parse(readFileSync(manifest, 'utf8')), {
     network: { hosts: [], http: [{ host: '*', methods: ['GET'], schemes: ['http', 'https'] }] },
@@ -354,7 +354,7 @@ function verifyPackage(platform) {
   // signed. The app's code cannot name another source, and a fork that ships its own releases changes both here and
   // in nsh.json.
   const { version, build } = JSON.parse(readFileSync('nsh.json', 'utf8'))
-  deepStrictEqual(JSON.parse(readFileSync(resolve('dist', platform, app, 'nsh/assets/nsh-updater.json'), 'utf8')), {
+  deepStrictEqual(JSON.parse(readFileSync(resolve('dist', folder, app, 'nsh/assets/nsh-updater.json'), 'utf8')), {
     id: 'com.packr2.typedown', version, name: 'TypeDown', github: 'DejavuMoe/TypeDown',
     publicKey: 'ZuVGFtGG9K4oW5zUwuAy9sv3Pue9LCQDX8MSqYmv904=', build,
     channels: { mirror: MIRROR + '/latest.json' },
@@ -362,15 +362,15 @@ function verifyPackage(platform) {
 }
 // The archive an installed TypeDown updates from is named by NSH for its version and platform. On Windows it is the
 // portable ZIP itself, as packed and verified above, so one file serves a download by hand and an update.
-function updateArchive(platform) {
+function updateArchive(platform, folder = platform) {
   const { version } = JSON.parse(readFileSync('nsh.json', 'utf8'))
-  const found = readdirSync(resolve('dist', platform)).filter(name => name.startsWith(`TypeDown-${version}-${platform}-`) &&
+  const found = readdirSync(resolve('dist', folder)).filter(name => name.startsWith(`TypeDown-${version}-${platform}-`) &&
     !/\.(?:AppImage(?:\.zsync)?|deb)$/.test(name))
   if (found.length !== 1) throw Error(`Expected one update archive for ${platform}, found ${found.length}`)
   if (platform === 'windows') cpSync(resolve('dist/windows/TypeDown.zip'), resolve('dist/windows', found[0]))
   console.log(`Update archive: ${found[0]}`)
 }
-// The signed manifest of a release, from the archives of the three systems in one folder: `latest.json`, its
+// The signed manifest of a release, from the archives of the three systems (two of macOS) in one folder: `latest.json`, its
 // signature and the notes in Chinese, written beside them. The notes are `release/<version>.md` and
 // `release/<version>.zh.md`. The key is the file NSH_UPDATER_KEY names, or its contents in that variable, and it
 // is written nowhere but a file of its own that is removed again. With a folder of the release before, a patch from
@@ -382,8 +382,8 @@ function manifest(folder, mirror, previous) {
     throw Error('Usage: NSH_UPDATER_KEY=<key or its file> nsh.mjs manifest <folder> <mirror folder> [<previous folder>]')
   const notes = [`release/${version}.md`, `release/${version}.zh.md`]
   for (const file of notes) if (!existsSync(file) || !readFileSync(file, 'utf8').trim()) throw Error(`Write ${file} first`)
-  const archives = ['macos', 'windows', 'linux'].map(system => {
-    const found = readdirSync(folder).filter(name => name.startsWith(`TypeDown-${version}-${system}-`) &&
+  const archives = ['macos-aarch64', 'macos-x86_64', 'windows-x86_64', 'linux-x86_64'].map(system => {
+    const found = readdirSync(folder).filter(name => name.startsWith(`TypeDown-${version}-${system}.`) &&
       /\.(?:zip|tar\.gz)$/.test(name))
     if (found.length !== 1) throw Error(`Expected one ${system} archive of ${version} in ${folder}, found ${found.length}`)
     return resolve(folder, found[0])
@@ -407,9 +407,9 @@ function manifest(folder, mirror, previous) {
     if (!existsSync(resolve(out, name))) throw Error(`The manifest was written without ${name}`)
 }
 // A runner that unwinds calls the system to raise a panic, and one that aborts never does (`runnerFlags`).
-function verifyUnwinds(platform) {
-  const file = { windows: 'dist/windows/TypeDown/TypeDown.exe', macos: 'dist/macos/TypeDown.app/Contents/MacOS/TypeDown',
-    linux: 'dist/linux/TypeDown/TypeDown' }[platform]
+function verifyUnwinds(platform, folder = platform) {
+  const file = `dist/${folder}/` + { windows: 'TypeDown/TypeDown.exe', macos: 'TypeDown.app/Contents/MacOS/TypeDown',
+    linux: 'TypeDown/TypeDown' }[platform]
   if (!readFileSync(resolve(file)).includes(platform === 'windows' ? '_CxxThrowException' : '_Unwind_RaiseException'))
     throw Error(`${file} aborts on a panic, where NSH unwinds to stop a computation`)
 }
@@ -494,14 +494,21 @@ switch (task) {
     const image = platform === 'linux' && machine === 'linux-x86_64' && !process.env.TYPEDOWN_NSH &&
       !args.some(arg => /^--format(?:=|$)/.test(arg))
     if (image) await appImageTool()
-    run('package', '--target', platform, '-o', `dist/${platform}`, ...(platform === 'macos' ? ['--sign', '-'] : []),
+    // A Mac packages for its own processor, or with --arch for the other, into a folder of its own.
+    const arch = platform === 'macos' ? args[args.indexOf('--arch') + 1 || args.length] : undefined
+    const folder = arch ? `macos-${arch}` : platform
+    run('package', '--target', platform, '-o', `dist/${folder}`, ...(platform === 'macos' ? ['--sign', '-'] : []),
       ...(image ? ['--format', 'appimage'] : []), ...args.slice(1))
-    verifyPackage(platform)
-    verifyUnwinds(platform)
+    verifyPackage(platform, folder)
+    verifyUnwinds(platform, folder)
+    if (arch) {
+      const built = execFileSync('lipo', ['-archs', `dist/${folder}/TypeDown.app/Contents/MacOS/TypeDown`], { encoding: 'utf8' })
+      if (built.trim() !== arch) throw Error(`The app for ${arch} runs on ${built.trim()}`)
+    }
     const lean = windows && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
     if (platform === 'windows') { stripWindows(); if (lean) verifyRunner(); zipWindows() }
     if (platform === 'linux') verifyLinux()
-    updateArchive(platform)
+    updateArchive(platform, folder)
     if (image) appImage()
     // Where Debian's own tool is, as on the Ubuntu that CI packages on.
     if (image && spawnSync('dpkg-deb', ['--version']).status === 0) debian()

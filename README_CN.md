@@ -70,6 +70,7 @@
 | 平台 | 文件 |
 | --- | --- |
 | macOS（Apple Silicon） | `TypeDown-<版本>-macos-aarch64.tar.gz`，解压后打开 `TypeDown.app`（本机临时签名，未公证）。移到「应用程序」后，第一次打开前在终端运行 `xattr -dr com.apple.quarantine /Applications/TypeDown.app` |
+| macOS（英特尔） | 从 v0.1.22 起有 `TypeDown-<版本>-macos-x86_64.tar.gz`，打开方法相同 |
 | Windows（x64） | `TypeDown-<版本>-windows-x86_64-setup.exe` 安装程序，或 `TypeDown-<版本>-windows-x86_64.zip` 便携包（保留解压后的完整目录） |
 | Linux（x64，GTK 4） | `TypeDown-<版本>-linux-x86_64.tar.gz`，解压后从目录里启动（保留完整目录）。从 v0.1.19 起还有 `TypeDown-<版本>-linux-x86_64.AppImage`：单个文件，`chmod +x` 后直接打开。两者都用系统的 GTK 4.14 或更新版本（Ubuntu 24.04、Debian 13 或更新）。AppImage 不会自己更新，有新版本时带你去下载页；从 v0.1.20 起可以用 AppImage 管理工具更新。从 v0.1.21 起还有给 Debian 13、Ubuntu 24.04 或更新版本的 `TypeDown-<版本>-linux-x86_64.deb`：`sudo apt install ./TypeDown-<版本>-linux-x86_64.deb`，更新时用同样的命令装新版本 |
 

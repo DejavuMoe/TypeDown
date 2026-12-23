@@ -70,6 +70,7 @@ Get the latest build from [typedown.wz.io](https://typedown.wz.io) or [GitHub Re
 | Platform | File |
 | --- | --- |
 | macOS (Apple Silicon) | `TypeDown-<version>-macos-aarch64.tar.gz`, unpack it and open `TypeDown.app` (locally ad-hoc signed, not notarized). Move it to Applications and run `xattr -dr com.apple.quarantine /Applications/TypeDown.app` in Terminal before you first open it |
+| macOS (Intel) | From v0.1.22 on, `TypeDown-<version>-macos-x86_64.tar.gz`, opened the same way |
 | Windows (x64) | `TypeDown-<version>-windows-x86_64-setup.exe` installer, or `TypeDown-<version>-windows-x86_64.zip` portable (keep the whole unpacked folder) |
 | Linux (x64, GTK 4) | `TypeDown-<version>-linux-x86_64.tar.gz`, unpack and launch the app from the unpacked folder (keep the whole folder). From v0.1.19 on, also `TypeDown-<version>-linux-x86_64.AppImage`: one file, run `chmod +x` on it and open it. Both use the system's GTK 4.14 or later (Ubuntu 24.04, Debian 13 or newer). The AppImage does not update itself; it takes you to the download page. From v0.1.20 on, an AppImage manager can update it. From v0.1.21 on, also `TypeDown-<version>-linux-x86_64.deb` for Debian 13, Ubuntu 24.04 or newer: `sudo apt install ./TypeDown-<version>-linux-x86_64.deb`; to update, install the newer package the same way |
 

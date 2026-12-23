@@ -70,6 +70,7 @@
   "windows": "Windows 安装程序",
   "portable": "Windows 便携版",
   "macos": "macOS，Apple 芯片",
+  "intel": "macOS，英特尔芯片",
   "linux": "Linux x64，GTK 4",
   "appimage": "Linux x64，AppImage",
   "deb": "Linux x64，deb",

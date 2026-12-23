@@ -26,7 +26,11 @@ const version = latest?.version ?? files.map(name => /^TypeDown-([\d.]+)-windows
   project.version
 const downloads = [['windows', `TypeDown-${version}-windows-x86_64-setup.exe`], ['portable', `TypeDown-${version}-windows-x86_64.zip`],
   ['macos', `TypeDown-${version}-macos-aarch64.tar.gz`], ['linux', `TypeDown-${version}-linux-x86_64.tar.gz`]]
-// 0.1.18 and before have no AppImage, and site.yml makes the pages again around whichever release is out.
+// 0.1.21 and before have no build for Intel Macs, and site.yml makes the pages again around whichever release is out.
+const intel = `TypeDown-${version}-macos-x86_64.tar.gz`
+if (!folder || files.includes(intel)) downloads.splice(3, 0, ['intel', intel])
+const lastMac = downloads.findLast(([kind]) => kind === 'macos' || kind === 'intel')[0]
+// 0.1.18 and before have no AppImage.
 const image = `TypeDown-${version}-linux-x86_64.AppImage`
 if (!folder || files.includes(image)) downloads.push(['appimage', image])
 // Nor has 0.1.20 a Debian package.
@@ -119,7 +123,7 @@ function page([id, path, lang, suffixes]) { const say = strings(id), url = `${SI
   if (JSON.stringify(Object.keys(say)) !== keys) throw Error(`site/${id}.json does not have the strings of site/en.json`)
   for (const key of ['steps', 'facts', 'doc']) if (say[key].length !== strings('en')[key].length) throw Error(`site/${id}.json: ${key} is not as long as in site/en.json`)
   const size = name => files.includes(name) ? `${(statSync(resolve(folder, name)).size / 1e6).toFixed(1)} MB` : ''
-  const [typed, set] = turned(say), gets = { windows: say.getWindows, macos: say.getMacos, linux: say.getLinux }
+  const [typed, set] = turned(say), gets = { windows: say.getWindows, macos: say.getMacos, intel: say.getMacos, linux: say.getLinux }
   const tool = (name, picture, label) => `<button type="button" data-tool="${name}" title="${label}" aria-label="${label}">${icon(picture)}</button>`
   return [path, `<!doctype html>
 <html lang="${lang}">
@@ -182,7 +186,7 @@ ${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="
 </div></div></section>
 <section class="part"><h2>${say.factsTitle}</h2><dl class="facts">${say.facts.map(([head, text]) => `<div><dt>${head}</dt><dd>${text}</dd></div>`).join('')}</dl></section>
 <section class="part" id="download"><div><h2>${say.downloadTitle}</h2><p class="quiet">${say.version} ${version}</p></div>
-<div><ul class="files">${downloads.map(([kind, name]) => `<li${kind === 'macos' ? ' class="told"' : ''}><a href="/download/${name}" data-file="${kind}"${gets[kind] ? ` data-get="${gets[kind]}"` : ''}>${icon('download')}${say[kind]}<span>${size(name)}</span></a>${kind === 'macos' ? quarantine(say) : ''}</li>`).join('')}</ul>
+<div><ul class="files">${downloads.map(([kind, name]) => `<li${kind === lastMac ? ' class="told"' : ''}><a href="/download/${name}" data-file="${kind}"${gets[kind] ? ` data-get="${gets[kind]}"` : ''}>${icon('download')}${say[kind]}<span>${size(name)}</span></a>${kind === lastMac ? quarantine(say) : ''}</li>`).join('')}</ul>
 <p class="fine">${say.macNote} ${inline(say.sumsNote)}</p></div></section>
 <section class="part changes" id="changes"><h2>${say.changes}</h2><div>
 ${versions.map((one, i) => `<details${i ? '' : ' open'}><summary>${one}</summary>${list(notesOf(one, suffixes))}</details>`).join('\n')}

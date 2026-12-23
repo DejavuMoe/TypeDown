@@ -70,6 +70,7 @@
   "windows": "Windows 安裝程式",
   "portable": "Windows 可攜版",
   "macos": "macOS，Apple 晶片",
+  "intel": "macOS，Intel 晶片",
   "linux": "Linux x64，GTK 4",
   "appimage": "Linux x64，AppImage",
   "deb": "Linux x64，deb",
