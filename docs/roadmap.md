@@ -1,6 +1,20 @@
-# TypeDown 0.1.21 功能与验证清单
+# TypeDown 0.1.22 功能与验证清单
 
-这是 `0.1.21`（build 22）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.1.22`（build 23）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.1.22 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 开头的整块内容（[#39](https://github.com/DejavuMoe/TypeDown/issues/39)） | 文稿以 front matter、目录、公式或分隔线开头时，光标从它后面的第一行开始；之前那一块处于选中状态，第一个按键会把它替换掉。整篇只有这类内容时，末尾补一个可以写字的空行，空着就不写进文件 |
+| 撤销与打开的卡片（[#41](https://github.com/DejavuMoe/TypeDown/issues/41)） | 正文被撤销或以别的方式改动后，打开着的公式、图表、HTML 和 front matter 跟着更新，不再把旧草稿写回去；还没提交的输入保留 |
+| 跟着光标（[#40](https://github.com/DejavuMoe/TypeDown/issues/40)） | NSH 不会滚到还没排版的位置（上游 [#7603](https://github.com/longbridge/nsh/issues/7603)），光标离开画面后由 TypeDown 把页面带过去。在 Windows 11 打包应用里用 60、100、250 和 400 段的文稿按 `Ctrl+End` 核对过 |
+| 源码视图（[#35](https://github.com/DejavuMoe/TypeDown/issues/35)） | 字体、字号和行高与正文一致，代码、表格、公式和 front matter 用代码字体。切换时保留焦点和阅读位置（[#10](https://github.com/DejavuMoe/TypeDown/pull/10)，由 catouse 提交），页首仍是页首 |
+| 快速打开（[#36](https://github.com/DejavuMoe/TypeDown/issues/36)） | 一次找名字和内容：文件夹任何一层的文稿名，和每篇最多三行命中的文字 |
+| 展开的文件夹（[#11](https://github.com/DejavuMoe/TypeDown/issues/11)） | 重启后仍然展开 |
+| 嵌套的脚注（[#15](https://github.com/DejavuMoe/TypeDown/issues/15)） | 引用和列表里的脚注定义显示成安静的一行，就地编辑，写回时保持原来的缩进和 `>` |
+| 英特尔 Mac（[#30](https://github.com/DejavuMoe/TypeDown/issues/30)） | 在 Apple 芯片的机器上交叉打包，在 GitHub 的英特尔 Mac 上打开过示例文稿；第一次应用内更新没有验证 |
+| NSH 0.11.0（[#33](https://github.com/DejavuMoe/TypeDown/issues/33)） | 删掉输入法、Alt 快捷键和嵌套提示的三处绕行。macOS 上排版时给出的焦点仍会丢失（[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，由 catouse 在 Mac 上查明），那处绕行保留 |
 
 ## 0.1.21 新增
 
@@ -293,6 +307,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 | 0.1.19 | 可点击的 `[TOC]`，后退与前进，可拖宽并按级折叠的大纲，拖动滚动条不再被拉回，两种视图同一口径的字数，Linux 输入法先收到按键，Linux AppImage |
 | 0.1.20 | 光标在标题里时页边显示级别，自定义字体不再被预设覆盖，AppImage 的更新信息与 `.zsync` |
 | 0.1.21 | 修复 Windows 和 macOS 上快速开合文件夹时的闪退，打开单个文件，更稳的选区工具，和页面同一层的侧栏，磨砂玻璃胶囊，不着色的 front matter，Linux deb 包和 Dock 图标 |
+| 0.1.22 | 打开就写不再替换开头的 front matter，撤销不再被打开的卡片写回，页面跟着光标到文末，和正文同一字体的源码视图，一次找名字和内容的快速打开，重启后仍展开的文件夹，嵌套的脚注，英特尔 Mac 的包，NSH 0.11.0 |
 
 ## 接下来的版本
 
@@ -300,7 +315,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 每版的版本号只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的四种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
 
-每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示、排版时给出的焦点（macOS）四处修复，对应的绕行已删除；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。
+每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。
 
 ### 方向
 

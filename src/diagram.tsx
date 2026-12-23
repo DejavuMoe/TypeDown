@@ -279,7 +279,8 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
   // was read from or written to. An open card takes it over, or it would put back what was undone.
   let known = value()
   effect(() => { const now = value(), old = known; known = now
-    if (now !== old) untracked(() => { if (open() && clean(draft()) === clean(toDraft(old))) draft.set(toDraft(now)) }) })
+    if (now !== old) untracked(() => {
+      if (open() && clean(draft()) === clean(toDraft(old))) draft.set(toDraft(now)) }) })
   function begin() { if (open()) return; draft.set(toDraft(value())); caret = 0; opened = Date.now(); open.set(true) }
   function done(exit?: Exit) { if (!open()) return
     const pos = !unmounted && alive(props.editor) ? props.getPos() : null

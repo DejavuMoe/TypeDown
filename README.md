@@ -34,10 +34,10 @@
 | **Footnotes and metadata** | Real footnotes (hover to preview, click to jump, `↩` to return; press a definition to edit it in place; links inside it open only with Ctrl/⌘ held). YAML or TOML front matter is a quiet block of monospaced text, edited in place. |
 | **Inline syntax reveal** | With the caret in or against bold, italic, strikethrough, highlight, underline, inline code or a link, its Markdown delimiters appear in place in a quiet ink and are real characters while shown: edit a link's address, delete the stars to drop the style. At the end of a run the caret stays before the closing marker while that style is still on (after `Ctrl+B`, or when the caret was moved there), so typing continues in it; after a closing marker typed by hand, such as the second `**`, it stays after the marker and what follows is plain. A pair of HTML tags inside a line (`<kbd>Ctrl</kbd>`, `<abbr title="…">text</abbr>`, `<sub>`, `<sup>`, `<small>`, `<span>`) is read as a style on the text between them and shown around it the same way; lone, unpaired, empty and self-closing tags stay text. Showing them is not an edit, and saving, copying and exporting still give the document. |
 | **Pictures** | Paste a screenshot without saving first: loose notes keep it in a TypeDown temp folder, notes in an open folder put it in `assets/`, beside the note or leave it where it is, as you choose. Press a picture to see its Markdown on a small card under it and type over it; nothing on the page moves. |
-| **Code** | Local syntax colours for 24 languages, a one-click copy button (the icon changes once copied) and a small language chip at the block's foot while the caret is in it. The source view draws Markdown markers (`#`, fences, bullets, `>`, `**`, backticks, link brackets and addresses) in the secondary ink and headings in bold. |
+| **Code** | Local syntax colours for 24 languages, a one-click copy button (the icon changes once copied) and a small language chip at the block's foot while the caret is in it. The source view keeps the page's font, size and line height, and draws Markdown markers (`#`, fences, bullets, `>`, `**`, backticks, link brackets and addresses) in the secondary ink and headings in bold. |
 | **Themes and fonts** | Warm Paper, Charcoal Ink and Kami Editorial, or follow the system. Body and code faces are chosen separately, exports use the same faces, and no bitmap Song face is ever used. |
 | **Export** | Four templates (Editorial, Technical, Share, Minimal) for PDF, 2× long-image PNG, printable A4 HTML, plus plain text. |
-| **Keyboard first** | `/` slash commands, a command palette, folder-wide search, find and replace with regex, and every shortcut remappable. |
+| **Keyboard first** | `/` slash commands, a command palette, a quick open that looks through note names and the text inside them at once, folder-wide search, find and replace with regex, and every shortcut remappable. |
 | **Copy for AI** | Gather a selection, a document or a folder into one clean context bundle on the clipboard. |
 | **Safe saving** | Atomic writes, conflict detection against outside edits, recovery drafts and local version history. |
 | **Signed updates** | *Preferences → About → Check for Updates* finds a newer release on the [website](https://typedown.wz.io) mirror or GitHub (you choose which is asked first; the other is used when it cannot be reached), shows its notes, and installs it and restarts, installs when you quit, or skips that version. An update is accepted only when its manifest carries a valid Ed25519 signature of the key built into the app and the archive's size and SHA-256 match. Automatic checks are off by default and can run at every start, daily, weekly or monthly. Unsaved text is kept and comes back after the restart. A small dot on the Settings tool and the About tab marks a newer version. |
@@ -80,18 +80,18 @@ macOS and Linux builds come from CI. The Windows build is the one tested by hand
 
 ## Architecture and performance snapshot
 
-Numbers are for `v0.1.17`, release-mode benchmarks on a Windows 11 workstation, median of three runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
+Numbers are for `v0.1.22`, release-mode benchmarks on a Windows 11 workstation, median of three runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
 
 | Measure | Result |
 | --- | --- |
-| `TypeDown.exe` (Windows) | 30,319,616 bytes; `TypeDown.zip` 12,426,257 bytes |
-| Typing in a 100k-word document | P50 0.174 ms, P95 0.421 ms |
-| Parse that document | 147 ms |
-| Rebuild index, find, jump | 18 ms, 40 ms, 2.1 ms |
-| Search a folder of 400 notes | 259 ms |
-| Typing inside a highlighted code block | P50 0.272 ms, P95 0.586 ms |
-| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.25 ms, P95 0.77 ms; typing in an open run P50 0.09 ms, P95 0.17 ms |
-| Tests | 358 headless, 52 native UI, 4 benchmarks |
+| `TypeDown.exe` (Windows) | 31,355,904 bytes; `TypeDown.zip` 12.8 MB |
+| Typing in a 100k-word document | P50 0.176 ms, P95 0.255 ms |
+| Parse that document | 146 ms |
+| Rebuild index, find, jump | 18 ms, 35 ms, 1.9 ms |
+| Search a folder of 400 notes | 262 ms |
+| Typing inside a highlighted code block | P50 0.266 ms, P95 0.808 ms |
+| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.25 ms, P95 0.48 ms; typing in an open run P50 0.08 ms, P95 0.10 ms |
+| Tests | 390 headless, 71 native UI, 4 benchmarks |
 
 How it stays small and quiet:
 
