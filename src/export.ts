@@ -174,7 +174,7 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
       // A note is a row led by its label, whose arrow goes back to where it is referenced; metadata is its source.
       case 'footnoteDef': { const label = escape(String(n.attrs?.label ?? ''))
         const text = inline(noteContent(String(n.attrs?.text ?? '')))
-        return `<div class="footnote${notes++ ? '' : ' first'}" id="fn-${label}"><b>${label}.</b>${text}` +
+        return `<div class="footnote${!nodes.includes(n) || notes++ ? '' : ' first'}" id="fn-${label}"><b>${label}.</b>${text}` +
           `<a class="back" href="#fnref-${label}">↩</a></div>` }
       case 'frontmatter': { const source = String(n.attrs?.source ?? '')
         return code(source, n.attrs?.format || (source.startsWith('+++') ? 'toml' : 'yaml'), 'frontmatter') }

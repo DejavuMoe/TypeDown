@@ -274,7 +274,39 @@ function formulas(nodes: Node[], saved: string[]) { walk(nodes, n => {
     }; if (last && last < text.length) out.push({ ...c, text: text.slice(last) }); return last ? out : [c] })
 }) }
 const lines = (n: Node): Node[][] => n.content?.some(c => c.content) ? n.content.flatMap(lines) : [n.content ?? []]
-const texts = (nodes: Node[]): string[] => nodes.flatMap(n => n.text != null ? [n.text] : texts(n.content ?? []))
+// The texts of a block that its source holds as they are. A note of several lines has the marks of its quote or its
+// list between them and is not one.
+const texts = (nodes: Node[]): string[] => nodes.flatMap(n => n.text != null ? [n.text] : n.type !== 'footnoteDef' ?
+  texts(n.content ?? []) : String(n.attrs?.text ?? '').includes('\n') ? [] : [String(n.attrs?.text ?? '')])
+// The notes inside a list or a quote. The codec reads each as a paragraph that starts with its reference, and what
+// is indented under it as code, so its Markdown is taken from the rows of the source, freed of the quote's marks and
+// the item's indent. Only rows that read as the very paragraph make a note: anything else stays the text it is, and
+// so does the first paragraph of an item, which is the item's own.
+const noteRow = /^((?:[ \t]|>)*)\[\^[^\]\r\n]+\]:/, rowMarks = /^[ \t]*(?:>[ \t]*)*/
+const breaks = (n: Node): number => n.type === 'hardBreak' ? 1 : n.text != null ? n.text.split('\n').length - 1 :
+  (n.content ?? []).reduce((sum, c) => sum + breaks(c), 0)
+function nestedNotes(nodes: Node[], raw: string, parse: (raw: string) => Node[]) {
+  const rows = raw.split('\n'), bare = rows.map(row => row.replace(rowMarks, ''))
+  const starts = rows.flatMap((row, i) => { const m = noteRow.exec(row)
+    return m ? [{ i, room: m[1].length + 4 }] : [] })
+  if (starts.length) walk(nodes, n => { if (!/^(?:blockquote|listItem|taskItem)$/.test(n.type)) return
+    const content = n.content ?? [], out: Node[] = []; for (let i = 0; i < content.length; i++) {
+      const c = content[i], [ref, rest] = c.content ?? [], size = breaks(c) + 1; out.push(c)
+      if (c.type !== 'paragraph' || ref?.type !== 'footnoteRef' || ref.marks || !rest?.text?.startsWith(':') ||
+          !i && n.type !== 'blockquote') continue
+      const at = starts.find(at => { if (!bare[at.i].startsWith(`[^${ref.attrs?.label}]:`)) return false
+        const read = parse(bare.slice(at.i, at.i + size).join('\n'))
+        return read.length === 1 && sameTree(read[0].content, c.content) }); if (!at) continue
+      const notes: Node[] = bare.slice(at.i, at.i + size).join('\n').split(/\n(?=\[\^[^\]\n]+\]:)/).map(text => {
+        const [head, label] = noteStart.exec(text)!
+        return { type: 'footnoteDef', attrs: { label, text: text.slice(head.length), sourceIndex: null } } })
+      const code = content[i + 1]?.type === 'codeBlock' && content[i + 1].content?.[0]?.text?.split('\n')
+      let row = at.i + size; while (code && row < rows.length && !bare[row]) row++
+      if (code && code.every((line, k) => bare[row + k] === line.trimStart() &&
+          (!line || rows[row + k].length - bare[row + k].length >= at.room))) { i++
+        notes.at(-1)!.attrs!.text += '\n\n' + code.map(line => line && '    ' + line).join('\n') }
+      out.splice(-1, 1, ...notes) } n.content = out })
+}
 function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) {
   const before = block.original ? texts(block.original) : [block.plainText!], after = texts(nodes)
   const source = lf(block.raw)
@@ -354,7 +386,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
     walk(nodes, n => { if (n.text) n.text = restore(n.text); for (const { attrs } of [n, ...n.marks ?? []])
         for (const k in attrs) if (typeof attrs[k] === 'string') attrs[k] = restore(attrs[k])
       if (n.type === 'image') Object.assign(n.attrs!, imageAttrs(String(n.attrs!.src ?? '')))
-    }); if (fence.test(raw)) for (const n of nodes) if (n.type === 'codeBlock') n.attrs!.fenced = true
+    }); if (!code && raw.includes(']:')) nestedNotes(nodes, raw, parse)
+    if (fence.test(raw)) for (const n of nodes) if (n.type === 'codeBlock') n.attrs!.fenced = true
     return nodes
   }; function read(block: Block, index: number) {
     const raw = lf(block.raw); if (toc.test(raw))
@@ -402,9 +435,12 @@ export function createDocument(source: string, path = '', readOnly = false) {
         .replace(/\s*\n\s*/g, ' ')}$`), ...(n.marks?.length ? { marks: n.marks } : {}) }
       if (n.type === 'footnoteRef') return { type: 'text', text: mask(`[^${String(n.attrs?.label ?? '')}]`),
         ...(n.marks?.length ? { marks: n.marks } : {}) }
-      // A note or front matter moved into a list or a quote is written as the text it is made of.
-      if (/^(?:footnoteDef|frontmatter|htmlBlock|toc)$/.test(n.type)) return { type: 'paragraph',
-        content: [{ type: 'text', text: mask(n.type === 'footnoteDef' ? noteSource(n) : String(n.attrs?.source)) }] }
+      // A note in a list or a quote is written line by line, each behind the marks of what it is in. Front matter
+      // moved into one is written as the text it is made of.
+      if (n.type === 'footnoteDef') return { type: 'paragraph', content: noteSource(n).split('\n').map((line, i) =>
+        ({ type: 'text', text: (i ? '\n' : '') + (line && mask(line)) })) }
+      if (/^(?:frontmatter|htmlBlock|toc)$/.test(n.type)) return { type: 'paragraph',
+        content: [{ type: 'text', text: mask(String(n.attrs?.source)) }] }
       // Inside a list or a quote a diagram or a formula is written as the code it is made of.
       if (n.type === 'diagram' || n.type === 'mathBlock') { const value = String(n.attrs?.source ?? n.attrs?.tex ?? '')
         const own = String(n.attrs?.language ?? ''), language = n.type === 'mathBlock' ? 'latex' :
@@ -476,7 +512,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
     if (at.parent === 'paragraph' && head - at.start === 4) taskAt(at, head)
     else if (head - at.start > 2 && editor.textBetween(head - 1, head) === '$') formulaAt(at, head)
     else if (head - at.start > 3 && editor.textBetween(head - 1, head) === ']') referenceAt(at, head)
-    else if (at.depth === 1 && at.parent === 'paragraph' && editor.textBetween(head - 2, head) === ': ')
+    else if (at.parent === 'paragraph' && editor.textBetween(head - 2, head) === ': ' && takesNote(at))
       noteAt(at, head)
   }); function taskAt(at: Position, head: number) {
     const marker = editor.textBetween(at.start, head); if (!/^\[[ xX]\] $/.test(marker)) return
@@ -503,6 +539,10 @@ export function createDocument(source: string, path = '', readOnly = false) {
         { updateSelection: false }))
     } catch { /* The text it was typed in has changed. */ } })
   } // `[^label]: ` typed at the start of a line becomes a note, open for its text.
+  // A paragraph of the page, of a quote, or below the first of a list's item can be a note.
+  function takesNote(at: Position) { if (at.depth === 1) return true
+    const { parent, index } = resolve(editor, at.start - 1)
+    return parent === 'blockquote' || /^(?:listItem|taskItem)$/.test(parent) && index > 0 }
   function noteAt(at: Position, head: number) {
     const marker = editor.textBetween(at.start, head), label = /^\[\^([^\[\]\s]+)\]: $/.exec(marker)?.[1]
     if (!label || at.end !== head) return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
@@ -515,7 +555,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
   // just before (a formula closing) is still to be made.
   function referenceAt(at: Position, head: number) { if (editor.isActive('code') || pendingTask) return
     const found = /\[\^([^\[\]\s]+)\]$/.exec(editor.textBetween(Math.max(at.start, head - 64), head))
-    const from = head - (found?.[0].length ?? 0); if (!found || from === at.start && at.depth === 1) return
+    const from = head - (found?.[0].length ?? 0)
+    if (!found || from === at.start && at.parent === 'paragraph' && takesNote(at)) return
     const span = found[0]; later(() => { try {
       if (!live || editor.composing || editor.textBetween(from, head) !== span) return
       editor.run(insertContentAt({ from, to: head }, { type: 'footnoteRef', attrs: { label: found[1] } }))

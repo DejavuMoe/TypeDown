@@ -179,6 +179,33 @@ test('footnotes read as raised labels and quiet notes whose links work, and a no
   expect(await source(app)).toBe(`Body[^1]x here.\n\n[^1]: ${note} too`)
 }, 22000)
 
+test('a note in a quote or a list opens in place, and nothing else of what it is in changes', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '> Quoted[^1]\n>\n> [^1]: kept\n\n- item\n\n  [^2]: *two*\n- next' })
+  await app.waitUntil(() => app.count('id:note-def') === 2)
+  await app.press('id:note-text >> nth=1', { position: { x: 4, y: 8 } })
+  await app.waitFor('id:note-input')
+  expect(app.value('id:note-input')).toBe('*two*')
+  await app.type('id:note-input', '!')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:note-input', { state: 'gone' })
+  const written = await source(app) ?? ''
+  expect(written.startsWith('> Quoted[^1]\n>\n> [^1]: kept\n\n- item\n\n  [^2]: ')).toBe(true)
+  expect(written.replace('!', '')).toBe('> Quoted[^1]\n>\n> [^1]: kept\n\n- item\n\n  [^2]: *two*\n- next')
+}, 22000)
+
+test('a note typed in a quote is a note at once, and opens for its text', async () => {
+  const app = await launch()
+  await app.type('id:rich', '> Quoted')
+  await app.keyboard.press('enter')
+  await app.type('id:rich', '[^1]: ')
+  await app.waitFor('id:note-input')
+  await app.type('id:note-input', 'its text')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:note-input', { state: 'gone' })
+  expect((await source(app))?.trimEnd()).toBe('> Quoted\n>\n> [^1]: its text')
+}, 22000)
+
 test('front matter is one field on a paper box, read and typed in alike, and stays byte for byte until edited', async () => {
   const app = await launch(), head = '---\ntitle: 札记\ndate: 2026-12-01\ntags: [a, b] # two\n---'
   await app.paste('id:rich', { text: `${head}\n\nBody` })

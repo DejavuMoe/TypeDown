@@ -2,6 +2,7 @@ import { command, insertContentAt, insertText, setNodeAttribute, setTextSelectio
 import { expect, test } from "nsh/test";
 import { buildIndex, findMatches } from "../src/analysis";
 import { createDocument } from "../src/markdown";
+import { findNote } from "../src/notes";
 import { launch } from "./kit";
 
 // The original source-fidelity cases now also preserve the final newline.
@@ -245,6 +246,35 @@ test("excess table cells remain visible for repair without rejecting escaped pip
   expect(doc.snapshot()).toBe(raw.replace("A", "Title"));
   const fixed = createDocument(raw.replace("Two | Extra", "Two \\| Extra"));
   expect(fixed.editor.doc.content?.[0].type).toBe("table");
+});
+
+test("a note inside a quote or a list is a note, and an edit changes nothing else of what it is in", () => {
+  // What the note is in, with @ where its Markdown is, and what stands under it for a note of two paragraphs.
+  const places = [["> Quoted[^1] __text__\n>\n> [^1]: @\n>\n> after", ">     "], ["* item[^1]\n\n  [^1]: @\n* next", "      "],
+    ["1) one\n\n   [^1]: @\n2) two", "       "], ["- [ ] task\n\n  [^1]: @", "      "], ["> - deep\n>\n>   [^1]: @", ">       "],
+    ["> [^0]: _a_\n> [^1]: @\n> [^2]: b", ">     "]];
+  for (const [place, under] of places) {
+    const source = `Start\n\n${place.replace("@", '_See_ [PC](https://a.b/c "t") $x_1$')}\n\nEnd\n`, doc = createDocument(source);
+    const note = findNote(doc.editor.doc, "1")!;
+    expect(note.text).toBe('_See_ [PC](https://a.b/c "t") $x_1$');
+    doc.editor.run(insertContentAt(1, "New "));
+    expect(doc.snapshot()).toBe("New " + source);
+    const now = findNote(doc.editor.doc, "1")!;
+    doc.editor.run(setNodeAttribute(now.pos, "text", now.text + " *more*"));
+    expect(doc.snapshot()).toBe("New " + source.replace("$x_1$", "$x_1$ *more*"));
+    // Lines of its own go under the marks of what it is in, and are the same note when read again.
+    for (const text of ["one\ntwo", "one\n\n    two\n    three"]) {
+      doc.editor.run(setNodeAttribute(now.pos, "text", text));
+      const out = doc.snapshot(), back = createDocument(out);
+      expect(out).toContain("\n" + under + "two\n");
+      expect([findNote(back.editor.doc, "1")?.text, back.snapshot()]).toEqual([text, out]);
+    }
+  }
+  // Code that looks like a note stays code, and the first line of an item stays the item's.
+  for (const source of ["> ```\n> [^1]: code\n> ```", "- [^1]: item", "> text\n> [^1]: in it"]) {
+    const doc = createDocument(source);
+    expect([findNote(doc.editor.doc, "1"), doc.snapshot()]).toEqual([undefined, source]);
+  }
 });
 
 test("footnote definitions keep labels, continued paragraphs and adjacent definitions", () => {
