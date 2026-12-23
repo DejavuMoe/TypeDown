@@ -426,11 +426,19 @@ function verifyRunner() {
 const [task, ...args] = process.argv.slice(2), cores = availableParallelism()
 // Runs the test files whose names start with `prefix`, `jobs` at a time, each with an NSH of its own. What one says is
 // shown when it ends, so the results stay apart. Every file runs, whatever another one did, and the largest go first,
-// so none is left to run alone at the end.
-async function suite(folder, { prefix = '', jobs = 1 } = {}, ...flags) {
-  const files = readdirSync(folder).filter(file => file.startsWith(prefix) && /\.test\.tsx?$/.test(file))
+// so none is left to run alone at the end. `part` is a share of them, 1/2 or 2/2, for two machines to split.
+async function suite(folder, { prefix = '', jobs = 1, part = '1/1' } = {}, ...flags) {
+  const all = readdirSync(folder).filter(file => file.startsWith(prefix) && /\.test\.tsx?$/.test(file))
     .map(file => `${folder}/${file}`).sort((a, b) => statSync(b).size - statSync(a).size || (a < b ? -1 : 1))
-  if (!files.length) throw Error(`No tests found in ${folder}`)
+  const [nth, of] = part.split('/').map(Number), shares = Array.from({ length: of }, () => ({ size: 0, files: [] }))
+  // Each goes to the share that has least so far.
+  for (const file of all) {
+    const least = shares.reduce((a, b) => b.size < a.size ? b : a)
+    least.size += statSync(file).size
+    least.files.push(file)
+  }
+  const files = shares[nth - 1]?.files ?? []
+  if (!files.length) throw Error(`No tests found in ${folder} for part ${part}`)
   const queue = [...files], failed = [], began = Date.now()
   const work = async () => {
     for (let file; file = queue.shift();) {
@@ -458,11 +466,14 @@ switch (task) {
     else if (args[0] === 'bench') await suite('bench', {}, ...args.slice(1))
     else run(task, ...args)
     break
-  // The windows of a native host need no focus of the desktop's, so a few files run side by side.
-  case 'native':
-    await suite('tests', { prefix: 'ui-', jobs: Math.min(4, Math.max(2, cores >> 1)) },
-      '--target', target, '--headless', ...args)
+  // A few run side by side. On the desktop of a Windows machine in CI a window that opens takes the activation from
+  // another, whose menu then closes, so there they run one at a time. A desktop someone works at does not let it.
+  case 'native': {
+    const part = /^\d\/\d$/.test(args[0] ?? '') ? args.shift() : undefined
+    const jobs = process.env.CI && target === 'windows' ? 1 : Math.min(4, Math.max(2, cores >> 1))
+    await suite('tests', { prefix: 'ui-', jobs, part }, '--target', target, '--headless', ...args)
     break
+  }
   case 'package': {
     if (args.includes('--help')) { run('package', '--help'); break }
     const platform = args[0] ?? target
