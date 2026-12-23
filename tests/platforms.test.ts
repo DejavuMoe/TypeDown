@@ -223,7 +223,7 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     const file = join(root, 'note.md'); let out = join(root, 'note.html')
     await writeFile(file, '# Launch\n\ntext')
     const app = await launch({ platform: 'windows', locale: 'en-US', modules: {
-      'nsh/desktop': { 'Application.launch': { args: ['--inspect', '1090x750', 'note.md'], cwd: root }, pickSavePath: () => out } } })
+      'nsh/desktop': { 'Application.launch': { args: ['--inspect', '1090x750', 'note.md'], cwd: root }, 'FileDialog.saveFile': () => out } } })
     await app.waitFor('id:heading-0')
     expect(app.texts().includes('note.md')).toBe(true)
     expect(app.shows('id:dirty')).toBe(false)

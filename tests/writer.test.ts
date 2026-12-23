@@ -136,7 +136,7 @@ test('a picture is picked, pasted or dropped into assets beside a note of the op
 test('a draft takes a picture without being saved first, and nothing is made beside it', async () => {
   await inFolder({}, async root => {
     let asked = 0
-    const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': { pickSavePath: () => { asked++; return null } } } })
+    const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': { 'FileDialog.saveFile': () => { asked++; return null } } } })
     await app.type('id:rich', '新文稿')
     app.onPick(() => [{ name: 'first.png', data: png(1) }])
     await app.keyboard.press('mod+shift+i')

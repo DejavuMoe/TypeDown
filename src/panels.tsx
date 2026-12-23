@@ -259,16 +259,13 @@ function Documents() {
         return <View testID={`doc-${i()}`} role="button" accessibilityLabel={doc().title()}
           accessibilityState={{ selected: live() }}
           onPress={() => w.activate(doc())} onContextMenu={e => menu(doc(), e.pagePosition)}
+          tooltip={doc().path() ? tip(doc().path()) : undefined}
           class={`group relative h-[30px] cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-2.5 pr-0.5
             ${live() ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
-          {/* The path is told over the name and not over the whole row: NSH 0.10.1 shows the hint of a row and that of
-            the button in it at once. A draft has no path, and its dot says that it is not saved. */}
-          <View testID={`doc-name-${i()}`} class="h-full min-w-0 flex-1 flex-row items-center gap-1.5"
-            tooltip={doc().path() ? tip(doc().path()) : undefined}>
-            <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
-            <Text testID={`doc-title-${i()}`} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
-              'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
-          </View>
+          {/* A draft has no path to tell, and its dot says that it is not saved. */}
+          <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
+          <Text testID={`doc-title-${i()}`} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
+            'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
           <Dot doc={doc()} id={`doc-dirty-${i()}`} />
           <View class="opacity-0 transition duration-[130ms]
             motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">

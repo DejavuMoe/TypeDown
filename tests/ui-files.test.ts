@@ -132,6 +132,18 @@ test('long titles stay on one line in the bar and in the list of open documents,
 // A row drawn in a cell used before once slid in from far above the list, so a folder opened a second time showed
 // a gap where its first row belongs. The clock stands still here: a row that is on its way is seen on its way.
 // The native hosts of macOS and Linux cannot stop it, and there only where the rows end up is asked.
+test('a note in the list tells its path, and over its close button only what the button does', async () => inFolder(
+  { 'a.md': '# A', 'b.md': '# B' }, async root => {
+    const app = await launch(), path = join(root, 'a.md'), shows = (text: string) => app.texts().some(t => t.includes(text))
+    for (const name of ['a.md', 'b.md']) await openPath(app, join(root, name))
+    await app.waitFor('id:doc-title-1')
+    const row = app.texts('id:doc-title-0')[0] === 'a.md' ? 0 : 1
+    await app.hover('id:doc-title-' + row)
+    await app.waitUntil(() => shows(path))
+    await app.hover('id:doc-close-' + row)
+    await app.waitUntil(() => shows('关闭文稿') && !shows(path))
+  }), 20000)
+
 test('a folder opened again shows every row in its place at once', async () => inFolder(async root => {
   for (const dir of ['甲', '乙']) { await mkdir(join(root, dir))
     for (const n of [1, 2, 3]) await writeFile(join(root, dir, `${dir}${n}.md`), '# x') }

@@ -158,20 +158,10 @@ test('the level of the heading the caret is in stands in the margin, moves no te
 
 test('Go Back returns from a jump to the caret and the lines that were read, across views and notes, and Go Forward undoes it',
   () => inFolder(async root => {
-  // The keys differ by system, and a native run is on its own: a headless one takes the same. On Linux the test host
-  // runs a key with Alt alone at every other press, which only the packaged app mends (scripts/linux-ime.c): the
-  // menu goes there instead.
+  // The keys differ by system, and a native run is on its own: a headless one takes the same.
   const platform = process.platform as string as 'windows' | 'macos' | 'linux'
-  const go = async (id: 'back' | 'forward') => {
-    if (platform !== 'linux') return app.keyboard.press({ back: ['alt+left', 'mod+['], forward: ['alt+right', 'mod+]'] }[id][
-      +(platform === 'macos')])
-    await app.press('id:menu')
-    await app.waitFor('id:menu-tab-view')
-    await app.press('id:menu-tab-view')
-    await app.waitFor('id:menu-' + id)
-    await app.press('id:menu-' + id)
-    await app.waitFor('id:paper-menu', { state: 'gone' })
-  }
+  const go = (id: 'back' | 'forward') => app.keyboard.press({ back: ['alt+left', 'mod+['], forward: ['alt+right', 'mod+]'] }[id][
+    +(platform === 'macos')])
   const app = await launch({ platform })
 
   const other = join(root, 'other.md'), first = join(root, 'first.md')
