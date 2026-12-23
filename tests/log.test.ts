@@ -1,7 +1,7 @@
 import { readFile, readdir, writeFile } from 'fs/promises'
 import process from 'process'
-import { expect, open, test } from 'nsh/test'
-import { inFolder as ownFolder } from './kit'
+import { expect, test } from 'nsh/test'
+import { inFolder as ownFolder, launch } from './kit'
 import { log, logPath, logged, named, setLogging } from '../src/log'
 
 const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms))
@@ -46,8 +46,8 @@ test('only the latest part of a long trail is kept', () => inFolder(async root =
 }))
 
 test('the log is a switch under Diagnostics, off at first, with a way to its file once it is on', async () => {
-  const app = await open('../App.tsx', { platform: 'windows', width: 1090, height: 900, locale: 'zh-CN' })
-  await app.waitFor('id:shell')
+  const app = await launch({ platform: 'windows', height: 900 })
+
   await app.press('id:do-settings'); await app.waitFor('id:log')
   expect([app.accessibility('id:log')?.checked, app.shows('id:log-reveal'), app.texts().includes('诊断'),
     app.texts().includes('只写在这台电脑上，不含文稿内容。')]).toEqual(['false', false, true, true])

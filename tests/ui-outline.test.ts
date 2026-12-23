@@ -3,7 +3,7 @@
 import process from 'process'
 import { writeFile } from 'fs/promises'
 import { join } from 'path'
-import { expect, open, test } from 'nsh/test'
+import { expect, test } from 'nsh/test'
 import { box, inFolder, launch, openPath, source, taken } from './kit'
 
 test('a row of the outline takes the caret to its section, past a diagram that stands where its code was', async () => {
@@ -172,8 +172,8 @@ test('Go Back returns from a jump to the caret and the lines that were read, acr
     await app.press('id:menu-' + id)
     await app.waitFor('id:paper-menu', { state: 'gone' })
   }
-  const app = await open('../App.tsx', { platform, width: 1090, height: 750, locale: 'zh-CN' })
-  await app.waitFor('id:shell')
+  const app = await launch({ platform })
+
   const other = join(root, 'other.md'), first = join(root, 'first.md')
   await writeFile(other, '# 别处\n\nThere')
   await writeFile(first, long(['# 甲', '# 乙', '# 丙', '# 丁'], '[去别处](other.md)\n\n'))

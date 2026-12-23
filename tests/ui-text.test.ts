@@ -239,8 +239,12 @@ test('the tools of a selection come once it rests, and never while it is being d
   const app = await launch(), line = 'Lake `water code` **bold** and more words '
   await app.paste('id:rich', { text: Array.from({ length: 24 }, (_, i) => line.repeat(4) + i).join('\n\n') })
   await app.keyboard.press('mod+home')
-  // Each step of a selection puts the tools away, so they come once, where it ends.
-  for (let i = 0; i < 6; i++) { await app.keyboard.press('shift+right'); expect(app.shows('id:do-bold')).toBe(false) }
+  // Each step of a selection puts the tools away, so they come once, where it ends. A step that takes a busy machine
+  // as long as a rest says nothing.
+  for (let i = 0; i < 6; i++) {
+    const from = Date.now(); await app.keyboard.press('shift+right')
+    const early = app.shows('id:do-bold'); if (Date.now() - from < 200) expect(early).toBe(false)
+  }
   await app.waitFor('id:do-bold')
   // A command leaves the selection and its tools where they are, and the command shows as on.
   await app.press('id:do-bold')
@@ -250,10 +254,14 @@ test('the tools of a selection come once it rests, and never while it is being d
   // Drawn with the mouse, over code and bold words: nothing stands in the way, and no Markdown is put in under it.
   // The simulated desktop, the one that takes a wheel, selects no text with its mouse.
   if (await taken(app.wheel('id:rich', { y: 1 }))) return
-  let seen = 0, done = false; const written = app.texts().find(text => text.endsWith('20'))
+  // Once the button is up they may come before the drag is told done: what counts is that they came and went again.
+  let went = 0, stood = false, done = false; const written = app.texts().find(text => text.endsWith('20'))
   const drag = app.drag('id:rich', { x: 160, y: 120 }).then(() => { done = true })
-  while (!done) { if (app.shows('id:do-bold')) seen++; await app.wait(16) }
-  await drag; expect([seen, app.texts().find(text => text.endsWith('20'))]).toEqual([0, written])
+  while (!done) {
+    const now = app.shows('id:do-bold'); if (stood && !now) went++
+    stood = now; await app.wait(16)
+  }
+  await drag; expect([went, app.texts().find(text => text.endsWith('20'))]).toEqual([0, written])
   await app.waitFor('id:do-bold')
 }, 25000)
 

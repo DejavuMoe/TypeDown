@@ -1,11 +1,10 @@
 import { readFile, readdir, unlink } from 'fs/promises'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
-import { expect, open, test } from 'nsh/test'
-import { inFolder, menu, openPath, source, type App } from './kit'
+import { expect, test } from 'nsh/test'
+import { type App, inFolder, launch, menu, openPath, source } from './kit'
 
 // The writer's commands in the simulated desktop: the clipboard, the file picker, dropped files and a folder on disk.
-const size = { platform: 'windows', width: 1090, height: 750, locale: 'zh-CN' } as const
 const png = (fill: number) => Uint8Array.from({ length: 48 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill)
 // Runs a command by its name in the palette.
 async function command(app: App, name: string) {
@@ -13,11 +12,11 @@ async function command(app: App, name: string) {
   await app.type('label:搜索命令', name)
   await app.keyboard.press('enter')
 }
-const launched = (root: string, file: string, more: Record<string, unknown> = {}) => open('../App.tsx', { ...size,
+const launched = (root: string, file: string, more: Record<string, unknown> = {}) => launch({ platform: 'windows',
   modules: { 'nsh/desktop': { 'Application.launch': { args: [file], cwd: root }, ...more } } })
 
 test('a selection is copied as Markdown, the whole document without one, and clipboard text is pasted as it stands', async () => {
-  const app = await open('../App.tsx', { ...size, clipboard: '**not bold**\r\n\r\n\r\n# no heading' })
+  const app = await launch({ platform: 'windows', clipboard: '**not bold**\r\n\r\n\r\n# no heading' })
   await app.type('id:rich', '前')
   await app.keyboard.press('mod+shift+v')
   // Two lines make two paragraphs of plain text, which the file spells with escapes.
@@ -43,7 +42,7 @@ test('a selection is copied as Markdown, the whole document without one, and cli
 }, 25000)
 
 test('plain paste keeps one line in a table cell and the lines of a code block', async () => {
-  const app = await open('../App.tsx', { ...size, clipboard: 'one\n\n  two  \nthree' })
+  const app = await launch({ platform: 'windows', clipboard: 'one\n\n  two  \nthree' })
   await menu(app, 'paragraph', 'table')
   await app.keyboard.press('mod+shift+v')
   await app.waitUntil(() => app.texts().includes('one two three'))
@@ -111,7 +110,8 @@ test('a picture is picked, pasted or dropped into assets beside a note of the op
     await app.keyboard.press('mod+shift+i')
     await app.waitUntil(() => app.picks().length === 1)
     expect(app.picks()[0]).toMatchObject({ multiple: true })
-    const stored = async () => (await readdir(join(root, 'assets')).catch(() => [])).sort()
+    // A file on its way there has a name that starts with a dot.
+    const stored = async () => (await readdir(join(root, 'assets')).catch(() => [])).filter(name => name[0] !== '.').sort()
     for (let i = 0; i < 100 && (await stored()).length < 2; i++) await app.wait(20)
     expect(await stored()).toEqual(['Pick-1-2.png', 'Pick-1.png'])
     await app.paste('id:rich', { files: [join(root, 'clip.jpg')] })
@@ -136,7 +136,7 @@ test('a picture is picked, pasted or dropped into assets beside a note of the op
 test('a draft takes a picture without being saved first, and nothing is made beside it', async () => {
   await inFolder({}, async root => {
     let asked = 0
-    const app = await open('../App.tsx', { ...size, modules: { 'nsh/desktop': { pickSavePath: () => { asked++; return null } } } })
+    const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': { pickSavePath: () => { asked++; return null } } } })
     await app.type('id:rich', '新文稿')
     app.onPick(() => [{ name: 'first.png', data: png(1) }])
     await app.keyboard.press('mod+shift+i')
@@ -150,7 +150,7 @@ test('a draft takes a picture without being saved first, and nothing is made bes
 }, 30000)
 
 test('underline, highlight and clearing act from the keyboard and the selection tools, and a typed == pair highlights', async () => {
-  const app = await open('../App.tsx', size)
+  const app = await launch({ platform: 'windows' })
   await app.type('id:rich', '重点 word')
   for (let i = 0; i < 4; i++) await app.keyboard.press('shift+left')
   await app.waitFor('id:do-underline')
@@ -175,7 +175,7 @@ test('underline, highlight and clearing act from the keyboard and the selection 
 }, 25000)
 
 test('a footnote, a contents marker, metadata, inline math and spacing come from their commands', async () => {
-  const app = await open('../App.tsx', size)
+  const app = await launch({ platform: 'windows' })
   await app.type('id:rich', '正文English')
   await menu(app, 'paragraph', 'footnote')
   // The note goes in at the end of the page, open for its text; its arrow leads back to the mark.
@@ -211,7 +211,7 @@ test('a footnote, a contents marker, metadata, inline math and spacing come from
 }, 25000)
 
 test('a table column is aligned from the table commands, and the drawings in the page follow the appearance', async () => {
-  const app = await open('../App.tsx', { ...size, colorScheme: 'dark' })
+  const app = await launch({ platform: 'windows', colorScheme: 'dark' })
   await menu(app, 'paragraph', 'table')
   await app.type('id:rich', '名称')
   await app.keyboard.press('tab')
@@ -285,7 +285,7 @@ test('documents are copied for an assistant: the selection or the document, a fi
 
 test('a session whose files went away starts clean: no dead document, no warning, and unsaved words stay as a draft', async () => {
   await inFolder({ 'gone.md': '# Gone\n', 'kept.md': '# Kept\n', 'lost.md': '# Lost\n' }, async root => {
-    const app = await open('../App.tsx', { ...size, modules: { 'nsh/desktop': {
+    const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': {
       'Application.launch': { args: ['gone.md', 'kept.md', 'lost.md'], cwd: root } } } })
     await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'lost.md')
     await app.waitUntil(() => app.texts().includes('Lost'))
@@ -297,7 +297,7 @@ test('a session whose files went away starts clean: no dead document, no warning
     await unlink(join(root, 'lost.md'))
     // The file that is gone is not listed, and nothing warns about it. The one with unsaved words is a draft now.
     const raw = (texts: string[]) => texts.filter(text => /os error|ENOENT|cannot stat|No such file|磁盘上的文件/i.test(text))
-    const next = await open('../App.tsx', { ...size, storage: app.storage() })
+    const next = await launch({ platform: 'windows', storage: app.storage() })
     await next.waitFor('text:原文件已移动或删除，已为你保留未保存草稿')
     expect([0, 1, 2].map(i => next.accessibility(`id:doc-${i}`)?.label)).toEqual(['未命名', 'kept.md', undefined])
     expect([next.shows('id:conflict'), next.shows('id:dirty'), raw(next.texts())]).toEqual([false, true, []])
@@ -310,7 +310,7 @@ test('a session whose files went away starts clean: no dead document, no warning
     await next.keyboard.press('escape')
     await next.quitRequest()
     // Started once more, the draft is an untitled one like any other: nothing is said about a file.
-    const third = await open('../App.tsx', { ...size, storage: next.storage() })
+    const third = await launch({ platform: 'windows', storage: next.storage() })
     await third.waitFor('text:已恢复上次未保存的编辑')
     expect([third.shows('id:conflict'), third.accessibility('id:doc-title')?.label, raw(third.texts())]).toEqual([false, '未命名', []])
   })
