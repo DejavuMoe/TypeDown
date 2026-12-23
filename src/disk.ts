@@ -1,7 +1,7 @@
 import { Buffer } from 'buffer'
 import { lstat, mkdir, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, isAbsolute, join, normalize } from 'path'; import process from 'process'
-import { Storage } from 'nsh'; import { pickSavePath } from 'nsh/desktop'
+import { Storage } from 'nsh'; import { FileDialog } from 'nsh/desktop'
 export { basename, dirname as parentPath }
 // What a folder is called: its last segment, or all of a root, which has none.
 export const nameOf = (path: string) => dirname(path) === path ? path : basename(path)
@@ -68,7 +68,7 @@ export const isMissing = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as Co
 // Whether something is at the path. Only a path the system reports as absent counts as missing.
 export const exists = async (s: string) => !!await lstat(check(s)).catch(e => { if (!isMissing(e)) throw e })
 export async function pickSave(fileName: string, extensions = kinds) {
-  const file = await pickSavePath({ fileName, filters: [{ name: extensions[0].toUpperCase(), extensions }] })
+  const file = await FileDialog.saveFile({ fileName, filters: [{ name: extensions[0].toUpperCase(), extensions }] })
   return file && !extensionOf(file) ? `${file}.${extensions[0]}` : file
 }
 const sameMeta = (a: Pick<Stamp, 'size' | 'mtimeMs'>, b: typeof a) => a.size === b.size && a.mtimeMs === b.mtimeMs

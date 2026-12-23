@@ -40,6 +40,9 @@ test('a diagram edited in its card goes into the document as one change, and the
   const app = await launch(), figure = '```mermaid\nflowchart LR\n  A --> B\n```'
   await app.paste('id:rich', { text: `Intro\n\n${figure}\n\nEnd` })
   await app.waitFor('id:diagram-image')
+  // The copy kept for recovery is made 1.1 s after a change. It takes in what is typed so far, which would make two
+  // steps of the typing below: it goes first.
+  await app.wait(1200)
   // At rest the drawing stands on the paper alone: no badge with its kind, no button to edit it. A press on it opens it.
   await app.hover('id:diagram-view')
   expect([app.shows('id:diagram-edit'), app.texts().includes('流程图'), app.texts().includes('编辑')]).toEqual([false, false, false])

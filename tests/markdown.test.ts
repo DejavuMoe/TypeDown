@@ -44,6 +44,40 @@ for (const [name, source] of examples) {
   });
 }
 
+test("a space at the edge of a block is written as a space, and as an entity only where it would mean something else", () => {
+  const after = (source: string, at: number, typed: string) => {
+    const doc = createDocument(source);
+    doc.editor.run(setTextSelection(at));
+    doc.editor.run(insertText(typed));
+    const written = doc.snapshot(), again = createDocument(written);
+    // Read again it is the same blocks with the same words, and it is not written otherwise.
+    const words = (d: typeof doc) => d.editor.doc.content!.map(n => [n.type, JSON.stringify(n).match(/"text":"[^"]*"/g)
+      ?.map(text => text.slice(8, -1).replace(/\\t/g, " ").trim()).filter(Boolean)]);
+    expect(words(again)).toEqual(words(doc));
+    expect(again.snapshot()).toBe(written);
+    doc.dispose(); again.dispose();
+    return written;
+  };
+  const table = "| a | b |\n| --- | --- |\n| c | d |";
+  for (const [source, at, typed, written] of [
+    ["word", 5, " ", "word "], ["word", 5, "  ", "word  "], ["word", 5, "\t", "word\t"], ["中文", 3, "，好 ", "中文，好 "],
+    ["one\n\ntwo", 4, " ", "one \n\ntwo"], ["# word", 5, " ", "# word "], ["- word", 7, " ", "- word "],
+    ["> word", 6, " ", "> word "], ["**bold**", 5, " ", "**bold** "], ["word", 5, "\\ ", "word\\\\ "],
+    ["word", 1, "  ", "  word"], ["2026", 1, " ", " 2026"], ["# word", 1, " ", "#  word"], ["> word", 2, " ", ">  word"],
+    [table, 4, " ", table.replace("a", " a")], [table, 5, " ", table.replace("a", "a ")],
+    // Raw, these would be read as code, as a list of their own, or as a heading.
+    ["word", 1, "\t", "&#9;word"], ["word", 1, "    ", "&#32;   word"], ["- word", 3, " ", "- &#32;word"],
+    ["word", 1, " - ", "&#32;- word"], ["word", 1, " 1. ", "&#32;1. word"],
+    // What is typed as text stays that text, in code as well.
+    ["word", 5, "&#32;", "word\\&#32;"],
+  ] as [string, number, string, string][]) expect([source, typed, after(source, at, typed)]).toEqual([source, typed, written]);
+  const code = createDocument("x");
+  code.editor.run(insertContentAt(0, [{ type: "codeBlock", content: [{ type: "text", text: "a&#32;\n&#9;" }] },
+    { type: "paragraph", content: [{ type: "text", text: "&#32;", marks: [{ type: "code" }] }] }]));
+  expect(code.snapshot()).toContain("a&#32;\n&#9;\n");
+  expect(code.snapshot()).toContain("`&#32;`");
+});
+
 test("a rich edit preserves raw source on both sides and inside the paragraph", () => {
   const source = '\ufeff---\r\ntitle: A\r\n---\r\n\r\n__body__ and [^1]  \r\nnext\r\n\r\n[^1]: <kbd>Ctrl</kbd>\r\n';
   const doc = createDocument(source);

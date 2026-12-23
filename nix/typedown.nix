@@ -24,7 +24,7 @@ stdenvNoCC.mkDerivation (
         ../nsh.json
         ../resources
         ../scripts/nsh-release.json
-        ../scripts/linux-ime.c
+        ../scripts/linux-start.c
         ../scripts/nsh.mjs
         ../src
         ../tsconfig.json
@@ -33,7 +33,7 @@ stdenvNoCC.mkDerivation (
     nativeBuildInputs = tools.nativeBuildInputs ++ [
       wrapGAppsHook4
       desktop-file-utils
-      # Compiles scripts/linux-ime.c.
+      # Compiles scripts/linux-start.c.
       stdenv.cc
     ];
     buildInputs = [ gtk4 ];

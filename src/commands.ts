@@ -21,7 +21,7 @@ export const mac = platform.os === 'macos', windows = platform.os === 'windows'
 // Short labels in the app's own interface (keys, counts) in the code face's default list.
 export const mono = MONO
 // The NSH release TypeDown is built with, as `scripts/nsh-release.json` pins it.
-export const NSH_VERSION = '0.10.1'
+export const NSH_VERSION = '0.11.0'
 // The files sidebar at the left and the outline rail at the right open and close on their own. Remote pictures
 // and opening links in the browser are on until Preferences turn them off; build and hidden folders stay out of
 // the tree until asked for. The last session always comes back, and the Export sheet always asks.

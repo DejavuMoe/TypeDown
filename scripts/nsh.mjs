@@ -84,7 +84,7 @@ function run(...args) {
   })
   const lean = packaging && windows && args[2] === 'windows' && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
   const kept = lean && leanRunner(env)
-  // With no cargo NSH links the runner from its kit, which inputMethodFirst() adds to, on every machine alike.
+  // With no cargo NSH links the runner from its kit, which linuxStart() adds to, on every machine alike.
   if (packaging && target === 'linux' && args[2] === 'linux') env.CARGO = 'false'
   const result = spawnSync(binary, args, { stdio: packaging ? ['inherit', 'pipe', 'pipe'] : 'inherit', env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
   if (result.stdout) process.stdout.write(result.stdout)
@@ -105,7 +105,7 @@ function run(...args) {
   }
 }
 
-// NSH 0.10.1 builds the Windows runner with code highlighting for Editor and math for RichEditor, which TypeDown
+// NSH builds the Windows runner with code highlighting for Editor and math for RichEditor, which TypeDown
 // does itself. NSH runs cargo through $CARGO, so its one build of the runner leaves them out (scripts/cargo.mjs)
 // and keeps NSH's icon, version resource and manifest.
 // NSH takes the runner it built before while nothing that goes into it changes, but it does not know what cargo.mjs
@@ -131,11 +131,11 @@ function leanRunner(env) {
   return kept
 }
 
-// The Linux runner asks the input method about a key before the app's own bindings (scripts/linux-ime.c says why).
-// NSH links it from the objects of its link kit; one more object and the linker's --wrap put that in between.
-const wrapped = ['gtk_callback_action_new', 'gtk_widget_add_controller'].map(name => `"--wrap=${name}"`)
-const IME = 'typedown: the input method sees a key first'
-function inputMethodFirst() {
+// The Linux runner does two things of its own as it starts (scripts/linux-start.c says which and why). NSH links it from
+// the objects of its link kit; one more object and the linker's --wrap add them.
+const wrapped = '"--wrap=gtk_widget_add_controller"'
+const START = 'typedown: linked with linux-start.c'
+function linuxStart() {
   // The store Nix keeps NSH in is read-only: the kit is added to in a copy, which NSH is told to take.
   if (process.env.TYPEDOWN_NSH) {
     const copy = resolve('.tools/runtime')
@@ -148,18 +148,18 @@ function inputMethodFirst() {
   }
   const kit = resolve(process.env.NSH_RUNTIME || resolve(dir, 'nsh/runtime'), 'linux/nsh-linux-app.link/link.rsp')
   if (!existsSync(kit)) throw Error('NSH has no link kit for the Linux runner.')
-  const object = resolve('.tools/linux-ime.o'), source = resolve('scripts/linux-ime.c')
+  const object = resolve('.tools/linux-start.o'), source = resolve('scripts/linux-start.c')
   const [compiler, ...to] = target === 'linux' ? [process.env.CC || 'cc'] : ['clang', '--target=x86_64-unknown-linux-gnu']
   const built = spawnSync(compiler, [...to, '-c', '-O2', '-fPIC', '-Wall', '-Werror', source, '-o', object], { stdio: 'inherit' })
   if (built.status !== 0) throw built.error ?? Error(`${compiler} did not compile ${source}`)
-  const own = /^"(?:--wrap=gtk_\w+|.*linux-ime\.o)"$/
+  const own = /^"(?:--wrap=gtk_\w+|.*linux-(?:ime|start)\.o)"$/
   const lines = readFileSync(kit, 'utf8').split('\n').filter(line => line && !own.test(line))
-  writeFileSync(kit, [...lines, ...wrapped, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
+  writeFileSync(kit, [...lines, wrapped, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
 }
 function verifyLinux() {
-  if (!readFileSync(resolve('dist/linux/TypeDown/TypeDown')).includes(IME))
-    throw Error('The Linux runner was linked without scripts/linux-ime.c.')
-  console.log('TypeDown: the input method sees a key before the app')
+  if (!readFileSync(resolve('dist/linux/TypeDown/TypeDown')).includes(START))
+    throw Error('The Linux runner was linked without scripts/linux-start.c.')
+  console.log('TypeDown: linked with scripts/linux-start.c')
 }
 
 // The AppImage, one file to run on a Linux with GTK 4: NSH lays the package out for it and calls appimagetool, which
@@ -487,7 +487,7 @@ switch (task) {
     const platform = args[0] ?? target
     if (!['macos', 'windows', 'linux'].includes(platform)) throw Error(`Unsupported target ${platform}`)
     await runtime(platform)
-    if (platform === 'linux') inputMethodFirst()
+    if (platform === 'linux') linuxStart()
     // Only a Linux of the same processor runs the tools that make it, which is what CI packages on. A Nix build has
     // no network to fetch them with, and no use for it.
     const image = platform === 'linux' && machine === 'linux-x86_64' && !process.env.TYPEDOWN_NSH &&

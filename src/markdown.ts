@@ -295,8 +295,19 @@ export function codec() { clearTimeout(idle); idle = setTimeout(releaseCodec, CO
   return shared ??= createRichEditor({
     extensions: [StarterKit.configure({ ...settings, history: false }), tables, origin, htmlMarks], plugins: [] }) }
 export function releaseCodec() { clearTimeout(idle); idle = undefined; shared?.dispose(); shared = undefined }
-function encodeMarkdown(nodes: Node[]) { codec().setContent(nodes); return codec().getMarkdown().replace(/\n$/, '')
-}; function sameTree(a: any, b: any): boolean {
+function encodeMarkdown(nodes: Node[]) { codec().setContent(nodes)
+  return spaces(codec().getMarkdown().replace(/\n$/, ''))
+} // NSH writes the space at the edge of a line as an entity, so that reading keeps it. A file is not to say `word&#32;`
+// because it was saved between two words: what ends a line is written as it is, and so are up to three spaces that
+// start one. A tab or more spaces would open code there, a mark after the space a list or a heading, and a space
+// after a list's bullet moves what belongs under it: those stay entities. The writer escapes one that is typed as
+// text, and `write` sets the ones in code aside.
+const edge = /&#(?:32|9);/g
+function spaces(text: string) { if (!text.includes('&#')) return text
+  const raw = (_: string, before: string, code: string) => before + (code === '9' ? '\t' : ' ')
+  return text.replace(/(?<!\\)((?:\\\\)*)&#(32|9);(?=$| \|)/gm, raw).replace(/(^(?:> )*#{1,6} |\| )&#(32|9);/gm, raw)
+    .replace(/^((?:> )*)&#32;( {0,2})(?=[^\0-/:-@[-\x60{-\x7f\ue000-\ue004]|\*\*?[^\s*])(?!\d{1,9}[.)])/gm, '$1 $2')
+} function sameTree(a: any, b: any): boolean {
   if (a === b || !a || !b || typeof a !== 'object' || typeof b !== 'object') return a === b
   if (Object.keys(a).length !== Object.keys(b).length) return false
   for (const key in a) if (key !== 'sourceIndex' && !sameTree(a[key], b[key])) return false; return true
@@ -385,7 +396,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
       .join('\n\n')
     const { mask, restore } = tokens(); function encode(n: Node, table = false): Node {
       const text = table ? n.text?.replace(/\n/g, ' ') : n.text
-      if (text != null) return isCode(n) ? n : { ...n, text: shield(text, mask, true) }
+      if (text != null) return isCode(n) ? { ...n, text: n.text!.replace(edge, mask) } : { ...n, text: shield(text, mask, true) }
       // A formula is set aside whole, so nothing in its TeX is escaped as Markdown.
       if (n.type === 'mathInline') return { type: 'text', text: mask(`$${String(n.attrs?.tex ?? '')
         .replace(/\s*\n\s*/g, ' ')}$`), ...(n.marks?.length ? { marks: n.marks } : {}) }
@@ -399,12 +410,14 @@ export function createDocument(source: string, path = '', readOnly = false) {
         const own = String(n.attrs?.language ?? ''), language = n.type === 'mathBlock' ? 'latex' :
           diagramFence.test(own) ? own : 'mermaid'
         return { type: 'codeBlock', attrs: { language },
-          ...(value ? { content: [{ type: 'text', text: value }] } : {}) } }
+          ...(value ? { content: [{ type: 'text', text: value.replace(edge, mask) }] } : {}) } }
       if (n.type === 'hardBreak' && table) return { type: 'text', text: mask('<br>') }
       if (/^table(?:Cell|Header)$/.test(n.type) && (n.content!.length > 1 || n.content![0].type !== 'paragraph')) {
         const content = lines(n).flatMap((line, i) => i ? [{ type: 'hardBreak' }, ...line] : line)
         return encode({ ...n, content: [{ type: 'paragraph', content }] }, true)
-      }; if (n.type === 'codeBlock' || !n.content && n.type !== 'image') return n
+      }; if (n.type === 'codeBlock') return !n.content ? n : { ...n, content: n.content.map(c => ({ ...c,
+        text: c.text?.replace(edge, mask) })) }
+      if (!n.content && n.type !== 'image') return n
       if (n.type === 'table') n = { ...n, content: n.content!.map((row, i) => ({ ...row,
         content: row.content!.map(cell => ({ ...cell, type: i ? 'tableCell' : 'tableHeader' })) })) }
       // A formula with no TeX yet is still being written, and is nothing to write.

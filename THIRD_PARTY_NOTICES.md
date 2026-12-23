@@ -2,11 +2,11 @@
 
 TypeDown's own code is distributed under the [MIT License](LICENSE). The following components retain their respective licenses.
 
-## NSH 0.10.1
+## NSH 0.11.0
 
 Copyright 2026 Longbridge <https://longbridge.com>
 
-TypeDown uses the TypeScript SDK, native desktop runtime, editor components and packaging tools from the [NSH release](https://github.com/longbridge/nsh/releases/tag/v0.10.1). NSH is licensed under the Apache License, Version 2.0. See the [included license](resources/LICENSE-NSH) and the [upstream license](https://github.com/longbridge/nsh/blob/v0.10.1/LICENSE-APACHE).
+TypeDown uses the TypeScript SDK, native desktop runtime, editor components and packaging tools from the [NSH release](https://github.com/longbridge/nsh/releases/tag/v0.11.0). NSH is licensed under the Apache License, Version 2.0. See the [included license](resources/LICENSE-NSH) and the [upstream license](https://github.com/longbridge/nsh/blob/v0.11.0/LICENSE-APACHE).
 
 The development script checks the SHA-256 of the downloaded archives against [the pinned release manifest](scripts/nsh-release.json). The desktop CLI packages the target runtime with the application. Retain the license files and any additional notices supplied by the target runtime when redistributing it.
 

@@ -330,7 +330,7 @@ HTML 是自包含的离线页面，采用 A4 纸、18 毫米页边距和 `@media
 
 ## 从源码运行
 
-UI 使用 [NSH](https://nsh.dev/) 0.10.1 的原生组件与 TypeScript，图标来自 [Lucide](https://lucide.dev/)。应用运行时无需 Node、浏览器、WebView 或本地服务器。开发机通过 [mise](https://mise.jdx.dev/) 准备 Node 24.22.1，首次安装工具和类型检查需要联网。项目脚本对照固定的 SHA-256 校验 NSH 官方发行包。
+UI 使用 [NSH](https://nsh.dev/) 0.11.0 的原生组件与 TypeScript，图标来自 [Lucide](https://lucide.dev/)。应用运行时无需 Node、浏览器、WebView 或本地服务器。开发机通过 [mise](https://mise.jdx.dev/) 准备 Node 24.22.1，首次安装工具和类型检查需要联网。项目脚本对照固定的 SHA-256 校验 NSH 官方发行包。
 
 ```sh
 mise install
