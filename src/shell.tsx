@@ -5,7 +5,7 @@ import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
 import { titleBar, windowState } from 'nsh/desktop'
-import { cancelReach, gliding, restoreScroll, type Run } from './analysis'
+import { cancelReach, followCaret, gliding, restoreScroll, type Run } from './analysis'
 import { chrome, framed } from './chrome'
 import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono, monoFont, prefs, rowOf, run,
@@ -51,13 +51,16 @@ export function insets(pane: number) {
   return { paddingLeft: inset, paddingRight: inset }
 } // The page ends a little below its last line. Typewriter Mode gives it half a pane above and below, so the
 // line being written can stay in the middle from the first line to the last.
+const ends = (pane: Size) => { const middle = Math.round(pane.height / 2)
+  return w.typewriter() ? { paddingTop: Math.max(22, middle - prefs().fontSize), paddingBottom: middle } :
+    { paddingTop: 22, paddingBottom: 72 } }
 function pageStyles(pane: Size): RichEditorStyles {
   const f = prefs().fontSize, ink = token('foreground'), quiet = token('muted-foreground'), rule = token('border')
   const accent = token('primary'), soft = token('muted'), lead = prefs().lineHeight
   // The ground of code in a line: the same shade as `soft`, as a thin ink, so a selection shows through it whole.
   const tint = ink.slice(0, 7) + '0C'
   const base = { fontSize: f, lineHeight: Math.round(f * lead), fontFamily: bodyFont() }
-  const dim = w.focus(), middle = Math.round(pane.height / 2), kami = look() === 'kami'
+  const dim = w.focus(), kami = look() === 'kami'
   const code = monoFont(), fixed = { fontFamily: code, fontSize: f - 2, lineHeight: Math.round(f * 1.5) }
   const cell = { paddingHorizontal: 14, paddingVertical: 9, borderColor: rule }
   // Headings are set in the heading face (the body's unless Preferences say otherwise); Kami Editorial rules the
@@ -68,8 +71,7 @@ function pageStyles(pane: Size): RichEditorStyles {
       paddingBottom: 7 } : {}) })
   return {
     root: { ...base, color: dim ? ink.slice(0, 7) + '61' : ink, backgroundColor: token('background') },
-    content: { ...insets(pane.width), ...w.typewriter() ? { paddingTop: Math.max(22, middle - f),
-      paddingBottom: middle } : { paddingTop: 22, paddingBottom: 72 } },
+    content: { ...insets(pane.width), ...ends(pane) },
     caret: { backgroundColor: accent, width: 2 }, placeholder: { ...base, color: quiet },
     selection: { backgroundColor: accent.slice(0, 7) + '40' }, focusedNode: dim ? { color: ink } : {},
     bulletMarker: { color: quiet }, orderedMarker: { color: quiet },
@@ -482,7 +484,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       // A jump from the outline glides to its heading. Centering the caret waits until it has landed.
       if (w.typewriter() && !gliding() && !f.visible() && head != null && head === anchor)
         view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
-  }; const syntax = view.doc.syntax; let written = false
+  }; const syntax = view.doc.syntax; let written = false, quietly = false, stood = editor.selection.head
   // The tools of a selection come once it rests, and go as it changes: they never run after the pointer.
   function rest(after: number) { clearTimeout(resting); resting = setTimeout(() => { held = false; inspect()
     if (gone || !alive(editor) || !selected()) return
@@ -500,7 +502,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // Showing the Markdown at the caret and putting it away again is no edit: the document stays as clean as it was,
   // and only what is counted and listed from it is read again.
   cleanup(editor.on('transaction', value => { const change = value as { origin?: string; docChanged?: boolean }
-    if (change.docChanged && change.origin !== QUIET) written = true }))
+    quietly = change.origin === QUIET; if (change.docChanged && !quietly) written = true }))
   cleanup(editor.on('update', () => { calm = true; wrote = Date.now()
     if (written) w.changed(tab, view); else tab.shifted(); written = false
     inspect(); if (hover()) hover.set(undefined) }))
@@ -533,7 +535,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() ? 'shallowest' : undefined}
       pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
       onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
-      contentLayer={layer} onContentSizeChange={() => { code.measure(); placeOver() }}
+      contentLayer={layer} onContentSizeChange={e => { code.measure(); placeOver()
+        // Laying out more of the page changes its height with no scroll to tell of it. This is without the margins.
+        const { paddingTop, paddingBottom } = ends(p.pane()), content = e.contentSize.height
+        if (view.extent) view.extent = { ...view.extent, content: content + paddingTop + paddingBottom } }}
       bubbleMenuPlacement={slash.shown() ? 'bottom' : 'top'} bubbleMenuOffset={slash.shown() ? 6 : 8}
       bubbleMenu={<If when={quiet() && (slash.shown() || selected() && rested())}>
         <If when={slash.shown()} else={<Rise id="selection-bar" class={card + ' flex-row gap-0.5 p-1'}>
@@ -543,6 +548,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       onFocus={() => { w.editing.set(true); inspect() }} onBlur={() => w.editing.set(false)}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
         moved = Date.now(); select(selection); tab.select(selection.head); inspect()
+        const went = selection.head !== stood && !quietly && !held && !!view.extent; stood = selection.head
+        if (went) followCaret(editor, view.ref, () => view.extent)
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
         const top = e.offset.y, content = e.contentSize.height, height = e.size.height
         view.extent = { content, height, top }; scrolled(top, content, height); code.scrolled(top, height)
