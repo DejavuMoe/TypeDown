@@ -1,7 +1,7 @@
 import { readFile, unlink, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { expect, open, test } from 'nsh/test'
-import { inFolder, openPath } from './kit'
+import { inFolder, launch, openPath } from './kit'
 
 // These exercise NSH's platform-specific binding and layout code. The
 // independent `native` task runs the ui-*.test.ts files against the real desktop host.
@@ -10,7 +10,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
   test(`${platform} menus, questions and the file tree are TypeDown’s own, in the platform’s keys and words`, () => inFolder(async root => {
     const file = join(root, 'note.md'), trashed: string[] = [], revealed: string[] = [], bars: unknown[] = [], popups: unknown[] = []
     await writeFile(file, '# Note\n\ntext')
-    const app = await open('../App.tsx', { platform, width: 1090, height: 750, locale: 'en-US', modules: { 'nsh/desktop': {
+    const app = await launch({ platform, locale: 'en-US', modules: { 'nsh/desktop': {
       'Application.launch': { args: ['note.md'], cwd: root }, revealPath: (path: string) => { revealed.push(path) },
       moveToTrash: async (path: string) => { trashed.push(path); await unlink(path) },
       'Menu.setApplicationMenu': (items: unknown) => { bars.push(items) }, 'Menu.popup': (items: unknown) => { popups.push(items) } } } })
@@ -80,7 +80,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     expect([app.dialogs().length, app.menu(), popups.length]).toEqual([0, null, 0])
   }), 30000)
   test(`${platform} find leaves text fields in control and replace opens with the platform key`, async () => {
-    const app = await open('../App.tsx', { platform, width: 680, height: 460, locale: 'en-US' })
+    const app = await launch({ platform, width: 680, height: 460, locale: 'en-US' })
     await app.paste('id:rich', { text: 'Rose\n\nRose Rose' })
     await app.keyboard.press('mod+f')
     await app.type('id:query', 'noise')
@@ -103,7 +103,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
   })
 
   test(`${platform} command palette, word count, a second document and a web picture asked for by GET alone`, async () => {
-    const app = await open('../App.tsx', { platform, width: 680, height: 460, locale: 'en-US' })
+    const app = await launch({ platform, width: 680, height: 460, locale: 'en-US' })
     await app.paste('id:rich', { text: 'A **real** word' })
     await app.keyboard.press('mod+shift+p')
     await app.type('label:Search commands', 'word count')
@@ -124,7 +124,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
   })
 
   test(`${platform} narrow window, IME, table keys, Markdown and offline images`, async () => {
-    const app = await open('../App.tsx', { platform, width: 680, height: 460, locale: 'zh-CN', reducedMotion: true })
+    const app = await launch({ platform, width: 680, height: 460, locale: 'zh-CN', reducedMotion: true })
     for (const id of ['side', 'rich', 'menu', 'doc-title', 'do-outline', 'do-source', 'do-settings', 'status']) {
       const box = app.layout('id:' + id)!
       expect(box.x >= 0 && box.x + box.width <= 680 && box.y >= 0 && box.y + box.height <= 460).toBe(true)
@@ -170,7 +170,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
 }
 
 test('task markers preserve adjacent bullets, caret and literal code', async () => {
-  const app = await open('../App.tsx', { platform: 'linux' })
+  const app = await launch({ platform: 'linux' })
   await app.type('id:rich', '- paper')
   await app.keyboard.press('enter')
   await app.type('id:rich', '[x] pen')
@@ -185,14 +185,14 @@ test('task markers preserve adjacent bullets, caret and literal code', async () 
 })
 
 test('a quit request flushes the newest draft and discard removes it', async () => {
-  const options = { platform: 'macos' as const, width: 850, height: 600 }
-  const app = await open('../App.tsx', options)
+  const options = { width: 850, height: 600, locale: 'en-US' }
+  const app = await launch(options)
   await app.type('id:rich', 'unsaved words')
   await app.quitRequest()
   expect(app.quit()).toBe(true)
   const storage = app.storage()
   expect(Object.keys(storage).some(key => key.endsWith('.draft'))).toBe(true)
-  const next = await open('../App.tsx', { ...options, storage })
+  const next = await launch({ ...options, storage })
   await next.waitFor('text:unsaved words')
   expect(next.shows('id:toast')).toBe(true)
   // Closing asks on a card of TypeDown's own. Cancel keeps the words, and not saving lets go of the draft.
@@ -222,7 +222,7 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
   inFolder(async root => {
     const file = join(root, 'note.md'); let out = join(root, 'note.html')
     await writeFile(file, '# Launch\n\ntext')
-    const app = await open('../App.tsx', { platform: 'windows', width: 1090, height: 750, locale: 'en-US', modules: {
+    const app = await launch({ platform: 'windows', locale: 'en-US', modules: {
       'nsh/desktop': { 'Application.launch': { args: ['--inspect', '1090x750', 'note.md'], cwd: root }, pickSavePath: () => out } } })
     await app.waitFor('id:heading-0')
     expect(app.texts().includes('note.md')).toBe(true)

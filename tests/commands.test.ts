@@ -548,7 +548,7 @@ test('a row of the files can make, rename, bin, copy and reveal, and the folder 
     'copyAiContext', 'reveal'])
   // The folder that is open can give way to the one around it, which the files' header no longer shows a button for.
   expect(ids(fileMenu(shown, { path: dir, directory: true, root: true }))).toEqual(['newNote', 'newFolder', null,
-    'parent', null, 'showHidden', null, 'copyPath', 'copyAiContext', 'reveal'])
+    'openFolder', 'parent', 'closeFolder', null, 'showAllFiles', 'showHidden', null, 'copyPath', 'copyAiContext', 'reveal'])
   // The hidden folders' switch lives here, where the files are browsed, and flips the list of the sidebar.
   const hidden = fileMenu(shown, { path: dir, directory: true, root: true }).find(item => item?.id === 'showHidden')!
   expect([hidden.checked, hidden.label]).toEqual([false, 'Show Hidden and Build Folders'])

@@ -26,7 +26,7 @@
 
 | | |
 | --- | --- |
-| **Quiet window** | One seamless, full-height sidebar on the left has only the `≡` menu at the top left, above a file tree that lists only Markdown notes and the folders holding them until you ask for every file; find opens with Ctrl+F / ⌘F or from the `≡` menu and its bar stays at the top right of the page. The title bar keeps only the document name and the window buttons: macOS and Windows 11 supply them, while on Windows 10 and Linux TypeDown draws a frameless, rounded window with its own minimize, maximize and close buttons and resizable edges. Four tools, the files sidebar, outline, source and preferences, float side by side in a small capsule of frosted glass at the bottom left, and the word count sits in a matching capsule at the bottom right (Focus Mode hides both). On the right, an outline set off by a hairline marks the section you are reading with a soft rounded pill, and says a quiet "No outline" when there are no headings; drag its edge to make it wider, double-click the edge to fit the longest heading, right-click to show headings only down to a level, and hover a heading that is cut short to read it whole. Each side opens and closes on its own, Focus Mode keeps only `≡`, and the text column stays centred either way. |
+| **Quiet window** | A full-height sidebar on the left lies on the same paper as the page, held off it by a hairline: the `≡` menu at its top left, its own switch at the top right, and below them a file tree that lists only Markdown notes and the folders holding them until you ask for every file. Fold it away and the switch waits beside `≡`; find opens with Ctrl+F / ⌘F or from the `≡` menu and its bar stays at the top right of the page. The title bar keeps only the document name and the window buttons: macOS and Windows 11 supply them, while on Windows 10 and Linux TypeDown draws a frameless, rounded window with its own minimize, maximize and close buttons and resizable edges. Three tools, the outline, source and preferences, float side by side in a small capsule of frosted glass at the bottom left, and the word count sits in a matching capsule at the bottom right (Focus Mode hides both). On the right, an outline set off by a hairline marks the section you are reading with a soft rounded pill, and says a quiet "No outline" when there are no headings; drag its edge to make it wider, double-click the edge to fit the longest heading, right-click to show headings only down to a level, and hover a heading that is cut short to read it whole. Each side opens and closes on its own, Focus Mode keeps only `≡`, and the text column stays centred either way. |
 | **Safe HTML** | The HTML that READMEs are made of (tables, centred pictures and badges, `<details>` disclosures, links) is drawn natively, with no WebView and no script ever run; `<script>`, event attributes and `javascript:` links are dropped. Click it to edit the source in place with a live preview. |
 | **Diagrams** | Mermaid and Pele diagrams drawn in place by the bundled [pele](https://github.com/obsidianmd/pele) engine, which loads only when the first diagram appears. Click a diagram to edit its source with a live preview. |
 | **Math** | TeX formulas typeset offline, inline and as blocks, with matrices, cases and aligned environments. |
@@ -75,7 +75,7 @@ Get the latest build from [typedown.wz.io](https://typedown.wz.io) or [GitHub Re
 
 Each release lists `SHA256SUMS.txt`. Check a download with `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux), `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS) or `Get-FileHash` (Windows). From v0.1.17 on, TypeDown can update itself (*Preferences → About*); the releases also carry `latest.json`, `latest.json.sig` and `notes.zh.md` for that. Versions up to v0.1.16 have no updater, so update those by hand once from the same page.
 
-macOS and Linux builds come from CI. The Windows build is the one tested by hand on a real machine for every release; see the [checklist](docs/roadmap.md) for what is still unverified on macOS and Linux.
+macOS and Linux builds come from CI. The Windows build is the one tested by hand on a real machine for every release; see [#18](https://github.com/DejavuMoe/TypeDown/issues/18) for what is still unverified on macOS and Linux.
 
 ## Architecture and performance snapshot
 
@@ -119,7 +119,7 @@ Build on the target system. The CI workflow runs `native`, `bench` and `package`
 
 ## Roadmap and credits
 
-`v0.1.0` to `v0.1.17` are shipped. Later versions are scheduled as needed, and a Rust native module comes only if profiling demands it. Details are in [docs/roadmap.md](docs/roadmap.md).
+What comes next is planned in the [milestones](https://github.com/DejavuMoe/TypeDown/milestones), one for each version. A Rust native module comes only if profiling demands it. What each version brought is in [docs/roadmap.md](docs/roadmap.md).
 
 Built on [NSH](https://nsh.dev/) (Apache-2.0), [pele](https://github.com/obsidianmd/pele) (MIT) for diagrams and [Lucide](https://lucide.dev/) icons (ISC). The Kami Editorial theme and export templates take their cue from printed editorial layouts; they copy no one's assets. Shortcuts follow common Markdown-editor conventions. Full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

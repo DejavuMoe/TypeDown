@@ -5,8 +5,8 @@ import { log } from './src/log'; import { Shell } from './src/shell'; import { u
 import { w } from './src/workspace'; import './LICENSE?url'; import './resources/LICENSE-NSH?url'
 import './resources/lucide/LICENSE?url'; import './resources/pele/LICENSE?url'
 // The window opens once its chrome is known. macOS and Windows 11 keep the system's hidden title bar; an older
-// Windows 10 and Linux get a frameless window whose rounded border, buttons and resize edges the shell draws, on the
-// paper itself, as no system material shows there.
+// Windows 10 and Linux get a frameless window whose rounded border, buttons and resize edges the shell draws.
+// The files, the page and the outline lie on one opaque paper, so the window asks for no system material.
 // The scroll bars are a thin line of ink that comes with a scroll and goes soon after: the outline already says
 // where the page is, so nothing stands beside the text at rest.
 const bar = { class: 'absolute inset-y-0 right-[3px] w-2.5 p-[3px]',
@@ -25,7 +25,7 @@ startChrome().then(() => mount(() => { const started = w.start(), launch = Appli
   cleanup(Application.on('quitRequest', () => w.quit())); Application.setQuitRequestOptions({ system: true })
   const custom = chrome.custom()
   return <Window id="main" title={w.active().title() + ' – TypeDown'} restoreBounds
-    backdrop={chrome.backdrop() ? 'sidebar' : 'none'} frame={custom ? 'none' : 'default'} transparent={custom} shadow
+    frame={custom ? 'none' : 'default'} transparent={custom} shadow
     titleBar={custom ? { style: 'default' } : { style: 'hidden', height: mac ? 40 : 36 }}
     defaultSize={{ width: 1090, height: 750 }} minSize={{ width: 680, height: 460 }} closeOnPress={false}
     onClosePress={() => w.quit()} onModeChange={({ mode }) => chrome.mode.set(mode)}

@@ -14,7 +14,7 @@ The development script checks the SHA-256 of the downloaded archives against [th
 
 Copyright (c) 2026 Lucide Icons and Contributors
 
-The interface uses 62 icons from [Lucide](https://lucide.dev/icons/) under the ISC License. [resources/lucide/LICENSE](resources/lucide/LICENSE) holds the ISC text and, for the icons Lucide derived from the Feather project, a second notice: the MIT License, Copyright (c) 2013-present Cole Bemis. The SVGs in [resources/lucide](resources/lucide/) were taken from the npm package [lucide-static 1.94.0](https://www.npmjs.com/package/lucide-static/v/1.94.0) under their Lucide names. TypeDown changed two things: the stroke width is set to 1.75, and the comment and the `class` attribute of each file are removed. TypeDown loads these files locally and applies interface colors at render time. The application icon is the project's own asset.
+The interface uses 61 icons from [Lucide](https://lucide.dev/icons/) under the ISC License. [resources/lucide/LICENSE](resources/lucide/LICENSE) holds the ISC text and, for the icons Lucide derived from the Feather project, a second notice: the MIT License, Copyright (c) 2013-present Cole Bemis. The SVGs in [resources/lucide](resources/lucide/) were taken from the npm package [lucide-static 1.94.0](https://www.npmjs.com/package/lucide-static/v/1.94.0) under their Lucide names. TypeDown changed two things: the stroke width is set to 1.75, and the comment and the `class` attribute of each file are removed. TypeDown loads these files locally and applies interface colors at render time. The application icon is the project's own asset.
 
 ## pele 1.13.0
 

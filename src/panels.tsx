@@ -308,7 +308,7 @@ function Files() {
   const span = signal(0), open = (path: string) => w.tabs().find(doc => doc.path() === path)
   const has = (items: TreeItem[], id: string): boolean => items.some(i => i.id === id || has(i.children ?? [], id))
   const entryOf = (id: string | null) => [...w.folders().values()].flat().find(e => e.path === id)
-  let tree: TreeRef | undefined; effect(() => { const id = w.revealed()
+  let more: ViewRef | undefined, tree: TreeRef | undefined; effect(() => { const id = w.revealed()
     if (id && ready() && has(w.tree(), id)) { tree?.revealItem(id); w.revealed.set('') } })
   // With no folder open the sidebar holds the open documents alone: the one way to a folder is the button at
   // their head, and the folders opened before are offered where a folder is chosen.
@@ -324,17 +324,10 @@ function Files() {
           <Image src={icons.folderOpen} class="mr-1 size-3.5 tint-folder" />
           <Text testID="folder-name" class="flex-1 text-xs font-semibold text-muted-foreground line-clamp-1">
             {nameOf(w.folder())}</Text>
-          <Tool small icon="squarePen" id="new-note" label={t('新建文稿', 'New Note')}
+          <Tool small icon="plus" id="new-note" label={t('新建文稿', 'New Note')}
             onPress={() => w.invoke(() => w.startNaming(w.folder()))} />
-          <Tool small icon="folderPlus" id="new-folder" label={t('新建文件夹', 'New Folder')}
-            onPress={() => w.invoke(() => w.startNaming(w.folder(), true))} />
-          <Tool small icon="folderOpen" id="open-folder" label={t('打开…', 'Open…')} keys={keysOf(rowOf('openFolder'))[0]}
-            onPress={() => w.openFolder()} />
-          <Tool small plain icon="listFilter" id="all-files" on={prefs().showAllFiles} label={prefs().showAllFiles ?
-            t('只显示 Markdown 文件', 'Show Markdown Files Only') : t('显示非 Markdown 文件', 'Show Non-Markdown Files')}
-            onPress={() => w.toggleAllFiles()} />
-          <Tool small icon="x" id="close-folder" label={t('退出文件夹', 'Close Folder')}
-            onPress={() => w.invoke(() => w.leaveFolder())} />
+          <Tool small icon="more" id="folder-menu" label={t('更多操作', 'More')} view={node => { more = node }}
+            onPress={() => w.showMenu({ kind: 'file', at: more!, target: root() })} />
         </View>
         <If when={w.naming() && w.namingProblem()}>
           <Text testID="naming-problem" role="alert" class="px-4 pb-1 text-xs leading-5 text-destructive">

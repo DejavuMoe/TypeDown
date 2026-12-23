@@ -1,5 +1,5 @@
 import { expect, test } from 'nsh/test'
-import { framedIn, peBuild, resolveChrome, supportsBackdrop, usesCustomFrame, windowsBuild } from '../src/chrome'
+import { framedIn, peBuild, resolveChrome, usesCustomFrame, windowsBuild } from '../src/chrome'
 
 // A file the size of a DLL with the version resource at its end: padding, noise that looks a little like the
 // signature, then VS_FIXEDFILEINFO naming `10.0.<build>.<revision>`.
@@ -32,14 +32,6 @@ test('the app draws its own frame on an older Windows 10 and on Linux, and the s
   for (const other of ['ios', 'android', 'web']) expect(usesCustomFrame(other)).toBe(false)
 })
 
-test('the system paints a material behind the window on macOS and Windows 11 alone', () => {
-  expect(supportsBackdrop('macos')).toBe(true)
-  for (const release of ['10.0.22000', '10.0.22631', '10.0.26100']) expect(supportsBackdrop('windows', release)).toBe(true)
-  for (const release of ['10.0.19045', '10.0.18363']) expect(supportsBackdrop('windows', release)).toBe(false)
-  expect([supportsBackdrop('linux'), supportsBackdrop('linux', '6.8')]).toEqual([false, false])
-  expect(supportsBackdrop('windows')).toBe(true)
-})
-
 test('a window fills its screen without the app’s border and edges', () => {
   expect(framedIn(true, 'normal')).toBe(true)
   for (const mode of ['maximized', 'fullScreen'] as const) expect([mode, framedIn(true, mode)]).toEqual([mode, false])
@@ -61,26 +53,26 @@ test('the build of a system file is read from its version resource, searching ba
 test('the chrome of a window follows the platform, and the Windows build is read in at most a moment', async () => {
   const never = () => new Promise<Uint8Array>(() => {}), fail = () => Promise.reject(Error('no such file'))
   let reads = 0; const file = (build: number) => () => { reads++; return Promise.resolve(pe(build)) }
-  expect(await resolveChrome('windows', file(19045))).toEqual({ custom: true, backdrop: false })
-  expect(await resolveChrome('windows', file(18363))).toEqual({ custom: true, backdrop: false })
-  expect(await resolveChrome('windows', file(22000))).toEqual({ custom: false, backdrop: true })
-  expect(await resolveChrome('windows', file(22631))).toEqual({ custom: false, backdrop: true })
+  expect(await resolveChrome('windows', file(19045))).toBe(true)
+  expect(await resolveChrome('windows', file(18363))).toBe(true)
+  expect(await resolveChrome('windows', file(22000))).toBe(false)
+  expect(await resolveChrome('windows', file(22631))).toBe(false)
   // A file that cannot be read, or that comes too late, or names no build, leaves the system’s frame.
-  expect(await resolveChrome('windows', fail)).toEqual({ custom: false, backdrop: true })
+  expect(await resolveChrome('windows', fail)).toBe(false)
   const before = Date.now()
-  expect(await resolveChrome('windows', never, undefined, 20)).toEqual({ custom: false, backdrop: true })
+  expect(await resolveChrome('windows', never, undefined, 20)).toBe(false)
   expect(Date.now() - before).toBeLessThan(1000)
-  expect(await resolveChrome('windows', () => Promise.resolve(new Uint8Array(64)))).toEqual({ custom: false, backdrop: true })
+  expect(await resolveChrome('windows', () => Promise.resolve(new Uint8Array(64)))).toBe(false)
   // macOS and Linux never read a file.
   reads = 0
-  expect(await resolveChrome('macos', file(19045))).toEqual({ custom: false, backdrop: true })
-  expect(await resolveChrome('linux', file(22631))).toEqual({ custom: true, backdrop: false })
+  expect(await resolveChrome('macos', file(19045))).toBe(false)
+  expect(await resolveChrome('linux', file(22631))).toBe(true)
   expect(reads).toBe(0)
   // The choice kept in storage wins on every platform, and anything else in it is ignored.
-  expect(await resolveChrome('macos', file(1), 'custom')).toEqual({ custom: true, backdrop: false })
-  expect(await resolveChrome('linux', file(1), 'native')).toEqual({ custom: false, backdrop: false })
-  expect(await resolveChrome('windows', file(19045), 'native')).toEqual({ custom: false, backdrop: true })
-  expect(await resolveChrome('windows', file(22631), 'custom')).toEqual({ custom: true, backdrop: false })
+  expect(await resolveChrome('macos', file(1), 'custom')).toBe(true)
+  expect(await resolveChrome('linux', file(1), 'native')).toBe(false)
+  expect(await resolveChrome('windows', file(19045), 'native')).toBe(false)
+  expect(await resolveChrome('windows', file(22631), 'custom')).toBe(true)
   expect(reads).toBe(0)
-  expect(await resolveChrome('linux', file(1), 'maybe')).toEqual({ custom: true, backdrop: false })
+  expect(await resolveChrome('linux', file(1), 'maybe')).toBe(true)
 })

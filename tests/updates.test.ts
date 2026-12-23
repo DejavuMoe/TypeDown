@@ -1,6 +1,7 @@
-import { expect, open, test } from 'nsh/test'
+import { expect, test } from 'nsh/test'
 import { configure, prefs } from '../src/commands'
 import { RELEASES, SITE, createUpdates } from '../src/updates'
+import { launch, type App } from './kit'
 
 // A newer TypeDown as NSH's updater reports it. What is signed, fetched and replaced is NSH's, and is tried with a
 // packaged app against a feed on this machine; here the updater is stood in for, as it answers nothing in a run
@@ -185,18 +186,14 @@ function feed(found: typeof newer | null = newer) {
     installAndRestart: () => { calls.restart++ } } }
   return { calls, modules }
 }
-const launch = async (modules: object, preferences: object = {}) => {
-  const app = await open('../App.tsx', { platform: 'windows', width: 1090, height: 750, locale: 'zh-CN',
-    modules: modules as never, storage: { preferences: JSON.stringify(preferences) } })
-  await app.waitFor('id:shell'); return app
-}
-type App = Awaited<ReturnType<typeof launch>>
+const updating = (modules: object, preferences: object = {}) => launch({ platform: 'windows',
+  modules: modules as never, storage: { preferences: JSON.stringify(preferences) } })
 const stored = (app: App) => JSON.parse(app.storage().preferences ?? '{}')
 async function about(app: App) { await app.press('id:do-settings'); await app.press('id:prefs-about')
   await app.waitFor('id:about-version') }
 
 test('nothing is asked of the network until Check for Updates is pressed, and an app up to date says so', async () => {
-  const { calls, modules } = feed(null), app = await launch(modules)
+  const { calls, modules } = feed(null), app = await updating(modules)
   await about(app)
   expect([calls.check.length, app.shows('id:do-settings-mark'), app.shows('id:update-current')])
     .toEqual([0, false, false])
@@ -210,7 +207,7 @@ test('nothing is asked of the network until Check for Updates is pressed, and an
 })
 
 test('a newer version shows what it brings; installed on quit it waits, and a restart takes it at once', async () => {
-  const { calls, modules } = feed(), app = await launch(modules)
+  const { calls, modules } = feed(), app = await updating(modules)
   await about(app)
   await app.press('id:update-check')
   await app.waitFor('id:update-version')
@@ -231,7 +228,7 @@ test('a newer version shows what it brings; installed on quit it waits, and a re
 })
 
 test('a version found at start is a point on Settings, and one skipped is not offered at the next start', async () => {
-  const { calls, modules } = feed(), app = await launch(modules, { checkUpdates: true })
+  const { calls, modules } = feed(), app = await updating(modules, { checkUpdates: true })
   await app.waitFor('id:do-settings-mark')
   expect([calls.check.length, app.shows('id:preferences')]).toEqual([1, false])
   await about(app)
@@ -239,7 +236,7 @@ test('a version found at start is a point on Settings, and one skipped is not of
   await app.waitFor('id:update-check')
   await app.waitUntil(() => stored(app).skippedUpdate === '9.9.9')
   expect([app.shows('id:update-version'), app.shows('id:prefs-about-mark')]).toEqual([false, false])
-  const again = await launch(modules, { checkUpdates: true, skippedUpdate: '9.9.9' })
+  const again = await updating(modules, { checkUpdates: true, skippedUpdate: '9.9.9' })
   await again.waitUntil(() => calls.check.length === 2)
   await about(again)
   expect(again.shows('id:do-settings-mark')).toBe(false)
@@ -248,12 +245,12 @@ test('a version found at start is a point on Settings, and one skipped is not of
 })
 
 test('where only the system replaces the app the releases page is offered, and a check that fails says so', async () => {
-  const app = await launch(feed({ ...newer, canInstall: false }).modules)
+  const app = await updating(feed({ ...newer, canInstall: false }).modules)
   await about(app)
   await app.press('id:update-check')
   await app.waitFor('id:update-open')
   expect(['now', 'later', 'skip'].map(id => app.shows('id:update-' + id))).toEqual([false, false, true])
-  const broken = await launch({ 'nsh/updater': { checkForUpdate: () => { throw Error('offline') } } })
+  const broken = await updating({ 'nsh/updater': { checkForUpdate: () => { throw Error('offline') } } })
   await about(broken)
   await broken.press('id:update-check')
   await broken.waitFor('id:update-problem')
@@ -262,7 +259,7 @@ test('where only the system replaces the app the releases page is offered, and a
 })
 
 test('the check on its own is a switch of its own group, off until turned on, with how often and from where', async () => {
-  const { calls, modules } = feed(), app = await launch(modules)
+  const { calls, modules } = feed(), app = await updating(modules)
   await app.press('id:do-settings'); await app.waitFor('id:check-updates')
   expect([app.accessibility('id:check-updates')?.checked, calls.check.length, app.shows('id:update-every-week')])
     .toEqual(['false', 0, false])

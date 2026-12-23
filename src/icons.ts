@@ -13,7 +13,6 @@ import download from '../resources/lucide/download.svg'
 import drive from '../resources/lucide/hard-drive.svg'
 import externalLink from '../resources/lucide/external-link.svg'
 import fileText from '../resources/lucide/file-text.svg'
-import listFilter from '../resources/lucide/list-filter.svg'
 import folder from '../resources/lucide/folder.svg'
 import folderOpen from '../resources/lucide/folder-open.svg'
 import folderPlus from '../resources/lucide/folder-plus.svg'
@@ -62,7 +61,7 @@ import restore from '../resources/lucide/squares-unite.svg'
 import x from '../resources/lucide/x.svg'
 export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, bulletList, caseSensitive, check,
   chevronRight, code, codeBlock, copy, download, drive, externalLink, fileText, folder, folderOpen, folderPlus,
-  heading1, heading2, heading3, highlight, home, imageOff, indent, info, italic, keyboard, link, listFilter, maximize,
+  heading1, heading2, heading3, highlight, home, imageOff, indent, info, italic, keyboard, link, maximize,
   menu, minimize, monitor, more, orderedList, palette, pencil, plus, quote, regex, reset, restore, rule, search,
   settings, sidebar, sigma, sliders, sparkles, squarePen, strike, table, taskList, textSelect, trash, underline,
   wholeWord, workflow, x }

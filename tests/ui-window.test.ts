@@ -1,9 +1,8 @@
 // The window, its menu, themes and Preferences.
 // `check` runs it on the simulated desktop and `native` on the system's own.
-import process from 'process'
 import { readFile } from 'fs/promises'
 import { resolve } from 'path'
-import { expect, open, test } from 'nsh/test'
+import { expect, test } from 'nsh/test'
 import project from '../nsh.json'
 import { box, launch, source, undo } from './kit'
 
@@ -92,9 +91,8 @@ test('the theme gallery offers four papers, and each paints its own ground on th
 })
 
 test('a font list typed in comes back with Custom after a preset, as it was left in the field', async () => {
-  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
-    storage: { preferences: JSON.stringify({ bodyFont: 'Lora, serif' }) } })
-  await app.waitFor('id:shell')
+  const app = await launch({ storage: { preferences: JSON.stringify({ bodyFont: 'Lora, serif' }) } })
+
   const saved = () => JSON.parse(app.storage().preferences ?? '{}')
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
@@ -253,8 +251,11 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect([side.y, side.height, rail.y, rail.height]).toEqual([0, height, 0, height])
   expect([rail.width, Math.abs(rail.x + rail.width - width) < 0.5, page.x + page.width < rail.x + 0.5]).toEqual([232,
     true, true])
-  // The files have no rule beside them; the rail is held to the page by a hairline at its left edge alone.
-  expect(app.viewStyle('id:side')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
+  // Both lie on the page's own paper, each held to it by a hairline: the files at their right edge, the outline at
+  // its left.
+  const edge = box(app, 'side-edge'), paint = (id: string) => app.viewStyle('id:' + id)?.backgroundColor
+  expect([paint('side') ?? null, edge.width, edge.height]).toEqual([null, 1, height])
+  expect(Math.abs(edge.x + 1 - (side.x + side.width))).toBeLessThan(0.5)
   expect(app.viewStyle('id:outline-rail')?.borderWidths).toEqual([0, 0, 0, 1])
   // Top left: the menu, in the files' column (past the traffic lights on macOS), and the title in the middle of the page with nothing beside it. The
   // top right is the system's window buttons alone: no find, no source, no outline switch, no name for the rail.
@@ -266,13 +267,14 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect(app.viewStyle('id:outline-rail')?.backgroundColor).toBe(app.viewStyle('id:shell')?.backgroundColor)
   expect(['tab-strip', 'do-new', 'do-more'].map(id => app.shows('id:' + id))).toEqual([false, false, false])
   expect([app.accessibility('id:doc-title')?.label, app.accessibility('id:menu')?.label]).toEqual(['未命名', '菜单'])
-  // In the files' bar stands the menu alone. The files' switch, the outline's, the source's and Preferences float
-  // in a capsule of glass at the window's lower left, side by side. All are 28-point ink-only buttons.
+  // In the files' bar stand the menu and, at its other end, the files' switch. The outline's, the source's and
+  // Preferences float in a capsule of glass at the window's lower left, side by side. All are 28-point ink-only buttons.
   const tools = ['menu', 'do-sidebar', 'do-outline', 'do-source', 'do-settings'], boxes = tools.map(id => box(app, id))
   const dock = box(app, 'dock')
   expect(app.accessibility('id:dock')?.role).toBe('toolbar')
   expect(boxes.every(b => b.width === 28 && b.height === 28)).toBe(true)
-  expect(boxes.slice(1).every(b => Math.abs(b.y - boxes[1].y) < 0.5 && b.x >= dock.x && b.y >= dock.y &&
+  expect([Math.abs(boxes[1].y - menu.y) < 0.5, side.x + side.width - boxes[1].x - 28]).toEqual([true, 8])
+  expect(boxes.slice(2).every(b => Math.abs(b.y - boxes[2].y) < 0.5 && b.x >= dock.x && b.y >= dock.y &&
     b.x + b.width <= dock.x + dock.width && b.y + b.height <= dock.y + dock.height)).toBe(true)
   expect(tools.map(id => app.accessibility('id:' + id)?.label)).toEqual(['菜单', '文件侧栏', '大纲', '源码模式', '设置'])
   // The capsule is round and blurs what lies under it, and its ink is whole, so it can be read; so is the count's.
@@ -288,8 +290,8 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect(dock.x + dock.width).toBeLessThan(side.x + side.width)
   // A wheel over the page ends a jump that is on its way.
   expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onLayout={relayout} onWheel={cancelReach}')
-  // The four of the capsule stand side by side with no gap, and find is not among them.
-  expect([2, 3, 4].map(i => boxes[i].x - boxes[i - 1].x)).toEqual([28, 28, 28])
+  // The three of the capsule stand side by side with no gap, and find is not among them.
+  expect([3, 4].map(i => boxes[i].x - boxes[i - 1].x)).toEqual([28, 28])
   expect(app.shows('id:do-find')).toBe(false)
   // They have one look, the ink alone: no tile under the pointer and none when on.
   expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain("p.plain ? '' : p.on ? 'bg-accent'")
@@ -363,22 +365,26 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect(clear).toBeGreaterThanOrEqual(44)
 }, 30000)
 
-test('folded away, the files leave the menu at the page’s top left, and the capsules keep the corners',
+test('folded away, the files leave the menu and their switch at the page’s top left, and the capsules keep the corners',
   async () => {
   const app = await launch()
   await app.paste('id:rich', { text: '# 雪山\n\ntext' })
   await app.waitFor('id:heading-0')
+  const was = { menu: box(app, 'menu'), dock: box(app, 'dock'), knob: box(app, 'do-sidebar') }
   await app.press('id:do-sidebar')
   await app.waitFor('id:side', { state: 'gone' })
+  // What the change moves glides to its place, so the places are read once it is there.
+  await app.waitUntil(() => box(app, 'do-sidebar').x - box(app, 'menu').x === 32)
   const { width, height } = box(app, 'shell'), dock = box(app, 'dock'), page = box(app, 'rich')
   const top = box(app, 'menu')
-  // The menu stands alone at the left of the page's top bar. On macOS the window's own buttons stand before it.
-  // The capsule of the four floats over the page's lower left corner.
+  // The menu stands at the left of the page's top bar, where it was, and the files' switch beside it. On macOS the
+  // window's own buttons stand before them. The capsule has not moved either.
   expect([top.x - page.x < 96, top.y < 24, top.x + top.width < width / 2]).toEqual([true, true, true])
-  expect([top.width, top.height]).toEqual([28, 28])
+  expect([[top.x, top.y], [dock.x, dock.y, dock.width], box(app, 'do-sidebar').y])
+    .toEqual([[was.menu.x, was.menu.y], [was.dock.x, was.dock.y, was.dock.width], was.knob.y])
   expect([dock.x - page.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
-  expect(['do-sidebar', 'do-outline', 'do-source', 'do-settings'].map(id => box(app, id).x - dock.x).map(Math.round))
-    .toEqual([3, 31, 59, 87])
+  expect(['do-outline', 'do-source', 'do-settings'].map(id => box(app, id).x - dock.x).map(Math.round))
+    .toEqual([3, 31, 59])
   // The title stays centered on the page.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
   expect([menu.x - page.x < 96, menu.y < 24]).toEqual([true, true])
@@ -392,7 +398,13 @@ test('folded away, the files leave the menu at the page’s top left, and the ca
   expect(gaps()).toBe(true)
   await app.press('id:do-sidebar')
   await app.waitFor('id:side')
-  expect(app.shows('id:do-settings')).toBe(true)
+  await app.waitUntil(() => box(app, 'do-sidebar').x === was.knob.x)
+  // Focus puts the switch away with the rest, and leaves the menu.
+  await app.keyboard.press('f8')
+  await app.waitFor('id:dock', { state: 'gone' })
+  expect([app.shows('id:do-sidebar'), app.shows('id:menu')]).toEqual([false, true])
+  await app.keyboard.press('f8')
+  await app.waitFor('id:do-settings')
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
   await app.keyboard.press('escape')
@@ -479,20 +491,18 @@ test('Preferences take the window, record a shortcut that the menus then show, a
 // The window of an older Windows 10 and of Linux has no frame of the system's: the app draws a rounded border, its
 // own window buttons and the edges to resize by. `frame` in storage chooses the look on any machine, as the native
 // target runs on its own OS whatever platform the test asks for.
-const framedApp = async (platform: 'linux' | 'windows' | 'macos' = 'linux', frame: 'custom' | 'native' = 'custom') => {
-  const app = await open('../App.tsx', { platform, width: 1090, height: 750, locale: 'zh-CN', storage: { frame } })
-  await app.waitFor('id:shell'); return app
-}
+const framedApp = (platform: 'linux' | 'windows' | 'macos' = 'linux', frame: 'custom' | 'native' = 'custom') =>
+  launch({ platform, storage: { frame } })
 
 test('a frame the app draws has one soft border round rounded corners, its own window buttons in the top right corner, and eight edges to resize by', async () => {
   const app = await framedApp()
   await app.paste('id:rich', { text: '# 雪山\n\ntext\n\n## 山脚' })
   await app.waitFor('id:heading-1')
   const shell = box(app, 'shell'), rail = box(app, 'outline-rail'), page = box(app, 'rich'), side = box(app, 'side')
-  // A hairline of warm paper on all four sides and ten points of corner, and opaque paper in the sidebar.
+  // A hairline of warm paper on all four sides and ten points of corner, and opaque paper behind everything.
   expect(app.viewStyle('id:shell')?.borderWidths).toEqual([1, 1, 1, 1])
   expect(app.viewStyle('id:shell')?.cornerRadii).toEqual([10, 10, 10, 10])
-  expect(app.viewStyle('id:side')?.backgroundColor?.endsWith('ff')).toBe(true)
+  expect(app.viewStyle('id:shell')?.backgroundColor?.endsWith('ff')).toBe(true)
   // Three buttons as tall as the bar at the top right of the outline's rail, the close button last in the corner.
   const buttons = ['minimize', 'maximize', 'close'].map(kind => box(app, 'window-' + kind))
   expect(buttons.map(b => [b.width, b.height])).toEqual([[40, 36], [40, 36], [40, 36]])
@@ -531,20 +541,16 @@ test('a frame the app draws has one soft border round rounded corners, its own w
   expect(app.shows('id:resize-bottomRight')).toBe(true)
 }, 120000)
 
-test('the system’s frame stays on macOS and a current Windows: no buttons or edges of the app’s, translucent sidebar paper', async () => {
+test('the system’s frame stays on macOS and a current Windows: no buttons or edges of the app’s', async () => {
   for (const platform of ['macos', 'windows'] as const) {
     const app = await framedApp(platform, 'native')
     await app.paste('id:rich', { text: '# 雪山' })
     await app.waitFor('id:heading-0')
     expect([platform, ['window-controls', 'window-close', 'resize-top', 'resize-bottomRight'].some(id => app.shows('id:' + id))]).toEqual([platform, false])
     expect(app.viewStyle('id:shell')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
-    // Paper that lets the system's material through where the host has one; a Linux host has none of its own.
-    const host = { win32: 'windows', darwin: 'macos' }[process.platform as string]
-    const alpha = app.viewStyle('id:side')?.backgroundColor?.slice(-2)
-    expect(platform === host ? ['e6'] : ['e6', 'ff']).toContain(alpha)
+    expect(app.viewStyle('id:shell')?.backgroundColor?.endsWith('ff')).toBe(true)
   }
   // The same app drawn with the app's frame on a Mac: either look is open to any platform.
   const own = await framedApp('macos', 'custom')
   await own.waitFor('id:window-close')
-  expect(own.viewStyle('id:side')?.backgroundColor?.endsWith('ff')).toBe(true)
 }, 120000)
