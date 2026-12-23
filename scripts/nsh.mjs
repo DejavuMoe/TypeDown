@@ -63,12 +63,13 @@ async function runtime(platform) {
     }
   }
 }
-if (!process.env.TYPEDOWN_NSH && !existsSync(binary)) {
+// The CLI a checkout has from before an upgrade gives way to the one this commit names.
+const found = () => existsSync(binary) ? execFileSync(binary, ['--version'], { encoding: 'utf8' }).split(/\s+/)[1] : ''
+if (!process.env.TYPEDOWN_NSH && found() !== release.version) {
   rmSync(resolve(dir, 'nsh'), { recursive: true, force: true })
   await install(machine, dir)
 }
-const actual = execFileSync(binary, ['--version'], { encoding: 'utf8' }).split(/\s+/)[1]
-if (actual !== release.version) throw Error(`Expected nsh ${release.version}, found ${actual} at ${binary}`)
+if (found() !== release.version) throw Error(`Expected nsh ${release.version}, found ${found()} at ${binary}`)
 
 function environment() {
   const env = { ...process.env }
