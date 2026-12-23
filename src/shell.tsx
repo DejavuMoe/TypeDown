@@ -522,7 +522,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   let settle: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settle))
   const relayout = () => { code.measure(); placeOver(); clearTimeout(settle)
     settle = setTimeout(() => { if (!gone) { code.measure(); placeOver() } }, 220) }
-  // The page takes the keys once it is laid out.
+  // The page takes the keys once it is laid out, a turn later: NSH 0.11.0 on macOS still drops a focus given while a
+  // page with a field of its own (front matter) is being put in the window, and what is typed then goes nowhere.
   function takeKeys() {
     if (!gone && view === tab.view() && w.active() === tab && !w.held() && !typedIn()) view.ref?.focus()
   }
@@ -544,7 +545,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         <If when={slash.shown()} else={<Rise id="selection-bar" class={card + ' flex-row gap-0.5 p-1'}>
           {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
         </Rise>}>{slash.menu}</If>
-      </If>} onLayout={takeKeys}
+      </If>} onLayout={() => setTimeout(takeKeys, 0)}
       onFocus={() => { w.editing.set(true); inspect() }} onBlur={() => w.editing.set(false)}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
         moved = Date.now(); select(selection); tab.select(selection.head); inspect()
