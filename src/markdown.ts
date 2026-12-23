@@ -11,7 +11,7 @@ import { HTML, createSyntax, htmlMarks, settled, syntaxMarks } from './syntax'
 export { sizeOf }; export { alive, contentSize, decorate } from './live'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
-  last?: { nodes: Node[]; value: string } }
+  last?: { nodes: Node[]; value: string }; spare?: boolean }
 type CachedTree = { revision: number; tree: Node; caret?: number; until: ReturnType<typeof setTimeout> }
 export type MarkdownDocument = ReturnType<typeof createDocument>
 export const resolve = (editor: Editor, pos: number) => editor.resolve(pos) as Position
@@ -358,6 +358,11 @@ function fenced(source: string, mark = '```', language = 'mermaid') { const char
   const runs = source.match(char === '~' ? /^ {0,3}~{3,}/gm : /^ {0,3}`{3,}/gm) ?? []
   const fence = char.repeat(Math.max(3, mark.length, ...runs.map(run => run.trim().length + 1)))
   return `${fence}${diagramFence.test(language) ? language : 'mermaid'}\n${source}\n${fence}` }
+// Where the first line one can write on starts, if there is one.
+function firstLine(nodes: Node[], pos = 0): number | undefined {
+  for (const n of nodes) { if (/^(?:paragraph|heading|codeBlock)$/.test(n.type)) return pos + 1
+    const at = n.content && firstLine(n.content, pos + 1); if (at != null) return at; pos += sizeOf(n) }
+}
 export function createDocument(source: string, path = '', readOnly = false) {
   const bom = source.startsWith('\ufeff') ? '\ufeff' : '', eol = /\r\n?|\n/.exec(source)?.[0] ?? '\n'
   const { blocks, tail } = splitSource(source.slice(bom.length)), location = signal(path); let figures = 0
@@ -471,6 +476,11 @@ export function createDocument(source: string, path = '', readOnly = false) {
     if (!editor.insertContent(inline ? nodes[0].content ?? [] : nodes)) return false
     if (!inline) blocks.push(...parts); return true
   }); const content = blocks.flatMap(read), tree = { type: 'doc', content }
+  // A note of nothing but cards, such as one with only its front matter yet, has a line after them to write on. It
+  // is no part of the file until something is written there.
+  if (!readOnly && firstLine(content) == null) {
+    content.push({ type: 'paragraph', attrs: { sourceIndex: blocks.length } })
+    blocks.push({ gap: '', raw: '', spare: true }) }
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
   const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front, contents,
     htmlBlock(raw => imageAttrs(raw).src)].map(card => card.configure({ doc: key }))
@@ -480,6 +490,10 @@ export function createDocument(source: string, path = '', readOnly = false) {
       new RichEditorPlugin('typedown-find').filterTransaction(tr => observe(editor, tr)),
       new RichEditorPlugin('code-highlight'), new RichEditorPlugin('typedown-reveal')] })
   bindDocument(editor, key); cacheTree(editor, tree)
+  // A note that begins with a card opens with its caret on the first line after it. The editor would select the card,
+  // and what is typed first would take its place.
+  const start = firstLine(content); if (start != null && editor.selection.type === 'node') editor.dispatch({ steps: [],
+    selection: { type: 'text', anchor: start, head: start }, meta: { addToHistory: false } })
   // A run of styled text read from its Markdown, for the syntax shown at the caret: one paragraph of text, or none.
   const inlineOf = (text: string) => { try { const read = parse(text)
     return read.length === 1 && read[0].type === 'paragraph' ? read[0].content ?? [] : undefined
@@ -589,6 +603,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
     for (let i = 0; i < content.length;) {
       const first = i, node = content[i++], id = node.attrs?.sourceIndex, text = node.content?.[0]
       const block = typeof id === 'number' ? blocks[id] : undefined, fixed = !block || !!block.literal
+      if (block?.spare && !node.content?.length && i === content.length) break
       const kind = block?.original?.[0]?.type ?? (block?.level ? 'heading' : 'paragraph')
       while (!fixed && content[i]?.attrs?.sourceIndex === id) i++; const group = content.slice(first, i)
       if (first && block && id === previous + 1 && (block.gap || output === bom))

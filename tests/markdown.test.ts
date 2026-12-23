@@ -730,3 +730,28 @@ test("a pair of HTML tags in a line is a style on its text, and is written back 
   expect(doc.snapshot()).toBe(lines.map(line => /^(\*\*|<u>)/.test(line) ? line.replace(/^(\*\*|<u>)/, "$1改") :
     "改" + line).join("\n\n") + "\n");
 });
+
+test("a note that begins with a card opens with its caret after it, so what is typed takes nothing's place", () => {
+  const front = "---\ntitle: 山\n---";
+  for (const [source, edited] of [
+    [front + "\n\n# 湖\n", front + "\n\n# 改湖\n"],
+    [front + "\n\n[TOC]\n\n- 一\n", front + "\n\n[TOC]\n\n- 改一\n"],
+    ["$$\nx\n$$\n\n末\n", "$$\nx\n$$\n\n改末\n"],
+    // With nothing after the card there is a line to write on, which is no part of the file while it is empty.
+    [front + "\n", front + "\n\n改\n"],
+    [front, front + "\n\n改"],
+    ["---\n\n$$\nx\n$$\n", "---\n\n$$\nx\n$$\n\n改\n"],
+  ]) {
+    const doc = createDocument(source);
+    expect(doc.editor.selection.type).toBe("text");
+    expect(doc.snapshot()).toBe(source);
+    doc.editor.run(insertText("改"));
+    expect(doc.snapshot()).toBe(edited);
+    doc.editor.run(undo());
+    expect(doc.snapshot()).toBe(source);
+  }
+  // The card alone edited, the empty line still stays out of the file.
+  const doc = createDocument(front + "\n");
+  doc.editor.run(setNodeAttribute(0, "source", "---\ntitle: 湖\n---"));
+  expect(doc.snapshot()).toBe("---\ntitle: 湖\n---\n");
+});

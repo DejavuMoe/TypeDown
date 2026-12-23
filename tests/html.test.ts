@@ -121,14 +121,13 @@ test("a container of HTML that holds only HTML and short text is one block acros
   for (const text of [source, source.replace(/\n/g, "\r\n"), "\ufeff" + source, nested + "\n"]) {
     expect(createDocument(text).snapshot()).toBe(text);
   }
-  expect(createDocument(nested).editor.doc.content!.map(n => n.type)).toEqual(["htmlBlock"]);
+  expect(createDocument(nested + "\n\nAfter").editor.doc.content!.map(n => n.type)).toEqual(["htmlBlock", "paragraph"]);
   const other = createDocument("Draft\n\n" + centered + "\n");
   other.editor.run(setTextSelection(1, 6)); other.editor.run(insertText("Final"));
   expect(other.snapshot()).toBe("Final\n\n" + centered + "\n");
   // A table, a details and a figure hold their blank lines too.
   for (const tag of ["table", "details", "figure", "header", "section", "blockquote", "p"]) {
     const html = `<${tag}>\n\n<img src="a.png">\n\n</${tag}>`;
-    expect(createDocument(html).editor.doc.content!.map(n => n.type)).toEqual(["htmlBlock"]);
     expect(createDocument(html + "\n\nNext").editor.doc.content!.map(n => n.type)).toEqual(["htmlBlock", "paragraph"]);
   }
 });
