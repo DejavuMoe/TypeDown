@@ -79,12 +79,13 @@ export async function openPath(app: App, path: string) {
   await app.keyboard.press('enter')
   await app.waitFor('id:panel', { state: 'gone' })
 }
-// A press or a word for a field that has just come back. A Mac puts the field in its window a moment after it is there
-// to be found, and a press before that reaches what lies around it, so the step is taken again until then.
+// A press or a word for a field of the page that has just come back. A Mac gives such a field no focus until the page
+// has been at rest for about half a second, and each press starts that anew: the hand rests before it, as a person's
+// does, and again if the page was slower.
 export async function once(step: () => Promise<void>) {
-  for (const until = Date.now() + 2000; ;) {
-    try { return await step() } catch (e) { if (Date.now() > until || !/ is covered: /.test(String(e))) throw e }
-    await new Promise(done => setTimeout(done, 30))
+  for (let left = 3; ; left--) {
+    await new Promise(done => setTimeout(done, 700))
+    try { return await step() } catch (e) { if (!left || !/ is covered: /.test(String(e))) throw e }
   }
 }
 // A step a native host does not take yet resolves false, so what needs it is left to the headless run.
