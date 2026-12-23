@@ -4,7 +4,8 @@ import { Image, Scroll, Text, View, batch, cleanup, computed, createMotion, effe
 import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
-import { titleBar, windowState } from 'nsh/desktop'; import { cancelReach, gliding, type Run } from './analysis'
+import { titleBar, windowState } from 'nsh/desktop'
+import { cancelReach, gliding, restoreScroll, type Run } from './analysis'
 import { chrome, framed } from './chrome'
 import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono, monoFont, prefs, rowOf, run,
@@ -416,7 +417,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     tab.reveal = undefined; if (view.kind === 'rich') tab.anchor = undefined
     if (from != null && view.ref) tab.jump(from, to, false, 'center')
     else if (anchor != null && view.kind === 'rich' && view.ref)
-      view.ref.scrollToPosition(anchor, { block: 'center', animated: false })
+      restoreScroll(view.doc.editor, view.ref, anchor, () => view.extent)
     else if (restore && view.ref)
       view.ref.setScrollOffset({ x: 0, y: Math.min(restore, Math.max(0, content - height)) })
     else tab.offset = y
@@ -445,7 +446,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     let redraw: ReturnType<typeof setTimeout>
     cleanup(() => clearTimeout(redraw))
     return <View class="flex-1 bg-background" onAuxClick={aside}>
-      <Editor testID="source" decorations={drawn()}
+      <Editor testID="source" autoFocus={!w.held()} decorations={drawn()}
         accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
         language={plain ? basename(tab.path()) : "markdown"} lineNumbers={plain} folding={false} softWrap
         highlighting={plain && !windows}
