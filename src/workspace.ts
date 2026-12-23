@@ -101,13 +101,15 @@ function release(view?: Mode) {
   }; function switchView(v: Mode, offset = 0, anchor?: number) {
     cancelReach(); stale = true; state.position = v.kind === 'rich' ? v.doc.editor.selection.head ?? 0 : v.start
     Object.assign(state, { offset, anchor }); batch(() => { mode.set(v); refresh() })
-  } // The other view opens on what this one showed: the text in the middle of the page stays in its middle.
+  } // The other view opens on what this one showed: the text in the middle of the page stays in its middle, and a
+  // page at its top stays there.
   function changeMode() { const v = view(); if (state.composing || plain()) return; if (v.kind === 'rich') {
       if (v.doc.syntax.shown()) { v.doc.syntax.settle(); stale = true }
       const original = snapshot(), bom = original.startsWith('\uFEFF') ? '\uFEFF' : '', index = refresh()
       const text = original.slice(bom.length).replace(/\r\n?/g, '\n'), eol = /\r\n?|\n/.exec(original)?.[0] ?? '\n'
       const start = mapCaret(index, text, v.doc.editor.selection.head ?? 0, true), seen = v.extent
-      const middle = v.ref && seen ? v.doc.editor.posAtCoords({ x: 0, y: seen.top + seen.height / 2 }) : null
+      const middle = !v.ref || !seen ? null : seen.top < 1 ? 0 :
+        v.doc.editor.posAtCoords({ x: 0, y: seen.top + seen.height / 2 })
       const { words, characters } = index
       return switchView({ kind: 'source', original, bom, text, eol, initial: text, start, previous: v,
         tally: { text, words, characters },
