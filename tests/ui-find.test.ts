@@ -111,6 +111,21 @@ test('what is typed in the find bar stays in its field when the window changes s
   expect(await source(app)).toBe('Alpha beta')
 })
 
+test('source takes the keyboard from its button and leaves it in Find on resize', async () => {
+  const app = await launch()
+  await app.type('id:rich', 'ab')
+  await app.press('id:do-source')
+  await app.waitFor('id:source')
+  await app.keyboard.press('c')
+  await app.waitUntil(() => app.value('id:source') === 'abc')
+  await app.keyboard.press('mod+f')
+  await app.type('id:query', 'ab')
+  await app.setViewport(760, 650)
+  await app.keyboard.press('c')
+  await app.waitUntil(() => app.value('id:query') === 'abc')
+  expect(app.value('id:source')).toBe('abc')
+})
+
 test('replacing one match at a time follows the caret, and the source editor replaces with UTF-16 columns', async () => {
   const app = await launch()
   await app.paste('id:rich', { text: 'Lake\n\nLake and Lake' })
