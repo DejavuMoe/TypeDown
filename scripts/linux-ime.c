@@ -7,9 +7,11 @@
 // controller's mnemonic modifier is held, which is Alt, GTK takes the bindings of a key in turns, so the app's ran at
 // every other press. The window's controller, which runs them all, gets a modifier no key press has instead, and the
 // newest binding goes first at every press, as NSH means it to.
+// The window is transparent around its rounded corners: see `clear_ground`.
 // Before that, a desktop entry that would hide the app's own is taken away: see `clear_entry`.
 // Reported as https://github.com/longbridge/nsh/issues/7330 (the input method) and
-// https://github.com/longbridge/nsh/issues/7329 (Alt); the nightly of 2026-12-22 still has both.
+// https://github.com/longbridge/nsh/issues/7329 (Alt), both fixed in the nightly of 2026-12-23 and in no stable release
+// yet, and as https://github.com/longbridge/nsh/issues/7524 (the ground).
 // The few functions of GTK it calls are declared by hand, so linking needs no development package.
 #include <stddef.h>
 #include <stdio.h>
@@ -40,6 +42,10 @@ extern void *gtk_event_controller_key_get_im_context(void *controller);
 extern int gtk_im_context_filter_keypress(void *context, void *event);
 extern unsigned gdk_event_get_time(void *event);
 extern int gdk_event_get_event_type(void *event);
+extern void *gdk_display_get_default(void);
+extern void *gtk_css_provider_new(void);
+extern void gtk_css_provider_load_from_data(void *provider, const char *data, ptrdiff_t length);
+extern void gtk_style_context_add_provider_for_display(void *display, void *provider, unsigned priority);
 
 // What `pick` finds in the first controller of `type` on the widget that has it. Controllers stay with their widget.
 static void *of_controllers(void *widget, size_t type, void *(*pick)(void *controller)) {
@@ -98,11 +104,27 @@ static void *without_turns(void *controller) {
   return NULL;
 }
 
+// NSH means a transparent window to have no ground of its own, but its sheet with the theme's ground comes later at the
+// same priority, and GTK then takes that one however exact the other is. The corners outside the window's rounding were
+// filled with it. The same rule one step higher goes first.
+static void clear_ground(void) {
+  static int done;
+  void *display = done ? NULL : gdk_display_get_default();
+  if (!display) return;
+  done = 1;
+  void *provider = gtk_css_provider_new();
+  gtk_css_provider_load_from_data(provider, "window.nsh-transparent .nsh-light, window.nsh-transparent .nsh-dark "
+    "{ background: none; }", -1);
+  gtk_style_context_add_provider_for_display(display, provider, 601 /* GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1 */);
+  g_object_unref(provider);
+}
+
 // NSH adds a controller each time the app's bindings change, so the window is there before a key is pressed in it.
 void __wrap_gtk_widget_add_controller(void *widget, void *controller) {
   size_t shortcuts = gtk_shortcut_controller_get_type();
   int bindings = g_type_check_instance_is_a(controller, shortcuts);
   __real_gtk_widget_add_controller(widget, controller);
+  clear_ground();
   void *root = bindings ? gtk_widget_get_root(widget) : NULL;
   if (root) of_controllers(root, shortcuts, without_turns);
 }
