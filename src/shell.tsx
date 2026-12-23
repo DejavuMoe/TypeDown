@@ -1,6 +1,6 @@
 import { basename, extname } from 'path'
-import { Image, Scroll, Text, View, batch, cleanup, computed, effect, signal, token, untracked, windowSize,
-  type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
+import { Image, Scroll, Text, View, batch, cleanup, computed, createMotion, effect, reduceMotion,
+  signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
 import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
@@ -571,7 +571,8 @@ function TitleInput() { const doc = w.active(), own = doc.title(), value = signa
     class="h-7 w-[300px] max-w-[58%] shrink rounded-lg border border-input bg-card px-2.5 text-center text-[13px]
       font-medium text-foreground" />
 } // The ≡ button, which opens the menu: at the top left of the window, in the files' bar while they are shown and
-// in the page's bar once they are folded away.
+// in the page's bar once they are folded away. The switch of the files goes with it: it stands at the right end of
+// their bar, and beside ≡ once they are away.
 function MenuButton() { let menu: ViewRef | undefined
   return <Tool plain icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
     view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
@@ -585,19 +586,41 @@ const frost = () => { const dark = look() === 'dark'
     'linear-gradient(180deg, rgba(255,255,255,0.75), rgba(255,255,255,0.05) 55%, rgba(255,255,255,0.35))',
   boxShadow: dark ? '0 4px 14px rgba(0,0,0,0.45), 0 1px 3px rgba(0,0,0,0.35)' :
     '0 4px 14px rgba(37,40,45,0.13), 0 1px 3px rgba(37,40,45,0.10)' } }
-// At the lower left: the switch of the files, the outline's, the source's and Preferences. Focus puts them away.
+// At the lower left: the outline's switch, the source's and Preferences. It stays where it is as the files come and
+// go, and Focus puts it away.
 function Dock() {
   return <If when={!w.focus()}>
     <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost()}
       class={glass + ' left-3 px-0.5'}>
-      <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} />
       <Do plain id="outline" icon="indent" on={w.outlineShown()} />
       <Do plain id="source" icon="code" on={!w.active().editor()} />
       <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
         mark={updates.pending()} />
     </View>
   </If>
-} // The bar over the page. At the left the menu while the files are away; in the middle the document's name, which a
+} // A press that opens or closes a column slides what it moves to its new place, while the text keeps its width. Text
+// that has to wrap anew is there at once, and so is everything where motion is reduced. `page` moves the name and the
+// text, `side` the files, `knob` their switch.
+const SLIDE = { duration: 180, easing: 'easeOut' } as const
+const page = createMotion(), side = createMotion(), knob = createMotion()
+const FilesSwitch = () => <View style={{ transform: knob.transform }}>
+  <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} /></View>
+function slides(pane: () => number) {
+  const now = () => ({ files: w.filesShown(), wide: prefs().sideWidth, rail: w.outlineShown(), other: railWidth() })
+  let was = untracked(now)
+  effect(() => { const next = now(), old = was; was = next
+    const files = Number(next.files) - Number(old.files), rail = Number(next.rail) - Number(old.rail)
+    if (!files && !rail || untracked(reduceMotion)) return
+    const width = untracked(pane), text = (at: number) => at - 2 * insets(at).paddingLeft
+    if (Math.abs(text(width) - text(width - files * next.wide - rail * next.other)) > 1) return
+    // Set first: the new layout is drawn once before an animation starts, and would show for that frame.
+    const from = (motion: typeof page, x: number) => { motion.translateX.set(x)
+      motion.play({ keyframes: { translateX: [x, 0] } }, SLIDE) }
+    from(page, (rail * next.other - files * next.wide) / 2)
+    if (files > 0) from(side, -next.wide)
+    // From beside ≡ to the end of the files' bar, and back.
+    if (files) from(knob, files * (76 + (chrome.custom() ? 0 : titleBar().left) - next.wide)) })
+} // The bar over the page. At the left the menu and the files' switch while the files are away; in the middle the document's name, which a
 // press lets be typed over; at the right nothing but the window's buttons, the system's or, in a frame the app draws,
 // its own. The name is centered on the page, not on what the buttons leave of the bar: the space beside the name on
 // their side is that much narrower, and gives way first when the bar is short.
@@ -606,20 +629,21 @@ function Header() { const doc = () => w.active()
   const right = () => chrome.custom() ? CONTROLS : titleBar().right, left = () => chrome.custom() ? 0 : titleBar().left
   const lean = () => (w.outlineShown() ? 0 : right()) - (w.filesShown() ? 0 : left())
   // What stands at the left of the name is matched at its right, so the name stays in the middle of the page.
-  const beside = () => 36
+  const beside = () => w.filesShown() || w.focus() ? 36 : 68
   const space = (by: () => number) => <View style={{ flexGrow: 1, flexShrink: 1000, flexBasis: Math.max(0, by()),
     minWidth: 6 }} />
   return <ChromeBar>
     <View class="flex-1 flex-row items-center px-2">
-      <View class="flex-row items-center" style={{ width: beside() }}>
+      <View class="flex-row items-center gap-1" style={{ width: beside() }}>
         <If when={!w.filesShown()}><MenuButton /></If>
+        <If when={!w.filesShown() && !w.focus()}><FilesSwitch /></If>
       </View>
       {space(lean)}
       <If when={w.renaming()} else={<View testID="doc-title" role="button" accessibilityLabel={doc().title()}
         accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
         onPress={() => w.renaming.set(true)} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
           at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
-        class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row items-center justify-center gap-2 rounded-lg
+        style={{ transform: page.transform }} class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row items-center justify-center gap-2 rounded-lg
           px-3 ${settle} hover:bg-accent/70 ${ring}`}>
         <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
           {doc().title()}</Text>
@@ -662,6 +686,7 @@ function Status() {
 }; export function Shell() {
   const pane = signal<Size>({ width: 850, height: 550 }), shown = computed(() => w.active().view())
   effect(() => { const width = pane().width; textWidth.set(Math.max(80, width - 2 * insets(width).paddingLeft)) })
+  slides(() => pane().width)
   const dialog = computed(() => ['link', 'stats', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
@@ -671,14 +696,16 @@ function Status() {
   // The edges to resize by lie over the border, so they stand outside the bordered shell, in a view of its size.
   return <View class="flex-1"><View testID="shell" class={`flex-1 flex-row bg-background ${frame()}`}>
     <If when={w.filesShown()}>
-      <View testID="side" class={chrome.backdrop() ? 'bg-sidebar/90' : 'bg-sidebar'}
-        style={{ width: prefs().sideWidth }}>
+      {/* The files lie on the page's own paper, held off it by a hairline as the outline is. */}
+      <View testID="side" style={{ width: prefs().sideWidth }}>
         <ChromeBar>
-          <View class="flex-1 flex-row items-center px-2"><MenuButton /></View>
+          <View class="flex-1 flex-row items-center justify-between px-2"><MenuButton /><FilesSwitch /></View>
         </ChromeBar>
-        <Sidebar />
+        <View class="flex-1" style={{ transform: side.transform }}><Sidebar /></View>
+        <View testID="side-edge" class="absolute inset-y-0 right-0 w-px bg-border/45"
+          style={{ transform: side.transform }} />
       </View>
-      <Splitter id="splitter" label={t('调整侧栏宽度', 'Resize sidebar')} grows={1} class="-mx-[2.5px] items-center"
+      <Splitter id="splitter" label={t('调整侧栏宽度', 'Resize sidebar')} grows={1} class="-ml-[3px] -mr-[2px] items-center"
         at={x => configure({ sideWidth: x })} by={d => configure({ sideWidth: prefs().sideWidth + d })} />
     </If>
     <View class="flex-1">
@@ -701,7 +728,9 @@ function Status() {
         height = Math.round(e.bounds.size.height), now = untracked(pane)
         if (width !== now.width || height !== now.height) pane.set({ width, height }) }}
         onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
-        <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
+        <View class="flex-1" style={{ transform: page.transform }}>
+          <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
+        </View>
         <If when={w.finder.visible()}><FindBar /></If>
         <If when={w.panel() === 'link'}><LinkCard /></If>
       </View>

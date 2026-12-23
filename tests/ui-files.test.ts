@@ -2,8 +2,8 @@
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
-import { expect, open, test } from 'nsh/test'
-import { box, inFolder, launch, openPath } from './kit'
+import { expect, test } from 'nsh/test'
+import { box, folderMenu, inFolder, launch, openPath } from './kit'
 
 test('documents close from their list after asking on a card of TypeDown’s own, and the title is typed over in place',
   async () => {
@@ -73,11 +73,9 @@ test('documents close from their list after asking on a card of TypeDown’s own
   await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周记')
   expect([app.accessibility('id:doc-0')?.label, app.shows('id:doc-title-input')]).toEqual(['周记', false])
   await app.waitFor('id:open-folder')
-  // The sidebar folds away from its switch in the capsule, which stays where it was, and comes back from it.
-  const at = box(app, 'do-sidebar')
+  // The sidebar folds away from its switch, and comes back from it.
   await app.press('id:do-sidebar')
   expect(app.shows('id:side')).toBe(false)
-  expect([box(app, 'do-sidebar').x, box(app, 'do-sidebar').y]).toEqual([at.x, at.y])
   await app.press('id:do-sidebar')
   expect(app.shows('id:open-folder')).toBe(true)
 }, 20000)
@@ -138,8 +136,8 @@ test('a folder opened again shows every row in its place at once', async () => i
   for (const dir of ['甲', '乙']) { await mkdir(join(root, dir))
     for (const n of [1, 2, 3]) await writeFile(join(root, dir, `${dir}${n}.md`), '# x') }
   await writeFile(join(root, '末.md'), '# x')
-  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN', clock: {} })
-  await app.waitFor('id:shell')
+  const app = await launch({ clock: {} })
+
   await openPath(app, root)
   await app.waitFor('id:file-甲')
   const inPlace = (dir: string, shown: boolean) => { const top = box(app, 'file-' + dir).y
@@ -166,7 +164,7 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     // No folder is open at first: the pane lists the open documents, and the one way to a folder is the button at
     // their head. Nothing under them says it a second time.
     await app.waitFor('id:open-folder')
-    expect([app.shows('id:tree'), app.shows('id:close-folder'), app.shows('id:open-folder-row'),
+    expect([app.shows('id:tree'), app.shows('id:folder-menu'), app.shows('id:open-folder-row'),
       app.texts().filter(text => text.includes('打开文件夹')).length]).toEqual([false, false, false, 0])
     expect(app.texts()).not.toContain('还没有打开文件夹')
     await app.press('id:open-folder')
@@ -181,21 +179,35 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     await app.press('id:folder-cancel')
     await app.waitFor('id:folder-panel', { state: 'gone' })
     expect(app.shows('id:open-folder')).toBe(true)
-    // A path opens the folder too. Its name heads the tree beside the four buttons, the last of which leaves it.
+    // A path opens the folder too. Its name heads the tree beside two buttons: a new note, and the menu of the folder.
     await openPath(app, root)
     await app.waitFor('id:file-山湖.md')
     expect(app.texts()).toContain(basename(root))
-    const ids = ['new-note', 'new-folder', 'open-folder', 'all-files', 'close-folder'], tools = ids.map(id => box(app, id))
-    tools.forEach((tool, i) => { if (i) expect(tool.x).toBeGreaterThan(tools[i - 1].x + tools[i - 1].width - 0.5) })
-    expect(ids.map(id => app.accessibility('id:' + id)?.label)).toEqual(['新建文稿', '新建文件夹', '打开…',
-      '显示非 Markdown 文件', '退出文件夹'])
-    // The five tools are compact (24 points), so the folder's name keeps room to be read.
+    const ids = ['new-note', 'folder-menu'], tools = ids.map(id => box(app, id))
+    expect(tools[1].x).toBeGreaterThan(tools[0].x + tools[0].width - 0.5)
+    expect(ids.map(id => app.accessibility('id:' + id)?.label)).toEqual(['新建文稿', '更多操作'])
+    // Both are compact (24 points), so the folder's name keeps most of the row.
     expect(tools.map(tool => [tool.width, tool.height])).toEqual(ids.map(() => [24, 24]))
-    expect(box(app, 'folder-name').width).toBeGreaterThan(70)
+    expect(box(app, 'folder-name').width).toBeGreaterThan(box(app, 'side').width / 2)
+    // The menu holds the rest, and what is listed is ticked in it. It is the one the right button opens.
+    const shown = () => app.accessibility('id:menu-showAllFiles')?.checked
+    for (const ask of [() => app.press('id:folder-menu'), () => app.rightClick('id:folder-name')]) {
+      await ask()
+      await app.waitFor('id:menu-newFolder')
+      for (const id of ['openFolder', 'closeFolder', 'reveal']) expect(app.shows('id:menu-' + id)).toBe(true)
+      expect(shown()).toBe('false')
+      await app.keyboard.press('escape')
+      await app.waitFor('id:paper-menu', { state: 'gone' })
+    }
+    await folderMenu(app, 'showAllFiles')
+    await app.press('id:folder-menu')
+    await app.waitUntil(() => shown() === 'true')
+    await app.press('id:menu-showAllFiles')
+    await app.waitFor('id:paper-menu', { state: 'gone' })
     // The untitled document is not in the folder, so it is listed above it with the open documents.
     expect([app.accessibility('id:doc-0')?.label, app.shows('id:open-new')]).toEqual(['未命名', true])
     // The browser starts in the open folder: its folders are listed and then its notes; a new folder is made and entered.
-    await app.press('id:open-folder')
+    await folderMenu(app, 'openFolder')
     await app.waitFor('id:folder-row-0')
     expect([0, 1].map(i => app.accessibility(`id:folder-row-${i}`)?.label)).toEqual(['归档', '山湖.md'])
     await app.press('id:folder-new')
@@ -235,7 +247,7 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周报.md')
     expect([app.shows('id:naming-input'), app.shows('id:naming-problem')]).toEqual([false, false])
     // A folder is named the same way, and Escape leaves nothing made.
-    await app.press('id:new-folder')
+    await folderMenu(app, 'newFolder')
     await app.waitFor('id:naming-input')
     expect(app.value('id:naming-input')).toBe('新建文件夹')
     await app.keyboard.press('escape')
@@ -287,13 +299,13 @@ test('a folder is chosen in TypeDown’s own browser, left with one press, and i
     // keeps the folder and the documents as they were.
     await app.type('id:rich', 'kept?')
     await app.waitFor('id:dirty')
-    await app.press('id:close-folder')
+    await folderMenu(app, 'closeFolder')
     await app.waitFor('id:confirm-title')
     expect(app.texts()).toContain('保存对「月报.md」的修改？')
     await app.press('id:confirm-cancel')
     await app.waitFor('id:confirm-title', { state: 'gone' })
     expect([app.shows('id:tree'), app.accessibility('id:doc-title')?.label]).toEqual([true, '月报.md'])
-    await app.press('id:close-folder')
+    await folderMenu(app, 'closeFolder')
     await app.waitFor('id:confirm-discard')
     await app.press('id:confirm-discard')
     await app.waitFor('id:tree', { state: 'gone' })

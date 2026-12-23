@@ -387,7 +387,7 @@ function About() { const info = appInfo(), version = info.version ?? '—'
 export function Preferences() { const section = () => w.settings() ?? 'general'
   const title = () => { const [, , zh, en] = sections.find(([id]) => id === section())!; return t(zh, en) }
   return <View testID="preferences" class="absolute inset-0 z-30 flex-row bg-background">
-    <View class="w-[216px] border-r border-sidebar-border bg-sidebar">
+    <View class="w-[216px] border-r border-border/45">
       <ChromeBar>
         <View class="flex-1 flex-row items-center px-2.5">
           <View testID="prefs-back" role="button" accessibilityLabel={t('返回写作', 'Back to Writing')}

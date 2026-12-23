@@ -174,7 +174,8 @@ ${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="
 <div class="rest"><div class="set">${set}</div><pre class="typed" aria-hidden="true">${escape(typed)}</pre></div>
 </div></div>
 <div class="rail" aria-hidden="true"><ul></ul></div>
-<div class="dock" role="toolbar">${tool('files', 'sidebar', say.toolFiles)}${tool('outline', 'indent', say.toolOutline)}${tool('source', 'code', say.toolSource)}${tool('paper', 'settings', say.toolPaper)}</div>
+<div class="switch">${tool('files', 'sidebar', say.toolFiles)}</div>
+<div class="dock" role="toolbar">${tool('outline', 'indent', say.toolOutline)}${tool('source', 'code', say.toolSource)}${tool('paper', 'settings', say.toolPaper)}</div>
 <div class="papers" hidden>${['light', 'dark', 'kami'].map((name, i) => `<button type="button" data-paper="${name}"><i data-paper="${name}"></i>${say['paper' + [1, 3, 2][i]]}</button>`).join('')}</div>
 <div class="count" data-words="${say.words}" aria-hidden="true"></div>
 </div></div></section>
