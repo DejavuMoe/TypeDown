@@ -76,6 +76,20 @@ test('source mode is lossless until an edit and keeps the first newline conventi
   expect(tab.view().kind).toBe('rich')
 })
 
+test('the source view opens on the text the page showed in its middle, and at its top when the page was there', () => {
+  const lines = Array.from({ length: 40 }, (_, i) => 'Line ' + i), text = lines.join('\n\n') + '\n'
+  for (const top of [0, 300]) {
+    const tab = createTab(text), page = tab.view()
+    if (page.kind !== 'rich') throw Error('Expected the page')
+    const middle = tab.refresh().runs.find(run => run.text === 'Line 20')!.pos
+    page.ref = {} as typeof page.ref
+    page.extent = { top, height: 400, content: 1600 }
+    page.doc.editor.posAtCoords = () => middle
+    tab.changeMode()
+    expect(tab.anchor).toBe(top ? text.indexOf('Line 20') : 0)
+  }
+})
+
 test('disk conflicts preserve the local draft across startup, even with damaged settings', async () => {
   await writeFile(file, 'First')
   await w.open(file)

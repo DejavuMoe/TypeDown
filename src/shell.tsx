@@ -431,11 +431,12 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // there. A scroll the caret made, by typing or moving it, leaves the outline on the caret's section.
   const reading = (pos: number | null | undefined) => { if (pos != null && Date.now() - moved > 400) tab.follow(pos) }
   if (view.kind === 'source') {
-    // Where the text in the middle of the source view starts, for the page to open on, and the section read.
+    // Where the text in the middle of the source view starts, for the page to open on, or the start of all while the
+    // first line shows, and the section read.
     const middle = async () => { const range = await view.ref?.visibleRange(), starts = tab.index()?.lineStarts
       if (!range || !starts || tab.closed || view !== tab.view()) return
       const first = range.start.line, last = range.end.line, end = last >= starts.length - 1
-      view.middle = starts[(first + last) >> 1] ?? 0
+      view.middle = first ? starts[(first + last) >> 1] ?? 0 : 0
       reading(starts[end ? first + Math.floor((last - first) * 0.85) : Math.min(last, first + 2)]) }
     // The source of a page is set as the page is, in its face, size and leading, and only its code in the code face.
     // The marks of Markdown are quiet in it and a heading's words bold: read again a moment after the text changed,
