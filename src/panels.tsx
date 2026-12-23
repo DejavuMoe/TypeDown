@@ -88,7 +88,8 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
   text?: string; plain?: boolean; small?: boolean; mark?: boolean; view?: (node: ViewRef) => void
   onPress: () => void }) {
   return <View testID={p.id} ref={p.view} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
-    onPress={() => p.onPress()} class={`group cursor-pointer flex-row items-center justify-center gap-1.5
+    accessibilityState={p.on == null ? undefined : { pressed: p.on }} onPress={() => p.onPress()}
+    class={`group cursor-pointer flex-row items-center justify-center gap-1.5
       rounded-lg ${glide} active:scale-[0.95] ${ring}
       ${p.small ? 'size-6' : p.text ? 'h-7 px-2' : 'h-7 w-7'}
       ${p.plain ? '' : p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
@@ -250,19 +251,24 @@ function Documents() {
         <Tool small icon="plus" id="open-new" label={t('新建文稿', 'New Note')} keys={keysOf(rowOf('new'))[0]}
           onPress={() => run(w, 'new')} />
         <If when={!w.folder()}>
-          <Tool small icon="folderOpen" id="open-folder" label={t('打开文件夹…', 'Open Folder…')}
+          <Tool small icon="folderOpen" id="open-folder" label={t('打开…', 'Open…')} keys={keysOf(rowOf('openFolder'))[0]}
             onPress={() => w.openFolder()} />
         </If>
       </View>
       <Each of={shown()}>{(doc, i) => { const live = () => doc() === w.active()
         return <View testID={`doc-${i()}`} role="button" accessibilityLabel={doc().title()}
-          accessibilityState={{ selected: live() }} tooltip={tip(doc().path() || t('尚未保存', 'Not saved yet'))}
+          accessibilityState={{ selected: live() }}
           onPress={() => w.activate(doc())} onContextMenu={e => menu(doc(), e.pagePosition)}
           class={`group relative h-[30px] cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-2.5 pr-0.5
             ${live() ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
-          <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
-          <Text testID={`doc-title-${i()}`} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
-            'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
+          {/* The path is told over the name and not over the whole row: NSH 0.10.1 shows the hint of a row and that of
+            the button in it at once. A draft has no path, and its dot says that it is not saved. */}
+          <View testID={`doc-name-${i()}`} class="h-full min-w-0 flex-1 flex-row items-center gap-1.5"
+            tooltip={doc().path() ? tip(doc().path()) : undefined}>
+            <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
+            <Text testID={`doc-title-${i()}`} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
+              'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
+          </View>
           <Dot doc={doc()} id={`doc-dirty-${i()}`} />
           <View class="opacity-0 transition duration-[130ms]
             motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
@@ -322,7 +328,7 @@ function Files() {
             onPress={() => w.invoke(() => w.startNaming(w.folder()))} />
           <Tool small icon="folderPlus" id="new-folder" label={t('新建文件夹', 'New Folder')}
             onPress={() => w.invoke(() => w.startNaming(w.folder(), true))} />
-          <Tool small icon="folderOpen" id="open-folder" label={t('切换文件夹…', 'Switch Folder…')}
+          <Tool small icon="folderOpen" id="open-folder" label={t('打开…', 'Open…')} keys={keysOf(rowOf('openFolder'))[0]}
             onPress={() => w.openFolder()} />
           <Tool small plain icon="listFilter" id="all-files" on={prefs().showAllFiles} label={prefs().showAllFiles ?
             t('只显示 Markdown 文件', 'Show Markdown Files Only') : t('显示非 Markdown 文件', 'Show Non-Markdown Files')}

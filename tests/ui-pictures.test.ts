@@ -1,0 +1,204 @@
+// Pictures in the page, and what is exported as one or as a PDF.
+// `check` runs it on the simulated desktop and `native` on the system's own.
+import { readFile, readdir, writeFile } from 'fs/promises'
+import { join } from 'path'
+import { expect, open, test } from 'nsh/test'
+import { readPng } from '../src/pdf'
+import { box, inFolder, launch, openPath, solidPng, source, taken } from './kit'
+
+test('a picture stays within the text of a narrow window, where both sidebars leave less than its 640 points', () =>
+  inFolder(async root => {
+    await writeFile(join(root, 'p.md'), 'Intro\n\n![wide](wide.png)\n\nEnd')
+    // A real picture, so a native host draws it too: headless it may stay pending, which is sized the same.
+    await writeFile(join(root, 'wide.png'), solidPng(1200, 300))
+    const app = await launch()
+    await openPath(app, join(root, 'p.md'))
+    await app.waitUntil(() => app.shows('id:picture-pending') || app.shows('id:picture'))
+    // The pane is 614 points wide here, with 48 on each side of the text.
+    const rich = box(app, 'rich'), picture = box(app, app.shows('id:picture') ? 'picture' : 'picture-pending')
+    expect(picture.width).toBeLessThanOrEqual(rich.width - 96)
+    expect(picture.x + picture.width).toBeLessThanOrEqual(rich.x + rich.width - 48)
+  }), 20000)
+
+test('a picture keeps its place and size while the sidebar and the outline come and go', () =>
+  inFolder(async root => {
+    await writeFile(join(root, 'p.md'), 'Intro\n\n![wide](wide.png)\n\nEnd')
+    await writeFile(join(root, 'wide.png'), solidPng(1200, 300))
+    const app = await launch()
+    await openPath(app, join(root, 'p.md'))
+    const id = () => app.shows('id:picture') ? 'picture' : 'picture-pending'
+    await app.waitUntil(() => app.shows('id:picture') || app.shows('id:picture-pending'))
+    // Once it has been read, the picture is not pending again, and it is as tall as it was.
+    if (app.shows('id:picture')) await app.waitFor('id:picture')
+    const first = box(app, id()).height
+    // A wider pane gives the picture more room, so the size is compared once each tool is back as it was.
+    for (const tool of ['do-sidebar', 'do-outline']) {
+      await app.press('id:' + tool)
+      await app.wait(60)
+      if (app.shows('id:picture')) expect(app.shows('id:picture-pending')).toBe(false)
+      await app.press('id:' + tool)
+      await app.wait(60)
+      expect(Math.abs(box(app, id()).height! - first!)).toBeLessThan(1)
+    }
+  }), 30000)
+
+test('a centered header of HTML puts its icon in the middle of the card', () => inFolder(async root => {
+  const html = '<div align="center">\n<img src="icon.png" width="120" alt="icon">\n<h1>Title</h1>\n' +
+    '<p><strong>Line</strong></p>\n</div>'
+  await writeFile(join(root, 'h.md'), html + '\n\n## After\n')
+  await writeFile(join(root, 'icon.png'), solidPng(240, 240))
+  const app = await launch()
+  await openPath(app, join(root, 'h.md'))
+  await app.waitFor('id:html-card')
+  if (!app.shows('id:html-picture')) return
+  const card = box(app, 'html-card'), picture = box(app, 'html-picture')
+  expect(Math.abs(picture.x + picture.width / 2 - (card.x + card.width / 2))).toBeLessThan(4)
+}), 20000)
+
+test('a picture from the web loads only while Preferences allow it, and a blocked one is a badge with its address',
+  async () => {
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
+    storage: { preferences: JSON.stringify({ remoteImages: false }) } })
+  const url = 'https://example.invalid/hill.webp'
+  // Headless, the picture fails as a device would report it; a native host asks the web, which never answers.
+  const stubbed = await taken(app.failImages('https://example.invalid/*'))
+  await app.paste('id:rich', { text: `前文\n\n![山](${url})\n\n后文` })
+  await app.waitFor('id:picture-badge')
+  // Views inside the document are read out as its text, so the badge is checked by what it shows.
+  expect(app.texts()).toContain('山 · 远程图片已在设置中关闭')
+  if (stubbed) expect(app.requests().some(request => request.url.includes('example.invalid'))).toBe(false)
+  await app.press('id:picture-copy')
+  await app.waitUntil(() => app.clipboard() === url)
+  // Allowed, it is asked for, and one that does not come is the same badge saying so. The Markdown stays.
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-general')
+  await app.waitFor('id:remote-images')
+  expect([app.accessibility('id:remote-images')?.checked, app.accessibility('id:open-links')?.checked]).toEqual([
+    'false', 'true'])
+  await app.press('id:remote-images')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  if (stubbed) await app.waitUntil(() => app.texts().includes('山 · 图片无法加载'))
+  expect(await source(app)).toBe(`前文\n\n![山](${url})\n\n后文`)
+}, 30000)
+
+test('a press on a picture shows its Markdown on a card to type over, and nothing on the page moves', async () => {
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
+    storage: { preferences: JSON.stringify({ remoteImages: false }) } })
+  const url = 'https://example.invalid/hill.webp'
+  await app.paste('id:rich', { text: `前文\n\n![山](${url})\n\n后文` })
+  await app.waitFor('id:picture-badge')
+  const before = box(app, 'picture-badge')
+  await app.press('id:picture-badge')
+  await app.waitFor('id:picture-source')
+  expect(app.value('id:picture-source')).toBe(`![山](${url})`)
+  const card = box(app, 'picture-card'), badge = box(app, 'picture-badge')
+  expect([badge.x, badge.y, badge.height]).toEqual([before.x, before.y, before.height])
+  expect(card.y).toBeGreaterThan(badge.y + badge.height)
+  // Return reads what was typed as the picture it names: its description, address and title.
+  await app.clear('id:picture-source')
+  await app.type('id:picture-source', '![湖 景](<https://example.invalid/a lake.png> "碧 \\"水\\"")')
+  await app.submit('id:picture-source')
+  await app.waitFor('id:picture-source', { state: 'gone' })
+  expect(await source(app)).toBe('前文\n\n![湖 景](<https://example.invalid/a lake.png> "碧 \\"水\\"")\n\n后文')
+  // Words that name no picture leave it as it was, and Escape puts the card away the same.
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:picture-badge')
+  await app.press('id:picture-badge')
+  await app.waitFor('id:picture-source')
+  await app.clear('id:picture-source')
+  await app.type('id:picture-source', '不是图片')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:picture-source', { state: 'gone' })
+  expect(await source(app)).toBe('前文\n\n![湖 景](<https://example.invalid/a lake.png> "碧 \\"水\\"")\n\n后文')
+  // Emptied, the picture is taken out.
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:picture-badge')
+  await app.press('id:picture-badge')
+  await app.waitFor('id:picture-source')
+  await app.clear('id:picture-source')
+  await app.submit('id:picture-source')
+  await app.waitFor('id:picture-badge', { state: 'gone' })
+  expect(String(await source(app)).includes('![')).toBe(false)
+}, 30000)
+
+// A desensitized note with every kind of block an export draws, long enough for more than one page.
+const showcase = ['# 季度笔记 Quarterly Notes', '这是一份**中英混排**的示例：*Typography* 与 `code`，行内公式 $A = \\pi r^2$。',
+  '## 表格 Table', '| 项目 Item | 数量 Count | 说明 Note |\n| --- | :---: | --- |\n| 苹果 Apple | 3 | 新鲜 fresh |\n' +
+  '| 香蕉 Banana | 12 | 很长的一段说明文字，用来检查单元格换行 wrapping in a cell |',
+  '- [x] 完成草稿 Draft done\n- [ ] 校对 Proofread\n  - 嵌套 Nested item', '> 引用一段话 A quoted line.\n> 第二行 Second line.',
+  '```mermaid\nflowchart LR\n  A[开始 Start] --> B{检查 Check}\n  B -->|是 yes| C[完成 Done]\n  B -->|否 no| A\n```',
+  '```mermaid\nsequenceDiagram\n  participant 甲\n  participant B\n  甲->>B: 你好 hello\n  B-->>甲: 收到 ok\n```',
+  '$$\n\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}\n$$',
+  '$$\n\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\n$$',
+  '```ts\nexport function area(r: number): number {\n  return Math.PI * r ** 2 // 面积\n}\n```',
+  '```rust\nfn main() {\n    let v = vec![1, 2, 3];\n    println!("{}", v.len());\n}\n```',
+  ...Array.from({ length: 24 }, (_, i) => `第 ${i + 1} 段：这一段文字用来把内容推到第二页。Paragraph ${i + 1} pushes the ` +
+    'content onto a second page, with enough words to wrap across the measure of an A4 page.')].join('\n\n')
+
+const latin = (bytes: Uint8Array) => Array.from(bytes, b => String.fromCharCode(b)).join('')
+
+test('a PDF is drawn page by page and a long picture up to its limit, by the platform’s own canvas', () =>
+  inFolder(async root => {
+    await writeFile(join(root, 'doc.md'), showcase)
+    await writeFile(join(root, 'long.md'), Array.from({ length: 700 }, (_, i) =>
+      `第 ${i + 1} 段 Paragraph ${i + 1} of a very long note.`).join('\n\n'))
+    // A native target refuses stand-ins for its modules: only there is there a canvas that draws.
+    const options = { width: 640, height: 360, locale: 'zh-CN' } as const; let native = false
+    let app = await open('./export-app.tsx', { ...options, modules: { nsh: {} } }).catch(e => {
+      if ((e as { code?: string })?.code !== 'ERR_NSH_TEST_UNSUPPORTED') throw e
+      native = true; return open('./export-app.tsx', options) })
+    const status = () => app.texts().find(text => /^(?:working|done|unavailable|error)/.test(text)) ?? ''
+    await app.type('id:folder', root)
+    await app.press('id:run')
+    await app.waitUntil(() => /^(?:done|unavailable|error)/.test(status()), { timeout: 100000 })
+    if (!native) {
+      // A headless engine has no canvas: the export says so, and writes nothing.
+      expect(status()).toBe('unavailable')
+      expect((await readdir(root)).sort()).toEqual(['doc.md', 'long.md'])
+      return
+    }
+    expect(status()).toMatch(/^done /)
+    const result = JSON.parse(status().slice(5))
+    expect(result.pdf).toMatchObject({ truncated: false, omitted: 0 })
+    expect(result.pdf.pages).toBeGreaterThan(1)
+    // A PDF 1.4 whose cross-reference table points at each of its objects, one picture of 2× A4 a page.
+    const pdf = new Uint8Array(await readFile(join(root, 'doc.pdf'))), text = latin(pdf)
+    expect(text.startsWith('%PDF-1.4\n')).toBe(true)
+    expect(text.endsWith('%%EOF\n')).toBe(true)
+    const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)?.[1]), count = 4 + 3 * result.pdf.pages
+    expect(text.startsWith(`xref\n0 ${count}\n`, xref)).toBe(true)
+    const offsets = text.slice(xref).split('\n').slice(3, 2 + count).map(line => Number(line.slice(0, 10)))
+    expect(offsets.every((at, i) => text.startsWith(`${i + 1} 0 obj\n`, at))).toBe(true)
+    expect(text).toContain(`/Type /Pages /Kids [`)
+    expect(text).toContain(`/Count ${result.pdf.pages} >>`)
+    expect(text.match(/\/Subtype \/Image \/Width 1190 \/Height 1684 /g)?.length).toBe(result.pdf.pages)
+    expect(text).toContain('/Title (doc) /Creator (TypeDown)')
+    // The long picture is 780 points wide at twice the scale, as tall as the note; a longer one stops at 16384 pixels.
+    const png = readPng(new Uint8Array(await readFile(join(root, 'doc.png'))))
+    expect([png.width, result.png.width, result.png.truncated, result.png.omitted]).toEqual([1560, 1560, false, 0])
+    expect(png.height).toBe(result.png.height)
+    expect(png.height).toBeGreaterThan(2400)
+    expect(png.height).toBeLessThan(16384)
+    // Drawn pixels compress far less than an empty sheet would.
+    expect(png.data.length).toBeGreaterThan(60000)
+    const long = readPng(new Uint8Array(await readFile(join(root, 'long.png'))))
+    expect([long.width, long.height, result.long.truncated]).toEqual([1560, 16384, true])
+    // Each of the four templates draws the same note as PDF pages and as a long picture of its own sheet.
+    const sizes: Record<string, number[]> = {}
+    for (const id of ['editorial', 'tech', 'social', 'minimal']) { const one = result.templates[id]
+      expect(one.pdf).toMatchObject({ truncated: false, omitted: 0 })
+      expect(one.pdf.pages).toBeGreaterThan(1)
+      const file = latin(new Uint8Array(await readFile(join(root, `doc-${id}.pdf`))))
+      expect(file.startsWith('%PDF-1.4\n') && file.endsWith('%%EOF\n')).toBe(true)
+      expect(file).toContain(`/Count ${one.pdf.pages} >>`)
+      const picture = readPng(new Uint8Array(await readFile(join(root, `doc-${id}.png`))))
+      expect([picture.width, one.png.truncated, one.png.omitted]).toEqual([id === 'tech' ? 1720 : 1560, false, 0])
+      expect(picture.height).toBe(one.png.height)
+      // Pixels were drawn, and a card on its speckled frame compresses worst of the four.
+      expect(picture.data.length).toBeGreaterThan(20000)
+      sizes[id] = [picture.height, picture.data.length] }
+    expect(sizes.social[0]).toBeGreaterThan(sizes.editorial[0])
+    expect(sizes.social[1]).toBeGreaterThan(sizes.minimal[1])
+  }), 300000)

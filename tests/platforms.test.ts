@@ -1,31 +1,10 @@
-import { randomUUID } from 'crypto'
-import { mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
-import { basename, dirname, join, resolve } from 'path'
+import { readFile, unlink, writeFile } from 'fs/promises'
+import { join } from 'path'
 import { expect, open, test } from 'nsh/test'
-
-// A folder of its own for one test, beside the project, removed when the test ends.
-async function inFolder(body: (root: string) => Promise<void>) {
-  const root = resolve(`.typedown-launch-${randomUUID()}`)
-  await mkdir(root, { mode: 0o700 })
-  try {
-    await body(root)
-  } finally {
-    if (dirname(root) !== resolve('.') || !basename(root).startsWith('.typedown-launch-')) throw Error('Bad test directory')
-    for (const name of await readdir(root)) await unlink(join(root, name))
-    await rmdir(root)
-  }
-}
-
-// The folder of a document opens by its path in the palette.
-async function openFolder(app: Awaited<ReturnType<typeof open>>, path: string) {
-  await app.keyboard.press('mod+p')
-  await app.type('label:Search by name, or enter a full path', path)
-  await app.keyboard.press('enter')
-  await app.waitFor('id:panel', { state: 'gone' })
-}
+import { inFolder, openPath } from './kit'
 
 // These exercise NSH's platform-specific binding and layout code. The
-// independent `native` task runs ui.test.ts against the real desktop host.
+// independent `native` task runs the ui-*.test.ts files against the real desktop host.
 for (const platform of ['macos', 'linux', 'windows'] as const) {
   const apple = platform === 'macos'
   test(`${platform} menus, questions and the file tree are TypeDown’s own, in the platform’s keys and words`, () => inFolder(async root => {
@@ -61,7 +40,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
       await app.rightClick('id:file-note.md')
       await app.waitFor('id:menu-' + row)
     }
-    await openFolder(app, root)
+    await openPath(app, root)
     await app.waitFor('id:file-note.md')
     await fileMenu('reveal')
     // A note and a folder are named in a row of the tree, so neither opens a card.

@@ -1,0 +1,550 @@
+// The window, its menu, themes and Preferences.
+// `check` runs it on the simulated desktop and `native` on the system's own.
+import process from 'process'
+import { readFile } from 'fs/promises'
+import { resolve } from 'path'
+import { expect, open, test } from 'nsh/test'
+import project from '../nsh.json'
+import { box, launch, source, undo } from './kit'
+
+test('source edits, focus mode, Preferences and quick open use native controls', async () => {
+  const app = await launch()
+  await app.press('id:do-source')
+  await app.type('id:source', '## 天空')
+  await app.press('id:do-source')
+  await app.waitFor('id:heading-0')
+  expect(app.texts().includes('天空')).toBe(true)
+  // The pointer rests on the status pill after pressing its button. Hovering shows the pill, so it moves away first.
+  await app.hover('id:rich')
+  await app.keyboard.press('f8')
+  expect([app.shows('id:side'), app.shows('id:outline-rail')]).toEqual([false, false])
+  await app.waitUntil(() => app.viewStyle('id:status')?.opacity === 0)
+  await app.keyboard.press('escape')
+  expect([app.shows('id:do-settings'), app.shows('id:outline-rail')]).toEqual([true, true])
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  for (const id of ['autosave', 'lang-system', 'prefs-versions', 'remote-images', 'open-links']) {
+    expect(app.shows('id:' + id)).toBe(true)
+  }
+  // No switch that is not needed: the session always comes back, and the files' toggles live in the files' header.
+  for (const id of ['restore', 'show-hidden', 'show-all-files', 'history']) expect(app.shows('id:' + id)).toBe(false)
+  expect(app.texts().some(text => /恢复上次会话|显示隐藏|显示非 Markdown/.test(text))).toBe(false)
+  expect(app.accessibility('id:autosave')?.checked).toBe('false')
+  await app.press('id:autosave')
+  expect(app.accessibility('id:autosave')?.checked).toBe('true')
+  await app.press('id:prefs-appearance')
+  await app.waitFor('id:theme-dark')
+  for (const id of ['fontSize', 'width', 'line-standard', 'font-body-default', 'font-mono-default']) expect(app.shows('id:' + id)).toBe(true)
+  for (const id of ['motion', 'font-heading']) expect(app.shows('id:' + id)).toBe(false)
+  expect(app.texts().filter(text => /^\d+ pt$/.test(text))).toEqual(['17 pt', '668 pt'])
+  expect(app.accessibility('id:theme-system')?.checked).toBe('true')
+  await app.press('id:theme-dark')
+  expect(app.accessibility('id:theme-dark')?.checked).toBe('true')
+  await app.press('id:line-loose')
+  await app.press('id:prefs-general')
+  await app.press('id:lang-en')
+  await app.waitFor('text:Back to Writing')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  await app.waitUntil(() => {
+    const preferences = app.storage().preferences ?? ''
+    return /"appearance":"dark"/.test(preferences) && /"language":"en"/.test(preferences) && /"autoSave":true/.test(preferences)
+  })
+  expect(JSON.parse(app.storage().preferences)).toMatchObject({ appearance: 'dark', language: 'en', width: 668,
+    lineHeight: 1.9 })
+  await app.keyboard.press('mod+p')
+  expect(app.shows('id:chooser')).toBe(true)
+  await app.keyboard.press('escape')
+  expect(app.shows('id:panel')).toBe(false)
+  expect(app.shows('id:rich')).toBe(true)
+})
+
+test('the theme gallery offers four papers, and each paints its own ground on the whole window', async () => {
+  const app = await launch()
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-appearance')
+  for (const id of ['light', 'dark', 'kami', 'system']) await app.waitFor('id:theme-' + id)
+  // A miniature of each paper stands in its card: System shows the light paper it prefers beside Charcoal Ink.
+  expect([app.count('id:swatch-light'), app.count('id:swatch-dark'), app.count('id:swatch-kami')]).toEqual([2, 2, 1])
+  const ground = () => String(app.viewStyle('id:preferences')?.backgroundColor)
+  await app.press('id:theme-kami')
+  expect(app.accessibility('id:theme-kami')?.checked).toBe('true')
+  await app.waitUntil(() => /^#fbf8f1ff$/i.test(ground()))
+  await app.press('id:theme-dark')
+  await app.waitUntil(() => /^#16181cff$/i.test(ground()))
+  await app.press('id:theme-light')
+  await app.waitUntil(() => /^#faf9f5ff$/i.test(ground()))
+  // System takes the light paper chosen under the gallery: the preference is kept, and the miniature follows it.
+  expect(app.shows('id:system-light-kami')).toBe(false)
+  await app.press('id:theme-system')
+  await app.waitFor('id:system-light-kami')
+  await app.press('id:system-light-kami')
+  await app.waitUntil(() => app.count('id:swatch-kami') === 2)
+  await app.waitUntil(() => /"appearance":"system"/.test(app.storage().preferences ?? '') &&
+    /"systemLight":"kami"/.test(app.storage().preferences ?? ''))
+  await app.press('id:theme-kami')
+  await app.waitUntil(() => /"appearance":"kami"/.test(app.storage().preferences ?? ''))
+  expect(app.shows('id:system-light-kami')).toBe(false)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  expect(String(app.viewStyle('id:shell')?.backgroundColor)).toMatch(/^#fbf8f1ff$/i)
+})
+
+test('a font list typed in comes back with Custom after a preset, as it was left in the field', async () => {
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
+    storage: { preferences: JSON.stringify({ bodyFont: 'Lora, serif' }) } })
+  await app.waitFor('id:shell')
+  const saved = () => JSON.parse(app.storage().preferences ?? '{}')
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-appearance')
+  await app.waitFor('id:font-body-input')
+  await app.press('id:font-body-default')
+  await app.waitFor('id:font-body-input', { state: 'gone' })
+  await app.waitUntil(() => saved().bodyFont === '')
+  await app.press('id:font-body-custom')
+  await app.waitFor('id:font-body-input')
+  await app.waitUntil(() => saved().bodyFont === 'Lora, serif')
+  // What is in the field when a preset is pressed counts as typed, without Return.
+  await app.type('id:font-body-input', ', Charter')
+  await app.press('id:font-body-system')
+  await app.waitUntil(() => saved().bodyFont === 'system-ui, sans-serif')
+  await app.press('id:font-body-custom')
+  await app.waitUntil(() => saved().bodyFont === 'Lora, serif, Charter')
+  expect(app.value('id:font-body-input')).toBe('Lora, serif, Charter')
+})
+
+test('Preferences keep every control of the right column on one grid, and the shortcuts list only what has keys', async () => {
+  const app = await launch()
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  const right = (id: string) => { const b = box(app, id); return Math.round((b.x + b.width) * 2) / 2 }
+  // General: the segmented control (inside its 3 point rail), the action and the switches end on one line.
+  const edge = right('lang-en') + 3
+  expect([right('prefs-versions'), right('autosave'), right('remote-images'), right('open-links')])
+    .toEqual([edge, edge, edge, edge])
+  expect([box(app, 'prefs-versions').height, app.viewStyle('id:prefs-versions')?.cornerRadii?.[0]]).toEqual([30, 7])
+  expect(app.texts().filter(text => /^(?:本地版本|网络与隐私|语言|文稿)$/.test(text)).length).toBe(4)
+  expect(app.texts().some(text => /^每次保存都会在本机/.test(text))).toBe(false)
+  // Appearance: both steppers are 30 high and narrower than the column, with the unit inside, and the rest line up with them.
+  await app.press('id:prefs-appearance')
+  await app.waitFor('id:fontSize')
+  const steps = ['fontSize', 'width'].map(id => box(app, id))
+  expect(steps.map(b => b.height)).toEqual([30, 30])
+  expect(steps[0].width).toBe(steps[1].width)
+  expect(steps[0].width).toBeLessThan(196)
+  expect(steps[0].x + steps[0].width).toBe(steps[1].x + steps[1].width)
+  expect([right('line-loose') + 3, right('font-body-custom') + 3, right('font-mono-custom') + 3])
+    .toEqual([right('fontSize'), right('fontSize'), right('fontSize')])
+  expect(app.texts().filter(text => /^\d+ pt$/.test(text))).toEqual(['17 pt', '668 pt'])
+  expect(app.texts()).not.toContain('pt')
+  await app.press('id:fontSize-plus')
+  await app.waitUntil(() => app.texts().includes('18 pt'))
+  await app.press('id:width-minus')
+  await app.waitUntil(() => app.texts().includes('648 pt'))
+  await app.press('id:fontSize-minus')
+  await app.press('id:width-plus')
+  // Shortcuts: the keys of what has them, one search box and one button of the same height, no wall of "None".
+  await app.press('id:prefs-shortcuts')
+  await app.waitFor('id:shortcut-row-bold')
+  for (const id of ['save', 'find', 'source', 'palette', 'heading1']) expect(app.shows('id:shortcut-row-' + id)).toBe(true)
+  for (const id of ['exportPdf', 'exportPng', 'exportHtml', 'exportText', 'versions', 'compare', 'reload', 'closeFolder',
+    'zoomReset']) expect(app.shows('id:shortcut-row-' + id)).toBe(false)
+  expect(app.texts()).not.toContain('未设置')
+  const search = box(app, 'shortcut-search'), reset = box(app, 'shortcuts-reset-all')
+  expect([reset.height, app.viewStyle('id:shortcuts-reset-all')?.cornerRadii?.[0]]).toEqual([30, 7])
+  expect(Math.abs(search.y + search.height / 2 - (reset.y + reset.height / 2))).toBeLessThan(1)
+  // Typing finds any command, including those without keys, to give them keys of their own.
+  await app.type('id:shortcut-search', '导出')
+  await app.waitFor('id:shortcut-row-exportPdf')
+  expect(app.texts()).toContain('未设置')
+  await app.clear('id:shortcut-search')
+  await app.waitUntil(() => !app.shows('id:shortcut-row-exportPdf'))
+  // About: the icon, the title, the versions, two lines of credit and the project's address.
+  await app.press('id:prefs-about')
+  await app.waitFor('id:about-link')
+  expect(app.texts()).toContain('TypeDown')
+  expect(app.accessibility('id:about-link')?.label).toBe('https://github.com/DejavuMoe/TypeDown')
+  await app.press('id:about-link')
+  await app.waitUntil(() => app.openedUrls().includes('https://github.com/DejavuMoe/TypeDown'))
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+}, 30000)
+
+test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arrows that walk and choose its rows', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '# 山\n\ntext' })
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  const groups = ['file', 'edit', 'paragraph', 'format', 'table', 'view']
+  expect(groups.map(id => app.accessibility('id:menu-tab-' + id)?.label)).toEqual(['文件', '编辑', '段落', '格式', '表格',
+    '视图'])
+  expect(groups.map(id => app.accessibility('id:menu-tab-' + id)?.selected)).toEqual([true, false, false, false, false,
+    false])
+  // The menu hangs under its button at the top left, inside the window. Rows are 28 points tall.
+  const card = box(app, 'paper-menu'), button = box(app, 'menu'), row = box(app, 'menu-new')
+  expect(card.y).toBeGreaterThan(button.y + button.height)
+  expect(Math.abs(card.x - button.x)).toBeLessThan(1.5)
+  expect([card.width, row.height]).toEqual([324, 28])
+  expect(card.y + card.height).toBeLessThan(750)
+  expect(app.viewStyle('id:paper-menu')?.cornerRadii).toEqual([8, 8, 8, 8])
+  // Every row with a key shows it in the platform's words, and those rows come first, so the keys stand in one
+  // column. What cannot act on an untitled document is dimmed.
+  const save = app.accessibility('id:menu-save')!
+  expect([save.role, save.label, save.disabled]).toEqual(['menuitem', '保存', false])
+  expect(app.texts().some(text => /^(⌘S|Ctrl\+S)$/.test(text))).toBe(true)
+  expect(['versions', 'compare', 'reload', 'closeFolder'].map(id => app.accessibility('id:menu-' + id)?.disabled)).toEqual([
+    true, true, true, true])
+  expect(app.enabled('id:menu-reload')).toBe(false)
+  expect(box(app, 'menu-settings').y).toBeLessThan(box(app, 'menu-closeFolder').y)
+  expect(app.texts().some(text => /^(⌘,|Ctrl\+,)$/.test(text))).toBe(true)
+  // The arrows walk the rows and the groups, and Return chooses: the view group's typewriter row is checked.
+  await app.keyboard.press('left')
+  expect(app.accessibility('id:menu-tab-view')?.selected).toBe(true)
+  expect(app.accessibility('id:menu-typewriter')).toMatchObject({ role: 'menuitemcheckbox', checked: 'false' })
+  for (const id of ['palette', 'sidebar', 'outline', 'source', 'focus', 'stats']) {
+    expect(app.shows('id:menu-' + id)).toBe(true)
+  }
+  expect(app.shows('id:menu-files')).toBe(false)
+  expect(app.shows('id:menu-read')).toBe(false)
+  await app.keyboard.press('end')
+  await app.keyboard.press('home')
+  for (let i = 0; i < 5; i++) await app.keyboard.press('down')
+  // The menu has the keyboard: a letter typed meanwhile goes nowhere, and the document does not take the keys
+  // back when the window changes size under the menu.
+  await app.keyboard.press('q')
+  await app.setViewport(1000, 700)
+  await app.setViewport(1090, 750)
+  await app.keyboard.press('enter')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+  await app.press('id:menu')
+  await app.waitFor('id:menu-typewriter')
+  expect(app.accessibility('id:menu-typewriter')?.checked).toBe('true')
+  // The group that was open comes back. A press on another group shows its rows, with the system's own edits.
+  await app.press('id:menu-tab-edit')
+  for (const id of ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'copyMarkdown', 'copyAiContext', 'find']) {
+    expect(app.shows('id:menu-' + id)).toBe(true)
+  }
+  await app.press('id:menu-tab-table')
+  expect(app.enabled('id:menu-addRowAfter')).toBe(false)
+  // Escape closes it, and so does a press beside it. The document was not typed into meanwhile.
+  await app.keyboard.press('escape')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  await app.press('id:menu-backdrop', { position: { x: 40, y: 400 } })
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+  await app.keyboard.press('f9')
+  expect(await source(app)).toBe('# 山\n\ntext')
+  expect([app.dialogs().length, app.menu()]).toEqual([0, null])
+}, 30000)
+
+test('the window is quiet: the menu above, the title, four tools in a capsule below, the count at the bottom right',
+  async () => {
+  // The system's frame, as a native Linux host would otherwise draw its own.
+  const app = await framedApp('macos', 'native')
+  await app.paste('id:rich', { text: '# 雪山\n\ntext\n\n## 山脚\n\nLake\n\n### 湖\n\nmore' })
+  await app.waitFor('id:heading-2')
+  // The window opens within the screen, so a small one makes it smaller than it asked for: it is measured.
+  const { width, height } = box(app, 'shell')
+  // The files run the whole height of the window, and the outline's rail the same, with no bar across either.
+  const side = box(app, 'side'), rail = box(app, 'outline-rail'), page = box(app, 'rich')
+  expect([side.y, side.height, rail.y, rail.height]).toEqual([0, height, 0, height])
+  expect([rail.width, Math.abs(rail.x + rail.width - width) < 0.5, page.x + page.width < rail.x + 0.5]).toEqual([232,
+    true, true])
+  // The files have no rule beside them; the rail is held to the page by a hairline at its left edge alone.
+  expect(app.viewStyle('id:side')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
+  expect(app.viewStyle('id:outline-rail')?.borderWidths).toEqual([0, 0, 0, 1])
+  // Top left: the menu, in the files' column (past the traffic lights on macOS), and the title in the middle of the page with nothing beside it. The
+  // top right is the system's window buttons alone: no find, no source, no outline switch, no name for the rail.
+  const menu = box(app, 'menu'), title = box(app, 'doc-title')
+  expect([menu.x - side.x < 96, menu.y < 24, menu.x + menu.width < side.x + side.width]).toEqual([true, true, true])
+  expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
+  expect([Math.abs(title.y + title.height / 2 - (menu.y + menu.height / 2)) < 1, title.x > page.x]).toEqual([true, true])
+  expect(app.texts()).not.toContain('大纲')
+  expect(app.viewStyle('id:outline-rail')?.backgroundColor).toBe(app.viewStyle('id:shell')?.backgroundColor)
+  expect(['tab-strip', 'do-new', 'do-more'].map(id => app.shows('id:' + id))).toEqual([false, false, false])
+  expect([app.accessibility('id:doc-title')?.label, app.accessibility('id:menu')?.label]).toEqual(['未命名', '菜单'])
+  // In the files' bar stands the menu alone. The files' switch, the outline's, the source's and Preferences float
+  // in a capsule of glass at the window's lower left, side by side. All are 28-point ink-only buttons.
+  const tools = ['menu', 'do-sidebar', 'do-outline', 'do-source', 'do-settings'], boxes = tools.map(id => box(app, id))
+  const dock = box(app, 'dock')
+  expect(app.accessibility('id:dock')?.role).toBe('toolbar')
+  expect(boxes.every(b => b.width === 28 && b.height === 28)).toBe(true)
+  expect(boxes.slice(1).every(b => Math.abs(b.y - boxes[1].y) < 0.5 && b.x >= dock.x && b.y >= dock.y &&
+    b.x + b.width <= dock.x + dock.width && b.y + b.height <= dock.y + dock.height)).toBe(true)
+  expect(tools.map(id => app.accessibility('id:' + id)?.label)).toEqual(['菜单', '文件侧栏', '大纲', '源码模式', '设置'])
+  // The capsule is round and blurs what lies under it, and its ink is whole, so it can be read; so is the count's.
+  for (const id of ['dock', 'status']) expect([app.viewStyle('id:' + id)?.cornerRadii?.[0]! > 13,
+    Math.round(app.viewStyle('id:' + id)!.opacity! * 100)]).toEqual([true, 100])
+  // It is seen at rest as well: an edge and a fill of its own, with nothing under the pointer.
+  for (const id of ['dock', 'status']) {
+    const style = app.viewStyle('id:' + id)!
+    expect(style.borderWidths).toEqual([1, 1, 1, 1])
+    expect(style.backgroundColor).toBeTruthy()
+  }
+  expect([dock.x - side.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
+  expect(dock.x + dock.width).toBeLessThan(side.x + side.width)
+  // A wheel over the page ends a jump that is on its way.
+  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onLayout={relayout} onWheel={cancelReach}')
+  // The four of the capsule stand side by side with no gap, and find is not among them.
+  expect([2, 3, 4].map(i => boxes[i].x - boxes[i - 1].x)).toEqual([28, 28, 28])
+  expect(app.shows('id:do-find')).toBe(false)
+  // They have one look, the ink alone: no tile under the pointer and none when on.
+  expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain("p.plain ? '' : p.on ? 'bg-accent'")
+  // Outline is the Lucide indent icon, and nothing else is drawn on the top right of the page.
+  expect(await readFile(resolve('src/icons.ts'), 'utf8')).toContain("indent from '../resources/lucide/indent.svg'")
+  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('<Do plain id="outline" icon="indent"')
+  // Bottom right of the window: the count's capsule, on one line, over the foot of the outline.
+  const status = box(app, 'status'), stats = box(app, 'stats'), shell = box(app, 'shell')
+  expect(app.texts().some(text => /^\d+ 字 · \d+ 分钟$/.test(text))).toBe(true)
+  expect(status.width - stats.width).toBeLessThan(3)
+  // The foot of the window has one baseline for the count's capsule: 12 points above it.
+  expect(height - status.y - status.height).toBe(12)
+  expect(stats.height).toBeLessThan(30)
+  expect(app.viewStyle('id:status')?.cornerRadii?.[0]).toBeGreaterThan(13)
+  expect([shell.x + shell.width - (status.x + status.width), height - (status.y + status.height)]
+    .every(gap => gap > 8 && gap < 24)).toBe(true)
+  expect(status.x).toBeGreaterThan(box(app, 'outline-rail').x)
+  expect(page.x).toBeGreaterThanOrEqual(side.x + side.width - 0.5)
+  // Typewriter Mode says so in the capsule, and a press on its name turns it off.
+  await app.keyboard.press('f9')
+  await app.waitFor('id:typewriter-badge')
+  expect(app.texts()).toContain('打字机')
+  expect(box(app, 'status').height).toBe(32)
+  await app.press('id:typewriter-badge')
+  await app.waitFor('id:typewriter-badge', { state: 'gone' })
+  for (const id of ['do-read', 'do-versions', 'do-palette', 'do-focus', 'do-typewriter', 'do-stats']) {
+    expect(app.shows('id:' + id)).toBe(false)
+  }
+  await app.press('id:stats')
+  await app.waitFor('id:word-count')
+  // The capsule has the numbers of the document, so they are not said again.
+  for (const label of ['字数', '字符', '行数', '预计阅读']) expect(app.texts()).not.toContain(label)
+  // With nothing selected there is no row for the selection.
+  expect(app.texts()).not.toContain('选区')
+  expect(['focus', 'typewriter'].map(id => app.accessibility('id:' + id)?.checked)).toEqual(['false', 'false'])
+  expect(app.texts().filter(text => /^(专注模式|打字机模式|阅读模式)  \S+$/.test(text))).toEqual([])
+  expect(['专注模式', '打字机模式'].every(name => app.texts().includes(name))).toBe(true)
+  await app.keyboard.press('escape')
+  // The tools work from their corner: the source switch turns the page to Markdown and back.
+  await app.press('id:do-source')
+  await app.waitFor('id:source')
+  await app.press('id:do-source')
+  await app.waitFor('id:rich')
+  // The outline has no rule down its side: one soft rounded pill lies under the section of the caret, its title in
+  // bold, and moves to the next section as one view, so it glides there.
+  await app.press('id:heading-1')
+  await app.waitUntil(() => app.accessibility('id:heading-1')?.selected === true)
+  expect(app.count('id:outline-mark')).toBe(1)
+  const rows = [0, 1, 2].map(i => box(app, 'heading-' + i)), mark = box(app, 'outline-mark')
+  expect(rows.map(row => [row.x, row.height])).toEqual([[rows[0].x, 30], [rows[0].x, 30], [rows[0].x, 30]])
+  // A sliver of the rail shows between two rows, so the one marked and the one under the pointer never touch.
+  expect([rows[1].y - rows[0].y, rows[2].y - rows[1].y]).toEqual([32, 32])
+  const pill = () => box(app, 'outline-pill'), fill = (i: number) => app.viewStyle('id:heading-' + i)?.backgroundColor
+  for (const i of [0, 1, 2]) expect(app.viewStyle('id:heading-' + i)?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
+  // The pill is laid at the head of the list and moved down by the rows above the marked one, 30 points each; no
+  // row has a fill of its own. A host that reports a view where it is drawn has it on the marked row, one that
+  // reports where it is laid out on the first.
+  expect([app.count('id:outline-pill'), pill().height, Math.abs(pill().x - rows[0].x) < 0.5,
+    [0, 1].some(i => Math.abs(pill().y - rows[i].y) < 0.5), Math.abs(pill().width - rows[0].width) < 0.5])
+    .toEqual([1, 30, true, true, true])
+  expect([0, 1, 2].map(i => fill(i) ?? null)).toEqual([null, null, null])
+  expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain('translate: [0, Math.max(0, marked()) * PITCH]')
+  expect(app.viewStyle('id:outline-pill')?.cornerRadii?.[0]).toBeGreaterThan(5)
+  expect([mark.y > rows[1].y, mark.y + mark.height < rows[1].y + 30]).toEqual([true, true])
+  await app.press('id:heading-2')
+  await app.waitUntil(() => app.accessibility('id:heading-2')?.selected === true)
+  const moved = box(app, 'outline-mark')
+  expect([app.count('id:outline-mark'), moved.y > rows[2].y, moved.y < rows[2].y + 30]).toEqual([1, true, true])
+  // The rail keeps room at its foot for the count, so no heading lies under the capsule.
+  const clear = rail.y + rail.height - (box(app, 'outline').y + box(app, 'outline').height)
+  expect(clear).toBeGreaterThanOrEqual(44)
+}, 30000)
+
+test('folded away, the files leave the menu at the page’s top left, and the capsules keep the corners',
+  async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '# 雪山\n\ntext' })
+  await app.waitFor('id:heading-0')
+  await app.press('id:do-sidebar')
+  await app.waitFor('id:side', { state: 'gone' })
+  const { width, height } = box(app, 'shell'), dock = box(app, 'dock'), page = box(app, 'rich')
+  const top = box(app, 'menu')
+  // The menu stands alone at the left of the page's top bar. On macOS the window's own buttons stand before it.
+  // The capsule of the four floats over the page's lower left corner.
+  expect([top.x - page.x < 96, top.y < 24, top.x + top.width < width / 2]).toEqual([true, true, true])
+  expect([top.width, top.height]).toEqual([28, 28])
+  expect([dock.x - page.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
+  expect(['do-sidebar', 'do-outline', 'do-source', 'do-settings'].map(id => box(app, id).x - dock.x).map(Math.round))
+    .toEqual([3, 31, 59, 87])
+  // The title stays centered on the page.
+  const menu = box(app, 'menu'), title = box(app, 'doc-title')
+  expect([menu.x - page.x < 96, menu.y < 24]).toEqual([true, true])
+  expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
+  // The count lies in the window's bottom right corner, whatever the outline does.
+  const gaps = () => { const status = box(app, 'status')
+    return [width - (status.x + status.width), height - (status.y + status.height)].every(gap => gap > 8 && gap < 24) }
+  expect(gaps()).toBe(true)
+  await app.press('id:do-outline')
+  await app.waitFor('id:outline-rail', { state: 'gone' })
+  expect(gaps()).toBe(true)
+  await app.press('id:do-sidebar')
+  await app.waitFor('id:side')
+  expect(app.shows('id:do-settings')).toBe(true)
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+}, 30000)
+
+test('Preferences take the window, record a shortcut that the menus then show, and give the document back as it was',
+  async () => {
+  const app = await framedApp('macos', 'native')
+  await app.type('id:rich', '湖水')
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:preferences')
+  // Four pages: no essay on writing and privacy, no page of exports.
+  const pages = ['general', 'appearance', 'shortcuts', 'about']
+  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.label)).toEqual(['通用', '外观', '快捷键', '关于'])
+  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.selected)).toEqual([true, false, false, false])
+  expect(['writing', 'export'].map(id => app.shows('id:prefs-' + id))).toEqual([false, false])
+  // They cover the whole window, the sidebar too, and the way back is at the top left.
+  const whole = box(app, 'shell'), cover = box(app, 'preferences'), back = box(app, 'prefs-back')
+  expect([cover.x, cover.y, cover.width, cover.height]).toEqual([whole.x, whole.y, whole.width, whole.height])
+  expect([back.x - cover.x < 120, back.y - cover.y < 40, app.accessibility('id:prefs-back')?.label]).toEqual([true,
+    true, '返回写作'])
+  // Keys of the document wait meanwhile: Bold does nothing to the words under the page.
+  await app.keyboard.press('mod+b')
+  await app.press('id:prefs-about')
+  await app.waitFor('id:about-version')
+  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(new RegExp(`^版本 ${project.version.replaceAll('.', '\\.')} \\(${project.build}\\) · NSH \\d+\\.\\d+\\.\\d+$`))
+  expect(app.shows('id:about-link')).toBe(true)
+  expect(app.accessibility('id:about-link')?.label).toBe('https://github.com/DejavuMoe/TypeDown')
+  await app.press('id:prefs-shortcuts')
+  await app.waitFor('id:shortcut-row-bold')
+  // Keys are named as the platform names them.
+  const shows = (mac: string, other: string) => app.texts().some(text => text === mac || text === other)
+  expect(shows('⌘B', 'Ctrl+B')).toBe(true)
+  // A press on the keys records new ones. A key without a modifier is refused with a word of why.
+  await app.press('id:shortcut-keys-bold')
+  await app.waitFor('id:shortcut-recording')
+  expect(app.texts()).toContain('请按下快捷键…')
+  await app.keyboard.press('j')
+  await app.waitFor('id:shortcut-note')
+  await app.keyboard.press('mod+shift+j')
+  await app.waitFor('id:shortcut-recording', { state: 'gone' })
+  expect(shows('⇧⌘J', 'Ctrl+Shift+J')).toBe(true)
+  // A key another command has is taken only once that is confirmed.
+  await app.press('id:shortcut-keys-bold')
+  await app.keyboard.press('mod+i')
+  await app.waitFor('id:shortcut-conflict')
+  expect(app.texts().some(text => text.includes('已被「斜体」使用'))).toBe(true)
+  await app.press('id:shortcut-replace')
+  await app.waitFor('id:shortcut-conflict', { state: 'gone' })
+  await app.waitUntil(() => /"bold":"mod\+i"/.test(app.storage().preferences ?? '') &&
+    /"italic":""/.test(app.storage().preferences ?? ''))
+  // The list narrows to what is searched for, by name or by key.
+  await app.type('id:shortcut-search', '斜体')
+  await app.waitUntil(() => !app.shows('id:shortcut-row-bold'))
+  expect([app.shows('id:shortcut-row-italic'), app.shows('id:shortcut-group-file')]).toEqual([true, false])
+  await app.clear('id:shortcut-search')
+  // Escape gives the document back as it was: its words, its caret, its history. Now ⌘I makes bold.
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  for (let i = 0; i < 2; i++) await app.keyboard.press('shift+left')
+  await app.keyboard.press('mod+i')
+  expect(await source(app)).toBe('**湖水**')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  // The menu says the key in effect.
+  await app.press('id:menu')
+  await app.press('id:menu-tab-format')
+  await app.waitFor('id:menu-bold')
+  expect(shows('⌘I', 'Ctrl+I')).toBe(true)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+  // All the defaults come back with one press.
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:shortcuts-reset-all')
+  await app.press('id:shortcuts-reset-all')
+  await app.waitUntil(() => /"keymap":\{\}/.test(app.storage().preferences ?? ''))
+  await app.press('id:prefs-back')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  await undo(app)
+  expect(await source(app)).toBe('湖水')
+}, 40000)
+
+// The window of an older Windows 10 and of Linux has no frame of the system's: the app draws a rounded border, its
+// own window buttons and the edges to resize by. `frame` in storage chooses the look on any machine, as the native
+// target runs on its own OS whatever platform the test asks for.
+const framedApp = async (platform: 'linux' | 'windows' | 'macos' = 'linux', frame: 'custom' | 'native' = 'custom') => {
+  const app = await open('../App.tsx', { platform, width: 1090, height: 750, locale: 'zh-CN', storage: { frame } })
+  await app.waitFor('id:shell'); return app
+}
+
+test('a frame the app draws has one soft border round rounded corners, its own window buttons in the top right corner, and eight edges to resize by', async () => {
+  const app = await framedApp()
+  await app.paste('id:rich', { text: '# 雪山\n\ntext\n\n## 山脚' })
+  await app.waitFor('id:heading-1')
+  const shell = box(app, 'shell'), rail = box(app, 'outline-rail'), page = box(app, 'rich'), side = box(app, 'side')
+  // A hairline of warm paper on all four sides and ten points of corner, and opaque paper in the sidebar.
+  expect(app.viewStyle('id:shell')?.borderWidths).toEqual([1, 1, 1, 1])
+  expect(app.viewStyle('id:shell')?.cornerRadii).toEqual([10, 10, 10, 10])
+  expect(app.viewStyle('id:side')?.backgroundColor?.endsWith('ff')).toBe(true)
+  // Three buttons as tall as the bar at the top right of the outline's rail, the close button last in the corner.
+  const buttons = ['minimize', 'maximize', 'close'].map(kind => box(app, 'window-' + kind))
+  expect(buttons.map(b => [b.width, b.height])).toEqual([[40, 36], [40, 36], [40, 36]])
+  // They stand in a bar of the title's height, centred as the title is, so on the Mac's taller bar a little lower.
+  const mid = (b: { y: number; height: number }) => b.y + b.height / 2
+  expect(buttons.map(b => Math.round(mid(b) - mid(box(app, 'doc-title'))))).toEqual([0, 0, 0])
+  expect([buttons[1].x - buttons[0].x, buttons[2].x - buttons[1].x]).toEqual([40, 40])
+  expect(shell.x + shell.width - (buttons[2].x + buttons[2].width)).toBeLessThanOrEqual(1)
+  expect(buttons[0].x).toBeGreaterThanOrEqual(rail.x)
+  expect(['minimize', 'maximize', 'close'].map(kind => app.accessibility('id:window-' + kind)?.label)).toEqual(['最小化', '最大化', '关闭'])
+  expect(app.shows('id:window-controls')).toBe(true)
+  // The title is still in the middle of the page, as on a native frame.
+  const title = box(app, 'doc-title')
+  expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
+  // Eight invisible zones: five points wide at the sides, ten at the corners.
+  const zone = (edge: string) => box(app, 'resize-' + edge)
+  expect([zone('top').height, zone('bottom').height, zone('left').width, zone('right').width]).toEqual([5, 5, 5, 5])
+  for (const corner of ['topLeft', 'topRight', 'bottomLeft', 'bottomRight']) expect([zone(corner).width, zone(corner).height]).toEqual([10, 10])
+  expect([zone('top').y, zone('left').x, Math.abs(zone('right').x + 5 - (shell.x + shell.width)),
+    Math.abs(zone('bottom').y + 5 - (shell.y + shell.height))]).toEqual([shell.y, shell.x, 0, 0])
+  // The sidebar's bar moves the window like a title bar, and the rail's has no tutorial in it.
+  expect(side.width).toBeGreaterThan(0)
+  // With the outline away the buttons stand at the top right of the page's own bar, and the title keeps its place.
+  await app.press('id:do-outline')
+  await app.waitFor('id:outline-rail', { state: 'gone' })
+  const alone = box(app, 'rich'), near = box(app, 'window-close'), at = box(app, 'doc-title')
+  expect(shell.x + shell.width - (near.x + near.width)).toBeLessThanOrEqual(1)
+  expect(Math.round(mid(near) - mid(at))).toEqual(0)
+  expect(Math.abs(at.x + at.width / 2 - (alone.x + alone.width / 2))).toBeLessThan(2)
+  expect(at.x + at.width).toBeLessThan(box(app, 'window-minimize').x)
+  // Preferences take the whole window, and the buttons stand in their bar.
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  expect(app.count('id:window-close')).toBe(1)
+  expect(box(app, 'window-close').x + 40 + 1).toBeGreaterThanOrEqual(shell.x + shell.width)
+  expect(app.shows('id:resize-bottomRight')).toBe(true)
+}, 120000)
+
+test('the system’s frame stays on macOS and a current Windows: no buttons or edges of the app’s, translucent sidebar paper', async () => {
+  for (const platform of ['macos', 'windows'] as const) {
+    const app = await framedApp(platform, 'native')
+    await app.paste('id:rich', { text: '# 雪山' })
+    await app.waitFor('id:heading-0')
+    expect([platform, ['window-controls', 'window-close', 'resize-top', 'resize-bottomRight'].some(id => app.shows('id:' + id))]).toEqual([platform, false])
+    expect(app.viewStyle('id:shell')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
+    // Paper that lets the system's material through where the host has one; a Linux host has none of its own.
+    const host = { win32: 'windows', darwin: 'macos' }[process.platform as string]
+    const alpha = app.viewStyle('id:side')?.backgroundColor?.slice(-2)
+    expect(platform === host ? ['e6'] : ['e6', 'ff']).toContain(alpha)
+  }
+  // The same app drawn with the app's frame on a Mac: either look is open to any platform.
+  const own = await framedApp('macos', 'custom')
+  await own.waitFor('id:window-close')
+  expect(own.viewStyle('id:side')?.backgroundColor?.endsWith('ff')).toBe(true)
+}, 120000)

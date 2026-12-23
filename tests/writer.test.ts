@@ -1,58 +1,17 @@
-import { randomUUID } from 'crypto'
-import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
-import { basename, dirname, join, resolve } from 'path'
+import { readFile, readdir, unlink } from 'fs/promises'
+import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { expect, open, test } from 'nsh/test'
+import { inFolder, menu, openPath, source, type App } from './kit'
 
 // The writer's commands in the simulated desktop: the clipboard, the file picker, dropped files and a folder on disk.
 const size = { platform: 'windows', width: 1090, height: 750, locale: 'zh-CN' } as const
-type App = Awaited<ReturnType<typeof open>>
 const png = (fill: number) => Uint8Array.from({ length: 48 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill)
-async function source(app: App) {
-  if (!app.shows('id:source')) await app.keyboard.press('mod+/')
-  await app.waitFor('id:source')
-  return app.value('id:source')
-}
-// A folder opens by its path in the palette.
-async function openFolder(app: App, path: string) {
-  await app.keyboard.press('mod+p')
-  await app.type('label:搜索文件名，或输入完整路径', path)
-  await app.keyboard.press('enter')
-  await app.waitFor('id:panel', { state: 'gone' })
-}
 // Runs a command by its name in the palette.
 async function command(app: App, name: string) {
   await app.keyboard.press('mod+shift+p')
   await app.type('label:搜索命令', name)
   await app.keyboard.press('enter')
-}
-// Runs a command of the text from its group in the ≡ menu: the palette lists none of them.
-async function menu(app: App, group: string, id: string) {
-  await app.press('id:menu')
-  await app.waitFor('id:paper-menu')
-  await app.press('id:menu-tab-' + group)
-  await app.press('id:menu-' + id)
-  await app.waitFor('id:paper-menu', { state: 'gone' })
-}
-async function clean(folder: string): Promise<void> {
-  for (const name of await readdir(folder))
-    await ((await lstat(join(folder, name))).isDirectory() ? clean(join(folder, name)) : unlink(join(folder, name)))
-  await rmdir(folder)
-}
-// A folder of its own for one test, removed when the test ends. `files` are written into it first.
-async function inFolder(files: Record<string, string | Uint8Array>, body: (root: string) => Promise<void>) {
-  const root = resolve(`.typedown-writer-${randomUUID()}`)
-  await mkdir(root, { mode: 0o700 })
-  try {
-    for (const [name, data] of Object.entries(files)) {
-      await mkdir(dirname(join(root, name)), { recursive: true })
-      await writeFile(join(root, name), data)
-    }
-    await body(root)
-  } finally {
-    if (dirname(root) !== resolve('.') || !basename(root).startsWith('.typedown-writer-')) throw Error('Bad test directory')
-    await clean(root)
-  }
 }
 const launched = (root: string, file: string, more: Record<string, unknown> = {}) => open('../App.tsx', { ...size,
   modules: { 'nsh/desktop': { 'Application.launch': { args: [file], cwd: root }, ...more } } })
@@ -107,7 +66,7 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
     expect(app.texts()).toContain('请先打开一个文件夹')
     await app.press('id:folder-cancel')
     await app.waitFor('id:panel', { state: 'gone' })
-    await openFolder(app, root)
+    await openPath(app, root)
     await app.waitFor('id:tree')
     await app.keyboard.press('mod+shift+f')
     await app.waitFor('id:chooser')
@@ -146,7 +105,7 @@ test('a picture is picked, pasted or dropped into assets beside a note of the op
   await inFolder({ 'doc.md': '图：', 'drop me.png': png(3), 'clip.jpg': Uint8Array.from([0xff, 0xd8, 0xff, 9]) }, async root => {
     const app = await launched(root, 'doc.md')
     await app.waitFor('text:图：')
-    await openFolder(app, root)
+    await openPath(app, root)
     await app.waitFor('id:tree')
     app.onPick(() => [{ name: 'Pick 1.png', data: png(1) }, { name: 'Pick 1.png', data: png(1) }, { name: 'Pick 1.png', data: png(2) }])
     await app.keyboard.press('mod+shift+i')
@@ -303,7 +262,7 @@ test('documents are copied for an assistant: the selection or the document, a fi
     await fromMenu()
     await copied(1, bundle(['a.md（选区）', '新']))
     // A file of the tree, as it is open: the edited document stands in for what the disk still holds.
-    await openFolder(app, root)
+    await openPath(app, root)
     await app.waitFor('id:file-a.md')
     await app.rightClick('id:file-a.md')
     await app.press('id:menu-copyAiContext')

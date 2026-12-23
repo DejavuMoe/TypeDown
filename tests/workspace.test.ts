@@ -6,20 +6,18 @@ import { afterEach, beforeEach, expect, test } from 'nsh/test'
 import { Storage } from 'nsh'
 import { insertContentAt, setTextSelection, undo } from 'nsh/base'
 import { configure, loadPreferences, prefs } from '../src/commands'
-import { basename, listRecoveries, listVersions, parentPath, readDocument, removeRecovery, searchFolder, stashImage,
-  writeRecovery } from '../src/disk'
+import { basename, listRecoveries, listVersions, readDocument, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
 import { createTab, createWorkspace, type Workspace } from '../src/workspace'
+import { makeFolder, remove, removeFolder } from './kit'
 
 let root: string, file: string
 let w: Workspace
 beforeEach(async () => {
-  root = resolve(`.typedown-workspace-${randomUUID()}`)
-  await mkdir(root, { mode: 0o700 })
+  root = await makeFolder()
   file = join(root, '山湖.md')
   w = createWorkspace()
 })
 afterEach(async () => {
-  if (parentPath(root) !== resolve('.') || !basename(root).startsWith('.typedown-workspace-')) throw Error('Invalid test path')
   for (const tab of w.tabs()) {
     tab.dispose()
     await removeRecovery(tab.id)
@@ -27,13 +25,8 @@ afterEach(async () => {
   await Storage.removeItem('workspace')
   await Storage.removeItem('preferences')
   loadPreferences(null)
-  await clean(root)
+  await removeFolder(root)
 })
-async function clean(folder: string): Promise<void> {
-  for (const name of await readdir(folder))
-    await ((await lstat(join(folder, name))).isDirectory() ? clean(join(folder, name)) : unlink(join(folder, name)))
-  await rmdir(folder)
-}
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms))
 // The session as it was last written. A workspace writes it a moment after what it remembers has changed.
 const session = async () => JSON.parse(await Storage.getItem('workspace') ?? '{}')
@@ -49,7 +42,7 @@ function fake(written = 'copied') {
     browse: async url => { calls.push('browse ' + url); return { opened: !url.includes('nobody') } },
     trash: async path => {
       calls.push('trash ' + path)
-      await ((await lstat(path)).isDirectory() ? clean(path) : unlink(path))
+      await remove(path)
     } })
   return { calls, copied }
 }

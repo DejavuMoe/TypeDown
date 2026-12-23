@@ -438,6 +438,8 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
   } function showFolder(root: string) { focus.set(false); configure({ showFiles: true })
     if (root) invoke(() => browse(root, root !== folder()))
   } function chooseFolder(path: string) { showPanel(null); showFolder(path)
+  } // A file picked by itself opens alone: the folder it lies in is not opened with it.
+  function chooseFile(path: string) { showPanel(null); invoke(() => open(path))
   } // A source switch keeps the place being read: the view opens where the other one stood.
   function toggleSource() { finder.close(false); cancelReach(); slash.set(undefined); active().changeMode()
   }; function changed(tab: Tab, from?: Mode) {
@@ -820,6 +822,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     activate, cycle, goHeading, back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFolder, closeFolder, leaveFolder, chooseFolder,
+    chooseFile,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, toggleSource, toggleAllFiles, checkDisk, reload, save, saveName, openCopy, compare,
     exportFile, close, quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext,

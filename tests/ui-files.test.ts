@@ -1,0 +1,435 @@
+// Open documents, folders, the tree and Quick Open.
+// `check` runs it on the simulated desktop and `native` on the system's own.
+import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
+import { basename, join } from 'path'
+import { expect, open, test } from 'nsh/test'
+import { box, inFolder, launch, openPath } from './kit'
+
+test('documents close from their list after asking on a card of TypeDown’s own, and the title is typed over in place',
+  async () => {
+  const app = await launch()
+  await app.type('id:rich', 'one')
+  expect(app.shows('id:dirty')).toBe(true)
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', 'two')
+  await app.waitFor('id:doc-1')
+  // The edited documents wear the amber dot in the list and beside the title.
+  expect(['doc-dirty-0', 'doc-dirty-1', 'dirty'].map(id => app.shows('id:' + id))).toEqual([true, true, true])
+  await app.hover('id:doc-1')
+  await app.press('id:doc-close-1')
+  await app.waitFor('id:confirm-title')
+  // The card names the document and says what is at stake. Its answers stand at the right, the primary one last.
+  expect(app.texts()).toContain('保存对「未命名」的修改？')
+  expect(app.texts()).toContain('不保存将丢弃这个文稿中未保存的编辑。')
+  const answers = ['confirm-discard', 'confirm-cancel', 'confirm-primary']
+  expect(answers.map(id => app.accessibility('id:' + id)?.label)).toEqual(['不保存', '取消', '保存'])
+  const [discard, cancel, save] = answers.map(id => box(app, id)), title = box(app, 'confirm-title')
+  expect(discard.x + discard.width).toBeLessThan(cancel.x)
+  expect(cancel.x + cancel.width).toBeLessThan(save.x)
+  expect(discard.x).toBeGreaterThan(title.x + 120)
+  expect(Math.abs(save.x + save.width - (title.x + title.width))).toBeLessThan(1)
+  expect(Math.abs(save.y - cancel.y) + Math.abs(save.y - discard.y)).toBeLessThan(1)
+  expect(save.y).toBeGreaterThan(title.y + title.height)
+  // Paper, one radius, a hairline: the same card in every corner of the app.
+  expect(app.viewStyle('id:confirm-primary')?.cornerRadii).toEqual([7, 7, 7, 7])
+  // The card has the keyboard. What is typed while it is up goes nowhere, also when the window changes size
+  // under it. Escape cancels it, and the document has the keyboard again.
+  await app.keyboard.press('x')
+  await app.setViewport(1000, 700)
+  await app.keyboard.press('y')
+  await app.setViewport(1090, 750)
+  expect(app.texts().includes('two')).toBe(true)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:confirm-title', { state: 'gone' })
+  expect(app.shows('id:doc-1')).toBe(true)
+  await app.keyboard.press('z')
+  await app.waitUntil(() => app.texts().includes('twoz'))
+  await app.press('id:doc-close-1')
+  await app.waitFor('id:confirm-cancel')
+  await app.press('id:confirm-cancel')
+  await app.waitFor('id:confirm-title', { state: 'gone' })
+  expect(app.texts().includes('twoz')).toBe(true)
+  await app.press('id:doc-close-1')
+  await app.waitFor('id:confirm-discard')
+  await app.press('id:confirm-discard')
+  await app.waitFor('id:doc-1', { state: 'gone' })
+  expect(app.texts().includes('one')).toBe(true)
+  // Not one dialog or menu of the system's came up.
+  expect([app.dialogs().length, app.menu()]).toEqual([0, null])
+  // The title in the bar is typed over in place. Escape leaves it as it was; Return names the draft, which its
+  // first save then offers.
+  expect(app.accessibility('id:doc-title')?.label).toBe('未命名')
+  await app.press('id:doc-title')
+  await app.waitFor('id:doc-title-input')
+  expect(app.value('id:doc-title-input')).toBe('未命名')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:doc-title-input', { state: 'gone' })
+  expect(app.accessibility('id:doc-title')?.label).toBe('未命名')
+  await app.press('id:doc-title')
+  await app.waitFor('id:doc-title-input')
+  await app.clear('id:doc-title-input')
+  await app.type('id:doc-title-input', '周记')
+  await app.submit('id:doc-title-input')
+  await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周记')
+  expect([app.accessibility('id:doc-0')?.label, app.shows('id:doc-title-input')]).toEqual(['周记', false])
+  await app.waitFor('id:open-folder')
+  // The sidebar folds away from its switch in the capsule, which stays where it was, and comes back from it.
+  const at = box(app, 'do-sidebar')
+  await app.press('id:do-sidebar')
+  expect(app.shows('id:side')).toBe(false)
+  expect([box(app, 'do-sidebar').x, box(app, 'do-sidebar').y]).toEqual([at.x, at.y])
+  await app.press('id:do-sidebar')
+  expect(app.shows('id:open-folder')).toBe(true)
+}, 20000)
+
+test('long titles stay on one line in the bar and in the list of open documents, however narrow the window', async () =>
+  inFolder(async root => {
+    const names = ['这是一个非常非常长的中文文稿标题用来检查列表与标题栏不会互相重叠.md', 'quarterly-planning-notes-2026-final-v3.md',
+      '短.md', 'A really long English document title that must end early.md', '另一个很长很长的标题测试文件名称与路径.md']
+    for (const name of names) await writeFile(join(root, name), '# ' + name)
+    const app = await launch()
+    for (const name of names) await openPath(app, join(root, name))
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === names[4])
+    // A note opens with its caret in its title, and the outline marks that section before anything is pressed.
+    await app.waitUntil(() => app.accessibility('id:heading-0')?.selected === true)
+    expect(app.count('id:outline-mark')).toBe(1)
+    await app.type('id:rich', 'x')
+    await app.waitFor('id:dirty')
+    await app.waitFor('id:doc-4')
+    const check = (width: number, live: number) => {
+      const side = box(app, 'side'), rows = names.map((_, i) => box(app, `doc-${i}`))
+      rows.forEach((row, i) => {
+        const title = box(app, `doc-title-${i}`), close = box(app, `doc-close-${i}`)
+        // Rows of 30 points, two apart. A title ends in an ellipsis before the close button, inside the pane.
+        expect(row.height).toBe(30)
+        if (i) expect(row.y - rows[i - 1].y).toBe(32)
+        expect(title.height).toBeLessThan(24)
+        expect(title.x + title.width).toBeLessThan(close.x + 0.5)
+        expect(close.x + close.width).toBeLessThan(side.x + side.width + 0.5)
+      })
+      expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.label)).toEqual(names)
+      expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.selected)).toEqual(names.map((_, i) => i === live))
+      // The dot of the edited document stands between its title and its close button.
+      const dot = box(app, 'doc-dirty-4'), last = box(app, 'doc-title-4')
+      expect(dot.x).toBeGreaterThan(last.x + last.width - 0.5)
+      expect(dot.x + dot.width).toBeLessThan(box(app, 'doc-close-4').x + 0.5)
+      // In the bar the title stays on its line inside the page, and the dot follows it. The tools at the foot of
+      // the files stay inside the window.
+      const bar = box(app, 'doc-title'), page = box(app, 'rich'), source = box(app, 'do-source')
+      expect(app.accessibility('id:doc-title')?.label).toBe(names[live])
+      expect([bar.x > page.x - 0.5, bar.x + bar.width < page.x + page.width + 0.5, bar.height < 30]).toEqual([true,
+        true, true])
+      expect(source.x + source.width).toBeLessThan(width + 0.5)
+    }
+    check(1090, 4)
+    await app.setViewport(680, 460)
+    await app.waitUntil(() => box(app, 'do-source').x + box(app, 'do-source').width < 680)
+    check(680, 4)
+    // Ctrl+Tab goes on to the next document, the first after the last, and the list marks it.
+    await app.keyboard.press('ctrl+tab')
+    await app.waitUntil(() => app.accessibility('id:doc-0')?.selected === true)
+    check(680, 0)
+  }), 40000)
+
+// A row drawn in a cell used before once slid in from far above the list, so a folder opened a second time showed
+// a gap where its first row belongs. The clock stands still here: a row that is on its way is seen on its way.
+// The native hosts of macOS and Linux cannot stop it, and there only where the rows end up is asked.
+test('a folder opened again shows every row in its place at once', async () => inFolder(async root => {
+  for (const dir of ['甲', '乙']) { await mkdir(join(root, dir))
+    for (const n of [1, 2, 3]) await writeFile(join(root, dir, `${dir}${n}.md`), '# x') }
+  await writeFile(join(root, '末.md'), '# x')
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN', clock: {} })
+  await app.waitFor('id:shell')
+  await openPath(app, root)
+  await app.waitFor('id:file-甲')
+  const inPlace = (dir: string, shown: boolean) => { const top = box(app, 'file-' + dir).y
+    expect([1, 2, 3].map(n => app.layout(`id:file-${dir}${n}.md`)).map(row => row && Math.round(row.y - top)))
+      .toEqual(shown ? [30, 60, 90] : [null, null, null]) }
+  // What is under the folders is read ahead, a moment after they are listed.
+  await app.wait(1000)
+  const stops = await (async () => { await app.clock!.pause(); await app.clock!.resume(); return true })().catch(e => {
+    if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED' || /unsupported here/.test(String(e?.message))) return false; throw e })
+  for (const dir of ['甲', '乙', '甲']) for (const shown of [true, false]) {
+    if (stops) app.clock!.pause()
+    await app.press('id:file-' + dir)
+    if (stops) { inPlace(dir, shown); app.clock!.resume() }
+    await app.wait(stops ? 400 : 1000)
+    inPlace(dir, shown)
+  }
+}), 40000)
+
+test('a folder is chosen in TypeDown’s own browser, left with one press, and its notes are made and renamed in the tree',
+  async () => inFolder(async root => {
+    await mkdir(join(root, '归档'))
+    await writeFile(join(root, '山湖.md'), '# 山湖\n\nLake')
+    const app = await launch()
+    // No folder is open at first: the pane lists the open documents, and the one way to a folder is the button at
+    // their head. Nothing under them says it a second time.
+    await app.waitFor('id:open-folder')
+    expect([app.shows('id:tree'), app.shows('id:close-folder'), app.shows('id:open-folder-row'),
+      app.texts().filter(text => text.includes('打开文件夹')).length]).toEqual([false, false, false, 0])
+    expect(app.texts()).not.toContain('还没有打开文件夹')
+    await app.press('id:open-folder')
+    await app.waitFor('id:folder-panel')
+    // The places and the path come a moment after the panel, each once the disk has answered, in either order.
+    await app.waitFor('id:place-home')
+    await app.waitFor('id:crumb-0')
+    for (const id of ['place-home', 'folder-up', 'crumbs', 'folder-list', 'folder-new', 'folder-cancel', 'folder-choose']) {
+      expect(app.shows('id:' + id)).toBe(true)
+    }
+    expect([app.accessibility('id:panel')?.label, app.accessibility('id:folder-choose')?.label]).toEqual(['打开', '打开此文件夹'])
+    await app.press('id:folder-cancel')
+    await app.waitFor('id:folder-panel', { state: 'gone' })
+    expect(app.shows('id:open-folder')).toBe(true)
+    // A path opens the folder too. Its name heads the tree beside the four buttons, the last of which leaves it.
+    await openPath(app, root)
+    await app.waitFor('id:file-山湖.md')
+    expect(app.texts()).toContain(basename(root))
+    const ids = ['new-note', 'new-folder', 'open-folder', 'all-files', 'close-folder'], tools = ids.map(id => box(app, id))
+    tools.forEach((tool, i) => { if (i) expect(tool.x).toBeGreaterThan(tools[i - 1].x + tools[i - 1].width - 0.5) })
+    expect(ids.map(id => app.accessibility('id:' + id)?.label)).toEqual(['新建文稿', '新建文件夹', '打开…',
+      '显示非 Markdown 文件', '退出文件夹'])
+    // The five tools are compact (24 points), so the folder's name keeps room to be read.
+    expect(tools.map(tool => [tool.width, tool.height])).toEqual(ids.map(() => [24, 24]))
+    expect(box(app, 'folder-name').width).toBeGreaterThan(70)
+    // The untitled document is not in the folder, so it is listed above it with the open documents.
+    expect([app.accessibility('id:doc-0')?.label, app.shows('id:open-new')]).toEqual(['未命名', true])
+    // The browser starts in the open folder: its folders are listed and then its notes; a new folder is made and entered.
+    await app.press('id:open-folder')
+    await app.waitFor('id:folder-row-0')
+    expect([0, 1].map(i => app.accessibility(`id:folder-row-${i}`)?.label)).toEqual(['归档', '山湖.md'])
+    await app.press('id:folder-new')
+    await app.type('id:folder-name', '草稿')
+    await app.press('id:folder-create')
+    await app.waitUntil(() => app.texts().includes('这里没有文件夹或 Markdown 文稿。') && !app.shows('id:folder-row-0'))
+    await app.press('id:folder-up')
+    await app.waitFor('id:folder-row-2')
+    expect([0, 1, 2].map(i => app.accessibility(`id:folder-row-${i}`)?.label)).toEqual(['归档', '草稿', '山湖.md'])
+    await app.press('id:folder-row-0')
+    await app.waitUntil(() => app.texts().includes('这里没有文件夹或 Markdown 文稿。') && !app.shows('id:folder-row-0'))
+    await app.press('id:folder-choose')
+    await app.waitFor('id:folder-panel', { state: 'gone' })
+    await app.waitUntil(() => app.texts().includes('这个文件夹里没有 Markdown 文件。'))
+    // The folder around it is a row of the menu of the open folder.
+    await app.rightClick('id:folder-name')
+    await app.waitFor('id:menu-parent')
+    expect(app.accessibility('id:menu-parent')?.label).toBe('打开上级文件夹')
+    await app.press('id:menu-parent')
+    await app.waitFor('id:file-山湖.md')
+    // A note is named in a row of its own in the tree, the name chosen up to its extension, so a key typed takes
+    // its place. A taken name is refused under the folder's name, and the row stays for another.
+    await app.press('id:new-note')
+    await app.waitFor('id:naming-input')
+    expect([app.value('id:naming-input'), app.shows('id:confirm-input')]).toEqual(['未命名.md', false])
+    await app.keyboard.press('x')
+    await app.waitUntil(() => app.value('id:naming-input') === 'x.md')
+    await app.clear('id:naming-input')
+    await app.type('id:naming-input', '山湖')
+    await app.submit('id:naming-input')
+    await app.waitFor('id:naming-problem')
+    expect(app.texts()).toContain('同名文件或文件夹已存在')
+    await app.clear('id:naming-input')
+    await app.type('id:naming-input', '周报')
+    await app.submit('id:naming-input')
+    await app.waitFor('id:file-周报.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周报.md')
+    expect([app.shows('id:naming-input'), app.shows('id:naming-problem')]).toEqual([false, false])
+    // A folder is named the same way, and Escape leaves nothing made.
+    await app.press('id:new-folder')
+    await app.waitFor('id:naming-input')
+    expect(app.value('id:naming-input')).toBe('新建文件夹')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:naming-input', { state: 'gone' })
+    expect((await readdir(root)).sort()).toEqual(['山湖.md', '归档', '周报.md', '草稿'].sort())
+    // The note that is open is the tree's selected row, with no bar beside it.
+    expect([app.count('id:file-mark'), app.accessibility('id:file-周报.md')?.selected]).toEqual([0, true])
+    // The menu of a row is TypeDown's too, from the right button and from the row's ⋯.
+    await app.rightClick('id:file-周报.md')
+    await app.waitFor('id:paper-menu')
+    for (const id of ['newNote', 'newFolder', 'rename', 'trash', 'copyPath', 'copyAiContext', 'reveal']) {
+      expect(app.accessibility('id:menu-' + id)?.role).toBe('menuitem')
+    }
+    expect([box(app, 'paper-menu').width, box(app, 'menu-rename').height, app.menu()]).toEqual([232, 28, null])
+    await app.press('id:menu-rename')
+    await app.waitFor('id:confirm-input')
+    expect(app.value('id:confirm-input')).toBe('周报.md')
+    await app.clear('id:confirm-input')
+    await app.type('id:confirm-input', '月报')
+    await app.submit('id:confirm-input')
+    await app.waitFor('id:file-月报.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '月报.md')
+    expect([app.shows('id:file-周报.md'), (await readdir(root)).sort()]).toEqual([false, ['山湖.md', '归档', '月报.md',
+      '草稿'].sort()])
+    await app.hover('id:file-月报.md')
+    await app.press('id:file-menu-月报.md')
+    await app.waitFor('id:menu-newFolder')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:paper-menu', { state: 'gone' })
+    // Reloading over an edit asks on the card, and Return takes its primary answer.
+    await app.type('id:rich', 'unsaved')
+    await app.waitFor('id:dirty')
+    await app.press('id:menu')
+    await app.waitFor('id:paper-menu')
+    await app.press('id:menu-tab-file')
+    await app.press('id:menu-reload')
+    await app.waitFor('id:confirm-title')
+    expect(app.texts()).toContain('放弃编辑并重新载入？')
+    await app.keyboard.press('enter')
+    await app.waitFor('id:dirty', { state: 'gone' })
+    expect([app.texts().includes('unsaved'), await readFile(join(root, '月报.md'), 'utf8')]).toEqual([false, ''])
+    // One press on a note opens it; one on a folder opens or closes it.
+    await app.press('id:file-山湖.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '山湖.md')
+    expect(app.accessibility('id:file-山湖.md')?.selected).toBe(true)
+    await app.press('id:file-月报.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '月报.md')
+    // Leaving the folder takes its documents along. One with edits asks first, and a question left unanswered
+    // keeps the folder and the documents as they were.
+    await app.type('id:rich', 'kept?')
+    await app.waitFor('id:dirty')
+    await app.press('id:close-folder')
+    await app.waitFor('id:confirm-title')
+    expect(app.texts()).toContain('保存对「月报.md」的修改？')
+    await app.press('id:confirm-cancel')
+    await app.waitFor('id:confirm-title', { state: 'gone' })
+    expect([app.shows('id:tree'), app.accessibility('id:doc-title')?.label]).toEqual([true, '月报.md'])
+    await app.press('id:close-folder')
+    await app.waitFor('id:confirm-discard')
+    await app.press('id:confirm-discard')
+    await app.waitFor('id:tree', { state: 'gone' })
+    // Those as they are on disk close without a word: what is left is one empty page, and nothing was written.
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '未命名')
+    expect([app.count('id:doc-1'), app.shows('id:recent-folders'), await readFile(join(root, '月报.md'), 'utf8')])
+      .toEqual([0, false, ''])
+    await app.waitUntil(() => JSON.parse(app.storage().workspace ?? '{}').folder === '')
+    // The folders opened before are offered where a folder is chosen, not in the sidebar.
+    await app.press('id:open-folder')
+    await app.waitFor('id:recent-place-0')
+    expect(app.accessibility('id:recent-place-0')?.label).toBe(basename(root))
+    await app.press('id:recent-place-0')
+    await app.waitUntil(() => [0, 1, 2, 3].some(i => app.accessibility('id:crumb-' + i)?.label === root))
+    await app.press('id:folder-choose')
+    await app.waitFor('id:file-山湖.md')
+    expect([app.dialogs().length, app.menu()]).toEqual([0, null])
+  }), 60000)
+
+test('a file is opened by itself from a folder that is not opened with it, and the page has the keys', async () =>
+  inFolder(async root => {
+    await mkdir(join(root, '归档'))
+    for (const [name, text] of [['一.md', '# 一'], ['二.md', '# 二'], ['图.png', '']]) await writeFile(join(root, name), text)
+    const app = await launch()
+    await openPath(app, join(root, '一.md'))
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '一.md')
+    // It starts where the document in the window lies, and lists what TypeDown opens: folders first, then notes.
+    await app.keyboard.press('mod+o')
+    await app.waitFor('id:folder-row-2')
+    expect([0, 1, 2, 3].map(i => app.accessibility(`id:folder-row-${i}`)?.label)).toEqual(['归档', '一.md', '二.md', undefined])
+    await app.press('id:folder-row-2')
+    await app.waitFor('id:folder-panel', { state: 'gone' })
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '二.md')
+    expect([app.shows('id:tree'), app.count('id:doc-1')]).toEqual([false, 1])
+    // One that is open already is shown, not opened twice.
+    await app.keyboard.press('mod+o')
+    await app.waitFor('id:folder-row-1')
+    await app.press('id:folder-row-1')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '一.md')
+    expect(app.shows('id:doc-2')).toBe(false)
+    await app.keyboard.press('mod+end')
+    await app.keyboard.press('x')
+    await app.waitUntil(() => app.texts().includes('一x'))
+  }), 30000)
+
+test('a row of the tree is as wide as the pane: a long name ends before the ⋯ at its end, at any width of the sidebar',
+  async () => inFolder(async root => {
+    const names = ['2026 年度产品路线图与季度复盘（完整长标题版本，用于检查文件树的行宽）.md', '短.md']
+    for (const name of names) await writeFile(join(root, name), '# ' + name)
+    const app = await launch()
+    await openPath(app, root)
+    await app.waitFor('id:file-短.md')
+    const check = () => {
+      const tree = box(app, 'tree')
+      for (const name of names) {
+        const row = box(app, 'file-' + name), more = box(app, 'file-menu-' + name)
+        // The row lies inside the tree and its button is at the end of it: at the edge of the pane beside a short
+        // name too, and never past that edge, where a long name used to push it out of reach.
+        expect(row.x).toBeGreaterThan(tree.x)
+        expect(row.x + row.width).toBeLessThan(tree.x + tree.width + 0.5)
+        expect(more.x + more.width).toBeLessThan(row.x + row.width + 0.5)
+        expect(tree.x + tree.width - (more.x + more.width)).toBeLessThan(12)
+      }
+    }
+    check()
+    // The rows follow the sidebar when it is made wider.
+    const before = box(app, 'side').width
+    await app.drag('id:splitter', { x: 60 })
+    await app.waitUntil(() => box(app, 'side').width > before + 40)
+    await app.waitUntil(() => box(app, 'file-短.md').width > before + 24)
+    check()
+  }), 30000)
+
+test('Quick Open narrows to the notes that hold the query, and Return on a typed path opens it, a folder of open notes too',
+  async () => inFolder(async root => {
+    for (const name of ['山湖.md', '周报.md', '月报.md']) await writeFile(join(root, name), '')
+    const app = await launch(), ask = 'label:搜索文件名，或输入完整路径'
+    // A note of the folder is open and recent. The folder is what was typed, and it is what Return opens.
+    await openPath(app, join(root, '山湖.md'))
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '山湖.md')
+    await openPath(app, root)
+    await app.waitFor('id:file-周报.md')
+    // Opening the folder opened no other note: the one in it is marked in the tree, and no other is open.
+    expect([app.accessibility('id:doc-title')?.label, app.shows('id:open-docs')]).toEqual(['山湖.md', false])
+    // With the files folded away, these two names are on screen only as rows of Quick Open.
+    await app.press('id:do-sidebar')
+    await app.waitFor('id:tree', { state: 'gone' })
+    const rows = () => ['周报.md', '月报.md'].filter(name => app.texts().includes(name)).join()
+    expect(rows()).toBe('')
+    await app.keyboard.press('mod+p')
+    await app.waitUntil(() => rows() === '周报.md,月报.md')
+    // A query that no name or path holds leaves no row, and one that a name holds leaves that note's.
+    await app.type(ask, '周末')
+    await app.waitUntil(() => rows() === '' && app.texts().includes('没有匹配项'))
+    await app.clear(ask)
+    await app.type(ask, '周')
+    await app.waitUntil(() => rows() === '周报.md')
+    await app.keyboard.press('enter')
+    await app.waitFor('id:panel', { state: 'gone' })
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周报.md')
+    // Both notes are open now. Quick Open lists them first, the one shown included, before the recent files.
+    await app.keyboard.press('mod+p')
+    await app.waitFor('id:chooser')
+    expect(app.texts()).toContain('已打开文稿')
+    await app.keyboard.press('escape')
+  }), 30000)
+
+test('the title in the bar renames a saved note on disk, and the tree and the list follow', () =>
+  inFolder(async root => {
+    await writeFile(join(root, '旧名.md'), '# 旧名\n\nText')
+    const app = await launch()
+    await openPath(app, root)
+    await app.waitFor('id:file-旧名.md')
+    await app.press('id:file-旧名.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '旧名.md')
+    await app.press('id:doc-title')
+    await app.waitFor('id:doc-title-input')
+    // The name is chosen up to its extension.
+    expect(app.value('id:doc-title-input')).toBe('旧名.md')
+    await app.keyboard.press('x')
+    await app.waitUntil(() => app.value('id:doc-title-input') === 'x.md')
+    await app.clear('id:doc-title-input')
+    await app.type('id:doc-title-input', '新名')
+    await app.submit('id:doc-title-input')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '新名.md')
+    await app.waitFor('id:file-新名.md')
+    expect([await readdir(root), app.shows('id:file-旧名.md'), await readFile(join(root, '新名.md'), 'utf8')])
+      .toEqual([['新名.md'], false, '# 旧名\n\nText'])
+    // A taken name is said, and the file stays as it was.
+    await writeFile(join(root, '别的.md'), '')
+    await app.press('id:doc-title')
+    await app.waitFor('id:doc-title-input')
+    await app.clear('id:doc-title-input')
+    await app.type('id:doc-title-input', '别的')
+    await app.submit('id:doc-title-input')
+    await app.waitFor('id:toast')
+    expect((await readdir(root)).sort()).toEqual(['别的.md', '新名.md'])
+    expect(app.accessibility('id:doc-title')?.label).toBe('新名.md')
+  }), 30000)
