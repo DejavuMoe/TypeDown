@@ -115,7 +115,7 @@ mise run bench      # release-mode 100k-word and writing benchmarks
 mise run build      # package this platform and verify the final permissions
 ```
 
-Build on the target system. The CI workflow runs `check`, `native`, `bench` and `package` in parallel on `macos-15`, `windows-2025` and `ubuntu-24.04`; pushing a `v*` tag publishes the archives, the checksums and the signed update manifest, then updates the website. Project rules live in [AGENTS.md](AGENTS.md) (Chinese).
+Build on the target system. The CI workflow runs `native`, `bench` and `package` in parallel on `macos-15`, `windows-2025` and `ubuntu-24.04`, and `check` once on Linux; pushing a `v*` tag publishes the archives, the checksums and the signed update manifest, then updates the website. Project rules live in [AGENTS.md](AGENTS.md) (Chinese).
 
 ## Roadmap and credits
 

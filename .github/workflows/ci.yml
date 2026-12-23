@@ -17,8 +17,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Each host runs four lanes side by side: types and headless tests, the native UI tests, the release-mode tests
-  # with the benchmark, and the package. Only the package lane needs Rust and its cache.
+  # Each host runs three lanes side by side: the UI tests in its own windows, the release-mode tests with the
+  # benchmark, and the package. What no system changes, the types, the tests in debug mode and the pages of the site,
+  # runs once.
   desktop:
     name: ${{ matrix.lane }} (${{ matrix.host }})
     runs-on: ${{ matrix.host }}
@@ -26,25 +27,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [check, native, bench, package]
+        lane: [native, bench, package]
         host: [macos-15, windows-2025, ubuntu-24.04]
+        include:
+          - { lane: check, host: ubuntu-24.04 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '24.22.1'
+      # The runner is the same whatever the app's own code: NSH takes the one built before while nothing that goes into
+      # it changed, and tells so by its content, never by this key. What cargo needs to build it, over a gigabyte, is
+      # fetched only without it, and is kept once for each release of NSH. Linux links a runner without Rust.
+      - name: Cache the runner
+        id: runner
+        if: matrix.lane == 'package' && runner.os != 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: |
+            .nsh/rust/.built
+            target/runner/nsh-app--*
+          key: runner-${{ runner.os }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json', 'scripts/nsh.mjs', 'scripts/cargo.mjs') }}
       - uses: dtolnay/rust-toolchain@stable
-        if: matrix.lane == 'package'
+        if: matrix.lane == 'package' && runner.os != 'Linux'
       - name: Cache Cargo dependencies and targets
-        if: matrix.lane == 'package'
+        if: matrix.lane == 'package' && runner.os != 'Linux' && steps.runner.outputs.cache-hit != 'true'
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ~/.cargo/bin
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json') }}
+          key: cargo-${{ runner.os }}-${{ hashFiles('scripts/nsh-release.json') }}
           restore-keys: cargo-${{ runner.os }}-
       - name: Cache NSH releases
         uses: actions/cache@v6
@@ -63,7 +77,7 @@ jobs:
         run: node scripts/nsh.mjs check
       # The site needs its notes in every language before a version can be released.
       - name: Build the pages of the site
-        if: matrix.lane == 'check' && runner.os == 'Linux'
+        if: matrix.lane == 'check'
         run: node --test site/system.test.mjs && node scripts/site.mjs --preview
       - name: Native UI tests on Linux
         if: matrix.lane == 'native' && runner.os == 'Linux'

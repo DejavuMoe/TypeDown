@@ -1,9 +1,10 @@
 // Development only. Keep the CLI and its platform runtime together.
 import { deepStrictEqual } from 'node:assert'
 import { createHash } from 'node:crypto'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
   symlinkSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 import release from './nsh-release.json' with { type: 'json' }
@@ -69,16 +70,20 @@ if (!process.env.TYPEDOWN_NSH && !existsSync(binary)) {
 const actual = execFileSync(binary, ['--version'], { encoding: 'utf8' }).split(/\s+/)[1]
 if (actual !== release.version) throw Error(`Expected nsh ${release.version}, found ${actual} at ${binary}`)
 
-function run(...args) {
+function environment() {
   const env = { ...process.env }
   if (!env.HOME && !env.USERPROFILE) env.HOME = resolve('.tools/home')
+  return env
+}
+function run(...args) {
+  const env = environment()
   const packaging = args[0] === 'package' && !args.includes('--help')
   if (packaging) Object.assign(env, {
     NO_COLOR: '1', RUSTFLAGS: runnerFlags, CARGO_PROFILE_RUNNER_OPT_LEVEL: 'z', CARGO_PROFILE_RUNNER_PANIC: 'unwind',
     CARGO_PROFILE_RUNNER_STRIP: 'symbols', CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '1',
   })
   const lean = packaging && windows && args[2] === 'windows' && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
-  if (lean) leanRunner(env)
+  const kept = lean && leanRunner(env)
   // With no cargo NSH links the runner from its kit, which inputMethodFirst() adds to, on every machine alike.
   if (packaging && target === 'linux' && args[2] === 'linux') env.CARGO = 'false'
   const result = spawnSync(binary, args, { stdio: packaging ? ['inherit', 'pipe', 'pipe'] : 'inherit', env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
@@ -91,8 +96,11 @@ function run(...args) {
     if (!/Linked the runner without \d+ parts/.test(log) && /has the prebuilt one|untrimmed|using (?:the )?(?:prebuilt|full) runner/i.test(log)) {
       throw Error('NSH fell back to a generic runtime. Check the target linker before distributing this package.')
     }
-    if (lean && !existsSync(resolve('.tools/cargo-runner.txt'))) {
-      throw Error('NSH did not build the Windows runner through scripts/cargo.mjs.')
+    if (lean) {
+      const built = existsSync(resolve('.tools/cargo-runner.txt'))
+      if (!built && !kept) throw Error('NSH did not build the Windows runner through scripts/cargo.mjs.')
+      writeFileSync(LEAN, leanMark())
+      console.log(built ? 'Built the Windows runner' : 'The Windows runner is the one built before')
     }
   }
 }
@@ -100,17 +108,27 @@ function run(...args) {
 // NSH 0.10.1 builds the Windows runner with code highlighting for Editor and math for RichEditor, which TypeDown
 // does itself. NSH runs cargo through $CARGO, so its one build of the runner leaves them out (scripts/cargo.mjs)
 // and keeps NSH's icon, version resource and manifest.
+// NSH takes the runner it built before while nothing that goes into it changes, but it does not know what cargo.mjs
+// leaves out. The mark beside its record says that this very runner was built by this very cargo.mjs: without it the
+// record goes, and the runner is built again. CI keeps the record, the mark and the runner between its runs.
+const LEAN = resolve('.nsh/rust/.built/lean.txt')
+function leanMark() {
+  const runner = resolve('target/runner/nsh-app--windows-app.exe')
+  return existsSync(runner) ? [resolve('scripts/cargo.mjs'), runner].map(file =>
+    createHash('sha256').update(readFileSync(file)).digest('hex')).join('\n') : ''
+}
 function leanRunner(env) {
   mkdirSync(resolve('.tools'), { recursive: true })
   const shim = resolve('.tools/cargo.cmd')
   writeFileSync(shim, `@"${process.execPath}" "${resolve('scripts/cargo.mjs')}" %*\r\n@exit /b %errorlevel%\r\n`)
   env.CARGO = shim
   rmSync(resolve('.tools/cargo-runner.txt'), { force: true })
-  // A runner built before is not taken again on the strength of its stamp: it may have been built whole.
-  for (const stamp of globSync('.nsh/rust/.built/*windows-app*')) rmSync(stamp, { force: true })
+  const mark = leanMark(), kept = !!mark && existsSync(LEAN) && readFileSync(LEAN, 'utf8') === mark
+  if (!kept) for (const stamp of globSync('.nsh/rust/.built/*windows-app*')) rmSync(stamp, { force: true })
   // Earlier runners NSH moved aside, and the offline runner of 0.1.7, stay out of the Cargo cache.
   for (const old of globSync('target/runner/nsh-app--windows-app.old*.exe')) rmSync(old, { force: true })
   rmSync(resolve('target/lean'), { recursive: true, force: true })
+  return kept
 }
 
 // The Linux runner asks the input method about a key before the app's own bindings (scripts/linux-ime.c says why).
@@ -405,22 +423,46 @@ function verifyRunner() {
   for (const [ok, what] of checks) if (!ok) throw Error(`TypeDown.exe no longer ${what}`)
   console.log(`TypeDown.exe: ${exe.length} bytes; ${checks.map(([, what]) => what).join(', ')}`)
 }
-const [task, ...args] = process.argv.slice(2)
-function suite(folder, ...flags) {
-  const files = readdirSync(folder).filter(file => /\.test\.tsx?$/.test(file)).sort()
+const [task, ...args] = process.argv.slice(2), cores = availableParallelism()
+// Runs the test files whose names start with `prefix`, `jobs` at a time, each with an NSH of its own. What one says is
+// shown when it ends, so the results stay apart. Every file runs, whatever another one did, and the largest go first,
+// so none is left to run alone at the end.
+async function suite(folder, { prefix = '', jobs = 1 } = {}, ...flags) {
+  const files = readdirSync(folder).filter(file => file.startsWith(prefix) && /\.test\.tsx?$/.test(file))
+    .map(file => `${folder}/${file}`).sort((a, b) => statSync(b).size - statSync(a).size || (a < b ? -1 : 1))
   if (!files.length) throw Error(`No tests found in ${folder}`)
-  for (const file of files) run('test', `${folder}/${file}`, ...flags)
+  const queue = [...files], failed = [], began = Date.now()
+  const work = async () => {
+    for (let file; file = queue.shift();) {
+      const child = spawn(binary, ['test', file, ...flags], { env: environment(), stdio: ['ignore', 'pipe', 'pipe'] })
+      const said = []
+      for (const stream of [child.stdout, child.stderr]) stream.on('data', data => said.push(data))
+      const status = await new Promise((done, fail) => child.on('error', fail).on('close', done))
+      process.stdout.write(`\n${file}\n${Buffer.concat(said)}`)
+      if (status !== 0) failed.push(file)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(jobs, files.length) }, work))
+  console.log(`\n${files.length} test files in ${Math.round((Date.now() - began) / 1000)} s, ${failed.length} failed`)
+  if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
 }
 switch (task) {
+  case 'types': run('check'); break
   case 'check':
     run('check')
-    suite('tests')
+    await suite('tests', { jobs: cores })
     break
+  // What a benchmark measures has the machine to itself.
   case 'test':
-    if (['tests', 'bench'].includes(args[0])) suite(...args)
+    if (args[0] === 'tests') await suite('tests', { jobs: cores }, ...args.slice(1))
+    else if (args[0] === 'bench') await suite('bench', {}, ...args.slice(1))
     else run(task, ...args)
     break
-  case 'native': run('test', 'tests/ui.test.ts', '--target', target, '--headless', ...args); break
+  // The windows of a native host need no focus of the desktop's, so a few files run side by side.
+  case 'native':
+    await suite('tests', { prefix: 'ui-', jobs: Math.min(4, Math.max(2, cores >> 1)) },
+      '--target', target, '--headless', ...args)
+    break
   case 'package': {
     if (args.includes('--help')) { run('package', '--help'); break }
     const platform = args[0] ?? target
