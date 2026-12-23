@@ -1,6 +1,6 @@
 import { basename, extname } from 'path'
-import { Image, Scroll, Text, View, cleanup, computed, effect, signal, token, untracked, windowSize, type AuxClickEvent, type Point,
-  type Signal, type ViewRef } from 'nsh'
+import { Image, Scroll, Text, View, batch, cleanup, computed, effect, signal, token, untracked, windowSize,
+  type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
 import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
@@ -53,6 +53,8 @@ export function insets(pane: number) {
 function pageStyles(pane: Size): RichEditorStyles {
   const f = prefs().fontSize, ink = token('foreground'), quiet = token('muted-foreground'), rule = token('border')
   const accent = token('primary'), soft = token('muted'), lead = prefs().lineHeight
+  // The ground of code in a line: the same shade as `soft`, as a thin ink, so a selection shows through it whole.
+  const tint = ink.slice(0, 7) + '0C'
   const base = { fontSize: f, lineHeight: Math.round(f * lead), fontFamily: bodyFont() }
   const dim = w.focus(), middle = Math.round(pane.height / 2), kami = look() === 'kami'
   const code = monoFont(), fixed = { fontFamily: code, fontSize: f - 2, lineHeight: Math.round(f * 1.5) }
@@ -99,12 +101,12 @@ function pageStyles(pane: Size): RichEditorStyles {
       strike: { textDecorationLine: 'line-through' }, underline: { textDecorationLine: 'underline' },
       highlight: { backgroundColor: token('warning').slice(0, 7) + '59', borderRadius: 3 },
       // Inline code is set a little smaller than the text around it, so it scales with a heading as with a line.
-      code: { fontFamily: code, fontSize: '0.88em', backgroundColor: soft, borderRadius: 4, paddingHorizontal: 5,
+      code: { fontFamily: code, fontSize: '0.88em', backgroundColor: tint, borderRadius: 4, paddingHorizontal: 5,
         paddingVertical: 1.5 },
       link: { color: accent, textDecorationLine: 'underline' },
       // What a pair of HTML tags in a line says of its text, for the tags that say how it looks.
       ...Object.fromEntries(Object.entries({ 'kbd code samp': { fontFamily: code, fontSize: '0.88em',
-        backgroundColor: soft, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1.5 },
+        backgroundColor: tint, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1.5 },
       'sup sub': { fontSize: '0.75em' }, small: { fontSize: '0.85em' }, 'b strong': { fontWeight: '700' },
       'i em cite dfn var': { fontStyle: 'italic' },
       u: { textDecorationLine: 'underline' },
@@ -392,14 +394,21 @@ function useLinkTip(editor: Session) {
     </If>
   </View></If>
   return { hover, tip, move, leave: () => { page = undefined; if (hover()) hover.set(undefined) } }
-} // The side buttons of a mouse go back and forward, as they do in a browser.
+}
+// How long a caret that only moved, and a selection, rest before the page answers: with the Markdown at the caret, and
+// with the tools of the selection. A button let go says that the selection is done; one still held, that it is not.
+const CARET_REST = 120, SELECTION_REST = 220, RELEASE_REST = 60, HELD_REST = 700
+// The side buttons of a mouse go back and forward, as they do in a browser.
 const aside = ({ button }: AuxClickEvent) => { if (button === 'back') run(w, 'back')
   else if (button === 'forward') run(w, 'forward') }
 function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const { tab, view } = p, f = w.finder, on = signal<string[]>([])
-  const selected = signal(false); let frame = 0, probe = 0, restore = tab.offset, positioned = false, moved = 0
+  const selected = signal(false), rested = signal(false)
+  let frame = 0, probe = 0, restore = tab.offset, positioned = false, moved = 0
   let seen = false, gone = false
-  let wait: ReturnType<typeof setTimeout> | undefined
+  let wait: ReturnType<typeof setTimeout> | undefined, still: typeof wait, resting: typeof wait
+  // `calm`: the caret stands where it was put, or where typing took it. `held`: the mouse draws a selection.
+  let calm = true, held = false, wrote = 0, range = ''
   // The first scroll a view reports puts it where it opens: at the match it was opened for, on the text the other
   // view showed in its middle, or where it was left, never past the end of the text.
   function scrolled(y: number, content: number, height: number) {
@@ -415,7 +424,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     if (!seen) { seen = true; moved = 0 }
     restore = 0
   } cleanup(() => { gone = true
-    cancelAnimationFrame(frame); cancelAnimationFrame(probe); clearTimeout(wait); view.ref = undefined })
+    cancelAnimationFrame(frame); cancelAnimationFrame(probe); view.ref = undefined
+    for (const timer of [wait, still, resting]) clearTimeout(timer) })
   // The outline follows what is read: the section at the top of the view, or near its foot once the text ends
   // there. A scroll the caret made, by typing or moving it, leaves the outline on the caret's section.
   const reading = (pos: number | null | undefined) => { if (pos != null && Date.now() - moved > 400) tab.follow(pos) }
@@ -459,19 +469,33 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const inspect = () => { if (gone) return; frame ||= requestAnimationFrame(() => { frame = 0
       if (gone || !alive(editor) || tab.composing || tab.closed || view !== tab.view() || w.active() !== tab) return
       // The Markdown of the styled text the caret is in shows there, and goes when the caret leaves or the
-      // finder marks its matches.
-      syntax.sync(!f.visible()); const { head, anchor } = editor.selection
-      on.set(head === anchor ? [] : marks.filter(mark => editor.isActive(mark))); caret.set(head ?? undefined)
-      placeOver()
+      // finder marks its matches. It takes room in the line, so nothing comes or goes under a mouse that selects.
+      if (calm && !held) syntax.sync(!f.visible())
+      const { head, anchor } = editor.selection; caret.set(head ?? undefined); if (!held) placeOver()
       // A jump from the outline glides to its heading. Centering the caret waits until it has landed.
       if (w.typewriter() && !gliding() && !f.visible() && head != null && head === anchor)
         view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
   }; const syntax = view.doc.syntax; let written = false
+  // The tools of a selection come once it rests, and go as it changes: they never run after the pointer.
+  function rest(after: number) { clearTimeout(resting); resting = setTimeout(() => { held = false; inspect()
+    if (gone || !alive(editor) || !selected()) return
+    batch(() => { on.set(marks.filter(mark => editor.isActive(mark))); rested.set(true) }) }, after) }
+  function select(selection: { kind: string; from?: number; to?: number; empty?: boolean }) {
+    const now = selection.kind === 'text' && !selection.empty, key = now ? selection.from + ':' + selection.to : ''
+    if (now && key === range) { if (rested()) on.set(marks.filter(mark => editor.isActive(mark))); return }
+    range = key; batch(() => { selected.set(now); rested.set(false) })
+    if (now) rest(held ? HELD_REST : SELECTION_REST); else if (!held) clearTimeout(resting)
+    if (Date.now() - wrote < 30) return; calm = false
+    clearTimeout(still); still = setTimeout(() => { calm = true; inspect() }, CARET_REST) }
+  // Whether the mouse holds the page, as its moves and its release over the page tell it.
+  function hold(on: boolean) { if (on) { held = true; if (!rested()) rest(HELD_REST) }
+    else if (held) { held = false; inspect(); if (selected() && !rested()) rest(RELEASE_REST) } }
   // Showing the Markdown at the caret and putting it away again is no edit: the document stays as clean as it was,
   // and only what is counted and listed from it is read again.
   cleanup(editor.on('transaction', value => { const change = value as { origin?: string; docChanged?: boolean }
     if (change.docChanged && change.origin !== QUIET) written = true }))
-  cleanup(editor.on('update', () => { if (written) w.changed(tab, view); else tab.shifted(); written = false
+  cleanup(editor.on('update', () => { calm = true; wrote = Date.now()
+    if (written) w.changed(tab, view); else tab.shifted(); written = false
     inspect(); if (hover()) hover.set(undefined) }))
   effect(() => { f.visible(); inspect() })
   effect(() => { if (w.typewriter()) inspect() })
@@ -489,6 +513,11 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   let settle: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settle))
   const relayout = () => { code.measure(); placeOver(); clearTimeout(settle)
     settle = setTimeout(() => { if (!gone) { code.measure(); placeOver() } }, 220) }
+  // The page takes the keys once it is laid out, a turn later: NSH 0.10.1 on macOS drops a focus given while a page
+  // with a field of its own (front matter) is still being put in the window, and what is typed then went nowhere.
+  function takeKeys() {
+    if (!gone && view === tab.view() && w.active() === tab && !w.held() && !typedIn()) view.ref?.focus()
+  }
   // A wheel or a touchpad over the page is the reader's own scroll: a jump on its way lets go at once, and its
   // later corrections do not pull the view back. The view around the editor only observes the wheel.
   return <View class="flex-1" onLayout={relayout} onWheel={cancelReach} onAuxClick={aside}>
@@ -500,15 +529,14 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
       contentLayer={layer} onContentSizeChange={() => { code.measure(); placeOver() }}
       bubbleMenuPlacement={slash.shown() ? 'bottom' : 'top'} bubbleMenuOffset={slash.shown() ? 6 : 8}
-      bubbleMenu={<If when={quiet() && (slash.shown() || selected())}>
-        <If when={slash.shown()} else={<View class={card + ' flex-row gap-0.5 p-1'}>
+      bubbleMenu={<If when={quiet() && (slash.shown() || selected() && rested())}>
+        <If when={slash.shown()} else={<Rise id="selection-bar" class={card + ' flex-row gap-0.5 p-1'}>
           {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
-        </View>}>{slash.menu}</If>
-      </If>} onLayout={() => { if (!w.held() && !typedIn()) view.ref?.focus() }}
+        </Rise>}>{slash.menu}</If>
+      </If>} onLayout={() => setTimeout(takeKeys, 0)}
       onFocus={() => { w.editing.set(true); inspect() }} onBlur={() => w.editing.set(false)}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
-        moved = Date.now(); selected.set(selection.kind === 'text' && !selection.empty); tab.select(selection.head)
-        inspect()
+        moved = Date.now(); select(selection); tab.select(selection.head); inspect()
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
         const top = e.offset.y, content = e.contentSize.height, height = e.size.height
         view.extent = { content, height, top }; scrolled(top, content, height); code.scrolled(top, height)
@@ -517,12 +545,13 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           const end = at.top >= at.content - at.height - 2 && at.content > at.height
           if (!gone && alive(editor) && !tab.closed && view === tab.view()) reading(editor.posAtCoords({ x: 0,
             y: at.top + (end ? at.height * 0.85 : Math.min(120, at.height * 0.3)) })) })
-      }} onMouseUp={e => {
+      }} onMouseUp={e => { if (e.button === 'left') hold(false)
         // ⌘-click on the Mac, Ctrl-click elsewhere, follows the link under the pointer.
         const held = mac ? e.modifiers.platform : e.modifiers.control, href = held && e.button === 'left' &&
           !e.modifiers.shift && !e.modifiers.alt ? hrefAt(editor, e.pagePosition) : undefined
         if (href) w.invoke(() => w.openLink(href, e.pagePosition))
-      }} onMouseMove={e => links.move(e.pagePosition)} onMouseLeave={() => links.leave()}
+      }} onMouseMove={e => { hold(e.pressedButton === 'left')
+        if (!held) links.move(e.pagePosition) }} onMouseLeave={() => links.leave()}
       onContextMenu={e => { if (!alive(editor)) return; const pos = editor.posAtPageCoords(e.pagePosition)
         if (pos == null) return
         // A right press in a table's cell puts the caret there and opens the table's menu.

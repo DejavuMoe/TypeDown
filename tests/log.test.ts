@@ -1,18 +1,13 @@
-import { randomUUID } from 'crypto'
-import { mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
-import { join, resolve } from 'path'
+import { readFile, readdir, writeFile } from 'fs/promises'
 import process from 'process'
 import { expect, open, test } from 'nsh/test'
+import { inFolder as ownFolder } from './kit'
 import { log, logPath, logged, named, setLogging } from '../src/log'
 
 const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms))
-async function inFolder(body: (root: string) => Promise<void>) {
-  const root = resolve(`.typedown-log-${randomUUID()}`)
-  await mkdir(root, { mode: 0o700 })
-  try { await body(root) } finally { await setLogging(false, root)
-    for (const name of await readdir(root)) await unlink(join(root, name))
-    await rmdir(root) }
-}
+// The log is let go of before its folder is.
+const inFolder = (body: (root: string) => Promise<void>) => ownFolder(async root => {
+  try { await body(root) } finally { await setLogging(false, root) } })
 const written = async (root: string) => { await pause(80); await logged()
   return readFile(logPath(root), 'utf8').then(text => text.trimEnd().split('\n'), () => [] as string[]) }
 

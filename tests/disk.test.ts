@@ -1,39 +1,27 @@
 import { createHash, randomUUID } from "crypto";
-import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from "fs/promises";
+import { mkdir, readFile, readdir, unlink, writeFile } from "fs/promises";
 import { afterEach, beforeEach, expect, test } from "nsh/test";
 import { join, resolve } from "path";
 import process from "process";
 import {
   digest, basename, documentStamp, isConflict, isFolder, isMarkdownFile, isTextFile,
-  listRecoveries, listVersions, parentPath, readDocument, readVersion, recordVersion,
+  listRecoveries, listVersions, readDocument, readVersion, recordVersion,
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
   collectMarkdown, createEntry, entryName, exists, isMissing, linkExisting, linkOf, listPlaces, moveVersions, nameOf,
   renameEntry, stashImage, tempImages,
   EXPORT_LIMIT, exportStamp, pictureKind,
 } from "../src/disk";
+import { makeFolder, removeFolder } from "./kit";
 
 let root: string;
 let path: string;
 
 beforeEach(async () => {
-  root = resolve(`.typedown-test-${randomUUID()}`);
+  root = await makeFolder();
   path = join(root, "文稿 1.md");
-  await mkdir(root, { mode: 0o700 });
 });
 
-async function clean(folder: string): Promise<void> {
-  for (const entry of await readdir(folder)) {
-    const full = join(folder, entry);
-    if ((await lstat(full)).isDirectory()) await clean(full);
-    else await unlink(full);
-  }
-  await rmdir(folder);
-}
-
-afterEach(async () => {
-  if (parentPath(root) !== resolve(".") || !basename(root).startsWith(".typedown-test-")) throw Error("Bad test directory");
-  await clean(root);
-});
+afterEach(() => removeFolder(root));
 
 test("folder lists the directories that hold Markdown first, then Markdown files, and every text file when asked", async () => {
   for (const name of ["a.md", "B.mkd", "Z.markDown", "C.mdown", ".draft.md", "img.png", "notes.txt"]) {

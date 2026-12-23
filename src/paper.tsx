@@ -1,7 +1,7 @@
 import { Image, List, Overlay, Scroll, Text, View, batch, cleanup, computed, keymap, signal, windowSize,
   type ViewRef } from 'nsh'
 import { Dialog, Input, Tab, Tabs } from 'nsh/base'
-import { fileMenu, friendlyError, menuGroups, mono, paperMenu, t, tableMenu, type Item } from './commands'
+import { fileMenu, friendlyError, menuGroups, mono, paperMenu, prefs, t, tableMenu, type Item } from './commands'
 import { createEntry, isMarkdownFile, listFolder, listPlaces, nameOf, parentPath, type Entry, type Place } from './disk'
 import { icons, type IconName } from './icons'; import { Action, Rise, Tool, card, glide, outlineMenu, ring, tip } from './panels'
 import { TemplatePicker, chooseTemplate } from './templates'
@@ -10,7 +10,6 @@ import { home, w } from './workspace'
 // What TypeDown asks and offers is drawn on its own paper: no dialog or menu of the system's comes up.
 const keys = { scope: 'app', when: 'always', overFocused: true } as const
 const input = 'h-8 rounded-lg border border-input bg-background px-2.5 text-[13px] text-foreground'
-const quiet = 'px-1 text-[11px] text-muted-foreground line-clamp-1'
 // A question in a card. Return takes the primary answer and Escape cancels. A name is typed in its field.
 export function Confirm() {
   const asked = w.confirmDialog()!, value = signal(asked.input ?? asked.template ?? ''), named = asked.input != null
@@ -155,7 +154,8 @@ export function PaperMenu() {
       </Scroll>
     </Rise>
   </Overlay>]
-} // Folders are browsed here, on the same paper, starting from the places a person keeps documents in.
+} // A file or a folder is opened from here, on the same paper, starting from the places a person keeps documents in: a
+// press on a file opens that file alone, and a folder is walked into, to be opened with the button at the foot.
 const places: Record<string, [zh: string, en: string, icon: IconName]> = { documents: ['文稿', 'Documents',
   'fileText'], desktop: ['桌面', 'Desktop', 'monitor'], downloads: ['下载', 'Downloads', 'download'],
   home: ['主目录', 'Home', 'home'] }
@@ -167,14 +167,15 @@ function Chip(p: { id: string; icon: IconName; label: string; path: string; go: 
     <Image src={icons[p.icon]} class={`size-4 ${p.icon === 'folder' ? 'tint-folder' : 'tint-muted-foreground'}`} />
     <Text class="max-w-[150px] text-xs text-foreground line-clamp-1">{p.label}</Text>
   </View>
-}; export function FolderDialog() {
+}; let last = ''
+export function FolderDialog() {
   const dir = signal(''), list = signal<Entry[]>([]), known = signal<Place[]>([]), problem = signal('')
   const naming = signal(false), name = signal(''); let request = 0
-  const folders = () => list().filter(e => e.directory), notes = () => list().length - folders().length
   async function go(path: string) { const id = ++request
-    // Every folder may be chosen, Markdown or not; the notes counted are Markdown.
-    try { const all = (await listFolder(path, 1000, false, true)).filter(e => e.directory || isMarkdownFile(e.name))
-      if (id !== request) return
+    // Every folder may be opened, Markdown or not. The files are the ones the tree would show.
+    try { const all = (await listFolder(path, 4096, false, true)).filter(e => e.directory || prefs().showAllFiles ||
+      isMarkdownFile(e.name))
+      if (id !== request) return; last = path
       batch(() => { dir.set(path); list.set(all); problem.set(''); naming.set(false); name.set('') })
     } catch (e) { if (id === request) problem.set(friendlyError(e)) }
   } async function create() {
@@ -182,9 +183,11 @@ function Chip(p: { id: string; icon: IconName; label: string; path: string; go: 
   } const crumbs = () => { const all: string[] = []
     for (let path = dir(), up = parentPath(path); path; path = up, up = parentPath(path)) {
       all.unshift(path); if (up === path) break }; return all }
-  const choose = () => { if (dir()) w.chooseFolder(dir()) }, title = t('选择工作文件夹', 'Choose a Workspace Folder')
+  const choose = () => { if (dir()) w.chooseFolder(dir()) }, title = t('打开', 'Open')
   cleanup(() => { request++ }); listPlaces(home()).then(found => known.set(found), () => {})
-  go(w.folder() || home()).then(() => { if (!dir()) go(home()) })
+  // It starts in the open folder, else where the document in the window lies, else where it was left.
+  const own = w.active().path(), start = w.folder() || own && parentPath(own) || last || home()
+  go(start).then(() => { if (!dir()) go(home()) })
   keymap.bind('enter', () => { if (!naming()) choose() }, { scope: 'app', overFocused: 'pointer' })
   return <Dialog testID="panel" animation="fade" backdropClass="bg-black/20" accessibilityLabel={title}
     autoFocus={false} onOpenChange={e => { if (!e.open) w.showPanel(null) }}
@@ -241,21 +244,21 @@ function Chip(p: { id: string; icon: IconName; label: string; path: string; go: 
             <Tool icon="x" id="folder-name-cancel" label={t('取消', 'Cancel')} onPress={() => naming.set(false)} />
           </View>
         </If>
-        <List testID="folder-list" each={folders()} estimatedItemSize={32} keyExtractor={e => e.path}
+        <List testID="folder-list" each={list()} estimatedItemSize={32} keyExtractor={e => e.path}
           class="flex-1" contentClass="p-1.5" empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
-            {t('这里没有子文件夹。', 'No folders in here.')}</Text>}>
+            {t('这里没有文件夹或 Markdown 文稿。', 'No folders or Markdown files in here.')}</Text>}>
           {(e, i) => <View testID={`folder-row-${i()}`} role="button" accessibilityLabel={e().name}
-            onPress={() => go(e().path)}
+            onPress={() => { if (e().directory) go(e().path); else w.chooseFile(e().path) }}
             class={`group h-8 cursor-pointer flex-row items-center gap-2 rounded-lg px-2 hover:bg-accent ${ring}`}>
-            <Image src={icons.folder} class="size-4 tint-folder" />
+            <Image src={e().directory ? icons.folder : isMarkdownFile(e().name) ? icons.fileText : icons.code}
+              class={e().directory ? 'size-4 tint-folder' : 'size-4 tint-muted-foreground'} />
             <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{e().name}</Text>
-            <Image src={icons.chevronRight}
-              class="size-3 tint-muted-foreground opacity-0 group-hover:opacity-100" />
+            <If when={e().directory}><Image src={icons.chevronRight}
+              class="size-3 tint-muted-foreground opacity-0 group-hover:opacity-100" /></If>
           </View>}
         </List>
       </View>
-      <If when={problem()} else={<Text testID="folder-count" class={quiet}>{notes() ?
-        t(`${notes()} 篇 Markdown 文稿`, `${notes()} Markdown ${notes() > 1 ? 'notes' : 'note'}`) : ''}</Text>}>
+      <If when={problem()}>
         <Text testID="folder-problem" role="alert" class="px-1 text-xs text-destructive">{problem()}</Text>
       </If>
       <View class="flex-row items-center gap-2">

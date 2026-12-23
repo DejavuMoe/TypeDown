@@ -46,14 +46,14 @@ test('commands have unique ids, unique bindable shortcuts on every platform and 
     }
     const key = (id: string) => keysOf(rowOf(id), apple)
     expect(key('new')).toEqual(apple ? ['mod+n', 'mod+t'] : ['mod+n'])
-    expect(key('open')).toEqual(['mod+p', 'mod+o'])
+    expect([key('open'), key('openFolder')]).toEqual([['mod+p'], ['mod+o']])
     expect(key('table')).toEqual([apple ? 'mod+alt+t' : 'mod+t'])
     expect(key('strike')).toEqual([apple ? 'ctrl+shift+`' : 'alt+shift+5'])
     expect(key('findNext')).toEqual([apple ? 'mod+g' : 'f3'])
     expect(key('replace')).toEqual([apple ? 'mod+alt+f' : 'mod+h'])
     // The low-frequency actions are left to the menu and the Command Palette: no default keys.
     for (const id of ['reopen', 'exportPdf', 'exportPng', 'exportHtml', 'exportText', 'versions', 'compare', 'reload',
-      'openFolder', 'closeFolder', 'zoomReset', 'copyMarkdown', 'duplicateParagraph', 'footnote', 'spacing', 'math'])
+      'closeFolder', 'zoomReset', 'copyMarkdown', 'duplicateParagraph', 'footnote', 'spacing', 'math'])
       expect([id, key(id)]).toEqual([id, []])
     for (const id of ['save', 'saveAs', 'find', 'bold', 'italic', 'underline', 'link', 'source', 'focus', 'typewriter',
       'palette', 'heading1', 'heading6', 'paragraph', 'quote', 'codeBlock', 'mathBlock'])
@@ -388,8 +388,8 @@ test('a shortcut chosen in Preferences stands in for the default, takes its key 
   expect([format[0].keys, format.find(item => item.id === 'italic')!.keys]).toEqual(['mod+i', undefined])
   expect(entries(w, 'format')[0].shortcut).toBe('mod+i')
   // A command with several keys keeps the others when one is taken.
-  setShortcut('palette', 'mod+o')
-  expect([keys('open'), keys('palette')]).toEqual([['mod+p'], ['mod+o']])
+  const [first, second] = keys('new'); setShortcut('palette', second ?? 'mod+o')
+  expect([keys('new'), keys('palette')]).toEqual([[first], [second ?? 'mod+o']])
   // A cleared command has no key. Choosing the default again is no choice at all.
   setShortcut('find', '')
   expect([keys('find'), prefs().keymap.find]).toEqual([[], ''])
@@ -400,7 +400,7 @@ test('a shortcut chosen in Preferences stands in for the default, takes its key 
   expect([keys('italic'), keys('bold')]).toEqual([['mod+i'], []])
   resetShortcut()
   expect([prefs().keymap, keys('bold'), keys('italic'), keys('open'), keys('palette')]).toEqual([{}, ['mod+b'],
-    ['mod+i'], ['mod+p', 'mod+o'], ['mod+shift+p']])
+    ['mod+i'], ['mod+p'], ['mod+shift+p']])
   // The keys of the other system are its own business.
   setShortcut('bold', 'mod+shift+j')
   expect(keysOf(rowOf('bold'), !mac)).toEqual(['mod+b'])

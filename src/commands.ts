@@ -161,8 +161,8 @@ const frontMatter: Run = w => { const editor = w.active().editor(); if (!editor 
 }; const flip = (key: 'focus' | 'typewriter'): Run => w => w[key].update(on => !on)
 export const commands: Row[] = [
   ['file', 'new', '新建', 'New', 'mod+n|mod+n mod+t', w => w.newTab()],
-  ['file', 'open', '快速打开…', 'Quick Open…', 'mod+p mod+o', w => w.showPanel('open')],
-  ['file', 'openFolder', '打开文件夹…', 'Open Folder…', '', w => w.openFolder()],
+  ['file', 'openFolder', '打开…', 'Open…', 'mod+o', w => w.openFolder()],
+  ['file', 'open', '快速打开…', 'Quick Open…', 'mod+p', w => w.showPanel('open')],
   ['file', 'closeFolder', '退出文件夹', 'Close Folder', '', w => w.leaveFolder()],
   ['file', 'save', '保存', 'Save', 'mod+s', w => w.save()],
   ['file', 'saveAs', '另存为…', 'Save As…', 'mod+shift+s', w => w.save(w.active(), true)],

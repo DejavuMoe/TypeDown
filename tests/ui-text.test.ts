@@ -1,0 +1,432 @@
+// Writing in the page: shortcuts, styles, tables, code, selections, links and the blocks a slash offers.
+// `check` runs it on the simulated desktop and `native` on the system's own.
+import { writeFile } from 'fs/promises'
+import { join } from 'path'
+import { expect, test } from 'nsh/test'
+import { inflateSync } from 'zlib'
+import { codeColors } from '../src/highlight'
+import { readPng } from '../src/pdf'
+import { box, inFolder, launch, openPath, source, taken, undo, type App } from './kit'
+
+test('editing shortcuts produce Markdown and survive switching documents', async () => {
+  const app = await launch()
+  expect(app.window('main').state()?.visible).toBe(true)
+  await app.type('id:rich', 'Draft')
+  await app.keyboard.press('mod+1')
+  await app.keyboard.press('enter')
+  await app.keyboard.press('mod+b')
+  await app.type('id:rich', 'Hello')
+  await app.keyboard.press('mod+b')
+  await app.keyboard.press('enter')
+  await app.keyboard.press('mod+shift+x')
+  await app.type('id:rich', 'Buy tea')
+  expect(await source(app)).toBe('# Draft\n\n**Hello**\n\n- [ ] Buy tea')
+  await app.keyboard.press('mod+/')
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', 'Second')
+  // There is no strip of tabs: the open documents are listed above the files, the active one marked.
+  expect(app.shows('id:tab-strip')).toBe(false)
+  await app.waitFor('id:doc-1')
+  expect([app.accessibility('id:doc-1')?.selected, app.shows('id:doc-close-1')]).toEqual([true, true])
+  await app.press('id:doc-0')
+  expect(app.texts().includes('Buy tea')).toBe(true)
+  expect(app.texts().includes('Second')).toBe(false)
+  await app.keyboard.press('mod+z')
+  expect(app.texts().includes('Buy tea')).toBe(false)
+  await app.press('id:doc-1')
+  expect(app.texts().includes('Second')).toBe(true)
+})
+
+test('caret follows duplicate lines through source, documents and rich mode', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '# 北岸\n\nSummer\n\nSummer' })
+  await app.keyboard.press('left')
+  await app.keyboard.press('mod+/')
+  await app.type('id:source', 'A')
+  await app.keyboard.press('mod+n')
+  await app.keyboard.press('ctrl+shift+tab')
+  await app.waitUntil(() => app.shows('id:source'))
+  await app.type('id:source', 'B')
+  await app.keyboard.press('mod+/')
+  await app.type('id:rich', 'C')
+  expect(await source(app)).toBe('# 北岸\n\nSummer\n\nSummeABCr')
+}, 15000)
+
+test('typing Markdown directly formats a heading, emphasis and GFM tasks', async () => {
+  const app = await launch()
+  await app.type('id:rich', '# 晨雾')
+  await app.keyboard.press('enter')
+  // The page has time to show the Markdown of the bold words before the full stop is typed: it is not bold.
+  await app.type('id:rich', '写下**第一行**')
+  await app.wait(160)
+  await app.type('id:rich', '。')
+  await app.keyboard.press('enter')
+  await app.type('id:rich', '- [ ] 带相机')
+  expect(await source(app)).toBe('# 晨雾\n\n写下**第一行**。\n\n- [ ] 带相机')
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', '- [x] Done')
+  expect(await source(app)).toBe('- [x] Done')
+}, 25000)
+
+test('a typed formula stands on its line, and typewriter scrolling leaves the Markdown editable', async () => {
+  const app = await launch()
+  await app.type('id:rich', 'Area $r^2$')
+  await app.waitFor('id:math-inline')
+  expect(app.count('id:math-inline')).toBe(1)
+  await app.keyboard.press('f9')
+  await app.press('id:stats')
+  await app.waitFor('id:word-count')
+  // The count is that of the text just typed: a formula counts as its TeX.
+  await app.waitUntil(() => app.texts().includes('3 字 · 1 分钟'))
+  expect(app.accessibility('id:typewriter')?.checked).toBe('true')
+  expect(app.accessibility('id:focus')?.checked).toBe('false')
+  // Writing has two ways to see the page besides the source: there is no reading mode to switch to.
+  expect([app.shows('id:read'), app.texts().some(text => text.startsWith('阅读模式'))]).toEqual([false, false])
+  await app.keyboard.press('mod+shift+r')
+  expect(app.shows('id:rich')).toBe(true)
+  await app.keyboard.press('escape')
+  await app.keyboard.press('f9')
+  expect(await source(app)).toBe('Area $r^2$')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await undo(app)
+  expect((await source(app))?.includes('r^2')).toBe(false)
+}, 20000)
+
+test('the page has the keys when it comes back from the source, below front matter as well', async () => {
+  const app = await launch(), head = '---\ntitle: a\n---\n\n'
+  for (const text of ['Body', head + 'Body']) {
+    await app.paste('id:rich', { text })
+    await source(app)
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:rich')
+    await app.wait(200)
+    await app.keyboard.press('x')
+    await app.waitUntil(() => app.texts().includes('Bodyx'))
+    expect(await source(app)).toBe(text + 'x')
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:rich')
+    await app.wait(200)
+    await app.keyboard.press('mod+a')
+  }
+}, 25000)
+
+test('a table shows a quiet bar of its commands while the caret is in it, and no grip to drag', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: 'Intro\n\n| a | b |\n| --- | --- |\n| 1 | 2 |' })
+  await app.waitFor('id:table-bar')
+  await app.press('id:table-addRowAfter')
+  await app.press('id:table-alignCenter')
+  const text = await source(app) ?? ''
+  expect(text.split('\n').filter(line => line.startsWith('|')).length).toBe(4)
+  expect(text).toContain(':---:')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await app.press('id:table-deleteTable')
+  await app.waitFor('id:table-bar', { state: 'gone' })
+  expect(await source(app)).toBe('Intro')
+}, 22000)
+
+test('a code block keeps a quiet copy button, and the caret in it shows its language to type over as one change', async () => {
+  const app = await launch(), code = 'const a = 1\n  // 缩进 & <b>'
+  await app.paste('id:rich', { text: `Intro\n\n\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`\nplain\n\`\`\`\n\nEnd` })
+  await app.waitFor('id:code-badge-1')
+  // At rest the blocks show only their copy buttons, above the code's first line.
+  expect([app.texts().includes('TypeScript'), app.shows('id:code-language')]).toEqual([false, false])
+  await app.press('id:code-copy-0')
+  await app.waitUntil(() => app.clipboard() === code)
+  expect(app.accessibility('id:code-copy-0')?.label).toBe('已复制')
+  // The editor keeps the focus and the caret stays at the end of the document, where the next key goes.
+  await app.keyboard.press('x')
+  expect(await source(app)).toBe(`Intro\n\n\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`\nplain\n\`\`\`\n\nEndx`)
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:code-badge-0')
+  await app.waitUntil(() => app.accessibility('id:code-copy-0')?.label === '复制代码', { timeout: 4000 })
+  // The caret in a block shows its language at the block's foot, to be typed over or picked from a list.
+  await app.keyboard.press('up')
+  await app.waitFor('id:code-language')
+  expect(app.value('id:code-language')).toBe('')
+  await app.type('id:code-language', 'rus')
+  await app.waitFor('id:code-language-rust')
+  await app.press('id:code-language-rust')
+  await app.waitFor('id:code-language-list', { state: 'gone' })
+  expect(await source(app)).toBe(`Intro\n\n\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`rust\nplain\n\`\`\`\n\nEndx`)
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await undo(app)
+  expect((await source(app))?.includes('\`\`\`rust')).toBe(false)
+}, 22000)
+
+// How many pixels of the window are near one of the inks (#rrggbb) on a real platform; a headless run draws
+// nothing and gives undefined. The rows are read a turn at a time, as a script call has a time budget.
+async function inked(app: App, inks: string[], near = 48) {
+  const shot = await app.screenshot().catch((e: Error) => { if (/--target/.test(e?.message ?? '')) return; throw e })
+  if (!shot) return
+  const { width, height, colors: n, data } = readPng(shot), raw = inflateSync(data), stride = width * n
+  const want = inks.map(ink => [1, 3, 5].map(i => parseInt(ink.slice(i, i + 2), 16)))
+  let row = new Uint8Array(stride), prior = new Uint8Array(stride), found = 0
+  for (let y = 0, at = 0; y < height; y++) {
+    if (y % 128 === 127) await new Promise(resolve => setTimeout(resolve, 0))
+    const filter = raw[at++], line = raw.subarray(at, at + stride); at += stride
+    if (filter === 0) row.set(line)
+    else if (filter === 2) for (let x = 0; x < stride; x++) row[x] = (line[x] + prior[x]) & 255
+    else for (let x = 0; x < stride; x++) {
+      const a = x < n ? 0 : row[x - n], b = prior[x], c = x < n ? 0 : prior[x - n], p = a + b - c
+      const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c)
+      row[x] = (line[x] + (filter === 1 ? a : filter === 3 ? (a + b) >> 1 :
+        pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255 }
+    for (let i = 0; i < stride; i += n) {
+      const r = row[i], g = row[i + 1], b = row[i + 2]
+      if (Math.max(r, g, b) - Math.min(r, g, b) < 32) continue // Ink, paper and gray rules.
+      if (want.some(([r0, g0, b0]) => Math.abs(r - r0) + Math.abs(g - g0) + Math.abs(b - b0) < near)) found++ }
+    const t = prior; prior = row; row = t
+  }
+  return found
+}
+
+test('code is colored where it shows: in a file just opened, after the caret moves and far down the page', () =>
+  inFolder(async root => {
+    const code = '```ts\nexport function area(r: number): string {\n  const half = r / 2\n  return `${half}` // 面积\n}\n```'
+    const far = '```rust\npub fn main() {\n    let mut total = 0;\n    for i in 0..3 { if i > 1 { return } total += i }\n}\n```'
+    await writeFile(join(root, 'code.md'), ['# Code', code, ...Array.from({ length: 80 }, (_, i) => `Line ${i}.`),
+      '## Far', far].join('\n\n'))
+    const app = await launch(), keyword = [...codeColors.keyword]
+    await openPath(app, join(root, 'code.md'))
+    await app.waitFor('id:code-badge-0')
+    // Natively the keywords wear their ink. Headless there is no picture, and the copy button above is what shows.
+    const colored = async (least: number) => { for (let i = 0; i < 20; i++) {
+      const found = await inked(app, keyword); if (found == null || found > least) return true; await app.wait(250) }
+      return false }
+    expect(await colored(40)).toBe(true)
+    await app.keyboard.press('right')
+    await app.keyboard.press('right')
+    await app.wait(400)
+    expect(await colored(40)).toBe(true)
+    await app.press('id:heading-1')
+    await app.wait(900)
+    expect(await colored(20)).toBe(true)
+  }), 60000)
+
+test('a selection gets its tools, a link is edited in a floating card, and tables keep one line per cell', async () => {
+  const app = await launch()
+  await app.type('id:rich', 'Lake water')
+  for (let i = 0; i < 5; i++) await app.keyboard.press('shift+left')
+  await app.waitFor('id:do-bold')
+  await app.press('id:do-bold')
+  await app.keyboard.press('mod+k')
+  await app.waitFor('id:link-card')
+  expect(app.shows('id:panel')).toBe(false)
+  await app.type('id:url', 'https://example.org')
+  await app.press('id:link-apply')
+  expect(app.shows('id:link-card')).toBe(false)
+  expect(await source(app)).toBe('Lake [**water**](https://example.org)')
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', '/table')
+  await app.waitFor('id:slash-table')
+  await app.keyboard.press('enter')
+  await app.waitFor('id:slash-menu', { state: 'gone' })
+  await app.type('id:rich', 'Place')
+  await app.keyboard.press('enter')
+  await app.type('id:rich', 'Time')
+  // Paragraph commands rest in a table, and Enter moves on as Tab does.
+  await app.keyboard.press('mod+2')
+  for (let i = 0; i < 8; i++) await app.keyboard.press('enter')
+  await app.type('id:rich', 'Lake')
+  expect(await source(app)).toBe('| Place | Time |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n| Lake |  |  |')
+}, 22000)
+
+test('the tools of a selection come once it rests, and never while it is being drawn', async () => {
+  const app = await launch(), line = 'Lake `water code` **bold** and more words '
+  await app.paste('id:rich', { text: Array.from({ length: 24 }, (_, i) => line.repeat(4) + i).join('\n\n') })
+  await app.keyboard.press('mod+home')
+  // Each step of a selection puts the tools away, so they come once, where it ends.
+  for (let i = 0; i < 6; i++) { await app.keyboard.press('shift+right'); expect(app.shows('id:do-bold')).toBe(false) }
+  await app.waitFor('id:do-bold')
+  // A command leaves the selection and its tools where they are, and the command shows as on.
+  await app.press('id:do-bold')
+  await app.waitUntil(() => app.shows('id:do-bold') && app.accessibility('id:do-bold')?.pressed === 'true')
+  await app.keyboard.press('right')
+  await app.waitFor('id:do-bold', { state: 'gone' })
+  // Drawn with the mouse, over code and bold words: nothing stands in the way, and no Markdown is put in under it.
+  // The simulated desktop, the one that takes a wheel, selects no text with its mouse.
+  if (await taken(app.wheel('id:rich', { y: 1 }))) return
+  let seen = 0, done = false; const written = app.texts().find(text => text.endsWith('20'))
+  const drag = app.drag('id:rich', { x: 160, y: 120 }).then(() => { done = true })
+  while (!done) { if (app.shows('id:do-bold')) seen++; await app.wait(16) }
+  await drag; expect([seen, app.texts().find(text => text.endsWith('20'))]).toEqual([0, written])
+  await app.waitFor('id:do-bold')
+}, 25000)
+
+test('the pointer over a link is told where it goes and how to follow it', async () => {
+  const app = await launch()
+  // Every line is link text, so the middle of the editor rests on one.
+  const lines = (href: string) => Array.from({ length: 12 }, () => `[${'很长的链接文字'.repeat(20)}](${href})`)
+  await app.paste('id:rich', { text: lines('https://example.org/lake').join('\n\n') })
+  await app.hover('id:rich')
+  await app.waitFor('id:link-tip')
+  expect(app.shows('text:https://example.org/lake')).toBe(true)
+  // How to follow a link is known to anyone: the tip says nothing of it.
+  expect(app.texts().some(text => text.includes('点击打开') || text.includes('Ctrl') || text.includes('⌘'))).toBe(false)
+  expect(app.shows('id:link-tip-off')).toBe(false)
+  await app.keyboard.press('mod+a')
+  await app.paste('id:rich', { text: lines('旁边.md#水位').join('\n\n') })
+  await app.hover('id:status')
+  await app.hover('id:rich')
+  await app.waitFor('text:旁边.md#水位')
+  expect(app.texts().some(text => text.includes('目标文件'))).toBe(false)
+  // Only what cannot be guessed is said: a web link that Preferences no longer open.
+  await app.keyboard.press('mod+a')
+  await app.paste('id:rich', { text: lines('https://example.org/lake').join('\n\n') })
+  await app.press('id:do-settings')
+  await app.waitFor('id:open-links')
+  // One compact row decides where a folder's pictures go: three choices, each label on one line and in its segment.
+  for (const choice of ['assets', 'sibling', 'original']) expect(box(app, 'image-store-' + choice).width).toBeGreaterThan(70)
+  expect(app.layout('text:同名.assets')!.height).toBeLessThan(20)
+  await app.press('id:image-store-sibling')
+  await app.waitUntil(() => app.accessibility('id:image-store-sibling')?.selected === true)
+  await app.press('id:image-store-assets')
+  await app.press('id:open-links')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:open-links', { state: 'gone' })
+  await app.hover('id:status')
+  await app.hover('id:rich')
+  await app.waitFor('id:link-tip-off')
+  expect(app.texts()).toContain('· 已在设置中关闭')
+  await app.keyboard.press('mod+a')
+  await app.type('id:rich', 'x')
+  expect(app.shows('id:link-tip')).toBe(false)
+}, 25000)
+
+test('a link opens in the browser from its card while Preferences allow it, and offers its address to copy when not',
+  async () => {
+  const app = await launch(), url = 'https://example.org/lake'
+  await app.paste('id:rich', { text: `前文 [山湖的网站](${url})` })
+  expect(app.openedUrls()).toEqual([])
+  // With the caret in the link, its card has the browser beside the address.
+  await app.keyboard.press('left')
+  await app.keyboard.press('mod+k')
+  await app.waitFor('id:link-card')
+  expect(app.value('id:url')).toBe(url)
+  await app.press('id:link-open')
+  await app.waitUntil(() => app.openedUrls().includes(url))
+  await app.press('label:关闭')
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-general')
+  await app.press('id:open-links')
+  expect(app.accessibility('id:open-links')?.checked).toBe('false')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  // Turned off, nothing leaves the window: the address is there to copy.
+  await app.keyboard.press('mod+k')
+  await app.waitFor('id:link-card')
+  expect([app.shows('id:link-open'), app.shows('id:link-copy'), app.openedUrls().length]).toEqual([false, true, 1])
+  await app.press('id:link-copy')
+  await app.waitUntil(() => app.clipboard() === url)
+  await app.press('label:关闭')
+  await app.waitFor('id:link-card', { state: 'gone' })
+  expect(await source(app)).toBe(`前文 [山湖的网站](${url})`)
+}, 30000)
+
+test('a slash at the start of a line offers blocks in either language, and Return puts the chosen one in', async () => {
+  const app = await launch()
+  await app.type('id:rich', '前文')
+  await app.keyboard.press('enter')
+  await app.type('id:rich', '/')
+  await app.waitFor('id:slash-menu')
+  expect(['heading1', 'taskList', 'mathBlock', 'mermaid', 'table', 'rule'].every(id => app.shows('id:slash-' + id)))
+    .toBe(true)
+  expect([app.accessibility('id:slash-heading1')?.selected, app.accessibility('id:slash-table')?.label]).toEqual([true,
+    '表格'])
+  // The list hangs under the line, inside the window.
+  const menu = box(app, 'slash-menu')
+  expect([menu.width, menu.y + menu.height < 750]).toEqual([248, true])
+  // What follows the slash narrows it, in Chinese or in English, and the arrows walk what is left.
+  await app.type('id:rich', '表')
+  await app.waitUntil(() => !app.shows('id:slash-heading1'))
+  expect(app.accessibility('id:slash-table')?.selected).toBe(true)
+  await app.keyboard.press('enter')
+  await app.waitFor('id:slash-menu', { state: 'gone' })
+  expect(await source(app)).toBe('前文\n\n|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |')
+  // The slash and its query went with the block in one step: one undo brings them back.
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await undo(app)
+  expect(await source(app)).toBe('前文\n\n/表')
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', '/math')
+  await app.waitFor('id:slash-mathBlock')
+  await app.keyboard.press('enter')
+  await app.waitFor('id:math-input')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:math-input', { state: 'gone' })
+  expect(await source(app)).toBe('$$\nE = mc^2\n$$')
+  await app.keyboard.press('mod+/')
+  // Escape leaves what was typed as it is, and Return after it starts a new line.
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', '/l')
+  await app.waitFor('id:slash-bulletList')
+  await app.keyboard.press('down')
+  expect(app.accessibility('id:slash-orderedList')?.selected).toBe(true)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:slash-menu', { state: 'gone' })
+  await app.keyboard.press('enter')
+  // A slash an input method is still composing offers nothing, nor does one inside a sentence. The native runner
+  // cannot compose on Linux yet: there the headless runs check the composing half.
+  const composing = await app.compose('id:rich', '/biao').then(() => true, (e: { code?: string; message?: string }) => {
+    if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED' || /runs headless/.test(String(e?.message))) return false
+    throw e })
+  if (composing) {
+    await app.wait(150)
+    expect(app.shows('id:slash-menu')).toBe(false)
+    await app.compose('id:rich', '')
+  }
+  await app.type('id:rich', 'a/b')
+  await app.wait(150)
+  expect(app.shows('id:slash-menu')).toBe(false)
+  expect(await source(app)).toBe('/l\n\na/b')
+}, 30000)
+
+test('the Markdown of styled text shows where the caret is, leaves the note clean, and goes for the finder', () =>
+  inFolder(async root => {
+    const text = '一段 **粗体** 和 [山湖](https://example.org/lake) 末尾', plain = '一段 粗体 和 山湖 末尾'
+    await writeFile(join(root, 'styled.md'), text)
+    const app = await launch(), page = (line: string) => app.waitUntil(() => app.texts().includes(line))
+    await openPath(app, join(root, 'styled.md'))
+    await page(plain)
+    await app.keyboard.press('home')
+    // The caret reaches the bold words: their stars stand there. It walks on through them and out, and they go.
+    for (let i = 0; i < 3; i++) await app.keyboard.press('right')
+    await page('一段 **粗体** 和 山湖 末尾')
+    for (let i = 0; i < 3; i++) await app.keyboard.press('right')
+    expect(app.texts().includes('一段 **粗体** 和 山湖 末尾')).toBe(true)
+    for (let i = 0; i < 5; i++) await app.keyboard.press('right')
+    await page(plain)
+    // A link shows its address the same way.
+    for (let i = 0; i < 2; i++) await app.keyboard.press('right')
+    await page('一段 粗体 和 [山湖](https://example.org/lake) 末尾')
+    // Walking through is no edit: the note is as clean as it was opened, and there is nothing to undo.
+    expect(app.shows('id:dirty')).toBe(false)
+    // The finder marks its matches in the text as it reads: nothing is shown while it is open.
+    await app.keyboard.press('mod+f')
+    await app.waitFor('id:query')
+    await page(plain)
+    await app.keyboard.press('escape')
+    await app.waitFor('id:query', { state: 'gone' })
+    await page('一段 粗体 和 [山湖](https://example.org/lake) 末尾')
+    expect(app.shows('id:dirty')).toBe(false)
+    // The caret stood before the link, before its bracket. Two steps on it is among the link's words.
+    for (let i = 0; i < 2; i++) await app.keyboard.press('right')
+    // An input method composes in the open run undisturbed, and what is typed there is the writer's change.
+    const composing = await app.compose('id:rich', 'hu').then(() => true, (e: { code?: string; message?: string }) => {
+      if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED' || /runs headless/.test(String(e?.message))) return false
+      throw e })
+    if (composing) {
+      await app.wait(150)
+      expect(app.texts().some(line => line.includes('](https://example.org/lake)'))).toBe(true)
+      await app.compose('id:rich', '')
+    }
+    await app.type('id:rich', '湖')
+    await app.waitFor('id:dirty')
+    expect(await source(app)).toBe('一段 **粗体** 和 [山湖湖](https://example.org/lake) 末尾')
+  }), 30000)

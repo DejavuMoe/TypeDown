@@ -1,6 +1,5 @@
-import { randomUUID } from 'crypto'
-import { lstat, mkdir, readdir, rmdir, unlink, writeFile } from 'fs/promises'
-import { basename, dirname, join, resolve } from 'path'
+import { lstat, readdir, writeFile } from 'fs/promises'
+import { basename, join } from 'path'
 import { inflateSync } from 'zlib'
 import { expect, test } from 'nsh/test'
 import { loadPele } from '../src/diagram'
@@ -11,6 +10,7 @@ import { A4, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, pag
 import { buildPdf, readPng } from '../src/pdf'
 import { plainToc } from '../src/toc'
 import { createTab } from '../src/workspace'
+import { inFolder } from './kit'
 
 const figure = (code: string) => '```mermaid\n' + code + '\n```'
 const source = '# A & B\n\n![local <b>picture</b>](https://invalid.test/a.png) and ![](b.png)\n\n- [x] done\n\n' +
@@ -72,14 +72,6 @@ function recorder(width: number, height: number) {
     set: (_, key: string, value) => !!calls.push([key, value]),
   })
   return { ctx: ctx as never, of: (name: string) => calls.filter(c => c[0] === name).map(c => c.slice(1)) }
-}
-async function inFolder(body: (root: string) => Promise<void>) {
-  const root = resolve(`.typedown-export-${randomUUID()}`); await mkdir(root, { mode: 0o700 })
-  try { await body(root) } finally {
-    if (dirname(root) !== resolve('.') || !basename(root).startsWith('.typedown-export-')) throw Error('Bad test directory')
-    for (const name of await readdir(root)) await unlink(join(root, name))
-    await rmdir(root)
-  }
 }
 
 test('print HTML is offline, escaped and made for A4 paper', () => {
