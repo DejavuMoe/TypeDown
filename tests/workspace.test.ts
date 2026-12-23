@@ -12,12 +12,16 @@ import { makeFolder, remove, removeFolder } from './kit'
 
 let root: string, file: string
 let w: Workspace
+// Every workspace of a test: one writes its session a moment late, and must not do so into the next test's.
+const made: Workspace[] = []
+const make = (...given: Parameters<typeof createWorkspace>) => made[made.push(createWorkspace(...given)) - 1]
 beforeEach(async () => {
   root = await makeFolder()
   file = join(root, '山湖.md')
-  w = createWorkspace()
+  w = make()
 })
 afterEach(async () => {
+  for (const one of made.splice(0)) one.ready.set(false)
   for (const tab of w.tabs()) {
     tab.dispose()
     await removeRecovery(tab.id)
@@ -37,7 +41,7 @@ async function until(ok: () => unknown) {
 function fake(written = 'copied') {
   const calls: string[] = [], copied: string[] = []
   for (const tab of w.tabs()) tab.dispose()
-  w = createWorkspace({ reveal: async path => { calls.push('reveal ' + path) },
+  w = make({ reveal: async path => { calls.push('reveal ' + path) },
     perform: role => { calls.push('perform ' + role) }, copy: async text => (copied.push(text), written),
     browse: async url => { calls.push('browse ' + url); return { opened: !url.includes('nobody') } },
     trash: async path => {
@@ -85,7 +89,7 @@ test('disk conflicts preserve the local draft across startup, even with damaged 
   expect((await readDocument(file)).source).toBe('Other')
   await tab.checkpoint()
   await Storage.setItem('workspace', '{')
-  const afterRestart = createWorkspace()
+  const afterRestart = make()
   await afterRestart.start()
   expect(afterRestart.active().snapshot()).toBe('Local First')
   expect(afterRestart.active().conflict()).toBe(true)
@@ -225,7 +229,7 @@ test('folders that stood open in the tree are open again, and follow a rename', 
   await remove(other)
   await Storage.setItem('workspace', JSON.stringify({ ...await session(),
     expanded: [join(root, 'a'), deep, other, dirname(root)] }))
-  const next = createWorkspace()
+  const next = make()
   await next.start()
   await until(() => next.expanded().length === 2)
   expect(next.expanded()).toEqual([join(root, 'a'), deep])
@@ -410,7 +414,7 @@ test('pictures are imported beside a note of the open folder and linked from ass
 // A workspace whose clipboard screenshots go to a folder of the test's own, never to the app's data folder.
 function keeping(dir: string) {
   for (const tab of w.tabs()) tab.dispose()
-  w = createWorkspace(undefined, (data, name) => stashImage(data, name, dir))
+  w = make(undefined, (data, name) => stashImage(data, name, dir))
 }
 const shown = (tab: ReturnType<Workspace['active']>) => (tab.editor()!.doc.content![0].content ?? [])
   .filter(n => n.type === 'image').map(n => n.attrs!.src)
@@ -551,7 +555,7 @@ test('a session forgets files that are gone, and keeps the unsaved draft of one 
   expect(w.toast()).toEqual({ text: '找不到该文件，可能已被移动或删除', warning: true })
   expect([w.recent(), w.tabs().length]).toEqual([[file], 2])
   // Started again, the draft is an untitled one like any other: nothing is said about a file any more.
-  const again = createWorkspace()
+  const again = make()
   await again.start()
   const draft = again.active()
   expect([draft.path(), draft.snapshot(), draft.conflict(), again.tabs().length]).toEqual(['', 'Unsaved words', false, 2])
@@ -607,7 +611,7 @@ test('no folder is open until one is chosen, and leaving it stays left across re
   expect([w.folder(), w.tree(), w.chosen()]).toEqual(['', [], null])
   await until(async () => (await session()).folders?.[0] === sub && (await session()).folder === '')
   expect(await session()).toMatchObject({ folder: '', folders: [sub, root] })
-  const next = createWorkspace()
+  const next = make()
   await next.start()
   expect([next.folder(), next.recentFolders(), next.active().path()]).toEqual(['', [sub, root], file])
   for (const tab of next.tabs()) tab.dispose()
@@ -616,7 +620,7 @@ test('no folder is open until one is chosen, and leaving it stays left across re
   w.chooseFolder(sub)
   await until(async () => (await session()).folder === sub)
   await writeFile(join(sub, 'note.md'), 'note')
-  const same = createWorkspace()
+  const same = make()
   await same.start()
   expect(same.folder()).toBe(sub)
   await until(() => same.tree().length)
@@ -624,7 +628,7 @@ test('no folder is open until one is chosen, and leaving it stays left across re
   for (const tab of same.tabs()) tab.dispose()
   await unlink(join(sub, 'note.md'))
   await rmdir(sub)
-  const later = createWorkspace()
+  const later = make()
   await later.start()
   expect([later.folder(), later.recentFolders(), later.toast()]).toEqual(['', [root], undefined])
   for (const tab of later.tabs()) tab.dispose()
@@ -830,7 +834,7 @@ test('the bin is asked for first, takes a file or a folder, and an unsaved edit 
   await w.reopen()
   expect(w.tabs().length).toBe(2)
   // A bin that fails is said calmly, and nothing is closed or forgotten.
-  w = createWorkspace({ ...{ reveal: async () => {}, perform: () => {}, copy: async () => 'copied',
+  w = make({ ...{ reveal: async () => {}, perform: () => {}, copy: async () => 'copied',
     browse: async () => ({ opened: true }) },
     trash: async () => { throw Object.assign(Error('remove failed (os error 5)'), { code: 'EACCES' }) } })
   await w.open(file)
