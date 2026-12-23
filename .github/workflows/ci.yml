@@ -19,7 +19,7 @@ concurrency:
 jobs:
   # Each host runs three lanes side by side: the UI tests in its own windows, the release-mode tests with the
   # benchmark, and the package. What no system changes, the types, the tests in debug mode and the pages of the site,
-  # runs once. The windows of Windows open one at a time, so two machines share them. The Macs are few
+  # runs once. The UI tests take the longest, so on Windows and Linux two machines share them. The Macs are few
   # and a job that waits for one a quarter of an hour is cancelled, so one of them has two lanes.
   desktop:
     name: ${{ matrix.lane }}${{ matrix.part && ' ' }}${{ matrix.part }} (${{ matrix.host }})
@@ -32,7 +32,8 @@ jobs:
         host: [windows-2025, ubuntu-24.04]
         include:
           - { lane: check, host: ubuntu-24.04 }
-          - { lane: native, host: ubuntu-24.04 }
+          - { lane: native, host: ubuntu-24.04, part: 1/2 }
+          - { lane: native, host: ubuntu-24.04, part: 2/2 }
           - { lane: package, host: macos-15 }
           - { lane: native and bench, host: macos-15 }
           - { lane: native, host: windows-2025, part: 1/2 }
@@ -87,7 +88,7 @@ jobs:
         run: node --test site/system.test.mjs && node scripts/site.mjs --preview
       - name: Native UI tests on Linux
         if: startsWith(matrix.lane, 'native') && runner.os == 'Linux'
-        run: xvfb-run -a node scripts/nsh.mjs native
+        run: xvfb-run -a node scripts/nsh.mjs native ${{ matrix.part }}
       - name: Native UI tests
         if: startsWith(matrix.lane, 'native') && runner.os != 'Linux'
         run: node scripts/nsh.mjs native ${{ matrix.part }}

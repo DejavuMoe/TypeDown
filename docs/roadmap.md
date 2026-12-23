@@ -12,7 +12,7 @@
 | 选中文字 | 格式工具在选区停 220 毫秒（松开鼠标后 60 毫秒）才出现，拖动途中不出现，也不在光标处展开 Markdown，下面的文字因此不动；行内代码的底色改为 5% 的墨色，选区连续地盖过它 |
 | 侧栏和页面同一层 | 文件侧栏与正文同为 `background`，朝向正文的一侧是 1 点细线，与大纲对称；不再向系统要背景材质，`supportsBackdrop` 删去。侧栏开关在侧栏顶部右端，收起后在 `≡` 右边；左下角的胶囊只剩大纲、源码和设置，开合时不动。正文宽度不变时 180 毫秒滑到新位置，要重新折行或减少动态效果时直接换位。两栏都打开时都留着，正文变窄。在 Windows 11 打包应用里逐帧截图核对：滑动途中每 16 毫秒左右一帧，没有先闪到终点的帧 |
 | 文件夹的菜单 | 文件夹名字旁的五枚图标收成 `+` 和 `⋯`，`⋯` 与名字上的右键菜单是同一个，加入「打开…」「退出文件夹」「显示非 Markdown 文件」。`list-filter.svg` 不再使用，已删除，共 61 个图标 |
-| 侧栏提示 | NSH 0.10.1 把嵌套元素的提示一起显示（上游 [#7086](https://github.com/longbridge/nsh/issues/7086) 已修复，还没有稳定版）；文稿行自己不再带提示，只有图标和名字显示路径 |
+| 侧栏提示 | NSH 0.10.1 把嵌套元素的提示一起显示（上游 [#7086](https://github.com/longbridge/nsh/pull/7086) 已修复，还没有稳定版）；文稿行自己不再带提示，只有图标和名字显示路径 |
 | macOS 回到正文 | 带 front matter 的文稿从源码视图回来时，焦点等排版之后再给；之前 AppKit 会拒绝，接着输入的字丢失 |
 | Linux 窗口圆角（[#2](https://github.com/DejavuMoe/TypeDown/issues/2)） | `scripts/linux-ime.c` 加一条优先级更高的样式，圆角外不再铺主题底色。在 Debian 13 容器（X11、picom）里用打包应用核对过四角外的像素；真实桌面没有验证 |
 | 胶囊 | 左下角的工具和右下角的字数是始终可见的磨砂玻璃：细边、阴影和高光不随指针出现 |
@@ -296,7 +296,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 ## 接下来的版本
 
-要做的事都在 GitHub 的 issue 里，由[里程碑](https://github.com/DejavuMoe/TypeDown/milestones)排期：一个版本一个里程碑，还没有定下版本的放在「以后」，开工前再决定放进哪一版。这份文件只记方向和已经完成的内容，不再列待办。
+要做的事都在 GitHub 的 issue 里，由[里程碑](https://github.com/DejavuMoe/TypeDown/milestones)排期：一个版本一个里程碑，还没有定下版本的放在 `Backlog`，开工前再决定放进哪一版。绕开的 NSH 问题带 [`upstream`](https://github.com/DejavuMoe/TypeDown/labels/upstream) 标签，各记一条。这份文件只记方向和已经完成的内容，不再列待办。
 
 每版的版本号只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的四种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
 
