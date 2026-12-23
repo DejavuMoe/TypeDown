@@ -115,7 +115,7 @@ mise run bench      # 发布模式下的十万词编辑与写作基准
 mise run build      # 打包当前平台并检查最终权限
 ```
 
-请在目标系统上构建。CI 在 `macos-15`、`windows-2025` 和 `ubuntu-24.04` 上并行跑 `check`、`native`、`bench` 和 `package` 四条通道，推送 `v*` 标签后发布归档、校验和与带签名的更新清单，并更新官网。项目约束见 [AGENTS.md](AGENTS.md)。
+请在目标系统上构建。CI 在 `macos-15`、`windows-2025` 和 `ubuntu-24.04` 上并行跑 `native`、`bench` 和 `package` 三条通道，`check` 只在 Linux 上跑一次，推送 `v*` 标签后发布归档、校验和与带签名的更新清单，并更新官网。项目约束见 [AGENTS.md](AGENTS.md)。
 
 ## 路线图与致谢
 
