@@ -275,6 +275,11 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
     try { props.updateAttributes({ [o.attr]: next }) } catch { /* The node is gone. */ } }
   effect(() => { draft(); if (!untracked(open)) return; clearTimeout(timer)
     timer = setTimeout(() => unmounted || keep(), LIVE_DELAY) })
+  // Undone, or changed in any other way than by what is typed here, the document has another source than the draft
+  // was read from or written to. An open card takes it over, or it would put back what was undone.
+  let known = value()
+  effect(() => { const now = value(), old = known; known = now
+    if (now !== old) untracked(() => { if (open() && clean(draft()) === clean(toDraft(old))) draft.set(toDraft(now)) }) })
   function begin() { if (open()) return; draft.set(toDraft(value())); caret = 0; opened = Date.now(); open.set(true) }
   function done(exit?: Exit) { if (!open()) return
     const pos = !unmounted && alive(props.editor) ? props.getPos() : null
