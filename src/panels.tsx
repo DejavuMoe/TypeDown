@@ -601,7 +601,7 @@ export function marked(text: string, query: string) { const needle = query.trim(
     </View>
     <If when={!large && c.before !== c.after} else={<Text role="status" class={label + ' p-4'}>{note}</Text>}>
       <DiffView ref={ref => diff.set(ref)} class="flex-1" oldValue={c.before} newValue={c.after}
-        language="markdown" inline="wordAlt" layout={layout()} softWrap fontFamily={mono}
+        highlighting={false} inline="wordAlt" layout={layout()} softWrap fontFamily={mono}
         accessibilityLabel={t('逐行差异', 'Line changes')} />
     </If>
   </View>
