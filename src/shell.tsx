@@ -436,16 +436,20 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       const first = range.start.line, last = range.end.line, end = last >= starts.length - 1
       view.middle = starts[(first + last) >> 1] ?? 0
       reading(starts[end ? first + Math.floor((last - first) * 0.85) : Math.min(last, first + 2)]) }
-    // The marks of Markdown are quiet in the source and a heading's words bold: read again a moment after the
-    // text changed, and carried along with it by the editor until then. A plain text file has none.
-    const drawn = signal(tab.plain() ? [] : sourceMarks(view.text)); let redraw: ReturnType<typeof setTimeout>
+    // The source of a page is set as the page is, in its face, size and leading, and only its code in the code face.
+    // The marks of Markdown are quiet in it and a heading's words bold: read again a moment after the text changed,
+    // and carried along with it by the editor until then. A plain text file is all code and has no marks.
+    const plain = tab.plain(), read = signal(view.text), size = () => prefs().fontSize - (plain ? 2 : 0)
+    const drawn = computed(() => plain ? [] : sourceMarks(read(), { fontFamily: monoFont(), fontSize: size() - 2 }))
+    let redraw: ReturnType<typeof setTimeout>
     cleanup(() => clearTimeout(redraw))
     return <View class="flex-1 bg-background" onAuxClick={aside}>
       <Editor testID="source" decorations={drawn()}
         accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
-        language={tab.plain() ? basename(tab.path()) : "markdown"} lineNumbers={tab.plain()} folding={false} softWrap
+        language={plain ? basename(tab.path()) : "markdown"} lineNumbers={plain} folding={false} softWrap
         autoClose={false} tabSize={2} activeLine={false} indentGuides={false}
-        fontFamily={monoFont()} fontSize={prefs().fontSize - 2} lineHeight={Math.round(prefs().fontSize * 1.5)}
+        fontFamily={plain ? monoFont() : bodyFont()} fontSize={size()}
+        lineHeight={Math.round(prefs().fontSize * (plain ? 1.5 : prefs().lineHeight))}
         styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 72 } }}
         scrollBeyondLastLine={false} search={f.visible() ? f.search() : undefined}
         onSearchChange={e => f.report(e.result)} class="flex-1" onScroll={e => {
@@ -459,7 +463,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           const line = (next < 0 ? starts.length : next) - 1
           view.ref.revealPosition({ line, column: at - starts[line] }, true)
         }} onChange={({ value }) => { if (view.text === value) return; view.text = value; w.changed(tab, view)
-          if (!tab.plain()) { clearTimeout(redraw); redraw = setTimeout(() => drawn.set(sourceMarks(view.text)), 160) }
+          if (!plain) { clearTimeout(redraw); redraw = setTimeout(() => read.set(view.text), 160) }
         }} onSelectionChange={({ selections }) => {
           const head = selections.at(-1)?.head; if (tab.closed || view !== tab.view()) return
           view.selections = selections; moved = Date.now()

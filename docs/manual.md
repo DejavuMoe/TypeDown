@@ -196,7 +196,7 @@ Rich 和 Source 两种视图共享 668pt 光学居中的正文画布，左边的
 | `diagram.tsx` | 按需载入 pele 绘制 Mermaid 与 Pele，有上限的图表和公式缓存，以及图表和公式卡片 |
 | `math.ts` | TeX 公式的解析、排版和 SVG 输出 |
 | `highlight.ts` | 代码分词、配色和视口内着色 |
-| `source.ts` | 源码视图的 Markdown 着色：标记用次要墨色，标题用粗体 |
+| `source.ts` | 源码视图的 Markdown 着色：标记用次要墨色，标题用粗体，代码和表格用代码字体 |
 | `toc.tsx` | `[TOC]` 目录的画面和纯文本形式 |
 | `syntax.ts` | 行内语法展开：光标处的标记就地显出和收起，不进撤销历史 |
 | `commands.ts` | 命令、菜单内容、快捷键与自定义按键、斜杠命令、命令面板和错误文案 |

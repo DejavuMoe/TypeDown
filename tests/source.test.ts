@@ -27,3 +27,16 @@ test("columns count UTF-16 units, and a long file stays plain past the limits", 
   expect(sourceMarks("# a\n".repeat(MARK_LIMIT)).length).toBe(MARK_LIMIT);
   expect(sourceMarks("# a\n" + "x".repeat(SOURCE_LIMIT))).toEqual([]);
 });
+
+test("what the page sets in the code face is so in the source, with tables, and the rest is not", () => {
+  const set = (text: string) => { const lines = text.split("\n")
+    return sourceMarks(text, { fontFamily: "Mono", fontSize: 15 }).filter(mark => mark.fontFamily).map(mark => {
+      expect([mark.fontFamily, mark.fontSize, mark.class]).toEqual(["Mono", 15, undefined])
+      const { start, end } = mark.range
+      return start.line === end.line ? lines[start.line].slice(start.column, end.column) : `${start.line}-${end.line}` }) }
+  expect(set("---\na: 1\n---\n# 题\n正文 `x` 与 ``y`z``\n\n```ts\nlet a = `b`\n```\n字")).toEqual([
+    "0-2", "`x`", "``y`z``", "6-8"])
+  expect(set("| 名 | `n` |\n| :- | -: |\n| 甲 | 1 |\n\na | b\n字\n\n---\n")).toEqual(["0-2"])
+  expect(set("$$\na_1 * b_2 * c\n$$\n~~~\nopen")).toEqual(["0-4"])
+  expect(sourceMarks("$$\na *b* c\n$$").length).toBe(2)
+})

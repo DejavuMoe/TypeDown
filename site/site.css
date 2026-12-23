@@ -79,10 +79,10 @@ code { padding: 1.5px 5px; border-radius: 4px; background: var(--muted); font: .
 .chart { display: block; width: 100%; height: auto; margin: 26px 0 8px; font-size: 16px; } .wire { fill: none; stroke: var(--muted-foreground); stroke-width: 1.4; } .tip { fill: var(--muted-foreground); } .shape { fill: var(--muted); stroke: var(--border); stroke-width: 1.5; } .word { fill: var(--foreground); text-anchor: middle; } .small { font-size: 14px; }
 .typed { display: none; margin: 0; white-space: pre-wrap; font: inherit; }
 
-/* The source: the same characters, all of them showing. */
-.source-on .page { font: 15px/1.7 var(--mono); } .source-on .sheet > div { min-height: 1.7em; margin: 0 0 1.7em; padding: 0; border: 0; color: inherit; font: inherit; } .source-on .sheet > div::before, .source-on .sheet > .done::after { content: none; }
-.source-on .sheet > .task + .task, .source-on .sheet > .item + .item, .source-on .sheet > .quote + .quote { margin-top: -1.7em; }
-.source-on .m, .source-on .run.open > .m { font-size: 1em; opacity: 1; color: var(--primary); } .source-on .sheet > :is(.h1, .h2, .h3) { font-weight: 700; } .source-on .sheet code { padding: 0; background: none; font: inherit; } .source-on .sheet :is(mark, em) { background: none; font-style: normal; }
+/* The source: the same characters in the same type, all of them showing; code stays in its own face. */
+.source-on .sheet > div { min-height: 1.72em; margin: 0 0 1.72em; padding: 0; border: 0; color: inherit; font: inherit; } .source-on .sheet > div::before, .source-on .sheet > .done::after { content: none; }
+.source-on .sheet > .task + .task, .source-on .sheet > .item + .item, .source-on .sheet > .quote + .quote { margin-top: -1.72em; }
+.source-on .m, .source-on .run.open > .m { font-size: 1em; opacity: 1; color: var(--muted-foreground); } .source-on .sheet > :is(.h1, .h2, .h3) { font-weight: 700; } .source-on .sheet code { padding: 0; background: none; } .source-on .typed span { font-family: var(--mono); font-size: .88em; } .source-on .sheet :is(mark, em) { background: none; font-style: normal; }
 .source-on .set { display: none; } .source-on .typed { display: block; }
 
 .dock, .count { position: absolute; z-index: 3; bottom: 12px; display: flex; height: 32px; align-items: center; border: 1px solid var(--border); border-radius: 16px; background: linear-gradient(#ffffff2e, #ffffff08), var(--popover-72); -webkit-backdrop-filter: blur(18px) saturate(1.7); backdrop-filter: blur(18px) saturate(1.7); box-shadow: 0 4px 14px #00000017, inset 0 1px 0 #ffffff33; color: var(--muted-foreground); transition: opacity .3s; }
@@ -115,7 +115,7 @@ footer { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 72px 0 44px; co
 
 @media (max-width: 760px) {
   .top, .part, footer { width: calc(100% - 40px); } .hero p { font-size: 16px; } .window { width: calc(100% - 24px); } .stage { --say: 128px; } .says div { padding-top: 20px; } .says h2 { font-size: 19px; } .says p { font-size: 14.5px; line-height: 1.6; }
-  .page { padding-inline: 20px; font-size: 16px; } .page .h1 { font-size: 27px; } .page .h2 { font-size: 22px; } .source-on .page { font-size: 13px; } .rest :is(th, td) { padding: 7px 10px; } .chart { font-size: 20px; } .chart .small { font-size: 17px; }
+  .page { padding-inline: 20px; font-size: 16px; } .page .h1 { font-size: 27px; } .page .h2 { font-size: 22px; } .rest :is(th, td) { padding: 7px 10px; } .chart { font-size: 20px; } .chart .small { font-size: 17px; }
   .files-on, .files-on.outline-on { grid-template-columns: 184px minmax(0, 1fr) 0; } .files-on .rail { display: none; } .side > div { width: 184px; } .files-on .switch { left: 148px; } .bar > span:last-child { gap: 18px; } .name { font-size: 13px; }
   .part { grid-template-columns: minmax(0, 1fr); padding-top: 60px; } .facts { grid-template-columns: 1fr; gap: 24px; }
 }
