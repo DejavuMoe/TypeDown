@@ -1,8 +1,8 @@
 import { expect, test } from 'nsh/test'
 import { createRichEditor, RichEditorPlugin, StarterKit, TableKit, undo, type EditorRef, type EditorSelection,
   type RichNodeJSON } from 'nsh/base'
-import { activeHeading, buildIndex, cancelReach, count, findMatches, gliding, highlightMatches, jumpTo, recount,
-  replaceMatches, restoreScroll, spaceCjk, type Tally } from '../src/analysis'
+import { activeHeading, buildIndex, cancelReach, count, findMatches, followCaret, gliding, highlightMatches, jumpTo,
+  recount, replaceMatches, restoreScroll, spaceCjk, type Tally } from '../src/analysis'
 import { createDocument } from '../src/markdown'
 
 const editorFor = (doc: RichNodeJSON) => createRichEditor({ doc,
@@ -186,6 +186,46 @@ test('returning from source brings an unmeasured paragraph back into view withou
   expect(view.shows(middle)).toBe(true)
   expect(view.shows(caret)).toBe(true)
   expect(view.selection).toMatchObject({ anchor: caret, head: caret })
+})
+
+test('a caret that a key took out of view is followed, and a page put elsewhere or scrolled is left there', async () => {
+  const rest = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+  const view = lazyView(Array(60).fill(40), Array(60).fill(12)), end = view.total - 1
+  const go = (pos: number, type = 'text') => {
+    (view.editor as { dispatch: (tr: unknown) => void }).dispatch({ selection: { type, anchor: pos, head: pos } })
+    followCaret(view.editor, view.ref, view.extent)
+  }
+  cancelReach()
+  await rest(110)
+  go(end)
+  for (let i = 0; i < 60 && !view.shows(end); i++) await rest(20)
+  expect(view.shows(end)).toBe(true)
+  // In view it is left where it is, and so is the page when all of it is selected.
+  await rest(200)
+  const moved = view.moves.length
+  go(end - 14)
+  await rest(250)
+  go(2, 'all')
+  await rest(250)
+  // Right after a jump, or a wheel, the page stays where that put it.
+  cancelReach()
+  go(2)
+  await rest(250)
+  expect(view.moves.length).toBe(moved)
+  // A place the view knows is brought in by as much as it takes.
+  go(24)
+  await rest(250)
+  expect(view.offset(24)).toBe(80)
+  expect(view.moves.length).toBe(moved + 1)
+  go(end)
+  await rest(250)
+  expect(view.shows(end)).toBe(true)
+  // A key and then the wheel: the wheel has it.
+  const last = view.moves.length
+  go(2)
+  cancelReach()
+  await rest(250)
+  expect(view.moves.length).toBe(last)
 })
 
 test('a jump reaches a block the view has not measured, however unevenly the document is laid out', async () => {
