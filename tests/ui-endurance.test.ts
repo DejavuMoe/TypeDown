@@ -2,8 +2,8 @@
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { readFile, writeFile } from 'fs/promises'
 import { join, resolve } from 'path'
-import { expect, open, test } from 'nsh/test'
-import { inFolder, openPath, solidPng, source } from './kit'
+import { expect, test } from 'nsh/test'
+import { inFolder, launch, openPath, solidPng, source } from './kit'
 
 test('themes, views, sidebars and documents change many times over while cards are edited, and nothing breaks', () =>
   inFolder(async root => {
@@ -12,8 +12,7 @@ test('themes, views, sidebars and documents change many times over while cards a
     await writeFile(join(root, 'pic.png'), solidPng(320, 180))
     for (const [i, name] of names.entries()) await writeFile(join(root, name), (await readFile(resolve(from[i]), 'utf8'))
       .replace(/src="(?:docs|resources)\/[^"]+"/g, 'src="pic.png"'))
-    const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
-      storage: { preferences: JSON.stringify({ remoteImages: false }) } })
+    const app = await launch({ storage: { preferences: JSON.stringify({ remoteImages: false }) } })
     for (const name of names) await openPath(app, join(root, name))
     await app.waitUntil(() => app.texts().includes('产品边界'))
     async function theme(id: string) {

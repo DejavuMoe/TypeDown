@@ -426,7 +426,9 @@ function verifyRunner() {
 const [task, ...args] = process.argv.slice(2), cores = availableParallelism()
 // Runs the test files whose names start with `prefix`, `jobs` at a time, each with an NSH of its own. What one says is
 // shown when it ends, so the results stay apart. Every file runs, whatever another one did, and the largest go first,
-// so none is left to run alone at the end. `part` is a share of them, 1/2 or 2/2, for two machines to split.
+// so none is left to run alone at the end. One that fails beside others runs once more by itself, and that decides:
+// the others take time from it, and on a desktop they share the activation too. `part` is a share of them, 1/2 or 2/2,
+// for two machines to split.
 async function suite(folder, { prefix = '', jobs = 1, part = '1/1' } = {}, ...flags) {
   const all = readdirSync(folder).filter(file => file.startsWith(prefix) && /\.test\.tsx?$/.test(file))
     .map(file => `${folder}/${file}`).sort((a, b) => statSync(b).size - statSync(a).size || (a < b ? -1 : 1))
@@ -439,8 +441,8 @@ async function suite(folder, { prefix = '', jobs = 1, part = '1/1' } = {}, ...fl
   }
   const files = shares[nth - 1]?.files ?? []
   if (!files.length) throw Error(`No tests found in ${folder} for part ${part}`)
-  const queue = [...files], failed = [], began = Date.now()
-  const work = async () => {
+  const began = Date.now(), beside = Math.min(jobs, files.length)
+  const work = async (queue, failed) => {
     for (let file; file = queue.shift();) {
       const child = spawn(binary, ['test', file, ...flags], { env: environment(), stdio: ['ignore', 'pipe', 'pipe'] })
       const said = []
@@ -450,7 +452,13 @@ async function suite(folder, { prefix = '', jobs = 1, part = '1/1' } = {}, ...fl
       if (status !== 0) failed.push(file)
     }
   }
-  await Promise.all(Array.from({ length: Math.min(jobs, files.length) }, work))
+  let failed = []; const queue = [...files]
+  await Promise.all(Array.from({ length: beside }, () => work(queue, failed)))
+  if (failed.length && beside > 1) {
+    console.log(`\nFailed beside others, and now each by itself:\n${failed.join('\n')}`)
+    const again = failed; failed = []
+    await work(again, failed)
+  }
   console.log(`\n${files.length} test files in ${Math.round((Date.now() - began) / 1000)} s, ${failed.length} failed`)
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
 }

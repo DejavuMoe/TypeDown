@@ -1,7 +1,8 @@
 import { command, insertContentAt, insertText, setNodeAttribute, setTextSelection, undo } from "nsh/base";
-import { expect, open, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { buildIndex, findMatches } from "../src/analysis";
 import { createDocument } from "../src/markdown";
+import { launch } from "./kit";
 
 // The original source-fidelity cases now also preserve the final newline.
 const examples = [
@@ -279,7 +280,7 @@ test("a table of contents keeps its line as written, and one typed is made with 
   // The titles it repeats are no words of the document's, and it is a heading of none.
   const plain = buildIndex(createDocument(source.replace("  [toc]  \r\n\r\n", "")).editor), own = buildIndex(createDocument(source).editor);
   expect([own.words, own.characters, own.headings.length]).toEqual([plain.words, plain.characters, 2]);
-  const app = await open("../App.tsx", { platform: "macos", reducedMotion: true });
+  const app = await launch({ platform: "macos", reducedMotion: true });
   await app.type("id:rich", "[toc]");
   expect(app.shows("id:toc")).toBe(false);
   await app.keyboard.press("enter");
@@ -375,7 +376,7 @@ test("hard breaks stay in pipe tables while inline code retains literal HTML", (
 });
 
 test("pasting extended Markdown into the native editor round trips through source view", async () => {
-  const app = await open("../App.tsx", { platform: "macos", reducedMotion: true });
+  const app = await launch({ platform: "macos", reducedMotion: true });
   const raw = "---\ntitle: Water\n---\n\n[ToC]\n\nH~2~O x^2^ ==note== $a_1 * b_2 \\pi$ [^Foo]\n\n[^Foo]: **literal**\n\n$$\nx^2\n$$\n";
   // Source view keeps the BOM separately from its editable text.
   await app.paste("id:rich", { text: "\ufeff" + raw });
@@ -436,7 +437,7 @@ test("literal private-use text cannot collide with extension placeholders", () =
 });
 
 test("typing literal math and footnotes preserves asterisks alongside native Markdown shortcuts", async () => {
-  const app = await open("../App.tsx", { platform: "linux", reducedMotion: true });
+  const app = await launch({ platform: "linux", reducedMotion: true });
   const raw = "A $x_1 * y * z^2 + \\pi + \\$5 + **b**$ [^A_b*c*] **bold** H~2~O x^2^ ~~old~~ ==yes==";
   await app.type("id:rich", raw);
   // The formula turns as its dollar closes it, though the typing goes on at once.
@@ -462,7 +463,7 @@ test("fenced Markdown examples are distinct from footnote definitions", () => {
 });
 
 test("prices allow ordinary emphasis while spaced math keeps its delimiters", async () => {
-  const app = await open("../App.tsx", { platform: "linux", reducedMotion: true });
+  const app = await launch({ platform: "linux", reducedMotion: true });
   const raw = "Only $5 **or** $10. $ x *v* + y $";
   await app.type("id:rich", raw);
   await app.keyboard.press("mod+/");
@@ -490,7 +491,7 @@ test("prices allow ordinary emphasis while spaced math keeps its delimiters", as
 });
 
 test("pasting plain paragraphs retains blank lines and the final caret", async () => {
-  const app = await open("../App.tsx", { platform: "linux", reducedMotion: true });
+  const app = await launch({ platform: "linux", reducedMotion: true });
   const raw = "Lake\n\nLake and Lake\n\n\nSea";
   await app.paste("id:rich", { text: raw });
   await app.type("id:rich", "!");

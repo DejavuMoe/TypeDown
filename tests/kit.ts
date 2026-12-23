@@ -38,8 +38,8 @@ export async function inFolder(...[first, second]: [Body] | [Record<string, stri
 // Without --target this requests the simulated desktop. A native --target
 // uses its own OS, regardless of the desktop platform chosen here.
 // The window opens once its chrome is known, a moment after the app starts, so a test waits for the shell first.
-export async function launch() {
-  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN' })
+export async function launch(options: Parameters<typeof open>[1] = {}) {
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN', ...options })
   await app.waitFor('id:shell')
   return app
 }
@@ -58,6 +58,13 @@ export async function menu(app: App, group: string, id: string) {
   await app.waitFor('id:paper-menu')
   await app.waitFor('id:menu-tab-' + group)
   await app.press('id:menu-tab-' + group)
+  await app.waitFor('id:menu-' + id)
+  await app.press('id:menu-' + id)
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+}
+// Presses a row of the menu behind the ⋯ of the open folder.
+export async function folderMenu(app: App, id: string) {
+  await app.press('id:folder-menu')
   await app.waitFor('id:menu-' + id)
   await app.press('id:menu-' + id)
   await app.waitFor('id:paper-menu', { state: 'gone' })

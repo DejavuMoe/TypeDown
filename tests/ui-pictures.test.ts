@@ -57,8 +57,7 @@ test('a centered header of HTML puts its icon in the middle of the card', () => 
 
 test('a picture from the web loads only while Preferences allow it, and a blocked one is a badge with its address',
   async () => {
-  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
-    storage: { preferences: JSON.stringify({ remoteImages: false }) } })
+  const app = await launch({ storage: { preferences: JSON.stringify({ remoteImages: false }) } })
   const url = 'https://example.invalid/hill.webp'
   // Headless, the picture fails as a device would report it; a native host asks the web, which never answers.
   const stubbed = await taken(app.failImages('https://example.invalid/*'))
@@ -84,8 +83,7 @@ test('a picture from the web loads only while Preferences allow it, and a blocke
 }, 30000)
 
 test('a press on a picture shows its Markdown on a card to type over, and nothing on the page moves', async () => {
-  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
-    storage: { preferences: JSON.stringify({ remoteImages: false }) } })
+  const app = await launch({ storage: { preferences: JSON.stringify({ remoteImages: false }) } })
   const url = 'https://example.invalid/hill.webp'
   await app.paste('id:rich', { text: `前文\n\n![山](${url})\n\n后文` })
   await app.waitFor('id:picture-badge')
