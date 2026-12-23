@@ -132,9 +132,9 @@ function leanRunner(env) {
   return kept
 }
 
-// The Linux runner does two things of its own as it starts (scripts/linux-start.c says which and why). NSH links it from
+// The Linux runner does three things of its own (scripts/linux-start.c says which and why). NSH links it from
 // the objects of its link kit; one more object and the linker's --wrap add them.
-const wrapped = '"--wrap=gtk_widget_add_controller"'
+const wrapped = ['gtk_widget_add_controller', 'gtk_style_context_add_provider'].map(name => `"--wrap=${name}"`)
 const START = 'typedown: linked with linux-start.c'
 function linuxStart() {
   // The store Nix keeps NSH in is read-only: the kit is added to in a copy, which NSH is told to take.
@@ -155,7 +155,7 @@ function linuxStart() {
   if (built.status !== 0) throw built.error ?? Error(`${compiler} did not compile ${source}`)
   const own = /^"(?:--wrap=gtk_\w+|.*linux-(?:ime|start)\.o)"$/
   const lines = readFileSync(kit, 'utf8').split('\n').filter(line => line && !own.test(line))
-  writeFileSync(kit, [...lines, wrapped, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
+  writeFileSync(kit, [...lines, ...wrapped, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
 }
 function verifyLinux() {
   if (!readFileSync(resolve('dist/linux/TypeDown/TypeDown')).includes(START))
