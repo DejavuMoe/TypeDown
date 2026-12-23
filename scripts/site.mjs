@@ -171,7 +171,8 @@ ${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="
 <div class="side" aria-hidden="true"><div><p>${say.openFiles}${icon('plus')}</p><ul>${[say.file, ...say.fileMore].map((name, i) => `<li${i ? '' : ' class="on"'}>${icon('file-text')}<span>${name}</span></li>`).join('')}</ul></div></div>
 <div class="paper"><div class="page">
 <div class="sheet" role="textbox" aria-multiline="true" aria-label="${say.window}" spellcheck="false" autocapitalize="off">${say.doc.map(one => { const { kind, html } = line(one); return `<div class="${kind}">${html}</div>` }).join('')}</div>
-<div class="rest"><div class="set">${set}</div><pre class="typed" aria-hidden="true">${escape(typed)}</pre></div>
+<div class="rest"><div class="set">${set}</div><pre class="typed" aria-hidden="true">${typed.split('\n\n').map(part =>
+  /^[$|`]/.test(part) ? `<span>${escape(part)}</span>` : escape(part)).join('\n\n')}</pre></div>
 </div></div>
 <div class="rail" aria-hidden="true"><ul></ul></div>
 <div class="switch">${tool('files', 'sidebar', say.toolFiles)}</div>
