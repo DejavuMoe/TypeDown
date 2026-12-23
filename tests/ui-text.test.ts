@@ -37,19 +37,41 @@ test('editing shortcuts produce Markdown and survive switching documents', async
   expect(app.texts().includes('Second')).toBe(true)
 })
 
+test('returning from unchanged source keeps the keyboard and caret in an open file', async () =>
+  inFolder(async root => {
+    const path = join(root, '湖.md'), text = 'Lake\n\n## 北岸'
+    await writeFile(path, text)
+    const app = await launch()
+    await openPath(app, path)
+    await app.waitFor('id:heading-0')
+    await app.keyboard.press('right')
+    expect(await source(app)).toBe(text)
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:rich')
+    expect(app.shows('id:dirty')).toBe(false)
+    // A targeted type would give the editor focus even if the shortcut had lost it.
+    await app.keyboard.press('x')
+    expect(await source(app)).toBe('Lxake\n\n## 北岸')
+  }), 15000)
+
 test('caret follows duplicate lines through source, documents and rich mode', async () => {
   const app = await launch()
   await app.paste('id:rich', { text: '# 北岸\n\nSummer\n\nSummer' })
   await app.keyboard.press('left')
-  await app.keyboard.press('mod+/')
-  await app.type('id:source', 'A')
+  // Typing by id would focus the source editor even if the switch left the keyboard elsewhere.
+  await source(app)
+  await app.keyboard.press('a')
+  await app.waitUntil(() => app.value('id:source') === '# 北岸\n\nSummer\n\nSummear')
   await app.keyboard.press('mod+n')
+  await app.waitFor('id:rich')
   await app.keyboard.press('ctrl+shift+tab')
-  await app.waitUntil(() => app.shows('id:source'))
-  await app.type('id:source', 'B')
+  await app.waitFor('id:source')
+  await app.keyboard.press('b')
+  await app.waitUntil(() => app.value('id:source') === '# 北岸\n\nSummer\n\nSummeabr')
   await app.keyboard.press('mod+/')
-  await app.type('id:rich', 'C')
-  expect(await source(app)).toBe('# 北岸\n\nSummer\n\nSummeABCr')
+  await app.waitFor('id:rich')
+  await app.keyboard.press('c')
+  expect(await source(app)).toBe('# 北岸\n\nSummer\n\nSummeabcr')
 }, 15000)
 
 test('typing Markdown directly formats a heading, emphasis and GFM tasks', async () => {

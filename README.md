@@ -18,7 +18,7 @@
 - **Pure native.** Windows, macOS and Linux draw the editor with system controls. No WebView, no DOM, no browser engine, no local server.
 - **Small.** The Windows `TypeDown.exe` is 30.3 MB (28.9 MiB); the portable ZIP is 12.4 MB.
 - **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.174 ms at P50 and 0.421 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
-- **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. `Ctrl+/` (`⌘/`) shows the source and back.
+- **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. Press `Ctrl+/` (`⌘/`) to switch between the document and its Markdown source and keep typing where you left off.
 - **Lossless Markdown.** What you did not edit is written back byte for byte: BOM, line endings, trailing whitespace, fences, lists, tables. Syntax it cannot parse losslessly stays as editable source.
 - **Private by default.** No account, telemetry, cloud sync or online fonts. The network is used for three things. Two can be switched off in *Preferences → General*: loading `http(s)` pictures and handing a link you Ctrl/⌘-click to your browser. The third is the update check, which asks nothing of the network until you press *Check for Updates* (or switch on *Check for Updates Automatically*, off by default). It reads only the release manifest, from the website or GitHub, accepts it only with a valid Ed25519 signature, and sends nothing about you. Switch the first two off and never check for updates for a strictly offline editor.
 

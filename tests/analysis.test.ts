@@ -2,7 +2,7 @@ import { expect, test } from 'nsh/test'
 import { createRichEditor, RichEditorPlugin, StarterKit, TableKit, undo, type EditorRef, type EditorSelection,
   type RichNodeJSON } from 'nsh/base'
 import { activeHeading, buildIndex, cancelReach, count, findMatches, gliding, highlightMatches, jumpTo, recount,
-  replaceMatches, spaceCjk, type Tally } from '../src/analysis'
+  replaceMatches, restoreScroll, spaceCjk, type Tally } from '../src/analysis'
 import { createDocument } from '../src/markdown'
 
 const editorFor = (doc: RichNodeJSON) => createRichEditor({ doc,
@@ -174,9 +174,20 @@ function lazyView(heights: number[], sizes: number[]) {
     tops()[block(pos)] >= top && tops()[block(pos)] < top + screen && (!top || top >= content() - screen))
   // How far below the top of the view a measured place stands.
   const offset = (pos: number) => known[block(pos)] ? tops()[block(pos)] - top : null
-  return { editor: editor as never, ref: ref as never, total, shows, moves, lands, offset,
+  return { editor: editor as never, ref: ref as never, total, shows, moves, lands, offset, get selection() { return selection },
     extent: () => ({ content: content(), height: screen, top }) }
 }
+test('returning from source brings an unmeasured paragraph back into view without moving the caret', async () => {
+  const view = lazyView(Array(300).fill(40), Array(300).fill(12)), middle = 2400, caret = middle + 15
+  jumpTo(view.editor, caret)
+  expect(view.offset(middle)).toBe(null)
+  restoreScroll(view.editor, view.ref, middle, view.extent)
+  for (let i = 0; i < 60 && !view.shows(middle); i++) await new Promise(resolve => setTimeout(resolve, 20))
+  expect(view.shows(middle)).toBe(true)
+  expect(view.shows(caret)).toBe(true)
+  expect(view.selection).toMatchObject({ anchor: caret, head: caret })
+})
+
 test('a jump reaches a block the view has not measured, however unevenly the document is laid out', async () => {
   const short = (n: number) => Array.from({ length: n }, () => [20, 6]), long = (n: number) =>
     Array.from({ length: n }, () => [900, 4000])

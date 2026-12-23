@@ -170,6 +170,11 @@ async function step(s: Seek) { const { editor, ref, pos, total } = s; watch = un
   // where it rests, while a heading of the outline is brought to its place whenever it can be.
   if (known && now && (held(s, known.y, now.top, now) || !smooth && rests(s, known.y, now.top, now.height))) return
   if (s.smooth) s.sent = known!.y, land(s); watch = setTimeout(() => step(s), s.wait)
+} // The paragraph in the middle of the source view may not have been laid out yet. Reach it without
+// changing the selection, which can be elsewhere in the document.
+export function restoreScroll(editor: Editor, ref: RichEditorRef, pos: number, extent: () => Extent | undefined) {
+  ref.scrollToPosition(pos, { block: 'center', animated: false })
+  if (!editor.coordsAtPos(pos)) reach(editor, ref, pos, extent, 'center', false, editor.selection.anchor)
 } // Puts the caret at a place and brings it into view, or, with `seen`, the place the reader was looking at.
 export function jumpTo(input: Editor | DocumentIndex, from: number, to = from, ref?: RichEditorRef | EditorRef,
   extent?: () => Extent | undefined, block?: 'start' | 'center', seen = from) {
