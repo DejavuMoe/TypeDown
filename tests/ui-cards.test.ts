@@ -1,7 +1,7 @@
 // What draws as a card in the page and opens for its source: diagrams, formulas, footnotes, front matter and HTML.
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { expect, test } from 'nsh/test'
-import { box, launch, once, source, taken, undo } from './kit'
+import { box, launch, source, taken, undo } from './kit'
 
 test('the ≡ menu inserts a diagram card open for its source, and Mod+Enter draws it', async () => {
   const app = await launch()
@@ -220,8 +220,10 @@ test('front matter is one field on a paper box, read and typed in alike, and sta
   const text = 'title: 札记\ndate: 2026-12-01\ntags: [a, b] # two'
   expect([app.value('id:frontmatter-input'), focused()]).toEqual([text, false])
   // The field that is read is the one typed in: a press puts the caret there, and no line moves.
-  const rest = look()
-  await app.press('id:frontmatter-input')
+  const rest = look(), field = box(app, 'frontmatter-input')
+  // Not where the typing below presses: a Mac's test host counts two presses at one place as a double click, however
+  // much happened between them, and the second then takes no focus (https://github.com/longbridge/nsh/issues/7593).
+  await app.press('id:frontmatter-input', { position: { x: field.width / 4, y: field.height / 2 } })
   await app.waitUntil(focused)
   expect(look()).toEqual(rest)
   expect(app.value('id:frontmatter-input')).toBe(text)
@@ -234,7 +236,7 @@ test('front matter is one field on a paper box, read and typed in alike, and sta
   expect(await source(app)).toBe(`${head}\n\nBody`)
   await app.keyboard.press('mod+/')
   await app.waitFor('id:frontmatter-input')
-  await once(() => app.type('id:frontmatter-input', '\nauthor: 我'))
+  await app.type('id:frontmatter-input', '\nauthor: 我')
   await app.waitUntil(focused)
   // Escape closes the field and keeps what was typed in the document. (A press on the text below does not take the
   // focus from the field on every test host, so the closing key is used here.)
