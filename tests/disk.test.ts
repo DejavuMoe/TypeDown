@@ -96,6 +96,11 @@ test("folder search reads nested Markdown files only, and finds lines whatever t
   const edited = new Map([[join(root, "a.md"), "unsaved\nneedle moved"], [join(root, "sub", "deep", "c.md"), "a new needle"]]);
   expect((await searchFolder(root, "needle", undefined, edited)).map(hit => [hit.line, hit.text])).toEqual(
     [[1, "needle moved"], [1, "…" + "长".repeat(40) + "NEEDLE" + "尾".repeat(114)], [0, "a new needle"]]);
+  // With a few lines of each note asked for, the last of them says how many the note has. Names are told apart.
+  const few = await searchFolder(root, "needle", undefined, undefined, 1);
+  expect(few.map(hit => [hit.line, hit.of])).toEqual([[2, 2], [1, undefined]]);
+  await writeFile(join(root, "sub", "deep", "The Needle.md"), "");
+  expect((await searchFolder(root, "needle")).names).toEqual([join(root, "sub", "deep", "The Needle.md")]);
   // A search nobody waits for any more ends at the next file.
   expect(await found("needle", () => false)).toEqual([]);
   for (const bad of ["relative", "//server/share"]) await expect(searchFolder(bad, "x")).rejects.toMatchObject({ code: "EINVAL" });

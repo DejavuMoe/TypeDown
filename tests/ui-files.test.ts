@@ -410,7 +410,7 @@ test('a row of the tree is as wide as the pane: a long name ends before the ⋯ 
 test('Quick Open narrows to the notes that hold the query, and Return on a typed path opens it, a folder of open notes too',
   async () => inFolder(async root => {
     for (const name of ['山湖.md', '周报.md', '月报.md']) await writeFile(join(root, name), '')
-    const app = await launch(), ask = 'label:搜索文件名，或输入完整路径'
+    const app = await launch(), ask = 'label:搜索文稿名和内容，或输入完整路径'
     // A note of the folder is open and recent. The folder is what was typed, and it is what Return opens.
     await openPath(app, join(root, '山湖.md'))
     await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '山湖.md')

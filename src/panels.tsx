@@ -1,11 +1,11 @@
-import { homedir } from 'os'; import { extname, isAbsolute, normalize } from 'path'
+import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } from 'path'
 import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotion, effect, keymap, signal, token,
   windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'; import { count } from './analysis'
 import { chrome, framed } from './chrome'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
-import { isMarkdownFile, nameOf, parentPath, searchFolder, type Hit } from './disk'
+import { isMarkdownFile, nameOf, parentPath, searchFolder, type Hits } from './disk'
 import { icons, type IconName } from './icons'; import { measure } from './pages'
 import { under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the word count capsule, the switches and the dots are round.
@@ -497,41 +497,60 @@ export function Stats() {
     <Check id="focus" label={named('focus')} on={w.focus()} change={() => run(w, 'focus')} />
     <Check id="typewriter" label={named('typewriter')} on={w.typewriter()} change={() => run(w, 'typewriter')} />
   </View> }; function Chooser() {
-  const kind = w.panel(), query = signal(''), hits = signal<Hit[] & { partial?: boolean }>([])
+  const kind = w.panel(), query = signal(''), hits = signal<Hits>([])
   const busy = signal(false); let request = 0, timer: ReturnType<typeof setTimeout> | undefined
   const typed = () => [normalize(query().trim().replace(/^~(?=[\\/]|$)/, homedir))].filter(isAbsolute)
   const listed = () => (w.folders().get(w.folder()) ?? []).filter(e => !e.directory).map(e => e.path)
+  const inside = (path: string) => w.folder() && under(path, w.folder()) ?
+    path.slice(w.folder().length).replace(/^[\\/]/, '') : path
+  // A folder in the open one is written from that one's name on, and any other in full.
+  const at = (path: string) => inside(path) === path ? path : join(nameOf(w.folder()), inside(path))
+  // Lines of notes, under the note each is in. Quick Open keeps a few of each note and says how many there are.
+  const lines = () => { const totals = new Map(hits().filter(h => h.of).map(h => [h.path, h.of]))
+    return [...hits().map((h, i) => ({ id: 'hit:' + i, label: h.line + 1 + '  ' + h.text, group: inside(h.path) +
+      (totals.has(h.path) ? t(`　共 ${totals.get(h.path)} 行`, `  ${totals.get(h.path)} lines`) : '') })),
+    ...(hits().partial ? [{ id: 'partial', label: t('搜索已达上限，仅显示部分结果',
+      'The search reached its limits. These are partial results.'), disabled: true }] : [])] }
+  // A name or a path answers a query when it holds each of its words.
+  const holds = (...texts: string[]) => { const text = texts.join('\n').toLowerCase()
+    return query().toLowerCase().split(/\s+/).every(word => text.includes(word)) }
   const items = () => kind === 'commands' ? palette(w) : kind === 'versions' ?
     w.versions().map(v => ({ id: v.id, label: new Date(v.updatedAt).toLocaleString() })) : kind === 'search' ?
-    [...hits().map((h, i) => ({ id: String(i), label: h.line + 1 + '  ' + h.text,
-      group: h.path.slice(w.folder().length).replace(/^[\\/]/, '') })), ...(hits().partial ? [{ id: 'partial',
-      label: t('搜索已达上限，仅显示部分结果', 'The search reached its limits. These are partial results.'),
-      disabled: true }] : [])] :
-    // A typed path is the one row, so Return opens it and not a recent note under it. Any other query narrows
-    // the documents open in the window and the notes to the names and paths that hold it, the open ones first.
-    [...(typed().length ? [] : w.tabs().map(doc => ({ id: 'doc:' + doc.id, label: doc.title(),
-      keywords: [doc.path()], group: t('已打开文稿', 'Open Documents') }))),
-    ...[...new Set(typed().length ? typed() : [...w.recent(), ...listed()])].filter(path => typed().length ||
+    lines() : typed().length ?
+    // A typed path is the one row, so Return opens it and not a recent note under it.
+    typed().map(path => ({ id: path, label: nameOf(path), group: parentPath(path) })) :
+    // Any other query narrows the documents open in the window and the notes, wherever they are in the folder, to
+    // the names and paths that hold it, the open ones first, and the lines that hold it come after them.
+    [...w.tabs().filter(doc => holds(doc.title(), inside(doc.path()))).map(doc => ({ id: 'doc:' + doc.id,
+      label: doc.title(), group: t('已打开文稿', 'Open Documents') })),
+    ...[...new Set([...w.recent(), ...listed(), ...hits().names ?? []])].filter(path => holds(inside(path)) &&
       !w.tabs().some(doc => doc.path() === path)).map(path => ({ id: path, label: nameOf(path),
-      keywords: typed().length ? [path, query()] : [path], group: parentPath(path) }))]
+      group: at(parentPath(path)) })), ...lines()]
+  const found = (id: string) => id.startsWith('hit:') ? hits()[+id.slice(4)] : undefined
   const ask = kind === 'commands' ? t('搜索命令', 'Search commands') : kind === 'versions' ?
     t('选择要比较的版本', 'Choose a version to compare') : kind === 'search' ?
     t('在文件夹的 Markdown 文稿中查找', 'Find in the folder’s Markdown files') :
+    w.folder() ? t('搜索文稿名和内容，或输入完整路径', 'Search names and text, or enter a full path') :
     t('搜索文件名，或输入完整路径', 'Search by name, or enter a full path'); function search(text: string) {
-    const id = ++request
-    query.set(text); clearTimeout(timer); if (kind !== 'search') return
-    busy.set(!!text.trim()); timer = setTimeout(() => w.invoke(async () => {
+    const id = ++request, word = text.trim(), quick = kind === 'open'
+    query.set(text); clearTimeout(timer); if (kind !== 'search' && (!quick || !w.folder())) return
+    // One letter is in every note: Quick Open looks for it in names alone, and a character of Chinese is a word.
+    if (!word || quick && (typed().length || /^[\x00-\x7f]$/.test(word))) {
+      hits.set([]); busy.set(false); return }
+    busy.set(true); timer = setTimeout(() => w.invoke(async () => {
       const edited = w.tabs().filter(tab => tab.dirty() && tab.path())
         .map(tab => [tab.path(), tab.snapshot()] as const)
-      const found = await searchFolder(w.folder(), text.trim(), () => id === request, new Map(edited))
-      if (id === request) batch(() => { hits.set(found); busy.set(false) }) }), 200)
+      const lines = await searchFolder(w.folder(), word, () => id === request, new Map(edited),
+        quick ? 3 : undefined)
+      if (id === request) batch(() => { hits.set(lines); busy.set(false) }) }), 200)
   } cleanup(() => { request++; clearTimeout(timer) }); function choose(id: string) {
-    const version = w.versions().find(v => v.id === id), hit = hits()[+id]
+    const version = w.versions().find(v => v.id === id), hit = found(id)
     if (kind === 'versions') return w.invoke(() => w.compare(version)); w.showPanel(null)
     if (kind === 'commands') return run(w, id); const doc = w.tabs().find(tab => 'doc:' + tab.id === id)
     if (kind === 'open' && doc) return w.activate(doc)
-    w.invoke(() => kind === 'search' ? w.reveal(hit, query().trim()) : w.open(id))
-  }; return <Command testID="chooser" autoFocus items={items()} filterable={kind !== 'search'} loading={busy()}
+    w.invoke(() => hit ? w.reveal(hit, query().trim()) : w.open(id))
+  }; return <Command testID="chooser" autoFocus items={items()} loading={busy()}
+    filterable={kind === 'commands' || kind === 'versions'}
     onSelect={({ id }) => choose(id)} onQueryChange={e => search(e.query)} onCancel={() => w.showPanel(null)}
     placeholder={ask} searchAccessibilityLabel={ask} searchClass={field + ' h-9 text-[15px]'} class="max-h-[420px]"
     listClass="pt-2" groupClass="px-2 pt-2 pb-1 text-[11px] text-muted-foreground"
@@ -539,14 +558,14 @@ export function Stats() {
     empty={<Text class="p-4 text-[13px] text-muted-foreground">{kind === 'versions' ?
       t('保存后将在这里列出本地版本。', 'Saved versions are listed here.') : kind === 'search' && !query().trim() ?
       t('查找范围：', 'Looking in ') + w.folder() : t('没有匹配项', 'No matches')}</Text>}
-    renderItem={e => { const hit = kind === 'search' ? hits()[+e.id] : undefined
+    renderItem={e => { const hit = found(e.id)
       return <View class="flex-1 flex-row items-center gap-2">
         <If when={hit} else={<View class="flex-1 flex-row items-center gap-2">
           <Text class={label + ' shrink line-clamp-1'}>{e.label}</Text>
           <If when={e.checked}><Image src={icons.check} class="size-3.5 tint-foreground" /></If></View>}>
           <Text class="w-9 text-right text-[11px] tabular-nums text-muted-foreground" style={{ fontFamily: mono }}>
             {String((hit?.line ?? 0) + 1)}</Text>
-          <Text testID={`hit-${e.id}`} class={label + ' flex-1 line-clamp-1'}>{marked(hit?.text ?? '', query())
+          <Text testID={e.id.replace(':', '-')} class={label + ' flex-1 line-clamp-1'}>{marked(hit?.text ?? '', query())
             .map(([text, on]) => on ? <Text class="rounded-sm bg-amber-400/35 font-semibold text-foreground">
               {text}</Text> : text)}</Text>
         </If>
