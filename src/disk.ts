@@ -8,7 +8,9 @@ export const nameOf = (path: string) => dirname(path) === path ? path : basename
 export type Stamp = { size: number; mtimeMs: number; digest: string }
 export type Version = { id: string; updatedAt: number }
 export type Entry = { path: string; name: string; directory: boolean }
-export type Hit = { path: string; line: number; text: string }; export type Place = { id: string; path: string }
+// `of` is on the last line kept of a note that has more of them: how many there are.
+export type Hit = { path: string; line: number; text: string; of?: number }
+export type Hits = Hit[] & { partial?: boolean; names?: string[] }; export type Place = { id: string; path: string }
 // A draft that was never saved may carry the name its writer gave it, offered when it is first saved.
 type Draft = { id: string; path: string; source: string; stamp?: Stamp; name?: string }; type Coded = { code?: string }
 const utf8 = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), max = 8 << 20
@@ -240,23 +242,27 @@ export async function collectMarkdown(root: string, open = new Map<string, strin
       if (bytes > budget) found.partial = true; else { budget -= bytes; found.push({ path, text: text! }) }
     }; return Object.assign(found, { partial: found.partial || queue.length > 0 })
 }
+// The lines of the notes under `root` that hold the query, at most `each` of one note, and the notes whose names do.
 export async function searchFolder(root: string, query: string, alive = () => true,
-  open = new Map<string, string>()) {
-  const hits: Hit[] & { partial?: boolean } = [], queue: [string, number][] = [[check(root), 0]]
+  open = new Map<string, string>(), each = 200) {
+  const names: string[] = [], hits: Hits = Object.assign([], { names }), queue: [string, number][] = [[check(root), 0]]
   const needle = query.toLowerCase(); let folders = 0, files = 0, budget = 32 << 20
   if (!needle.trim() || query.length > 256) return hits; while (queue.length && folders++ < 128) {
     const [dir, depth] = queue.shift()!, list = await listFolder(dir).catch((): Entry[] => [])
-    hits.partial ||= list.length >= 1000; for (const { path, directory } of list) {
+    hits.partial ||= list.length >= 1000; for (const { path, name, directory } of list) {
+      if (!directory && names.length < 50 && name.toLowerCase().includes(needle)) names.push(path)
       const size = directory ? 0 : (await lstat(path).catch(() => null))?.size ?? Infinity
       if (!alive() || hits.length >= 200 || files >= 512) return Object.assign(hits, { partial: true })
       if (directory && depth < 11) queue.push([path, depth + 1])
       else hits.partial ||= directory || size > 2 << 20 || size > budget
       if (directory || size > 2 << 20 || size > budget) continue
       const text = open.get(path) ?? await readFile(path).then(decode).catch(() => ''); files++
-      budget -= size; if (text.toLowerCase().includes(needle)) text.split(/\r\n?|\n/).forEach((line, i) => {
+      budget -= size; if (!text.toLowerCase().includes(needle)) continue
+      const before = hits.length; let all = 0; text.split(/\r\n?|\n/).forEach((line, i) => {
         const at = line.toLowerCase().indexOf(needle), from = at > 80 ? at - 40 : 0
-        if (at >= 0 && hits.length < 200)
+        if (at >= 0 && ++all <= each && hits.length < 200)
           hits.push({ path, line: i, text: (from ? '…' : '') + line.slice(from, from + 160).trim() }) })
+      if (all > each && hits.length > before) hits.at(-1)!.of = all
     } }; return Object.assign(hits, { partial: hits.partial || queue.length > 0 || hits.length >= 200 })
 }; const ascii = (bytes: Uint8Array, at: number, text: string) =>
   [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0))

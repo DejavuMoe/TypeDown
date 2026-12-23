@@ -1,6 +1,6 @@
 // Finding and replacing, in the document and in the folder.
 // `check` runs it on the simulated desktop and `native` on the system's own.
-import { writeFile } from 'fs/promises'
+import { mkdir, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { expect, test } from 'nsh/test'
 import { inFolder, launch, openPath, source } from './kit'
@@ -165,4 +165,34 @@ test('finding in the folder lists each line with the words found marked, and a p
     await app.wait(300)
     await app.keyboard.press('x')
     expect((await source(app))?.includes('湖面上有雾 x on the lake')).toBe(true)
+  }), 30000)
+
+test('Quick Open finds a note by its name anywhere in the folder, and by its words, and goes to them', () =>
+  inFolder(async root => {
+    await mkdir(join(root, '旧', '笔记'), { recursive: true })
+    await writeFile(join(root, '旧', '笔记', '雾.md'), '# 山\n\n空')
+    await writeFile(join(root, '湖.md'), `# 湖\n\n${'雾一\n\n'.repeat(5)}湖面有雾 Mist`)
+    const app = await launch(), ask = 'label:搜索文稿名和内容，或输入完整路径'
+    await openPath(app, root)
+    await app.waitFor('id:file-湖.md')
+    await app.keyboard.press('mod+p')
+    await app.waitFor('id:chooser')
+    await app.type(ask, '雾')
+    // The note of that name comes first, though nobody opened its folder. Of the other, three lines of six show.
+    await app.waitFor('id:hit-2')
+    expect([app.texts().includes('雾.md'), app.shows('id:hit-3')]).toEqual([true, false])
+    expect(app.texts().some(text => text.includes('湖.md') && text.includes('共 6 行'))).toBe(true)
+    await app.keyboard.press('enter')
+    await app.waitFor('id:panel', { state: 'gone' })
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '雾.md')
+    await app.keyboard.press('mod+p')
+    await app.waitFor('id:chooser')
+    await app.type(ask, 'mist')
+    await app.waitFor('id:hit-0')
+    await app.keyboard.press('enter')
+    await app.waitFor('id:panel', { state: 'gone' })
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '湖.md')
+    await app.wait(300)
+    await app.keyboard.press('x')
+    expect((await source(app))?.includes('湖面有雾 x')).toBe(true)
   }), 30000)
