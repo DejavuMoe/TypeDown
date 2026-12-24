@@ -6,7 +6,7 @@ import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip,
 import { createCarry, homeOf } from './carry'; import { chrome, framed } from './chrome'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
 import { isMarkdownFile, listFolders, nameOf, parentPath, searchFolder, type Hits, type Place } from './disk'
-import { icons, type IconName } from './icons'; import { measure } from './pages'
+import { icons, type IconName } from './icons'; import { quick } from './motion'; import { measure } from './pages'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
@@ -590,8 +590,8 @@ export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPee
   }; return <Command testID="chooser" autoFocus items={items()} loading={busy()}
     filterable={kind === 'commands' || kind === 'versions'}
     onSelect={({ id }) => choose(id)} onQueryChange={e => search(e.query)} onCancel={() => w.showPanel(null)}
-    placeholder={ask} searchAccessibilityLabel={ask} searchClass={field + ' h-9 text-[15px]'} class="max-h-[420px]"
-    listClass="pt-2" groupClass="px-2 pt-2 pb-1 text-[11px] text-muted-foreground"
+    placeholder={ask} searchAccessibilityLabel={ask} searchClass={field + ' h-9 text-[15px]'}
+    style={{ maxHeight: tallest() - AROUND }} listClass="pt-2" groupClass="px-2 pt-2 pb-1 text-[11px] text-muted-foreground"
     itemClass="group h-8 cursor-pointer flex-row items-center gap-2 rounded-lg px-2 focus:bg-accent"
     empty={<Text class="p-4 text-[13px] text-muted-foreground">{kind === 'versions' ?
       t('保存后将在这里列出本地版本。', 'Saved versions are listed here.') : kind === 'search' && !query().trim() ?
@@ -671,10 +671,27 @@ function Mover() { const { path, directory } = w.placing()!, root = w.folder()
       <Text class="ml-auto shrink-0 text-[11.5px] text-muted-foreground line-clamp-1">{e.disabled ?
         t('现在的位置', 'Where it is') : named() ? within(e.id) : ''}</Text>
     </View>} />
-}; export function Panels() { const kind = w.panel(), wide = kind === 'compare'
+} // A card to choose from is as tall as what it lists, up to a limit, and stands where the tallest one would be in the
+// middle of the window. So the field at its top stays where it is while its text leaves fewer rows or finds more, and
+// only the lower edge follows.
+const AROUND = 18, tallest = () => Math.min(420 + AROUND, Math.floor(windowSize().height * 0.88))
+// New rows are given a guessed height and take their own a frame later, so the edge waits until they stand.
+function Growing(p: { children: JSX.Element }) { const tall = signal(0); let box: ViewRef | undefined, now = 0, frame = 0
+  const follow = () => { const was = tall(); if (now <= 0 || Math.abs(now - was) < 0.5) return
+    if (was) box?.animateLayout(quick); tall.set(now) }
+  cleanup(() => cancelAnimationFrame(frame))
+  return <View testID="panel-card" ref={node => { box = node }} class={card + ' overflow-hidden'}
+    style={tall() ? { height: tall() + 2 } : {}}>
+    <View class={'p-2 ' + (tall() ? 'absolute inset-x-0 top-0' : '')} onLayout={e => { now = e.bounds.size.height
+      cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { frame = requestAnimationFrame(follow) }) }}>
+      {p.children}</View>
+  </View>
+}
+export function Panels() { const kind = w.panel(), wide = kind === 'compare', plain = wide || kind === 'move'
   return <Dialog testID="panel" animation="fade" backdropClass="bg-black/20"
     onOpenChange={e => { if (!e.open) w.showPanel(null) }}
-    class={`${card} m-auto max-h-[88%] max-w-[94%] p-2 ${wide ? 'h-[88%] w-[880px]' : kind === 'move' ? 'w-[380px]' :
-      'w-[520px]'}`}>
-    {kind === 'move' ? <Mover /> : wide ? <Compare /> : <Chooser />}
+    class={plain ? `${card} m-auto max-h-[88%] max-w-[94%] p-2 ${wide ? 'h-[88%] w-[880px]' : 'w-[380px]'}` :
+      'mx-auto mb-auto w-[520px] max-w-[94%]'}
+    style={plain ? {} : { marginTop: Math.round((windowSize().height - tallest()) / 2) }}>
+    {kind === 'move' ? <Mover /> : wide ? <Compare /> : <Growing><Chooser /></Growing>}
   </Dialog> }

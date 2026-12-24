@@ -1,13 +1,12 @@
 import { AnimatedValue, effect, reduceMotion, signal, untracked } from 'nsh'
 import { titleBar } from 'nsh/desktop'
-import { chrome } from './chrome'; import { prefs } from './commands'
+import { chrome } from './chrome'; import { prefs } from './commands'; import { SPRING } from './motion'
 // The files at the left and the outline at the right open and close in one smooth motion, and the page, its name, the
 // find bar and the switch of the files move along at the same pace.
 // A press lays the window out once, for where all ends. What is seen on the way are shifts the system draws by itself,
 // with no layout and no script for a frame. All of them come from one value for each column, 0 while it is away and 1
 // while it is there. It rides a spring without overshoot, so a press on the way turns it round where it is, at its
 // speed. `off` is how far it still has to go: 0 at rest, whatever the widths are, so nothing is shifted then.
-const SPRING = { stiffness: 484, damping: 44, mass: 1 }
 function column() { const value = new AnimatedValue(1), aim = new AnimatedValue(1)
   return { value, aim, off: value.sub(aim), there: signal(true), turn: 0 } }
 const left = column(), right = column(), ink = new AnimatedValue(1)
