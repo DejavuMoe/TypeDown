@@ -11,11 +11,11 @@ import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, glid
   type DocumentIndex, type Extent, type Tally } from './analysis'
 import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
   type Target } from './commands'
-import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, importImage, isConflict,
-  isFolder, isMarkdownFile, isOpenable, isMissing, listFolder, listRecoveries, listVersions, moveVersions, openKinds,
-  parentPath, pickSave,
-  linkExisting, linkOf, pictureKinds, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameStamp,
-  saveFile, stashImage, uniqueId, writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
+import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, freeName, importImage, isConflict,
+  isFolder, isMarkdownFile, isMissing, isOpenable, isTaken, linkExisting, linkOf, listFolder, listRecoveries,
+  listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureKinds, readDocument,
+  readVersion, recordVersion, removeRecovery, renameEntry, sameStamp, saveFile, stashImage, uniqueId, writeRecovery,
+  type Entry, type Hit, type Stamp, type Version } from './disk'
 import { contextBundle, exportDocument, type Format } from './export'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
@@ -27,7 +27,7 @@ type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[];
   text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string; middle?: number
   tally?: Tally }
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
-type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'stats' | null
+type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'stats' | 'move' | null
 // The pages of Preferences, which take the window's place while they are open.
 export type Section = 'general' | 'appearance' | 'shortcuts' | 'about'
 // A `/` typed at the start of a line, with what follows it: the blocks it offers are being chosen from.
@@ -38,9 +38,12 @@ export type Slash = { query: string; from: number; to: number }
 // value the one chosen.
 export type Ask = { title: string; description?: string; primary: string; discard?: string; input?: string
   placeholder?: string; stem?: number; template?: TemplateId; act?: (value: string) => unknown }
-export type MenuState = { kind: 'main' | 'table' | 'file' | 'outline' | 'open'; at: ViewRef | Point | Bounds; target?: Target }
+export type MenuState = { kind: 'main' | 'table' | 'file' | 'outline' | 'open'; at: ViewRef | Point | Bounds
+  target?: Target }
 // A note or a folder being named in its row of the tree, before it exists, with the name it is offered.
 export type Naming = { dir: string; directory: boolean; name: string }
+// What is said for a moment at the foot of the page, and the one thing that can still be done about it.
+export type Toast = { text: string; warning: boolean; action?: { label: string; run: () => unknown } }
 // A link shown under the pointer, to be copied or opened, when it is not followed at once.
 export type Peek = { href: string; at?: Point }
 // Where the reader was before a jump: the caret, the text in the middle of the page and how long the document was.
@@ -207,6 +210,8 @@ const unescape = (text: string) => { try { return decodeURIComponent(text) } cat
 const slash = process.platform === 'windows' ? /^[\\/]/ : /^\//
 export function under(path: string, entry: string) { const base = entry.replace(/[\\/]$/, '')
   return path === entry || path.startsWith(base) && slash.test(path.slice(base.length)) }
+// Whether an entry can go into a folder: neither the one it is in, nor itself, nor one inside it.
+export const fits = (path: string, dir: string) => dir !== parentPath(path) && !under(dir, path)
 const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
   reveal: revealPath as (path: string) => Promise<unknown>, perform: (role: EditRole) => Menu.perform(role),
   copy: (text: string): Promise<string> => Clipboard.writeText(text),
@@ -223,7 +228,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   const focus = signal(false), settings = signal<Section | null>(null), peek = signal(false)
   const editing = signal(false), panel = signal<Panel>(null), recent = signal<string[]>([]), ready = signal(false)
   const slash = signal<Slash>(); let section: Section = 'general'
-  const toast = signal<{ text: string; warning: boolean }>(), versions = signal<Version[]>([])
+  const toast = signal<Toast>(), versions = signal<Version[]>([])
   const closed = signal<string[]>([]); const folder = signal(''), folders = signal(new Map<string, Entry[]>())
   const recentFolders = signal<string[]>([]), chosen = signal<string | null>(null), revealed = signal('')
   // The folders of the tree that stand open, which are open again the next time.
@@ -231,7 +236,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   const comparison = signal<{ before: string; after: string; label: string }>()
   const confirmDialog = signal<Ask>(), problem = signal(''), menuState = signal<MenuState>()
   // Why the disk refused the name typed in the tree, shown under the folder's name until it is typed again.
-  const naming = signal<Naming>(), namingProblem = signal(''), renaming = signal(false), linkPeek = signal<Peek>()
+  // `placing` is the entry a folder is being chosen for.
+  const placing = signal<Target>(), naming = signal<Naming>(), namingProblem = signal('')
+  const renaming = signal(false), linkPeek = signal<Peek>()
   const finder = createFinder(active, tab => changed(tab), () => { const at = here(); return () => leave(at) })
   // The places jumps were made from, the last one last, and those gone back from. A jump by the outline, a link, a
   // footnote, a table of contents or a search leaves one; typing, scrolling and changing documents leave none.
@@ -254,8 +261,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
   let rootRequest = 0, switchRequest = 0, compareRequest = 0, quitting = false, confirming = false
   let settle: ((choice: Choice, value: string) => void) | undefined, answering = false, used: Tab[] = []
-  function notify(text: string, warning = false) { clearTimeout(toastTimer); toast.set({ text, warning })
-    toastTimer = setTimeout(() => toast.set(undefined), warning ? 6000 : 2400)
+  function notify(text: string, warning = false, action?: Toast['action']) { clearTimeout(toastTimer)
+    toast.set({ text, warning, ...action ? { action } : {} })
+    toastTimer = setTimeout(() => toast.set(undefined), action ? 7000 : warning ? 6000 : 2400)
   }; const fail = (error: unknown) => { log('failed', error); notify(friendlyError(error), true) }
   function invoke(fn: () => unknown) { try { Promise.resolve(fn()).catch(fail) } catch (e) { fail(e) }
   }; const byPath = (path: string) => path ? tabs().find(tab => tab.path() === path) : undefined
@@ -761,6 +769,24 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         await Promise.all(within().map(tab => tab.saveTask)); to = await renameEntry(from, name) } })
     if (choice !== 'primary' || !to || to === from) return; if (madeFolders.delete(from)) madeFolders.add(to)
     await moved(from, to, target.directory)
+  } // A folder is asked for by name, for an entry that is not dragged there.
+  function askPlace(target: Target) { placing.set(target); showPanel('move')
+  } // An entry of the tree goes into another folder and keeps its name, which is asked for anew where it is taken. Only
+  // the file moves: no note is written to, so what a moved note names beside itself stays where it was. The place it
+  // left is one press away for as long as the message shows.
+  async function move(target: Target, dir: string) { const from = target.path, name = basename(from); let to = ''
+    if (from === folder() || !fits(from, dir)) return; const go = async (own = name) => {
+      await Promise.all(tabs().filter(tab => under(tab.path(), from)).map(tab => tab.saveTask))
+      to = await moveEntry(from, dir, own) }
+    try { await go() } catch (e) { if (!isTaken(e)) throw e; const free = await freeName(dir, name, target.directory)
+      const { choice } = await ask({ title: t(`「${nameOf(dir)}」里已经有「${name}」`,
+        `“${nameOf(dir)}” already has “${name}”`), primary: t('移动', 'Move'), input: free,
+        stem: target.directory ? free.length : free.length - extname(free).length, act: own => go(entryName(own)) })
+      if (choice !== 'primary' || !to) return }
+    await resettle(from, to, target.directory)
+    notify(t(`已移到「${nameOf(dir)}」`, `Moved to “${nameOf(dir)}”`), false, { label: t('撤销', 'Undo'),
+      run: async () => { toast.set(undefined); await moveEntry(to, parentPath(from), name)
+        await resettle(to, from, target.directory); notify(t('已放回原处', 'Put back')) } })
   } // The name in the title bar: a saved document's file is renamed on disk, a draft keeps the name for its
   // first save. A name that cannot be taken is said, and the title shows the name the document still has.
   async function renameActive(input: string) { const tab = active(), name = input.trim(); try {
@@ -769,7 +795,18 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       const from = tab.path(); await tab.saveTask; if (tab.closed || tab.path() !== from) return
       const to = await renameEntry(from, name); renaming.set(false); if (to !== from) await moved(from, to, false)
     } finally { renaming.set(false) }
-  } async function moved(from: string, to: string, directory: boolean) {
+  } // The folder an entry left stays in the tree when it is left without Markdown, as one made here does, and the tree
+  // shows the entry where it is now without opening the folder that took it.
+  async function resettle(from: string, to: string, directory: boolean) { const left = parentPath(from), root = folder()
+    for (const dir of [...madeFolders]) if (under(dir, from)) { madeFolders.delete(dir)
+      madeFolders.add(to + dir.slice(from.length)) }
+    for (let dir = left; root && dir !== root && under(dir, root); dir = parentPath(dir)) madeFolders.add(dir)
+    await moved(from, to, directory, false); if (!root) return; if (under(left, root)) await browse(left)
+    // A folder that was out of the tree for being empty joins it with what it took.
+    for (let dir = parentPath(to); dir !== root && under(dir, root); dir = parentPath(dir)) {
+      const beside = folders().get(parentPath(dir)); if (beside && !beside.some(e => e.path === dir))
+        await browse(parentPath(dir)) }
+  } async function moved(from: string, to: string, directory: boolean, show = true) {
     const swap = (path: string) => under(path, from) ? to + path.slice(from.length) : path
     const opened = expanded().filter(path => under(path, from)).map(swap)
     for (const tab of tabs().filter(tab => under(tab.path(), from))) { const next = swap(tab.path())
@@ -779,7 +816,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       folders.set(new Map([...folders()].filter(([dir]) => !under(dir, from)))) })
     invoke(() => carry(from, to, directory))
     if (folders().has(parentPath(to)) || folder() && under(parentPath(to), folder())) await browse(parentPath(to))
-    await unfold(opened); batch(() => { chosen.set(to); revealed.set(to) }); remember()
+    await unfold(opened); batch(() => { chosen.set(to); if (show) revealed.set(to) }); remember()
   } // A link followed from the page: a web or mail address opens in the system's browser while Preferences allow
   // it, a Markdown file beside the document opens here and a heading of the page is glided to. Anything else is
   // shown under the pointer, to be copied.
@@ -853,7 +890,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
     tree, recentFolders, chosen, revealed, expanded, expand, confirmDialog, problem, menuState, versions, comparison,
-    ready, finder, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
+    ready, finder, placing, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,
     back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
@@ -863,6 +900,6 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     exportFile, close, quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext,
     copyPath, perform,
     pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
-    createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, trash, detach,
+    createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, askPlace, move, trash, detach,
     revealInFolder: (path: string) => system.reveal(path) }
 }; export const w = createWorkspace()

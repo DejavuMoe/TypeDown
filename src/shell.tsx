@@ -13,7 +13,7 @@ import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, m
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
-  Sidebar, Stats, Tool, WindowControls, card, figure, fitRail, minutesOf, ring, settle, tip } from './panels'
+  Sidebar, Stats, Tool, WindowControls, card, figure, fitRail, glide, minutesOf, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
@@ -777,6 +777,13 @@ function Status() {
         <If when={!toast().warning}><Image src={icons.check} class="size-4 tint-muted-foreground" /></If>
         <Text role="status" class={`max-w-[420px] text-xs
           ${toast().warning ? 'text-destructive' : 'text-foreground'}`}>{toast().text}</Text>
+        <If when={toast().action}>
+          <View testID="toast-action" role="button" accessibilityLabel={toast().action?.label}
+            onPress={() => w.invoke(() => toast().action?.run())}
+            class={`-my-1 -mr-2 h-6 cursor-pointer justify-center rounded-md px-2 hover:bg-accent ${glide} ${ring}`}>
+            <Text class="text-xs font-semibold text-primary">{toast().action?.label}</Text>
+          </View>
+        </If>
       </Rise>
     </View>}</If>
     <If when={w.linkPeek()}><LinkPeek /></If>

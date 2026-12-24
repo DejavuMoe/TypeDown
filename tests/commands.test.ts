@@ -586,6 +586,11 @@ test('a row of the files can make, rename, bin, copy and reveal, and the folder 
   const ids = (list: Item[]) => list.map(item => item?.id ?? null)
   expect(ids(fileMenu(shown, note))).toEqual(['newNote', 'newFolder', null, 'rename', 'trash', null, 'copyPath',
     'copyAiContext', 'reveal'])
+  // With a folder open there is somewhere to move it to. The folder itself goes nowhere.
+  shown.folder.set(dir)
+  expect(ids(fileMenu(shown, note)).slice(2, 7)).toEqual([null, 'moveTo', 'rename', 'trash', null])
+  expect(ids(fileMenu(shown, { path: dir, directory: true, root: true }))).not.toContain('moveTo')
+  shown.folder.set('')
   // The folder that is open can give way to the one around it, which the files' header no longer shows a button for.
   expect(ids(fileMenu(shown, { path: dir, directory: true, root: true }))).toEqual(['newNote', 'newFolder', null,
     'openFile', 'openFolder', null, 'parent', 'closeFolder', null, 'showAllFiles', 'showHidden', null, 'copyPath',
@@ -646,8 +651,8 @@ test('errors of the system are said in the reader’s words, with none of its nu
     [coded('ENOSPC'), '磁盘空间不足', 'The disk is full'],
     [coded('EBUSY'), '文件正被其他程序占用，请稍后再试', 'The file is in use by another program. Try again shortly'],
     // What the table does not know is still said calmly. A code of the system's stays as a short label.
-    [coded('EXDEV', 'cross-device link (os error 18)'), '操作未能完成（EXDEV）',
-      'The operation could not be completed (EXDEV)'],
+    [coded('ELOOP', 'cross-device link (os error 18)'), '操作未能完成（ELOOP）',
+      'The operation could not be completed (ELOOP)'],
     [Error('device failed (os error 9999)'), ...vague], [new TypeError('x is not a function'), ...vague],
     [null, ...vague], [undefined, ...vague],
     // What TypeDown says itself is written for the reader already.

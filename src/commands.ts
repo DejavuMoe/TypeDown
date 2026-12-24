@@ -118,6 +118,7 @@ const said: [RegExp, string, string][] = [
   [/EBUSY|ETXTBSY|used by another process/i, '文件正被其他程序占用，请稍后再试',
     'The file is in use by another program. Try again shortly'],
   [/EEXIST|already exists/i, '同名文件或文件夹已存在', 'A file or folder with that name already exists'],
+  [/EXDEV/, '不能移到另一个磁盘', 'It cannot be moved to another disk'],
   [/EISDIR|is a directory/i, '这是一个文件夹，不是文稿', 'That is a folder, not a document'],
   [/ENOTEMPTY|not empty/i, '文件夹不是空的', 'The folder is not empty'],
   [/ENOSPC|EDQUOT|ERR_NSH_QUOTA_EXCEEDED|no space left/i, '磁盘空间不足', 'The disk is full'],
@@ -126,9 +127,9 @@ const said: [RegExp, string, string][] = [
   [/EIO/, '读写失败，数据可能已损坏', 'Reading or writing failed. The data may be damaged'],
   [/ERR_FEATURE_UNAVAILABLE_ON_PLATFORM/, '当前系统不支持此操作', 'This is not available on this system'], ]
 const numbered: Record<string, Record<number, string>> = { windows: { 2: 'ENOENT', 3: 'ENOENT', 5: 'EACCES',
-  19: 'EROFS', 32: 'EBUSY', 33: 'EBUSY', 39: 'ENOSPC', 80: 'EEXIST', 112: 'ENOSPC', 123: 'ERR_NAME',
+  17: 'EXDEV', 19: 'EROFS', 32: 'EBUSY', 33: 'EBUSY', 39: 'ENOSPC', 80: 'EEXIST', 112: 'ENOSPC', 123: 'ERR_NAME',
   145: 'ENOTEMPTY', 183: 'EEXIST', 206: 'ENAMETOOLONG' }, unix: { 1: 'EPERM', 2: 'ENOENT', 13: 'EACCES',
-  16: 'EBUSY', 17: 'EEXIST', 20: 'ENOTDIR', 21: 'EISDIR', 28: 'ENOSPC', 30: 'EROFS', 36: 'ENAMETOOLONG',
+  16: 'EBUSY', 17: 'EEXIST', 18: 'EXDEV', 20: 'ENOTDIR', 21: 'EISDIR', 28: 'ENOSPC', 30: 'EROFS', 36: 'ENAMETOOLONG',
   39: 'ENOTEMPTY', 63: 'ENAMETOOLONG', 66: 'ENOTEMPTY' } }
 export function friendlyError(error: unknown): string {
   const e = error as { code?: unknown; message?: unknown; name?: unknown } | null
@@ -394,6 +395,8 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
         checked: prefs().showAllFiles, run: () => w.toggleAllFiles() },
       { id: 'showHidden', label: t('显示隐藏与构建目录', 'Show Hidden and Build Folders'), checked: prefs().showHidden,
         run: () => { configure({ showHidden: !prefs().showHidden }); w.rescan() } }] : [null,
+      ...w.folder() ? [{ id: 'moveTo', icon: 'folderInput' as const, label: t('移动到…', 'Move To…'),
+        run: () => w.askPlace(target) }] : [],
       { id: 'rename', icon: 'pencil' as const, label: t('重命名…', 'Rename…'), run: () => w.rename(target) },
       { id: 'trash', icon: 'trash' as const, label: bin, run: () => w.trash(target) }]), null,
     { id: 'copyPath', icon: 'copy', label: t('复制路径', 'Copy Path'), run: () => w.copyPath(path) },
