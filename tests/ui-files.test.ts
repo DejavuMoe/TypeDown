@@ -157,8 +157,7 @@ test('a folder opened again shows every row in its place at once', async () => i
       .toEqual(shown ? [30, 60, 90] : [null, null, null]) }
   // What is under the folders is read ahead, a moment after they are listed.
   await app.wait(1000)
-  const stops = await (async () => { await app.clock!.pause(); await app.clock!.resume(); return true })().catch(e => {
-    if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED' || /unsupported here/.test(String(e?.message))) return false; throw e })
+  const stops = await taken((async () => { await app.clock!.pause(); await app.clock!.resume() })())
   for (const dir of ['甲', '乙', '甲']) for (const shown of [true, false]) {
     if (stops) app.clock!.pause()
     await app.press('id:file-' + dir)

@@ -527,10 +527,7 @@ test('a slash at the start of a line offers blocks in either language, and Retur
   await app.keyboard.press('enter')
   // A slash an input method is still composing offers nothing, nor does one inside a sentence. The native runner
   // cannot compose on Linux yet: there the headless runs check the composing half.
-  const composing = await app.compose('id:rich', '/biao').then(() => true, (e: { code?: string; message?: string }) => {
-    if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED' || /runs headless/.test(String(e?.message))) return false
-    throw e })
-  if (composing) {
+  if (await taken(app.compose('id:rich', '/biao'))) {
     await app.wait(150)
     expect(app.shows('id:slash-menu')).toBe(false)
     await app.compose('id:rich', '')
@@ -573,10 +570,7 @@ test('the Markdown of styled text shows where the caret is, leaves the note clea
     // The caret stood before the link, before its bracket. Two steps on it is among the link's words.
     for (let i = 0; i < 2; i++) await app.keyboard.press('right')
     // An input method composes in the open run undisturbed, and what is typed there is the writer's change.
-    const composing = await app.compose('id:rich', 'hu').then(() => true, (e: { code?: string; message?: string }) => {
-      if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED' || /runs headless/.test(String(e?.message))) return false
-      throw e })
-    if (composing) {
+    if (await taken(app.compose('id:rich', 'hu'))) {
       await app.wait(150)
       expect(app.texts().some(line => line.includes('](https://example.org/lake)'))).toBe(true)
       await app.compose('id:rich', '')
