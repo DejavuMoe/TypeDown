@@ -1249,7 +1249,7 @@ test('Preferences cover the document without touching it, open where they were l
   w.changed(tab)
   const before = [tab.snapshot(), editor.undoDepth, tab.dirty(), editor.selection.head]
   w.finder.open()
-  w.showPanel('stats')
+  w.showPanel('commands')
   w.showSettings()
   // The first time they open at the general page, and the panel and the find bar make way.
   expect([w.settings(), w.panel(), w.finder.visible(), w.held()]).toEqual(['general', null, false, true])

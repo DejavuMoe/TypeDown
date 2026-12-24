@@ -10,7 +10,8 @@ export type Run = { pos: number; text: string; nodes?: Node[]; code?: boolean; l
   after?: Node }
 type FindOptions = { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; scope?: Range }
 export type DocumentIndex = { flat: string; lower?: string; offsets: number[]; runs: Run[]
-  headings: Heading[]; words: number; characters: number; lines: number; lineStarts?: number[] }
+  headings: Heading[]; words: number; characters: number; lines: number; lineStarts?: number[]
+  atoms?: { pos: number; text: string }[] }
 export type Extent = { content: number; height: number; top: number }
 const pairs = (text: string) => text.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length ?? 0
 export function count(text: string) {
@@ -24,7 +25,8 @@ function sources(texts: string[]) { if (!texts.length) return { words: 0, charac
   return { words, characters: characters - (texts.length - 1) - texts.length }
 }
 function richIndex(editor: Editor): DocumentIndex {
-  const runs: Run[] = [], headings: Heading[] = [], offsets: number[] = [], atoms: string[] = []
+  const runs: Run[] = [], headings: Heading[] = [], offsets: number[] = []
+  const atoms: { pos: number; text: string }[] = []
   let pos = 0, at = 0, lines = 0
   const formula = (n?: Node) => n?.type === 'mathInline' ? n : undefined
   function add(nodes: Node[], code: boolean, language?: unknown, before?: Node, after?: Node) {
@@ -32,25 +34,26 @@ function richIndex(editor: Editor): DocumentIndex {
     runs.push({ pos, text, nodes: nodes.length > 1 || nodes[0].marks ? nodes : undefined, code,
       ...code ? { language: String(language ?? '') } : {}, ...before && { before }, ...after && { after } })
     offsets.push(at); at += text.length + 1; pos += text.length
-  }; function visit({ type, content, attrs }: Node) {
+  }; const atom = (text: unknown) => atoms.push({ pos, text: String(text ?? '') })
+  function visit({ type, content, attrs }: Node) {
     const start = ++pos; if (type !== 'paragraph' && type !== 'heading' && type !== 'codeBlock') {
       if (type === 'diagram' || type === 'mathBlock' || type === 'frontmatter' || type === 'htmlBlock')
-        atoms.push(String(attrs?.source ?? attrs?.tex ?? ''))
-      else if (type === 'footnoteDef') atoms.push(String(attrs?.text ?? ''))
+        atom(attrs?.source ?? attrs?.tex)
+      else if (type === 'footnoteDef') atom(attrs?.text)
       // The titles a table of contents repeats are counted where they stand.
-      else if (type === 'toc') atoms.push('')
+      else if (type === 'toc') atom('')
       content?.forEach(visit); if (content) pos++; return
     } lines++; for (let i = 0, from = 0; content && i <= content.length; i++) {
       if (content[i]?.text != null) continue
       if (i > from) add(content.slice(from, i), type === 'codeBlock', attrs?.language, formula(content[from - 1]),
         formula(content[i]))
-      if (content[i]?.type === 'mathInline') atoms.push(String(content[i].attrs?.tex ?? ''))
+      if (content[i]?.type === 'mathInline') atom(content[i].attrs?.tex)
       from = i + 1; if (content[i]) pos++
     }; const title = type === 'heading' && content && titleOf(content.map(n => n.text ?? ' ').join(''))
     if (title) headings.push({ level: Number(attrs?.level ?? 1), title, pos: start }); pos++
   } richTree(editor).content?.forEach(visit); const flat = runs.map(r => r.text).join('\n')
-  const extra = sources(atoms)
-  return { runs, headings, offsets, flat, lines: lines || 1, words: editor.words() + extra.words,
+  const extra = sources(atoms.map(a => a.text))
+  return { runs, headings, offsets, flat, atoms, lines: lines || 1, words: editor.words() + extra.words,
     get characters() { return editor.characters() - pairs(flat) + extra.characters } }
 } // Front matter at the head of a file, YAML between --- and TOML between +++, holds no heading, and its closing
 // line underlines none. It is read as the editor reads it: closed, and not text with headings after a blank line.
@@ -97,6 +100,16 @@ export function recount(text: string, was: Tally): Tally { if (text === was.text
 function bound(n: number, before: (i: number) => boolean) {
   let lo = 0; for (let mid = n >>> 1; lo < n; mid = (lo + n) >>> 1) if (before(mid)) lo = mid + 1; else n = mid
   return lo
+} // The words of a part of the document, with the formulas and diagrams in it as their source. All of it has as many as
+// the document says it has.
+export function wordsIn(index: DocumentIndex, from: number, to: number) {
+  const { runs, atoms = [], words } = index, last = runs.at(-1), parts: string[] = []
+  if ((!last || to >= last.pos + last.text.length) && from <= (runs[0]?.pos ?? 0) &&
+    atoms.every(({ pos }) => pos >= from && pos < to)) return words
+  for (let i = bound(runs.length, i => runs[i].pos + runs[i].text.length <= from); runs[i]?.pos < to; i++)
+    parts.push(runs[i].text.slice(Math.max(0, from - runs[i].pos), to - runs[i].pos))
+  for (const { pos, text } of atoms) if (pos >= from && pos < to) parts.push(text)
+  return parts.length ? count(parts.join('\n')).words : 0
 }; export const activeHeading = (list: Heading[], pos: number) => bound(list.length, i => list[i].pos <= pos) - 1
 function fold(s: string) { const lower = s.toLowerCase()
   return lower.length === s.length ? lower : s.replace(/[A-Z]+/g, c => c.toLowerCase())
