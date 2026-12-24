@@ -449,10 +449,12 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const keyed = signal(false); let spot: Extent | undefined
   const reads = (place: Place) => readerKeys({ on: () => w.reading() && keyed() && !w.held(), ref: () => view.ref,
     seen: () => spot, before: () => { cancelReach(); place.free() }, told: w.tell })
+  // Once the reader scrolls, the place the page was sent to as it opened no longer says where it is.
+  const freed = (place: Place) => { const { free } = place; place.free = () => { free(); tab.sent = undefined }; return place }
   // The line being read stays where it is when the text gets another width.
   const keepsPlace = (place: Place) => { let wide = untracked(() => textIn(p.pane().width))
     effect(() => { const now = textIn(p.pane().width); if (now !== wide) { wide = now; untracked(() => place.hold()) } }) }
-  if (view.kind === 'source') { const place = sourcePlace(view); keepsPlace(place); reads(place)
+  if (view.kind === 'source') { const place = freed(sourcePlace(view)); keepsPlace(place); reads(place)
     // Where the text in the middle of the source view starts, for the page to open on, or the start of all while the
     // first line shows, and the section read.
     const middle = async () => { const range = await view.ref?.visibleRange(), starts = tab.index()?.lineStarts
@@ -556,7 +558,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   function takeKeys() {
     if (!gone && view === tab.view() && w.active() === tab && !w.held() && !typedIn()) view.ref?.focus()
   }
-  const place = pagePlace(editor, view); keepsPlace(place); reads(place)
+  const place = freed(pagePlace(editor, view)); keepsPlace(place); reads(place)
   // A page that is only read takes nothing in, and Typewriter Mode's room above and below it goes while it is read. What
   // is on the screen stays where it is.
   { let rolling = untracked(w.centering), locked = untracked(w.reading)

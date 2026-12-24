@@ -34,5 +34,6 @@ startChrome().then(() => mount(() => { const started = w.start(), launch = Appli
     titleBar={custom ? { style: 'default' } : { style: 'hidden', height: mac ? 40 : 36 }}
     defaultSize={{ width: 1090, height: 750 }} minSize={{ width: 680, height: 460 }} closeOnPress={false}
     onClosePress={() => closeWindow(w)} onModeChange={({ mode }) => chrome.mode.set(mode)}
-    onFocusChange={({ focused }) => { if (focused && w.ready()) w.invoke(() => w.checkDisk()) }}>
+    // Where each document is being read is kept as the window is left, not while one types or scrolls.
+    onFocusChange={({ focused }) => { if (w.ready()) focused ? w.invoke(() => w.checkDisk()) : w.remember() }}>
     <If when={w.ready()}><Shell /></If></Window> }))

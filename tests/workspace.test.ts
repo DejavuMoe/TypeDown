@@ -614,6 +614,33 @@ test('every document that was open comes back in its place, however many there w
   expect((await session()).paths).toEqual(files)
 })
 
+test('a place kept from before is found again, or the nearest there is once the file changed, and one that makes no sense is left out',
+  async () => {
+  const part = (i: number) => `第 ${i} 段的文字。`, long = Array.from({ length: 40 }, (_, i) => part(i)).join('\n\n') + '\n'
+  const files = ['a', 'b', 'c', 'd', 'e'].map(name => join(root, name + '.md')), draft = randomUUID()
+  await Promise.all(files.map(path => writeFile(path, long)))
+  await writeRecovery({ id: draft, path: '', source: '草稿的第一段\n\n第二段' })
+  const at = (n: number) => [n, n, n, 400, 0], [a, b, c, d, e] = files
+  await Storage.setItem('workspace', JSON.stringify({ paths: files, active: a, places: { [a]: [120, 124, 200, 400, 0],
+    [b]: at(1e9), [c]: ['x', null, -4], [d]: [90, 90, 90, 400, 1], [e]: [NaN, 1, 2, 3, 0], [draft]: at(10) } }))
+  await writeFile(d, long); await writeFile(b, part(0) + '\n\n' + part(1) + '\n')
+  await w.start()
+  const caret = () => { const { anchor, head } = w.active().editor()!.selection; return [anchor, head] }
+  expect([w.active().path(), caret(), w.active().anchor, w.active().dirty()]).toEqual([a, [120, 124], 200, false])
+  // What was not shown yet is kept as it was, without being read.
+  await until(async () => (await session()).recent)
+  const { places } = await session()
+  expect([places[a], places[d], places[draft]]).toEqual([[120, 124, 200, 402, 0].map((n, i) => i === 3 ? places[a][3] : n), [90, 90, 90, 400, 1], at(10)])
+  expect([c, e].map(path => places[path])).toEqual([undefined, undefined])
+  expect(w.tabs().filter(tab => !tab.deferred()).length).toBe(2)
+  const to = async (path: string) => { await w.activate(w.tabs().find(tab => tab.path() === path)!); return w.active() }
+  const shorter = await to(b); expect([shorter.position > 10, shorter.snapshot()]).toEqual([true, part(0) + '\n\n' + part(1) + '\n'])
+  expect((await to(c)).position).toBe(1)
+  const plain = await to(d); expect([plain.view().kind, plain.position, plain.anchor, plain.snapshot() === long]).toEqual(['source', 90, 90, true])
+  await w.activate(w.tabs().find(tab => tab.id === draft)!); expect(caret()).toEqual([10, 10])
+  expect(w.tabs().filter(tab => tab.dirty()).length).toBe(1)
+})
+
 test('files and folders are chosen in the dialogs of the system, one dialog at a time', async () => {
   const sub = join(root, 'sub'), one = join(sub, 'one.md'), two = join(sub, 'two.txt')
   await mkdir(sub)
@@ -929,21 +956,21 @@ test('a document without edits takes in what another program writes, with its ca
     const before = (await versions()).length
     await writeFile(file, '# Sea\n')
     await w.checkDisk()
-    await writeFile(file, '# Sky\n')
+    await writeFile(file, '# The sky\n')
     await w.checkDisk()
-    expect([words()[0], (await versions()).length]).toEqual(['# Sky\n', before])
+    expect([words()[0], (await versions()).length]).toEqual(['# The sky\n', before])
     expect(await versions()).toContain('# Lake\n\nFirst! line\n\nLast line\n')
     // Emptied, or no text any more, it is not taken in, and the bar says that it changed.
     await writeFile(file, '')
     await w.checkDisk()
-    expect(words()).toEqual(['# Sky\n', false, true, false])
+    expect(words()).toEqual(['# The sky\n', false, true, false])
     await writeFile(file, new Uint8Array([0xff, 0xfe, 0, 1]))
     await w.checkDisk()
-    expect(words()).toEqual(['# Sky\n', false, true, false])
+    expect(words()).toEqual(['# The sky\n', false, true, false])
     // Gone, it empties nothing, and once it is back it is followed again.
     await unlink(file)
     await w.look()
-    expect(words()).toEqual(['# Sky\n', false, true, true])
+    expect(words()).toEqual(['# The sky\n', false, true, true])
     await writeFile(file, '\ufeff# Back\r\n\r\nText')
     await w.look()
     expect(words()).toEqual(['\ufeff# Back\r\n\r\nText', false, false, false])

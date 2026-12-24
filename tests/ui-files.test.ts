@@ -695,3 +695,43 @@ test('the tree scrolls to a note that Ctrl+Tab or Quick Open brings up, and open
     await titled('里.md')
     expect([app.shows('id:file-里.md'), app.accessibility('id:file-夹')?.description]).toEqual([false, '里面有打开的文稿'])
   }), 30000)
+
+test('every document comes back after a restart with its caret and the line that was read, as a page or in its source', () => {
+  const line = (n: string, i: number) => `${n}${i}号：` + '雪落在松枝上，声音很轻。'.repeat(1 + i % 4), all = Array.from({ length: 160 }, (_, i) => i)
+  const text = (n: string) => all.map(i => line(n, i)).join('\n\n') + '\n'
+  return inFolder({ '甲.md': text('甲'), '乙.md': text('乙'), '丙.md': text('丙') }, async root => {
+    let app = await launch({ reducedMotion: true })
+    // Asking for the place of a line takes a while on a real desktop, so one that shows is looked for in steps.
+    const top = (n: string, i: number) => (app.layout('text:' + line(n, i))?.y ?? -1e4) - box(app, 'rich').y
+    const seen = (n: string) => { let i = 0; while (i < 159 && !(top(n, i) > 0 && top(n, i) < 600)) i += 4
+      while (i > 0 && top(n, i - 1) > 100) i--
+      while (i < 159 && top(n, i) <= 100) i++
+      return i }
+    const to = async (name: string) => { await app.press('id:file-' + name)
+      await app.waitUntil(() => app.accessibility('id:doc-title')?.label === name) }
+    await openPath(app, root)
+    // One in the middle with its caret, one with its caret far above what is read, and one in its source.
+    await to('甲.md'); await app.waitFor('text:' + line('甲', 0)); await app.scroll('id:rich', 2600); await app.wait(300)
+    const a = seen('甲'), was = top('甲', a); await app.press('id:rich >> text:' + line('甲', a + 2)); await app.wait(200)
+    await to('乙.md'); await app.waitFor('text:' + line('乙', 0)); await app.press('id:rich >> text:' + line('乙', 1))
+    await app.scroll('id:rich', 1700); await app.wait(300); const b = seen('乙'), far = top('乙', b)
+    await to('丙.md'); await app.waitFor('text:' + line('丙', 0)); await app.keyboard.press('mod+/'); await app.waitFor('id:source')
+    await app.scroll('id:source', 1500); await app.wait(400)
+    await to('甲.md'); await app.waitFor('text:' + line('甲', a)); await app.wait(600)
+    const { places } = JSON.parse(app.storage().workspace!) as { places: Record<string, number[]> }
+    expect(Object.values(places).map(p => p[4])).toEqual([0, 0, 1])
+    const stays = async (n: string, i: number, y: number) => { await app.waitUntil(() => Math.abs(top(n, i) - y) < 60); await app.wait(300)
+      expect(Math.abs(top(n, i) - y)).toBeLessThan(60) }
+    app = await launch({ reducedMotion: true, storage: app.storage() })
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '甲.md')
+    await stays('甲', a, was)
+    // What is typed goes in where the caret was.
+    await app.type('id:rich', '湖'); await app.waitUntil(() => app.texts().some(s => s.includes('湖') && s.startsWith('甲' + (a + 2))))
+    await app.waitFor('id:file-乙.md'); await to('乙.md'); await stays('乙', b, far)
+    await to('丙.md'); await app.waitFor('id:source'); await app.wait(600)
+    // Stored again without a step of the reader, the places are those of before.
+    const now = JSON.parse(app.storage().workspace!).places as Record<string, number[]>, key = (n: string) => Object.keys(now).find(k => k.endsWith(n))!
+    expect(now[key('乙.md')]).toEqual(places[key('乙.md')])
+    expect(Math.abs(now[key('丙.md')][2] - places[key('丙.md')][2])).toBeLessThan(120)
+  })
+}, 60000)
