@@ -74,7 +74,7 @@
   "linux": "Linux x64，GTK 4",
   "appimage": "Linux x64，AppImage",
   "deb": "Linux x64，deb",
-  "macNote": "Mac 版没有经过 Apple 公证。便携版和 Linux 归档解压后请保留整个文件夹。AppImage 是单个文件，加上可执行权限就能打开。deb 用于 Debian 13、Ubuntu 24.04 或更新的版本。Linux 需要 GTK 4.14 或更新的版本。",
+  "macNote": "Mac 版没有经过 Apple 公证。便携版和 Linux 归档解压后请保留整个文件夹。AppImage 是单个文件，加上可执行权限就能打开，自带 GTK 4。Linux 归档和 deb 用系统的 GTK，需要 4.14 或更新的版本，也就是 Debian 13、Ubuntu 24.04 或更新的系统。",
   "macRun": "把 TypeDown 移到「应用程序」，第一次打开前在终端运行：",
   "copy": "复制命令",
   "copied": "已复制",

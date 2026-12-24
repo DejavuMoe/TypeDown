@@ -84,7 +84,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-1 libvulkan1 xvfb xauth fonts-noto-cjk lld
+          sudo apt-get install -y libgtk-4-1 libvulkan1 xvfb xauth fonts-noto-cjk lld fcitx5-frontend-gtk4 ibus-gtk4 libglib2.0-dev-bin
       - name: Type and headless tests
         if: matrix.lane == 'check'
         run: node scripts/nsh.mjs check
@@ -120,7 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           version="$(node -p "require('./nsh.json').version")"
-          cp dist/*/TypeDown-"$version"-*-*.* .
+          cp dist/*/TypeDown-"$version"-*.* .
           ls -l TypeDown-"$version"-*
       - name: Build the Windows installer
         if: matrix.lane == 'package' && github.event_name == 'push' && runner.os == 'Windows'

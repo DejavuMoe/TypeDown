@@ -33,6 +33,8 @@ jobs:
           set -euo pipefail
           git fetch --depth 1 origin site
           mkdir served
-          git archive FETCH_HEAD download | tar -x -C served
+          git archive FETCH_HEAD download latest-version.txt | tar -x -C served
+          # The site leads to GitHub for a file over what Cloudflare Pages takes, and says how large it is.
+          gh release download "v$(cat served/latest-version.txt)" -p '*.AppImage' -D served/download --skip-existing
           node scripts/site.mjs served/download
           bash scripts/publish-site.sh "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"

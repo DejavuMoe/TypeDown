@@ -30,14 +30,18 @@ const downloads = [['windows', `TypeDown-${version}-windows-x86_64-setup.exe`], 
 const intel = `TypeDown-${version}-macos-x86_64.tar.gz`
 if (!folder || files.includes(intel)) downloads.splice(3, 0, ['intel', intel])
 const lastMac = downloads.findLast(([kind]) => kind === 'macos' || kind === 'intel')[0]
-// 0.1.18 and before have no AppImage.
-const image = `TypeDown-${version}-linux-x86_64.AppImage`
-if (!folder || files.includes(image)) downloads.push(['appimage', image])
+// 0.1.18 and before have no AppImage, and up to 0.1.25 its name says `linux`. With a GTK of its own it is more than
+// Cloudflare Pages takes, so the page leads to the one on GitHub.
+const images = [`TypeDown-${version}-x86_64.AppImage`, `TypeDown-${version}-linux-x86_64.AppImage`]
+const image = folder ? images.find(name => files.includes(name)) : images[0]
+if (image) downloads.push(['appimage', image])
+const large = name => files.includes(name) && statSync(resolve(folder, name)).size > LIMIT
+const away = name => name === image && large(name), kept = files.filter(name => !away(name))
 // Nor has 0.1.20 a Debian package.
 const deb = `TypeDown-${version}-linux-x86_64.deb`
 if (!folder || files.includes(deb)) downloads.push(['deb', deb])
 const hash = name => createHash('sha256').update(readFileSync(resolve(folder, name))).digest('hex')
-for (const name of files) if (statSync(resolve(folder, name)).size > LIMIT)
+for (const name of kept) if (large(name))
   throw Error(`${name} is over the 25 MiB Cloudflare Pages takes: move the mirror's archives to R2`)
 if (!preview) for (const [, name] of downloads) if (!files.includes(name)) throw Error(`Missing ${name}`)
 // Every file the manifest sends an app to is here, and is the one that was signed for.
@@ -189,7 +193,7 @@ ${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="
 </div></div></section>
 <section class="part"><h2>${say.factsTitle}</h2><dl class="facts">${say.facts.map(([head, text]) => `<div><dt>${head}</dt><dd>${text}</dd></div>`).join('')}</dl></section>
 <section class="part" id="download"><div><h2>${say.downloadTitle}</h2><p class="quiet">${say.version} ${version}</p></div>
-<div><ul class="files">${downloads.map(([kind, name]) => `<li${kind === lastMac ? ' class="told"' : ''}><a href="/download/${name}" data-file="${kind}"${gets[kind] ? ` data-get="${gets[kind]}"` : ''}>${icon('download')}${say[kind]}<span>${size(name)}</span></a>${kind === lastMac ? quarantine(say) : ''}</li>`).join('')}</ul>
+<div><ul class="files">${downloads.map(([kind, name]) => `<li${kind === lastMac ? ' class="told"' : ''}><a href="${away(name) ? `${REPO}/releases/download/v${version}` : '/download'}/${name}" data-file="${kind}"${gets[kind] ? ` data-get="${gets[kind]}"` : ''}>${icon('download')}${say[kind]}<span>${size(name)}</span></a>${kind === lastMac ? quarantine(say) : ''}</li>`).join('')}</ul>
 <p class="fine">${say.macNote} ${inline(say.sumsNote)}</p></div></section>
 <section class="part changes" id="changes"><h2>${say.changes}</h2><div>
 ${versions.map((one, i) => `<details${i ? '' : ' open'}><summary>${one}</summary>${list(notesOf(one, suffixes))}</details>`).join('\n')}
@@ -221,8 +225,8 @@ const sheet = readFileSync('site/site.css', 'utf8'), slot = '/* papers */'; if (
 writeFileSync(resolve(root, 'site.css'), sheet.replace(slot, papers))
 writeFileSync(resolve(root, 'latest-version.txt'), version + '\n')
 if (files.length) { mkdirSync(resolve(root, 'download'))
-  for (const name of files) cpSync(resolve(folder, name), resolve(root, 'download', name))
+  for (const name of kept) cpSync(resolve(folder, name), resolve(root, 'download', name))
   // The archives a person takes by hand. Those of the release's own page list its manifest, which is not this one.
   writeFileSync(resolve(root, 'download/SHA256SUMS.txt'), downloads.filter(([, name]) => files.includes(name))
     .map(([, name]) => `${hash(name)}  ${name}\n`).join('')) }
-console.log(`Site of TypeDown ${version}: ${pages.length} pages, ${files.length} files to download, in ${root}`)
+console.log(`Site of TypeDown ${version}: ${pages.length} pages, ${kept.length} files to download, in ${root}`)

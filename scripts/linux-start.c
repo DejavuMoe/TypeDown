@@ -1,10 +1,13 @@
-// Linked into the Linux runner by scripts/nsh.mjs, for four things: a desktop entry that would hide TypeDown's own is
+// Linked into the Linux runner by scripts/nsh.mjs, for five things: a desktop entry that would hide TypeDown's own is
 // taken away at the start (`clear_entry`), the window is transparent around its rounded corners (`clear_ground`), a
-// GTK theme in a person's own folder does not paint over the fields (`__wrap_gtk_style_context_add_provider`), and a
-// machine without a graphics card draws without OpenGL (`draw_plainly`).
+// GTK theme in a person's own folder does not paint over the fields (`__wrap_gtk_style_context_add_provider`), a
+// machine without a graphics card draws without OpenGL (`draw_plainly`), and the AppImage can start it with a GTK it
+// brings (`__wrap_readlink`, `forget_brought`).
 // The second is https://github.com/longbridge/nsh/issues/7524, fixed after NSH 0.11.0 and in no stable release yet.
 // The few functions of GTK it calls are declared by hand, so linking needs no development package.
+#define _GNU_SOURCE
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -14,6 +17,9 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+extern ssize_t __real_readlink(const char *path, char *to, size_t size);
+extern void *g_vfs_get_default(void);
+extern void *g_settings_schema_source_get_default(void);
 extern void __real_gtk_widget_add_controller(void *widget, void *controller);
 extern void __real_gtk_style_context_add_provider(void *context, void *provider, unsigned priority);
 extern void g_object_unref(void *object);
@@ -97,6 +103,35 @@ size_t __wrap_gsk_vulkan_renderer_get_type(void) {
   return without_card() ? gsk_cairo_renderer_get_type() : __real_gsk_vulkan_renderer_get_type();
 }
 
+// Where the system has no GTK that will do, scripts/AppRun starts TypeDown through a loader, with the GTK the AppImage
+// brings. The process is then the loader's, and NSH would look for its files beside that: it is told the program.
+static char brought[4096];
+__attribute__((constructor)) static void remember_program(void) {
+  const char *program = getenv("TYPEDOWN_PROGRAM");
+  if (program && strlen(program) < sizeof brought) strcpy(brought, program);
+  unsetenv("TYPEDOWN_PROGRAM");
+}
+ssize_t __wrap_readlink(const char *path, char *to, size_t size) {
+  if (!*brought || strcmp(path, "/proc/self/exe")) return __real_readlink(path, to, size);
+  size_t length = strlen(brought);
+  if (length > size) length = size;
+  memcpy(to, brought, length);
+  return (ssize_t) length;
+}
+
+// What tells the libraries where their modules are is for this process alone. GTK has found its input methods by the
+// time a display is open, the others are made to look now, and a browser or a file manager TypeDown opens is not sent
+// to the AppImage for its own.
+static void forget_brought(void) {
+  if (!*brought) return;
+  g_vfs_get_default();
+  g_settings_schema_source_get_default();
+  void (*formats)(void) = (void (*)(void)) dlsym(RTLD_DEFAULT, "gdk_pixbuf_get_formats");
+  if (formats) formats();
+  for (const char **name = (const char *[]) { "GTK_EXE_PREFIX", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR",
+    "GDK_PIXBUF_MODULE_FILE", NULL }; *name; name++) unsetenv(*name);
+}
+
 // NSH means a transparent window to have no ground of its own, but its sheet with the theme's ground comes later at the
 // same priority, and GTK then takes that one however exact the other is. The corners outside the window's rounding were
 // filled with it. The same rule above both, and above a person's own theme, goes first.
@@ -111,6 +146,7 @@ static void clear_ground(void) {
   gtk_style_context_add_provider_for_display(display, provider, 601 + ABOVE_USER);
   g_object_unref(provider);
   draw_plainly(display);
+  forget_brought();
 }
 
 // NSH gives the views of a window their controllers before it shows them, so this is early enough.
