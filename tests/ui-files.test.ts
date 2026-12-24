@@ -170,6 +170,31 @@ test('a folder opened again shows every row in its place at once', async () => i
   }
 }), 40000)
 
+test('the rows of a folder that shuts are gone at once and only drawn until they are covered, and not where motion is reduced',
+  () => inFolder({ '甲/一.md': '# 一', '甲/二.md': '# 二', '乙.md': '# 乙' }, async root => {
+    for (const reducedMotion of [false, true]) {
+      const app = await launch({ clock: {}, reducedMotion }), drawn = () => app.count('id:leaving-一.md')
+      await openPath(app, root)
+      await app.waitFor('id:file-乙.md')
+      await app.wait(1000)
+      await app.press('id:file-甲')
+      await app.waitFor('id:file-一.md')
+      await app.wait(1000)
+      const stops = await taken((async () => { await app.clock!.pause(); await app.clock!.resume() })())
+      if (stops) app.clock!.pause()
+      await app.press('id:file-甲')
+      expect([app.count('id:file-一.md'), app.accessibility('id:file-甲')?.expanded ?? false]).toEqual([0, false])
+      if (stops) expect([drawn(), app.accessibility('id:leaving-一.md')]).toEqual([reducedMotion ? 0 : 1, null])
+      // Pressed again on its way it is open again, with rows of its own.
+      await app.press('id:file-甲')
+      expect([app.count('id:file-一.md'), drawn()]).toEqual([1, 0])
+      await app.press('id:file-甲')
+      if (stops) app.clock!.resume()
+      await app.waitUntil(() => !drawn() && !app.count('id:file-一.md'))
+      expect(box(app, 'file-乙.md').y - box(app, 'file-甲').y).toBeCloseTo(30, 0)
+    }
+  }), 40000)
+
 test('a folder is opened from a menu, left with one press, and its notes are made and renamed in the tree',
   async () => inFolder(async root => {
     await mkdir(join(root, '归档'))

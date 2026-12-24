@@ -6,7 +6,8 @@ import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip,
 import { createCarry, homeOf } from './carry'; import { chrome, framed } from './chrome'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
 import { isMarkdownFile, listFolders, nameOf, parentPath, searchFolder, type Hits, type Place } from './disk'
-import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, quick, steady } from './motion'; import { measure } from './pages'
+import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, quick, steady } from './motion'
+import { measure } from './pages'; import { createSlides, type Slide } from './slide'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
@@ -314,12 +315,12 @@ const RowIcon = (p: { path: string; folder: boolean }) => <Image class={`size-4 
   'tint-muted-foreground'}`} src={p.folder ? icons.folder : isMarkdownFile(p.path) ? icons.fileText : icons.code} />
 // The name of a new note or folder, typed in its row. What is typed outlives the row being drawn again.
 let named: Naming | undefined; const typed = signal('')
-function NameRow(p: { depth: number; width: number }) { const at = w.naming()!, fresh = named !== at
+function NameRow(p: { depth: number; width: number; style?: object }) { const at = w.naming()!, fresh = named !== at
   if (fresh) { named = at; typed.set(at.name) }
   const stem = at.directory ? at.name.length : at.name.length - extname(at.name).length, since = Date.now()
   let leave: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(leave))
   return <View testID="naming" class="h-[30px] flex-row items-center gap-1.5"
-    style={{ paddingLeft: 6 + p.depth * 14, width: p.width }}>
+    style={{ paddingLeft: 6 + p.depth * 14, width: p.width, ...p.style }}>
     <View class="size-3" />
     <Image src={at.directory ? icons.folder : icons.fileText}
       class={at.directory ? 'size-4 tint-folder' : 'size-4 tint-muted-foreground'} />
@@ -334,7 +335,29 @@ function NameRow(p: { depth: number; width: number }) { const at = w.naming()!, 
       class="mr-1 h-6 min-w-0 flex-1 rounded-md border border-primary/60 bg-card px-1.5 text-[13px]
         text-foreground" />
   </View>
-} // The files of the open folder. Without one the pane offers to open one. A press on a note opens it; a press on
+} // The rows of a folder that shuts, where they stood, until those after it have slid over them, or those that go out of
+// sight below one that opens.
+type Gone = { id: string; label: string; depth: number; folder: boolean; open: boolean }
+function Leaving(p: { slide: Slide<Gone>; at: number; width: number; style: object; ink: (i: number) => object | number }) {
+  return <View accessibilityElementsHidden class="absolute inset-x-0"
+    style={{ top: p.at * 30, pointerEvents: 'none', ...p.style }}>
+    {p.slide.gone.map((row, i) => { const live = () => !row.folder && row.id === w.active().path()
+      const level = () => row.open ? 0 : w.standings().get(row.id) ?? 0
+      return <View testID={'leaving-' + row.label} class={`absolute top-px h-7 flex-row items-center gap-1.5 rounded-lg
+        ${live() ? 'bg-sidebar-accent' : ''}`}
+        style={{ paddingLeft: 6 + row.depth * 14, width: p.width, marginTop: i * 30, opacity: p.ink(i) as number }}>
+        <View class="size-3 items-center justify-center">
+          <If when={row.folder}><Image src={icons.chevronRight} class={`size-3 tint-muted-foreground ${row.open ? 'rotate-90' : ''}
+            ${level() ? 'opacity-0' : ''}`} /></If>
+          <If when={level()}><Dot level={level()} class="absolute" /></If>
+        </View>
+        <RowIcon path={row.id} folder={row.folder} />
+        <Text class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' : 'text-sidebar-foreground'}`}>
+          {row.label}</Text>
+      </View> })}
+  </View>
+}
+// The files of the open folder. Without one the pane offers to open one. A press on a note opens it; a press on
 // a folder opens or closes it, and a second press does no more: the folder shown stays the one that was opened.
 function Files() {
   const ready = signal(false), root = (): Target => ({ path: w.folder(), directory: true, root: true })
@@ -350,6 +373,32 @@ function Files() {
     if (dir && dir !== w.folder()) walk(w.tree()); return rows })
   const has = (items: TreeItem[], id: string): boolean => items.some(i => i.id === id || has(i.children ?? [], id))
   const entryOf = (id: string | null) => [...w.folders().values()].flat().find(e => e.path === id)
+  // A press on a folder opens or shuts it, and the rows after it slide to their places. When a tree that is scrolled
+  // down is left with too few rows it scrolls back by itself: how far is known from where it stands before the change.
+  const where = computed(() => new Map(w.treeRows().map((id, i) => [id, i])))
+  const opened = computed(() => new Set(w.expanded()))
+  const slides = createSlides<Gone>(where, dir => opened().has(dir), under, 30)
+  let head: ViewRef | undefined; const height = signal(0), wide = () => Math.max(0, span() - 16)
+  function fold(next: string[]) { const was = w.expanded(), [dir, ...more] = [...was.filter(id => !next.includes(id)),
+      ...next.filter(id => !was.includes(id))], opens = !was.includes(dir); if (!dir || more.length) return w.expand(next)
+    const fit = () => Math.ceil(height() / 30)
+    const go = (from = 0) => { if (opened().has(dir) === opens) return
+      const rest = w.expanded().filter(id => id !== dir), now = opens ? [...rest, dir] : rest
+      const old = w.treeRows(), to = w.rowsWith(now), left = to.length * 30 + 8 - height()
+      const rows = Math.abs(to.length - old.length), gone = !opens ? Math.min(rows, fit()) : rows > fit() ? fit() : 0
+      slides.run(() => w.expand(now), { dir, opens, rows, gone: after(old.indexOf(dir), gone),
+        back: opens ? 0 : Math.max(0, from - Math.max(0, left)) }, fit()) }
+    if (opens || w.treeRows().length * 30 + 8 <= height() || !head || !tree) return go()
+    w.invoke(async () => { const [a, b] = await Promise.all([tree!.node.measure(), head!.measure()])
+      go(a && b ? a.pagePosition.y - b.pagePosition.y : 0) })
+  }
+  // As many rows as there is room for, after the one at `at`.
+  function after(at: number, most: number) { const rows: Gone[] = []; let i = 0
+    const walk = (items: TreeItem[], depth: number) => { for (const { id, label, children, expandable } of items) {
+      if (rows.length >= most) return
+      if (i++ > at) rows.push({ id, label, depth, folder: !!expandable, open: opened().has(id) })
+      if (children && opened().has(id)) walk(children, depth + 1) } }
+    walk(w.tree(), 0); return rows }
   let more: ViewRef | undefined, tree: TreeRef | undefined, area: ViewRef | undefined; effect(() => { const id = w.revealed()
     if (id && ready() && has(w.tree(), id)) { tree?.revealItem(id); w.revealed.set('') } })
   // With no folder open the sidebar holds the open documents alone: the one way to a folder is the button at
@@ -376,28 +425,36 @@ function Files() {
             {w.namingProblem()}</Text>
         </If>
         {/* No `reveal`: it slides a row drawn in a reused cell in from where the cell was parked, far above the
-          list, so the first row of a folder opened again was missing for a third of a second. */}
+          list, so the first row of a folder opened again was missing for a third of a second. `fold` does it instead.
+          A list cuts off what is drawn past its rows, so it is at least as tall as the tree. */}
         <View testID="tree-area" class="group/tree relative flex-1" dragValue={carry.held()}
           onTouchEnd={carry.release} onTouchCancel={carry.release}
           dragPreview={<If when={carry.held()}>{held => <View testID="carried" class="ml-2.5 mt-2 h-[30px] max-w-60
             flex-row items-center gap-1.5 rounded-lg border border-border bg-popover pl-2 pr-3 shadow-lg">
             <RowIcon path={held().path} folder={held().directory} />
             <Text class="shrink text-[13px] text-foreground line-clamp-1">{nameOf(held().path)}</Text></View>}</If>}>
-          <Tree testID="tree" ref={node => { tree = node }} items={w.tree()} header={<View class="-mb-0.5 h-0">
-            <Fill id="tree-fill" at={() => w.treeRows().indexOf(w.active().path())} rows={() => w.treeRows().length}
-              pitch={30} top={1} class={`h-7 ${away(w.active().path()) ? 'group-data-dragging/tree:opacity-[.38]' : ''}`} />
+          <Tree testID="tree" ref={node => { tree = node }} items={w.tree()} header={<View class="-mb-0.5 h-0"
+            ref={node => { head = node }}>
+            <Each of={slides.live().filter(one => one.gone.length)}>{one => <Leaving slide={one()} width={wide()}
+              at={(where().get(one().dir) ?? 0) + 1} style={slides.rides(one())}
+              ink={i => one().opens ? 1 : slides.ink(one(), i)} />}</Each>
+            <View class="absolute inset-0" style={slides.style(w.active().path())}>
+              <Fill id="tree-fill" at={() => w.treeRows().indexOf(w.active().path())} rows={() => w.treeRows().length}
+                pitch={30} top={1} class={`h-7 ${away(w.active().path()) ? 'group-data-dragging/tree:opacity-[.38]' : ''}`} />
+            </View>
           </View>}
-            onLayout={e => { span.set(e.bounds.size.width); ready.set(true) }} selected={w.chosen()}
-            onSelectedChange={({ selected }) => w.chosen.set(selected)}
-            expanded={w.expanded()} onExpandedChange={e => w.expand(e.expanded)} accessibilityLabel={t('文件', 'Files')}
-            itemClass={carry.from() ? entry : entry + ring} class="flex-1" listClass="gap-0.5 px-2 pb-2"
+            onLayout={e => { span.set(e.bounds.size.width); height.set(e.bounds.size.height); ready.set(true) }}
+            selected={w.chosen()} onSelectedChange={({ selected }) => w.chosen.set(selected)}
+            expanded={w.expanded()} onExpandedChange={e => fold(e.expanded)} accessibilityLabel={t('文件', 'Files')}
+            itemClass={carry.from() ? entry : entry + ring} class="flex-1"
+            listClass="grid grid-rows-[minmax(min-content,1fr)] gap-0.5 px-2 pb-2"
             empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
               {prefs().showAllFiles ? t('这个文件夹是空的。', 'This folder is empty.') :
                 t('这个文件夹里没有 Markdown 文件。', 'No Markdown files in this folder.')}</Text>}
             onExpand={({ id }) => w.invoke(() => w.browse(id))} onAction={({ id }) => {
               if (!id.includes('\0') && entryOf(id)?.directory === false) w.invoke(() => w.open(id)) }}
             renderItem={e => { if (e.id.endsWith('\0naming')) return <NameRow depth={e.depth}
-                width={Math.max(0, span() - 16)} />
+                width={wide()} style={slides.style(e.id)} />
               const target = { path: e.id, directory: e.folder }, dir = homeOf(e.id, e.folder), { from, into } = carry
               const taking = () => e.folder && into() === e.id
               let more: ViewRef | undefined
@@ -415,7 +472,7 @@ function Files() {
                   'bg-primary/10 ring-[1.5px] ring-inset ring-primary/70' : live() || from() ? '' :
                   'group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45'} ${away(e.id) ?
                   'group-data-dragging/tree:opacity-[.38]' : ''}`} onPress={pick}
-                style={{ paddingLeft: 6 + e.depth * 14, width: Math.max(0, span() - 16) }}
+                style={{ paddingLeft: 6 + e.depth * 14, width: wide(), ...slides.style(e.id) }}
                 onMouseEnter={() => carry.hover(e.disabled ? undefined : target)} onMouseLeave={() => carry.hover()}
                 onTouchStart={at => { if (!e.disabled) carry.press(target, at.nativeEvent.pointerType === 'touch') }}
                 onContextMenu={at => menu(at.pagePosition)}>
