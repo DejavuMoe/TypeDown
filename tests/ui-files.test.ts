@@ -3,7 +3,7 @@
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
 import { expect, test } from 'nsh/test'
-import { box, folderMenu, inFolder, launch, openPath } from './kit'
+import { box, folderMenu, inFolder, launch, openPath, taken } from './kit'
 
 test('documents close from their list after asking on a card of TypeDown’s own, and the title is typed over in place',
   async () => {
@@ -453,3 +453,110 @@ test('the title in the bar renames a saved note on disk, and the tree and the li
     expect((await readdir(root)).sort()).toEqual(['别的.md', '新名.md'])
     expect(app.accessibility('id:doc-title')?.label).toBe('新名.md')
   }), 30000)
+
+test('a row of the tree is dragged onto a folder, which lights up and opens, and the message puts it back', () =>
+  inFolder({ '渡口.md': '# 渡口', '草稿/夏至.md': '# 夏至', '草稿/深处/底.md': '# 底', '笔记/水位.md': '# 水位' }, async root => {
+    const app = await launch(), at = (path: string) => readFile(join(root, path), 'utf8').catch(() => undefined)
+    await openPath(app, root)
+    await app.waitFor('id:file-渡口.md')
+    await app.press('id:file-渡口.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '渡口.md')
+    // A drop on a closed folder leaves it closed, and the open document follows its file.
+    await app.hover('id:file-渡口.md')
+    await app.drag('id:file-渡口.md', 'id:file-草稿')
+    await app.waitFor('id:file-渡口.md', { state: 'gone' })
+    await app.waitFor('id:toast')
+    expect([await at('草稿/渡口.md'), await at('渡口.md'), app.shows('id:file-夏至.md')])
+      .toEqual(['# 渡口', undefined, false])
+    expect(app.texts()).toContain('已移到「草稿」')
+    expect([app.accessibility('id:doc-title')?.label, app.shows('id:dirty')]).toEqual(['渡口.md', false])
+    await app.press('id:toast-action')
+    await app.waitFor('id:file-渡口.md')
+    expect([await at('草稿/渡口.md'), await at('渡口.md')]).toEqual([undefined, '# 渡口'])
+    // One that rests on a closed folder opens it. A row in the folder takes the drop as the folder does.
+    await app.press('id:file-草稿')
+    await app.waitFor('id:file-夏至.md')
+    await app.press('id:file-深处')
+    await app.waitFor('id:file-底.md')
+    await app.hover('id:file-渡口.md')
+    await app.drag('id:file-渡口.md', 'id:file-底.md')
+    await app.waitUntil(() => app.texts().includes('已移到「深处」'))
+    expect(await at('草稿/深处/渡口.md')).toBe('# 渡口')
+    // And beside the rows is the top of the tree.
+    await app.waitUntil(() => box(app, 'file-渡口.md').y < box(app, 'file-夏至.md').y)
+    await app.hover('id:file-渡口.md')
+    await app.drag('id:file-渡口.md', 'id:folder-name')
+    await app.waitUntil(() => app.texts().includes(`已移到「${basename(root)}」`))
+    expect(await at('渡口.md')).toBe('# 渡口')
+    // A folder goes nowhere into itself, and a drop where a row already is does nothing.
+    await app.hover('id:file-草稿')
+    await app.drag('id:file-草稿', 'id:file-底.md')
+    await app.hover('id:file-夏至.md')
+    await app.drag('id:file-夏至.md', 'id:file-草稿')
+    await app.hover('id:file-深处')
+    await app.drag('id:file-深处', 'id:file-笔记')
+    await app.waitUntil(() => app.texts().includes('已移到「笔记」'))
+    expect([await at('笔记/深处/底.md'), await at('草稿/夏至.md'), (await readdir(root)).sort()])
+      .toEqual(['# 底', '# 夏至', ['渡口.md', '笔记', '草稿'].sort()])
+  }), 40000)
+
+test('a drag shows what it carries, opens a folder it rests on, and Escape puts all of it back', () =>
+  inFolder({ '渡口.md': '# 渡口', '草稿/夏至.md': '# 夏至', '笔记/水位.md': '# 水位' }, async root => {
+    const app = await launch()
+    await openPath(app, root)
+    await app.waitFor('id:file-渡口.md')
+    await app.hover('id:file-渡口.md')
+    if (!await taken(app.dragAndHold('id:file-渡口.md', 'id:file-草稿'))) return
+    await app.waitFor('id:carried')
+    await app.waitFor('id:file-夏至.md')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:carried', { state: 'gone' })
+    await app.drop()
+    await app.waitFor('id:file-夏至.md', { state: 'gone' })
+    expect([(await readdir(root)).sort(), await readdir(join(root, '草稿')), app.shows('id:toast')])
+      .toEqual([['渡口.md', '笔记', '草稿'].sort(), ['夏至.md'], false])
+  }), 30000)
+
+test('an entry is moved by the name of a folder, and a name that is taken there is asked for anew', () =>
+  inFolder({ '渡口.md': '# 一', '草稿/渡口.md': '# 二', '草稿/旧/夏至.md': '# 三', '笔记/水位.md': '# 四',
+    '空/空.txt': '' }, async root => {
+    const app = await launch()
+    await openPath(app, root)
+    await app.waitFor('id:file-渡口.md')
+    await app.press('id:file-渡口.md')
+    const move = async (name: string) => { await app.hover('id:file-' + name)
+      await app.press('id:file-menu-' + name)
+      await app.waitFor('id:menu-moveTo')
+      await app.press('id:menu-moveTo')
+      await app.waitFor('id:mover') }
+    await move('渡口.md')
+    // Every folder is there, also one the tree leaves out. The one it is in cannot be chosen.
+    await app.waitUntil(() => ['草稿', '旧', '笔记', '空'].every(name => app.texts().includes(name)))
+    expect(app.texts()).toContain('现在的位置')
+    await app.type('id:mover', '草')
+    await app.waitUntil(() => !app.texts().includes('空'))
+    await app.keyboard.press('enter')
+    await app.waitFor('id:confirm-input')
+    expect(app.texts()).toContain('「草稿」里已经有「渡口.md」')
+    expect(app.value('id:confirm-input')).toBe('渡口 2.md')
+    await app.press('id:confirm-primary')
+    await app.waitFor('id:toast')
+    expect((await readdir(join(root, '草稿'))).sort()).toEqual(['旧', '渡口 2.md', '渡口.md'].sort())
+    expect(await readFile(join(root, '草稿', '渡口.md'), 'utf8')).toBe('# 二')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '渡口 2.md')
+    // Its message gives back the place and the name.
+    await app.press('id:toast-action')
+    await app.waitFor('id:file-渡口.md')
+    expect([await readFile(join(root, '渡口.md'), 'utf8'), app.accessibility('id:doc-title')?.label])
+      .toEqual(['# 一', '渡口.md'])
+    // Into a folder the tree left out, which joins it, and Escape chooses nothing.
+    await move('渡口.md')
+    await app.type('id:mover', '空')
+    await app.waitUntil(() => !app.texts().includes('旧'))
+    await app.keyboard.press('enter')
+    await app.waitFor('id:file-空')
+    await move('笔记')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:panel', { state: 'gone' })
+    expect((await readdir(root)).sort()).toEqual(['空', '笔记', '草稿'].sort())
+  }), 40000)

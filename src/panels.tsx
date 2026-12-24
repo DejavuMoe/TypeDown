@@ -3,11 +3,11 @@ import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotio
   windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'; import { count } from './analysis'
-import { chrome, framed } from './chrome'
+import { createCarry, homeOf } from './carry'; import { chrome, framed } from './chrome'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
-import { isMarkdownFile, nameOf, parentPath, searchFolder, type Hits } from './disk'
+import { isMarkdownFile, listFolders, nameOf, parentPath, searchFolder, type Hits, type Place } from './disk'
 import { icons, type IconName } from './icons'; import { measure } from './pages'
-import { under, w, type Naming, type Tab as Doc } from './workspace'
+import { fits, under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the word count capsule, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
 export const row = 'flex-row items-center justify-between gap-4', label = 'text-[13px] text-foreground'
@@ -73,7 +73,7 @@ const float = card + ' absolute top-2 right-4 max-w-[94%] p-1.5'
 // tinted under the pointer. No bar stands at a row's edge, which a row deep in a folder would leave far behind.
 // A row of the tree is 30 points of room around 28 of fill, so the row that is open and the one under the pointer
 // never touch.
-const entry = 'group h-[30px] cursor-pointer flex-row items-center rounded-lg ' + ring
+const entry = 'group h-[30px] cursor-pointer flex-row items-center rounded-lg '
 export const tip = (text: string, keys?: string) => <Tooltip class="rounded-lg border border-border bg-popover px-2
   py-1 shadow-md"><Text class="text-xs text-popover-foreground">{text}{keys ? '  ' + keymap.label(keys) : ''}</Text>
 </Tooltip>
@@ -276,7 +276,10 @@ function Documents() {
         </View> }}</Each>
     </View>
   </If>
-} // The name of a new note or folder, typed in its row. What is typed outlives the row being drawn again.
+}
+const RowIcon = (p: { path: string; folder: boolean }) => <Image class={`size-4 ${p.folder ? 'tint-folder' :
+  'tint-muted-foreground'}`} src={p.folder ? icons.folder : isMarkdownFile(p.path) ? icons.fileText : icons.code} />
+// The name of a new note or folder, typed in its row. What is typed outlives the row being drawn again.
 let named: Naming | undefined; const typed = signal('')
 function NameRow(p: { depth: number; width: number }) { const at = w.naming()!, fresh = named !== at
   if (fresh) { named = at; typed.set(at.name) }
@@ -304,6 +307,13 @@ function Files() {
   const ready = signal(false), root = (): Target => ({ path: w.folder(), directory: true, root: true })
   // A row is as wide as the pane, whatever its name: the name ends in an ellipsis before the button at its end.
   const span = signal(0), open = (path: string) => w.tabs().find(doc => doc.path() === path)
+  // An entry is dragged onto a folder, onto anything in it, or beside the rows, which is the top of the tree. What
+  // would take it is lit: the folder's row and what it shows, or the whole tree.
+  const carry = createCarry(); cleanup(() => carry.stop())
+  const lit = computed(() => { const dir = carry.into(), rows: string[] = []
+    const walk = (items: TreeItem[]) => { for (const { id, children } of items) {
+      if (id !== dir && under(id, dir)) rows.push(id); if (children && w.expanded().includes(id)) walk(children) } }
+    if (dir && dir !== w.folder()) walk(w.tree()); return rows })
   const has = (items: TreeItem[], id: string): boolean => items.some(i => i.id === id || has(i.children ?? [], id))
   const entryOf = (id: string | null) => [...w.folders().values()].flat().find(e => e.path === id)
   let more: ViewRef | undefined, tree: TreeRef | undefined; effect(() => { const id = w.revealed()
@@ -314,7 +324,7 @@ function Files() {
   return <View class="flex-1">
     <Documents />
     <If when={w.folder()} else={empty}>
-      <View testID="files" class="flex-1" onContextMenu={e => {
+      <View testID="files" class="flex-1" {...carry.takes(w.folder)} onContextMenu={e => {
         const picked = e.pointerType === null ? entryOf(w.chosen()) : undefined
         w.showMenu({ kind: 'file', at: e.pagePosition,
           target: picked ? { path: picked.path, directory: picked.directory } : root() }) }}>
@@ -333,47 +343,68 @@ function Files() {
         </If>
         {/* No `reveal`: it slides a row drawn in a reused cell in from where the cell was parked, far above the
           list, so the first row of a folder opened again was missing for a third of a second. */}
-        <Tree testID="tree" ref={node => { tree = node }} items={w.tree()}
-          onLayout={e => { span.set(e.bounds.size.width); ready.set(true) }} selected={w.chosen()}
-          onSelectedChange={({ selected }) => w.chosen.set(selected)}
-          expanded={w.expanded()} onExpandedChange={e => w.expand(e.expanded)} accessibilityLabel={t('文件', 'Files')}
-          itemClass={entry} class="flex-1" listClass="gap-0.5 px-2 pb-2"
-          empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
-            {prefs().showAllFiles ? t('这个文件夹是空的。', 'This folder is empty.') :
-              t('这个文件夹里没有 Markdown 文件。', 'No Markdown files in this folder.')}</Text>}
-          onExpand={({ id }) => w.invoke(() => w.browse(id))} onAction={({ id }) => {
-            if (!id.includes('\0') && entryOf(id)?.directory === false) w.invoke(() => w.open(id)) }}
-          renderItem={e => { if (e.id.endsWith('\0naming')) return <NameRow depth={e.depth}
-              width={Math.max(0, span() - 16)} />
-            const target = { path: e.id, directory: e.folder }; let more: ViewRef | undefined
-            const menu = (at: ViewRef | { x: number; y: number }) => { if (e.disabled) return
-              w.chosen.set(e.id); w.showMenu({ kind: 'file', at, target }) }
-            const live = () => !e.folder && e.id === w.active().path(), doc = () => open(e.id)
-            const pick = e.folder || e.disabled ? undefined : () => { w.chosen.set(e.id); w.invoke(() => w.open(e.id)) }
-            return <View testID={'file-' + e.label} accessibilityState={{ selected: live() }} focusable={false}
-              class={`relative h-7 flex-row items-center gap-1.5 rounded-lg ${live() ? 'bg-sidebar-accent' :
-                'group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45'}`} onPress={pick}
-              style={{ paddingLeft: 6 + e.depth * 14, width: Math.max(0, span() - 16) }}
-              onContextMenu={at => menu(at.pagePosition)}>
-              <Image src={icons.chevronRight} class={`size-3 tint-muted-foreground transition duration-[160ms]
-                motion-reduce:transition-none ${e.folder ? 'group-aria-expanded:rotate-90' : 'opacity-0'}`} />
-              <Image src={e.folder ? icons.folder : isMarkdownFile(e.id) ? icons.fileText : icons.code}
-                class={e.folder ? 'size-4 tint-folder' : 'size-4 tint-muted-foreground'} />
-              <Text class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
-                'text-sidebar-foreground'}`}>{e.label}</Text>
-              <If when={doc()}><Dot doc={doc()!} /></If>
-              <If when={!e.disabled}>
-                <View class="flex-row opacity-0 transition duration-[130ms]
-                  motion-reduce:transition-none group-hover:opacity-100">
-                  <If when={e.folder}>
-                    <Tool icon="plus" id={'file-new-' + e.label} label={t('在此新建文稿', 'New Note Here')}
-                      onPress={() => w.invoke(() => w.startNaming(e.id))} />
-                  </If>
-                  <Tool icon="more" id={'file-menu-' + e.label} label={t('更多操作', 'More')}
-                    view={node => { more = node }} onPress={() => menu(more!)} />
-                </View>
-              </If>
-            </View> }} />
+        <View testID="tree-area" class="group/tree relative flex-1" dragValue={carry.held()}
+          onTouchEnd={carry.release} onTouchCancel={carry.release}
+          dragPreview={<If when={carry.held()}>{held => <View testID="carried" class="ml-2.5 mt-2 h-[30px] max-w-60
+            flex-row items-center gap-1.5 rounded-lg border border-border bg-popover pl-2 pr-3 shadow-lg">
+            <RowIcon path={held().path} folder={held().directory} />
+            <Text class="shrink text-[13px] text-foreground line-clamp-1">{nameOf(held().path)}</Text></View>}</If>}>
+          <Tree testID="tree" ref={node => { tree = node }} items={w.tree()}
+            onLayout={e => { span.set(e.bounds.size.width); ready.set(true) }} selected={w.chosen()}
+            onSelectedChange={({ selected }) => w.chosen.set(selected)}
+            expanded={w.expanded()} onExpandedChange={e => w.expand(e.expanded)} accessibilityLabel={t('文件', 'Files')}
+            itemClass={carry.from() ? entry : entry + ring} class="flex-1" listClass="gap-0.5 px-2 pb-2"
+            empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
+              {prefs().showAllFiles ? t('这个文件夹是空的。', 'This folder is empty.') :
+                t('这个文件夹里没有 Markdown 文件。', 'No Markdown files in this folder.')}</Text>}
+            onExpand={({ id }) => w.invoke(() => w.browse(id))} onAction={({ id }) => {
+              if (!id.includes('\0') && entryOf(id)?.directory === false) w.invoke(() => w.open(id)) }}
+            renderItem={e => { if (e.id.endsWith('\0naming')) return <NameRow depth={e.depth}
+                width={Math.max(0, span() - 16)} />
+              const target = { path: e.id, directory: e.folder }, dir = homeOf(e.id, e.folder), { from, into } = carry
+              const taking = () => e.folder && into() === e.id, away = () => !!from() && under(e.id, from())
+              let more: ViewRef | undefined
+              const menu = (at: ViewRef | { x: number; y: number }) => { if (e.disabled) return
+                w.chosen.set(e.id); w.showMenu({ kind: 'file', at, target }) }
+              const live = () => !e.folder && e.id === w.active().path(), doc = () => open(e.id)
+              const pick = e.folder || e.disabled ? undefined : () => { w.chosen.set(e.id)
+                w.invoke(() => w.open(e.id)) }
+              return <View testID={'file-' + e.label} accessibilityState={{ selected: live() }} focusable={false}
+                class={`relative h-7 flex-row items-center gap-1.5 rounded-lg ${taking() ?
+                  'bg-primary/10 ring-[1.5px] ring-inset ring-primary/70' : live() ? 'bg-sidebar-accent' : from() ? '' :
+                  'group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45'} ${away() ?
+                  'group-data-dragging/tree:opacity-[.38]' : ''}`} onPress={pick}
+                style={{ paddingLeft: 6 + e.depth * 14, width: Math.max(0, span() - 16) }}
+                onMouseEnter={() => carry.hover(e.disabled ? undefined : target)} onMouseLeave={() => carry.hover()}
+                onTouchStart={at => { if (!e.disabled) carry.press(target, at.nativeEvent.pointerType === 'touch') }}
+                onContextMenu={at => menu(at.pagePosition)}>
+                {/* As tall as a row with the space around it, so no gap between two rows takes the drag away. */}
+                <View {...carry.takes(() => dir, target)} style={{ pointerEvents: 'none' }}
+                  class={`absolute inset-x-0 -inset-y-px ${lit().includes(e.id) ? 'bg-primary/10' : ''}
+                    ${lit()[0] === e.id ? 'rounded-t-lg' : ''} ${lit().at(-1) === e.id ? 'rounded-b-lg' : ''}`} />
+                <Image src={icons.chevronRight} class={`size-3 tint-muted-foreground transition duration-[160ms]
+                  motion-reduce:transition-none ${e.folder ? 'group-aria-expanded:rotate-90' : 'opacity-0'}`} />
+                <RowIcon path={e.id} folder={e.folder} />
+                <Text class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
+                  'text-sidebar-foreground'}`}>{e.label}</Text>
+                <If when={doc()}><Dot doc={doc()!} /></If>
+                <If when={!e.disabled}>
+                  <View class={`flex-row opacity-0 transition duration-[130ms] motion-reduce:transition-none
+                    ${from() ? '' : 'group-hover:opacity-100'}`}>
+                    <If when={e.folder}>
+                      <Tool icon="plus" id={'file-new-' + e.label} label={t('在此新建文稿', 'New Note Here')}
+                        onPress={() => w.invoke(() => w.startNaming(e.id))} />
+                    </If>
+                    <Tool icon="more" id={'file-menu-' + e.label} label={t('更多操作', 'More')}
+                      view={node => { more = node }} onPress={() => menu(more!)} />
+                  </View>
+                </If>
+              </View> }} />
+          <If when={carry.into() && carry.into() === w.folder()}>
+            <View testID="tree-lit" style={{ pointerEvents: 'none' }} class="absolute inset-x-1 bottom-1 top-0
+              rounded-lg bg-primary/5 ring-[1.5px] ring-inset ring-primary/55" />
+          </If>
+        </View>
       </View>
     </If>
   </View>
@@ -606,9 +637,38 @@ export function marked(text: string, query: string) { const needle = query.trim(
         accessibilityLabel={t('逐行差异', 'Line changes')} />
     </If>
   </View>
+} // The folders of the tree to move an entry to, the open one first, narrowed by a name typed. A folder's place in the
+// tree is its indent, and beside a name searched for it is written out.
+function Mover() { const { path, directory } = w.placing()!, root = w.folder()
+  const places = signal<Place[]>(), query = signal('')
+  w.invoke(async () => places.set((await listFolders(root, prefs().showHidden))
+    .filter(place => !directory || !under(place.path, path))))
+  const ask = t(`移动「${nameOf(path)}」到…`, `Move “${nameOf(path)}” to…`), named = () => !!query().trim()
+  const items = () => (places() ?? []).map(place => ({ id: place.path, label: place.name,
+    disabled: !fits(path, place.path) }))
+  const placeOf = (id: string) => places()?.find(place => place.path === id)
+  const within = (id: string) => parentPath(id).slice(root.length).replace(/^[\\/]/, '').replace(/\\/g, '/')
+  // As tall as all of the folders need, so the field stays where it is while its text leaves fewer of them.
+  return <Command testID="mover" autoFocus items={items()} loading={!places()} placeholder={ask}
+    style={{ height: Math.min(420, 44 + Math.max(1, items().length) * 30) }} listClass="pt-2"
+    searchAccessibilityLabel={ask} searchClass={field + ' h-9 text-[15px]'}
+    itemClass="group h-[30px] cursor-pointer flex-row items-center rounded-lg px-2 focus:bg-accent
+      disabled:cursor-default disabled:opacity-50"
+    onQueryChange={e => query.set(e.query)} onCancel={() => w.showPanel(null)}
+    onSelect={({ id }) => { w.showPanel(null); w.invoke(() => w.move({ path, directory }, id)) }}
+    empty={<Text class="px-2 py-1.5 text-[13px] text-muted-foreground">
+      {t('没有这个名字的文件夹。', 'No folder has this name.')}</Text>}
+    renderItem={e => <View class="flex-1 flex-row items-center gap-1.5"
+      style={{ paddingLeft: named() ? 0 : (placeOf(e.id)?.depth ?? 0) * 14 }}>
+      <Image src={e.id === root ? icons.folderOpen : icons.folder} class="size-4 tint-folder" />
+      <Text class={label + ' shrink line-clamp-1'}>{e.label}</Text>
+      <Text class="ml-auto shrink-0 text-[11.5px] text-muted-foreground line-clamp-1">{e.disabled ?
+        t('现在的位置', 'Where it is') : named() ? within(e.id) : ''}</Text>
+    </View>} />
 }; export function Panels() { const kind = w.panel(), wide = kind === 'compare'
   return <Dialog testID="panel" animation="fade" backdropClass="bg-black/20"
     onOpenChange={e => { if (!e.open) w.showPanel(null) }}
-    class={`${card} m-auto max-h-[88%] max-w-[94%] p-2 ${wide ? 'h-[88%] w-[880px]' : 'w-[520px]'}`}>
-    <If when={wide} else={<Chooser />}><Compare /></If>
+    class={`${card} m-auto max-h-[88%] max-w-[94%] p-2 ${wide ? 'h-[88%] w-[880px]' : kind === 'move' ? 'w-[380px]' :
+      'w-[520px]'}`}>
+    {kind === 'move' ? <Mover /> : wide ? <Compare /> : <Chooser />}
   </Dialog> }

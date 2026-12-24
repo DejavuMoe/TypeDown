@@ -12,6 +12,7 @@ import copy from '../resources/lucide/clipboard-copy.svg'
 import externalLink from '../resources/lucide/external-link.svg'
 import fileText from '../resources/lucide/file-text.svg'
 import folder from '../resources/lucide/folder.svg'
+import folderInput from '../resources/lucide/folder-input.svg'
 import folderOpen from '../resources/lucide/folder-open.svg'
 import folderPlus from '../resources/lucide/folder-plus.svg'
 import heading1 from '../resources/lucide/heading-1.svg'
@@ -56,8 +57,8 @@ import maximize from '../resources/lucide/square.svg'
 import restore from '../resources/lucide/squares-unite.svg'
 import x from '../resources/lucide/x.svg'
 export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, bulletList, caseSensitive, check,
-  chevronRight, code, codeBlock, copy, externalLink, fileText, folder, folderOpen, folderPlus, heading1, heading2,
-  heading3, highlight, imageOff, indent, info, italic, keyboard, link, maximize, menu, minimize, more, orderedList,
+  chevronRight, code, codeBlock, copy, externalLink, fileText, folder, folderInput, folderOpen, folderPlus, heading1,
+  heading2, heading3, highlight, imageOff, indent, info, italic, keyboard, link, maximize, menu, minimize, more, orderedList,
   palette, pencil, plus, quote, regex, reset, restore, rule, search, settings, sidebar, sigma, sliders, sparkles,
   squarePen, strike, table, taskList, textSelect, trash, underline, wholeWord, workflow, x }
 export type IconName = keyof typeof icons

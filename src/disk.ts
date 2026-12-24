@@ -48,6 +48,8 @@ function decode(bytes: Uint8Array) {
 export const buildFolders = ['.git', 'node_modules', 'target', 'dist', '.tools', '.nsh', '.next', 'build',
   '__pycache__']
 const built = new Set(buildFolders), noise = new Set([...buildFolders, 'vendor', 'venv'])
+const folderShown = (name: string, all: boolean) => !hiddenFolders.has(name.toLowerCase()) &&
+  (all || !name.startsWith('.') && !built.has(name.toLowerCase()))
 // The pictures TypeDown takes into a document and shows on its page.
 export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp']
 // A name's extension with its dot, as Node gives it, also for a hidden note (`.draft.md`): a leading dot alone
@@ -169,8 +171,7 @@ export async function moveVersions(from: string, to: string, base = process.data
 // folder not settled within it is shown.
 export async function listFolder(dir: string, limit = 1000, all = false, every = false,
   keep?: ReadonlySet<string>): Promise<Entry[]> {
-  const kept = (name: string, directory: boolean) => (all || !name.startsWith('.')) &&
-    (directory ? !hiddenFolders.has(name.toLowerCase()) && (all || !built.has(name.toLowerCase())) : true)
+  const kept = (name: string, directory: boolean) => directory ? folderShown(name, all) : all || !name.startsWith('.')
   const shown = (name: string, directory: boolean) => kept(name, directory) &&
     (directory || isMarkdownFile(name) || every && isTextFile(name))
   const listed = (await readdir(check(dir), { withFileTypes: true })).filter(e => shown(e.name, e.isDirectory()))
@@ -208,14 +209,41 @@ export function entryName(input: string) { const name = input.trim()
   const name = entryName(input), path = join(check(dir), directory || isMarkdownFile(name) ? name : name + '.md')
   return serial(path, async () => { if (await lstat(path).catch(missing)) fail('EEXIST', 'The name is taken.')
     await (directory ? mkdir(path) : writeFile(path, '')); return path })
-} // Renames in place and never onto another entry. A note stays a note: its extension comes back when left out.
-export async function renameEntry(from: string, input: string) {
-  const typed = entryName(input), dir = dirname(check(from)), info = await lstat(from)
-  const name = info.isDirectory() || !isMarkdownFile(from) || isMarkdownFile(typed) ? typed : typed + extensionOf(from)
-  const to = join(dir, name), same = to.toLowerCase() === from.toLowerCase(); if (to === from) return to
+} // Takes an entry into a folder, under its own name or another, and never onto another entry. It is one rename, so
+// nothing is ever half moved. A note stays a note: its extension comes back when left out.
+export async function moveEntry(from: string, dir: string, own = basename(from)) {
+  const info = await lstat(check(from)), note = !info.isDirectory() && isMarkdownFile(from)
+  const name = note && !isMarkdownFile(own) ? own + extensionOf(from) : own, to = join(check(dir), name)
+  const same = to.toLowerCase() === from.toLowerCase(); if (to === from) return to
   return serial(from, async () => {
     const taken = (await readdir(dir)).includes(name) || !same && await lstat(to).catch(missing)
     if (taken) fail('EEXIST', 'The name is taken.'); await rename(from, to); return to })
+}; export async function renameEntry(from: string, input: string) { const name = entryName(input)
+  return moveEntry(from, dirname(check(from)), name)
+}; export const isTaken = (e: unknown) => (e as Coded)?.code === 'EEXIST'
+// The first name that is free in a folder beside one that is taken there: `Name 2.md`.
+export async function freeName(dir: string, name: string, directory = false) {
+  const ext = directory ? '' : extensionOf(name), stem = name.slice(0, name.length - ext.length)
+  const taken = new Set((await readdir(check(dir))).map(other => other.toLowerCase()))
+  let n = 2; while (taken.has(`${stem} ${n}${ext}`.toLowerCase())) n++; return `${stem} ${n}${ext}`
+}
+// The folders an entry can go to: the open one first, then those in it in the order of the tree, each with how deep it
+// lies, also those the tree leaves out for having no Markdown. The nearest come first when there are more than `limit`.
+export type Place = { path: string; name: string; depth: number }
+export async function listFolders(root: string, all = false, limit = 2000): Promise<Place[]> {
+  const inside = new Map<string, string[]>(); let level = [check(root)], left = limit - 1
+  for (let depth = 0; depth < 12 && level.length && left > 0; depth++) { const next: string[] = []
+    while (level.length && left > 0) {
+      const some = level.splice(0, 32), lists = await Promise.all(some.map(dir =>
+        readdir(dir, { withFileTypes: true }).catch(() => [])))
+      some.forEach((dir, i) => { const names = lists[i].filter(e => e.isDirectory() && folderShown(e.name, all))
+          .map(e => e.name).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1).slice(0, Math.max(0, left))
+        left -= names.length; inside.set(dir, names.map(name => join(dir, name)))
+        next.push(...names.filter(name => !noise.has(name.toLowerCase())).map(name => join(dir, name))) })
+    }; level = next }
+  const rows: Place[] = [], walk = (path: string, depth: number) => { rows.push({ path, name: nameOf(path), depth })
+    for (const child of inside.get(path) ?? []) walk(child, depth + 1) }
+  walk(root, 0); return rows
 } // Markdown under a folder for one clipboard bundle, nearest files first. Hidden, linked and dependency
 // folders stay out, and so does whatever passes the file count or the byte budget.
 export async function collectMarkdown(root: string, open = new Map<string, string>(), limit = 32,

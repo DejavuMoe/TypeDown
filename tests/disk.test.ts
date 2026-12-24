@@ -8,7 +8,7 @@ import {
   listRecoveries, listVersions, readDocument, readVersion, recordVersion,
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
   collectMarkdown, createEntry, entryName, exists, isMissing, linkExisting, linkOf, moveVersions, nameOf,
-  renameEntry, stashImage, tempImages,
+  freeName, isTaken, listFolders, moveEntry, renameEntry, stashImage, tempImages,
   EXPORT_LIMIT, exportStamp, pictureKind,
 } from "../src/disk";
 import { makeFolder, removeFolder } from "./kit";
@@ -561,4 +561,37 @@ test('SHA-256 matches the standard for empty, UTF-8, padding boundaries and mult
   for (const s of ['', 'abc', '旅途🙂', ...[55,56,63,64,119,120,10000].map(n => 'a'.repeat(n))]) {
     expect(digest(s)).toBe(createHash('sha256').update(s).digest('hex'))
   }
+})
+
+test('an entry moves into a folder in one step, never onto another one, and a free name is offered beside it', async () => {
+  for (const dir of ['草稿', '草稿/旧']) await mkdir(join(root, dir))
+  await writeFile(path, '一')
+  await writeFile(join(root, '草稿', '文稿 1.md'), '二')
+  const drafts = join(root, '草稿'), taken = await moveEntry(path, drafts).catch(e => e)
+  expect([isTaken(taken), await readFile(path, 'utf8'), await readFile(join(drafts, '文稿 1.md'), 'utf8')])
+    .toEqual([true, '一', '二'])
+  expect([await freeName(drafts, '文稿 1.md'), await freeName(root, '草稿', true)]).toEqual(['文稿 1 2.md', '草稿 2'])
+  // Another name loses no extension, and a hidden note keeps the name it has.
+  expect(await moveEntry(path, drafts, '新的')).toBe(join(drafts, '新的.md'))
+  await writeFile(join(root, '.草.md'), '三')
+  expect(await moveEntry(join(root, '.草.md'), drafts)).toBe(join(drafts, '.草.md'))
+  // A folder goes with everything in it. A folder that is not there takes nothing.
+  await mkdir(join(root, '归档'))
+  expect(await moveEntry(drafts, join(root, '归档'))).toBe(join(root, '归档', '草稿'))
+  expect((await readdir(join(root, '归档', '草稿'))).sort()).toEqual(['.草.md', '文稿 1.md', '新的.md', '旧'].sort())
+  const gone = await moveEntry(join(root, '归档', '草稿'), join(root, '没有')).catch(e => e)
+  expect([isMissing(gone), await exists(join(root, '归档', '草稿'))]).toEqual([true, true])
+})
+
+test('the folders to move to are those of the tree in its order, empty ones too, within a bound', async () => {
+  for (const dir of ['b/深/更深', 'A', '.git/objects', 'node_modules/x', 'vendor/y'])
+    await mkdir(join(root, dir), { recursive: true })
+  await writeFile(join(root, 'A', 'a.md'), '')
+  const names = async (all = false, limit?: number) => (await listFolders(root, all, limit))
+    .map(place => place.depth + ' ' + place.name)
+  expect(await names()).toEqual(['0 ' + basename(root), '1 A', '1 b', '2 深', '3 更深', '1 vendor'])
+  // Hidden ones and those of builds are there when the tree shows them, and what lies in them never is.
+  expect(await names(true)).toEqual(['0 ' + basename(root), '1 .git', '1 A', '1 b', '2 深', '3 更深', '1 node_modules',
+    '1 vendor'])
+  expect(await names(false, 4)).toEqual(['0 ' + basename(root), '1 A', '1 b', '1 vendor'])
 })
