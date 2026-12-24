@@ -74,6 +74,12 @@ function General() { const versions = signal<number>(), path = w.active().path()
       <Toggle id="autosave" label={t('自动保存', 'Auto Save')} on={prefs().autoSave}
         change={() => configure({ autoSave: !prefs().autoSave })} />
     </Line>
+    <Line label={t('回车键', mac ? 'Return Key' : 'Enter Key')} note={prefs().returnKey === 'line' ?
+      t('在空行再按一次，另起一段。', 'Pressed again on the empty line, it starts a paragraph.') : undefined}>
+      <View class={column}><Segments id="return-key" value={prefs().returnKey}
+        change={returnKey => configure({ returnKey })} options={[['paragraph', t('另起一段', 'Paragraph')],
+          ['line', t('换行', 'Line Break')]]} /></View>
+    </Line>
     <Line label={t('本地版本', 'Local Versions')} note={count()}>
       <Action id="prefs-versions" label={t('查看本地版本…', 'Local Versions…')} disabled={!path}
         onPress={() => run(w, 'versions')} />

@@ -4,6 +4,7 @@ import { inflateSync } from 'zlib'
 import { expect, test } from 'nsh/test'
 import { loadPele } from '../src/diagram'
 import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } from '../src/export'
+import { configure } from '../src/commands'
 import { codeColors, codeInk } from '../src/highlight'; import { noteContent } from '../src/notes'
 import { A4, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
   releaseAssets, type Assets } from '../src/pages'
@@ -125,6 +126,17 @@ test('underline and highlight are exported as their HTML elements, and as plain 
 test('plain text keeps image labels, code examples, formulas, diagram sources and table text', () => {
   expect(renderText(snapshotNodes(source + '\n\n' + figure('graph LR\nA-->B') + '\n\nArea $r^2$ here  \nnext'))).toBe(
     'A & B\nlocal <b>picture</b> and\ndone\na\tb\n1\t2\n$$\nx^2\n$$\n<script>evil()</script>\ngraph LR\nA-->B\nArea $r^2$ here\nnext')
+})
+
+test('a single line break is a line of what is exported where Return writes one, and a space elsewhere', () => {
+  const text = '一\n**二\n三**\n\n```\nx\ny\n```\n'
+  const page = () => renderHtml(snapshotNodes(text), '页')
+  try {
+    expect(page()).toContain('<p>一\n<strong>二\n三</strong></p>')
+    configure({ returnKey: 'line' }, false)
+    expect(page()).toContain('<p>一<br><strong>二</strong><br><strong>三</strong></p>')
+    expect(renderText(snapshotNodes(text))).toBe('一\n二\n三\nx\ny')
+  } finally { configure({ returnKey: 'paragraph' }, false) }
 })
 
 test('footnotes export as linked raised labels and notes with a way back, and metadata as its source', () => {

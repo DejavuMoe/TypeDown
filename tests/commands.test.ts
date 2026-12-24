@@ -321,12 +321,13 @@ test('settings are validated the same way from storage and from the panel', () =
   loadPreferences('{"fontSize":99,"width":100,"sideWidth":"wide","appearance":"neon","language":"en","autoSave":true,' +
     '"lineHeight":3,"restore":false,"exportAsk":false,"embedImages":"always","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
     '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"},"headingFont":"SimSun","monoFont":"Fira;}Code",' +
-    '"bodyFont":7,"showAllFiles":"yes","imageStore":"cloud","updateEvery":"hour","updateSource":"cdn"}')
+    '"bodyFont":7,"showAllFiles":"yes","imageStore":"cloud","returnKey":"tab","updateEvery":"hour","updateSource":"cdn"}')
   expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244, railWidth: 232,
     showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true,
     showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
-    bodyFont: '', monoFont: 'Fira Code', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets', checkUpdates: false,
+    bodyFont: '', monoFont: 'Fira Code', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
+    returnKey: 'paragraph', checkUpdates: false,
     updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false })
   // Where a note's pictures go is one of the four places, and anything else is `assets`.
   loadPreferences('{"imageStore":"sibling"}')

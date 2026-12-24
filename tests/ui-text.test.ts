@@ -6,7 +6,7 @@ import { expect, test } from 'nsh/test'
 import { inflateSync } from 'zlib'
 import { codeColors } from '../src/highlight'
 import { readPng } from '../src/pdf'
-import { box, inFolder, launch, openPath, source, taken, undo, type App } from './kit'
+import { box, inFolder, launch, menu, openPath, source, taken, undo, type App } from './kit'
 
 test('editing shortcuts produce Markdown and survive switching documents', async () => {
   const app = await launch()
@@ -36,6 +36,113 @@ test('editing shortcuts produce Markdown and survive switching documents', async
   await app.press('id:doc-1')
   expect(app.texts().includes('Second')).toBe(true)
 })
+
+// Types into a draft of its own, `!` before a key and `@` before a pause, and gives the Markdown it makes.
+async function draft(app: App, ...steps: string[]) {
+  await app.keyboard.press('mod+n')
+  await app.waitFor('id:rich')
+  for (const step of steps) {
+    if (step[0] === '!') await app.keyboard.press(step.slice(1))
+    else if (step[0] === '@') await new Promise(done => setTimeout(done, +step.slice(1)))
+    else await app.type('id:rich', step)
+  }
+  return source(app)
+}
+const lines = { storage: { preferences: JSON.stringify({ returnKey: 'line' }) } }
+
+test('Return writes a paragraph until Preferences ask for a line break', async () => {
+  const app = await launch()
+  expect(await draft(app, 'one', '!enter', 'two')).toBe('one\n\ntwo')
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:return-key-paragraph')
+  expect(app.accessibility('id:return-key-paragraph')?.selected).toBe(true)
+  await app.press('id:return-key-line')
+  await app.waitUntil(() => app.accessibility('id:return-key-line')?.selected === true)
+  await app.keyboard.press('escape')
+  // It holds for the documents that are open already, and for the first key pressed in them.
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  await app.keyboard.press('enter')
+  await app.type('id:rich', 'three')
+  expect(await source(app)).toBe('one\n\ntwo\nthree')
+  expect(await draft(app, 'one', '!enter', '!enter', 'two', '!enter', 'three')).toBe('one\n\ntwo\nthree')
+}, 20000)
+
+test('a line break of Return keeps the words around it and goes with one undo', async () => {
+  const app = await launch(lines)
+  // Inside words, over a selection, after styled text, and after a style that is on, which ends as in a paragraph.
+  expect(await draft(app, 'onetwo', '!left', '!left', '!left', '!enter', 'x', '!enter', '!enter', 'abcd',
+    '!shift+left', '!shift+left', '!enter', 'y')).toBe('one\nx\n\nab\nytwo')
+  expect(await draft(app, '**ab**', '!enter', '!mod+b', 'c', '!enter', 'd')).toBe('**ab**\n**c**\nd')
+  expect(await draft(app, 'a', '@600', '!enter', '@600', 'b', '@600', '!mod+z')).toBe('a\n')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  for (const key of ['mod+z', 'mod+shift+z']) await app.keyboard.press(key)
+  await app.type('id:rich', 'c')
+  expect(await source(app)).toBe('a\nc')
+}, 30000)
+
+test('blocks still start at the start of a line that Return broke', async () => {
+  const app = await launch(lines)
+  expect(await draft(app, 'a', '!enter', '- b', '!enter', 'c', '!enter', '!enter', 'd', '!enter', '3. e', '!enter', 'f',
+    '!enter', '!enter', 'g', '!enter', '## h', '!enter', 'i', '!enter', '> j', '!enter', 'k', '!enter', '!enter', '!enter',
+    'l', '!enter', '---', 'm', '!enter', '[TOC]', '!enter', '@60', 'n', '!enter', '- ', '[x] ', '@60', 'o', '!enter',
+    '!enter', 'p', '!enter', '```js', '!enter', 'x', '!enter', 'y')).toBe(`a
+
+- b
+- c
+
+d
+
+3. e
+4. f
+
+g
+
+## h
+
+i
+
+> j
+> k
+
+l
+
+---
+
+m
+
+[TOC]
+
+n
+
+- [x] o
+
+p
+
+\`\`\`js
+x
+y
+\`\`\``)
+  // What only looks like the start of one is text, and undo gives the text back.
+  expect(await draft(app, 'a', '!enter', '-5', '!enter', '@600', '- ', '@60', '!mod+z')).toBe('a\n\\-5\n\\- ')
+}, 30000)
+
+test('commands take the lines that are selected where Return breaks lines', async () => {
+  const app = await launch(lines)
+  const back = ['!shift+left', '!shift+left', '!shift+left']
+  expect(await draft(app, 'a', '!enter', 'b', '!enter', 'c', '!mod+2')).toBe('a\nb\n\n## c')
+  expect(await draft(app, 'a', '!enter', 'b', '!enter', 'c', ...back, '!mod+shift+x')).toBe('a\n\n- [ ] b\n- [ ] c')
+  // A quote holds the lines as they are, and a `/` offers its blocks on any line. One undo takes its block away.
+  await app.keyboard.press('mod+n')
+  await app.waitFor('id:rich')
+  for (const step of ['a', '!enter', 'b', '!enter', 'c', ...back])
+    await (step[0] === '!' ? app.keyboard.press(step.slice(1)) : app.type('id:rich', step))
+  await menu(app, 'paragraph', 'quote')
+  expect(await source(app)).toBe('a\n\n> b\n> c')
+  expect(await draft(app, 'a', '!enter', '/h2', '!enter', 'b')).toBe('a\n\n## b')
+  expect(await draft(app, 'a', '!enter', '/h2', '@600', '!enter', '@60', '!mod+z')).toBe('a\n/h2')
+}, 30000)
 
 test('returning from unchanged source keeps the keyboard and caret in an open file', async () =>
   inFolder(async root => {

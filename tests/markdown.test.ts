@@ -755,3 +755,19 @@ test("a note that begins with a card opens with its caret after it, so what is t
   doc.editor.run(setNodeAttribute(0, "source", "---\ntitle: 湖\n---"));
   expect(doc.snapshot()).toBe("---\ntitle: 湖\n---\n");
 });
+
+test("a line break at the edge of a style, or an empty line in it, is written outside the style", () => {
+  const styled = (text: string, from: number, to: number, name = "bold") => {
+    const doc = createDocument("");
+    doc.editor.run(insertText(text));
+    doc.editor.run(setTextSelection(from, to));
+    doc.editor.run(command("toggleMark", { name }));
+    return doc.snapshot();
+  };
+  expect(styled("a\nb", 1, 3)).toBe("**a**\nb");
+  expect(styled("a\nb", 2, 4)).toBe("a\n**b**");
+  expect(styled("a\n\nb", 1, 5)).toBe("**a**\n\n**b**");
+  expect(styled("a\nb", 1, 3, "code")).toBe("`a`\nb");
+  // One between two styled words stays inside, as it is read.
+  expect(styled("a\nb", 1, 4)).toBe("**a\nb**");
+});

@@ -36,6 +36,8 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668,
   bodyFont: '', monoFont: '', ownBody: '', ownMono: '', showAllFiles: false,
   // Where the pictures of a note in the open folder go: `assets/` beside it, a folder of its name, or where they lie.
   imageStore: 'assets' as ImageStore,
+  // What Return writes in a paragraph: a new one, as Markdown has it, or a line break, and a paragraph the next time.
+  returnKey: 'paragraph' as 'paragraph' | 'line',
   // Whether a newer version is looked for on its own, which is off until asked for, and how often; when that was
   // last done; which of the two places is asked first; and the version a person chose to pass over.
   checkUpdates: false, updateEvery: 'week' as 'start' | 'day' | 'week' | 'month', updateChecked: 0,
@@ -74,6 +76,7 @@ export function persistPreferences() {
   if (!['light', 'kami'].includes(p.systemLight)) p.systemLight = 'light'
   if (!isTemplate(p.exportTemplate)) p.exportTemplate = 'editorial'
   if (!['assets', 'sibling', 'original', 'temp'].includes(p.imageStore)) p.imageStore = 'assets'
+  if (!['paragraph', 'line'].includes(p.returnKey)) p.returnKey = 'paragraph'
   if (!['start', 'day', 'week', 'month'].includes(p.updateEvery)) p.updateEvery = 'week'
   if (!['mirror', 'github'].includes(p.updateSource)) p.updateSource = 'mirror'
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
@@ -137,6 +140,14 @@ export function friendlyError(error: unknown): string {
     (label ? t(`（${label}）`, ` (${label})`) : '')
 }; const rich = (name: string, args?: Record<string, unknown>): Run => w => w.edit(command(name, args))
 const native = (c: RichCommand): Run => w => w.edit(c)
+// A command that makes a block of paragraphs. Where Return writes a line break, it takes the lines that are selected
+// and leaves the ones around them: each becomes a heading or an item, and all of them one quote or one block of code.
+const block = (name: string, each: boolean, args?: Record<string, unknown>): Run => w => {
+  const view = w.active().view(); if (view.kind === 'rich' && !w.active().composing && !(name === 'toggleBlockquote' &&
+      view.doc.editor.isActive('blockquote'))) { const { anchor, head } = view.doc.editor.selection
+    if (anchor != null && head != null)
+      view.doc.isolate({ from: Math.min(anchor, head), to: Math.max(anchor, head) }, each) }
+  w.edit(command(name, args)) }
 // A diagram or a formula goes in as a card of its own at the top level, open for its source. Each goes in as
 // a step of the history of its own, however soon after the last change.
 const alone = (c: RichCommand) => chain([setMeta('closeHistory$', true), c])
@@ -190,12 +201,12 @@ export const commands: Row[] = [
     w => w.moveParagraph(1)],
   ['paragraph', 'duplicateParagraph', '复制段落', 'Duplicate Paragraph', '', w => w.duplicateParagraph()],
   ...[1, 2, 3, 4, 5, 6].map((n): Row =>
-    ['paragraph', 'heading' + n, '标题 ' + n, 'Heading ' + n, 'mod+' + n, rich('toggleHeading', { level: n })]),
-  ['paragraph', 'quote', '引用', 'Quote', 'mod+shift+q|mod+alt+q', rich('toggleBlockquote')],
-  ['paragraph', 'orderedList', '有序列表', 'Ordered List', 'mod+shift+[|mod+alt+o', rich('toggleOrderedList')],
-  ['paragraph', 'bulletList', '无序列表', 'Unordered List', 'mod+shift+]|mod+alt+u', rich('toggleBulletList')],
-  ['paragraph', 'taskList', '任务列表', 'Task List', 'mod+shift+x', rich('toggleTaskList')],
-  ['paragraph', 'codeBlock', '代码块', 'Code Fences', 'mod+shift+k|mod+alt+c', rich('toggleCodeBlock')],
+    ['paragraph', 'heading' + n, '标题 ' + n, 'Heading ' + n, 'mod+' + n, block('toggleHeading', true, { level: n })]),
+  ['paragraph', 'quote', '引用', 'Quote', 'mod+shift+q|mod+alt+q', block('toggleBlockquote', false)],
+  ['paragraph', 'orderedList', '有序列表', 'Ordered List', 'mod+shift+[|mod+alt+o', block('toggleOrderedList', true)],
+  ['paragraph', 'bulletList', '无序列表', 'Unordered List', 'mod+shift+]|mod+alt+u', block('toggleBulletList', true)],
+  ['paragraph', 'taskList', '任务列表', 'Task List', 'mod+shift+x', block('toggleTaskList', true)],
+  ['paragraph', 'codeBlock', '代码块', 'Code Fences', 'mod+shift+k|mod+alt+c', block('toggleCodeBlock', false)],
   ['paragraph', 'mathBlock', '公式块', 'Math Block', 'mod+shift+m|mod+alt+b', card('mathBlock', 'E = mc^2')],
   ['paragraph', 'mermaid', '插入图表 (Mermaid / Pele)', 'Insert Diagram (Mermaid / Pele)', '',
     card('diagram', 'flowchart LR\n  A[Start] --> B[Finish]')],
@@ -403,7 +414,9 @@ export function slashMatches(query: string) { const q = query.trim().toLowerCase
 const toggles: Record<string, string> = { taskList: 'toggleTaskList', bulletList: 'toggleBulletList',
   orderedList: 'toggleOrderedList', quote: 'toggleBlockquote', codeBlock: 'toggleCodeBlock' }
 export function insertBlock(w: Workspace, id: string, range: { from: number; to: number }) {
-  const tab = w.active(), editor = tab.editor(); if (!editor || tab.composing) return false
+  const tab = w.active(), view = tab.view(), editor = tab.editor(); if (!editor || tab.composing) return false
+  const { revision } = editor, by = view.kind === 'rich' ? view.doc.isolate(range, false, { closeHistory$: true }) : 0
+  range = { from: range.from + by, to: range.to + by }
   const at = resolve(editor, range.from), size = range.to - range.from, after = blockPlace(editor, range.to)
   const alone = at.depth === 1 && at.start === range.from && at.end === range.to
   const place = alone ? { from: at.start - 1, to: at.start + 1 } : { from: after.from - size, to: after.to - size }
@@ -414,8 +427,9 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
     id === 'rule' ? command('setHorizontalRule') : toggles[id] ? command(toggles[id]) : undefined
   if (!step) return false
   if (node) openNext(editor, node.type, node.type === 'mathBlock' ? node.attrs.tex : node.attrs.source)
-  const done = editor.run(chain([setMeta('closeHistory$', true), deleteRange(range), setTextSelection(range.from),
-    step]))
+  // The line it was typed in may have been made a paragraph just now, which is the start of the same step.
+  const done = editor.run(chain([...editor.revision === revision ? [setMeta('closeHistory$', true)] : [],
+    deleteRange(range), setTextSelection(range.from), step]))
   if (done) editor.focus(); return done
 } export function installCommands(w: Workspace) {
   const options = { scope: 'app', when: 'always', overFocused: true } as const
