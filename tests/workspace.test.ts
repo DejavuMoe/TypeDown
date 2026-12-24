@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/pr
 import { dirname, join, resolve } from 'path'
 import { pathToFileURL } from 'url'
 import { afterEach, beforeEach, expect, test } from 'nsh/test'
-import { Storage } from 'nsh'
+import { Storage, effect } from 'nsh'
 import { insertContentAt, redo, setTextSelection, undo } from 'nsh/base'
 import { configure, loadPreferences, prefs } from '../src/commands'
 import { basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
@@ -1333,6 +1333,41 @@ test('a note is named in a row of the tree: a free name is offered, a taken one 
   expect(w.naming()?.name).toBe('新建文件夹')
   w.cancelNaming()
   expect([w.naming(), (await readdir(root)).sort()]).toEqual([undefined, ['周报.md', '未命名.md'].sort()])
+})
+
+test('a note or folder that is made, renamed or moved changes the rows once, and an open folder stays open', async () => {
+  for (const [dir, name] of [['', '乙.md'], ['', '丙.md'], ['夹', '一.md'], ['夹/深', '二.md'], ['别', '三.md']]) {
+    await mkdir(join(root, dir), { recursive: true }); await writeFile(join(root, dir, name), '# x') }
+  const at = (...parts: string[]) => join(root, ...parts), [deep, inner] = [at('夹', '深'), at('夹', '深', '二.md')]
+  await w.browse(root, true); await w.browse(at('夹')); w.expand([at('夹'), deep]); await w.open(at('丙.md')); await w.open(inner)
+  await until(() => w.folders().has(deep) && w.folders().has(at('别')))
+  // Every set of rows that is ever shown, with what stands in the list above it.
+  const seen: string[] = []; effect(() => { const now = JSON.stringify([w.others().map(tab => tab.path()),
+    w.treeRows().map(id => id.slice(root.length + 1).replace(/\\/g, '/')), w.tabs().map(tab => tab.title())])
+    if (now !== seen.at(-1)) seen.push(now) })
+  const rows = () => JSON.parse(seen.at(-1)!) as string[][], steps = async (change: Promise<unknown>) => { const before = seen.length
+    await change; await pause(60); return seen.length - before }
+  expect(rows()[1]).toEqual(['别', '夹', '夹/深', '夹/深/二.md', '夹/一.md', '丙.md', '乙.md'])
+  // A note of the root takes another place in the order with its new name.
+  const renamed = w.rename({ path: at('丙.md'), directory: false })
+  expect(await steps(w.answer('primary', '亥').then(() => renamed))).toBe(1)
+  expect(rows()).toEqual([[], ['别', '夹', '夹/深', '夹/深/二.md', '夹/一.md', '乙.md', '亥.md'], ['亥.md', '二.md']])
+  // A folder keeps those in it, open and shut as they were, and so it does in another folder.
+  const folder = w.rename({ path: at('夹'), directory: true })
+  expect(await steps(w.answer('primary', '匣').then(() => folder))).toBe(1)
+  expect(rows()).toEqual([[], ['别', '匣', '匣/深', '匣/深/二.md', '匣/一.md', '乙.md', '亥.md'], ['亥.md', '二.md']])
+  w.expand([...w.expanded(), at('别')])
+  expect(await steps(w.move({ path: at('匣', '深'), directory: true }, at('别')))).toBe(1)
+  expect(rows()).toEqual([[], ['别', '别/深', '别/深/二.md', '别/三.md', '匣', '匣/一.md', '乙.md', '亥.md'], ['亥.md', '二.md']])
+  expect([w.chosen(), w.tabs()[1].path()]).toEqual([at('别', '深'), at('别', '深', '二.md')])
+  // The row a name is typed in stays until its folder is listed with the new one. Return pressed twice makes one.
+  await w.startNaming(root, true); const first = seen.length
+  await Promise.all([w.finishNaming('新'), w.finishNaming('新')]); await pause(60)
+  expect([seen.length - first, w.naming(), w.namingProblem(), w.chosen()]).toEqual([1, undefined, '', at('新')])
+  expect(rows()[1].filter(id => !id.includes('/'))).toEqual(['别', '匣', '新', '乙.md', '亥.md'])
+  // A name the disk refuses leaves the row for another.
+  await w.startNaming(root); await w.finishNaming('乙'); expect(w.namingProblem()).not.toBe('')
+  await w.finishNaming('甲'); expect([w.naming(), w.active().path()]).toEqual([undefined, at('甲.md')])
 })
 
 test('the title renames a saved note on disk, names a draft for its first save, and a taken name changes nothing',
