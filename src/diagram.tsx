@@ -1,10 +1,10 @@
 import { Image, OffscreenCanvas, Text, View, cleanup, computed, effect, keymap, platform, signal,
   untracked, type CanvasRenderingContext2D as Context, type InputRef, type JSX } from 'nsh'
-import { Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
+import { Collapsible, Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
   type RichNodeViewProps } from 'nsh/base'
 import { look, mono, prefs, t } from './commands'
 import { cjkFaces, renderMathSvg } from './math'; import { lookName, type Look } from './themes'
-import { alive, holdKeys } from './live'
+import { alive, holdKeys } from './live'; import { SPRING } from './motion'
 import type { TextMeasurer } from './vendor/pele.js'
 // Diagrams fenced as `mermaid` or `pele` are drawn by pele as SVG and made concrete here: every CSS variable
 // becomes the paper's own color, and nothing that could load, link or run stays in the picture. The editor and
@@ -331,7 +331,7 @@ export const cardLook = (open: boolean, selected: boolean) => open ? 'border-bor
   pageHooks.reading() ? 'border-transparent' : selected ? 'border-border/60 bg-muted/25' :
   'border-transparent hover:bg-muted/25'
 // A diagram or a display formula as a quiet figure of the page. Pressing it, or reaching it with the arrows,
-// opens its source in place with a preview that follows the typing.
+// opens its source over it and moves it down, where it follows the typing. It is one picture all the way.
 function SourceCard(props: RichNodeViewProps, card: Card) {
   const live = useLiveSource(props, { attr: card.attr }), source = live.value
   const dark = look, room = signal(0)
@@ -347,9 +347,13 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
   effect(() => { const text = live.draft(), theme = dark(); if (!live.open()) return; clearTimeout(timer)
     timer = setTimeout(() => { const next = card.draw(text, theme); fine = next.ok; preview.set(next)
       if (next.ok) good.set(next) }, fine ? 160 : 100) })
-  function Editing() { live.bindKeys()
-    const picture = () => preview().ok ? preview() : good()
-    return <View class="gap-2.5 p-3">
+  // Each opening makes a field of its own, which is drawn until the source has closed again. Its keys go at once.
+  const times = signal(0); let shut = 0, held = false
+  effect(() => { if (live.open()) untracked(() => times.update(n => n + 1)); else shut = Date.now() })
+  const drawn = () => !live.open() ? shown() : preview().ok ? preview() : good()
+  function Field() { effect(() => { if (live.open()) live.bindKeys() })
+    return <View class={`gap-2.5 px-3 pt-3 ${card.id === 'math' ? 'pb-1.5' : ''}`}
+      style={{ pointerEvents: live.open() ? 'auto' : 'none' }} accessibilityElementsHidden={!live.open()}>
       <Input testID={card.id + '-input'} ref={ref => { input = ref }} multiline scrollbar={false}
         autoFocus autoCorrect={false}
         autoCapitalize="none" value={live.draft()} placeholder={card.empty()} accessibilityLabel={card.title()}
@@ -362,34 +366,35 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
           class="rounded-lg bg-warning/10 px-2.5 py-1.5 text-xs leading-5 text-warning">
           {(preview() as { error: string }).error}</Text>
       </If>
-      <If when={picture()}>
-        <View class="items-center py-1"><Figure id={card.id + '-preview'} picture={picture()!}
-          room={room() - 32} dim={!preview().ok} /></View>
-      </If>
     </View>
   }
+  // A press on the picture opens the source, or closes it: the field loses the keys as the button goes down.
+  const press = () => { if (live.open()) live.done(); else if (!held) live.begin() }
   return <View testID={card.id + '-card'} onLayout={e => room.set(e.bounds.size.width)}
     class={`group my-2.5 rounded-lg border transition duration-150
       motion-reduce:transition-none ${cardLook(live.open(), props.selected)}`}>
-    <If when={live.open()} else={<View>
-      <View testID={card.id + '-view'} role={pageHooks.reading() ? 'image' : 'button'}
-        accessibilityLabel={shown().ok ? (shown() as { label: string }).label : card.title()}
-        accessibilityHint={pageHooks.reading() ? undefined : t('编辑源码', 'Edit source')} onPress={live.begin}
-        class={`min-h-[44px] ${pageHooks.reading() ? '' : 'cursor-pointer'} items-center justify-center px-4
-          ${card.id === 'math' ? 'py-2' : 'py-4'}`}>
-        <If when={shown().ok} else={<If when={!waiting()} else={<Text testID={card.id + '-waiting'}
-          class="text-xs text-muted-foreground">{(shown() as { error: string }).error}</Text>}>
-          <Text testID={card.id + '-problem'} class="self-stretch rounded-lg bg-warning/10 px-2.5 py-1.5 text-xs
-            leading-5 text-warning">{source().trim() ? (shown() as { error: string }).error : card.empty()}</Text>
-        </If>}>
-          <Figure id={card.id + '-image'} picture={shown()} room={room() - 34} />
-        </If>
-      </View>
-      <If when={!shown().ok && !waiting() && source().trim()}>
-        <Text testID={card.id + '-source'} class="mx-3 mb-3 rounded-lg bg-muted px-3 py-2 text-[13px]
-          text-foreground" style={{ fontFamily: mono, lineHeight: 20 }}>{source()}</Text>
+    <Collapsible open={live.open()} reveal revealSpring={SPRING}
+      content={<Each of={[times()].filter(Boolean)}>{() => <Field />}</Each>} />
+    <View testID={card.id + '-view'} role={pageHooks.reading() || live.open() ? 'image' : 'button'}
+      accessibilityLabel={drawn()?.ok ? (drawn() as { label: string }).label : card.title()}
+      accessibilityHint={pageHooks.reading() || live.open() ? undefined : t('编辑源码', 'Edit source')}
+      onTouchStart={() => { held = live.open() || Date.now() - shut < 100 }} onPress={press}
+      class={`${pageHooks.reading() || live.open() ? '' : 'cursor-pointer'} items-center justify-center px-4 ${
+        !live.open() ? `min-h-[44px] ${card.id === 'math' ? 'py-2' : 'py-4'}` : card.id === 'math' ?
+        drawn()?.ok ? 'pt-2 pb-4' : 'h-1.5' : drawn()?.ok ? 'pt-3.5 pb-4' : 'h-3'}`}>
+      <If when={drawn()?.ok} else={<If when={!live.open()}><If when={!waiting()} else={<Text testID={card.id + '-waiting'}
+        class="text-xs text-muted-foreground">{(shown() as { error: string }).error}</Text>}>
+        <Text testID={card.id + '-problem'} class="self-stretch rounded-lg bg-warning/10 px-2.5 py-1.5 text-xs
+          leading-5 text-warning">{source().trim() ? (shown() as { error: string }).error : card.empty()}</Text>
+      </If></If>}>
+        <Figure id={card.id + (live.open() ? '-preview' : '-image')} picture={drawn()!} room={room() - 34}
+          dim={live.open() && !preview().ok} />
       </If>
-    </View>}><Editing /></If>
+    </View>
+    <If when={!live.open() && !shown().ok && !waiting() && source().trim()}>
+      <Text testID={card.id + '-source'} class="mx-3 mb-3 rounded-lg bg-muted px-3 py-2 text-[13px]
+        text-foreground" style={{ fontFamily: mono, lineHeight: 20 }}>{source()}</Text>
+    </If>
   </View>
 }
 export const DiagramCard = (props: RichNodeViewProps) => SourceCard(props, diagramCard)

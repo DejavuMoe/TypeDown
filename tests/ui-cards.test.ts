@@ -75,6 +75,42 @@ test('a diagram edited in its card goes into the document as one change, and the
   expect(await source(app)).toBe('Intro\n\n```mermaid\nflowchart LR\n  A --> B\n  B --> D\n```\n\nEnd')
 }, 22000)
 
+test('a card opens over its picture, which stays the same one, and a press on it closes the source again', async () => {
+  const app = await launch(), md = 'Body\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nEnd'
+  await app.paste('id:rich', { text: md })
+  await app.waitFor('id:diagram-image')
+  const closed = box(app, 'diagram-image'), card = box(app, 'diagram-card').height
+  const settled = () => app.waitUntil(() => !app.shows('id:diagram-input') && box(app, 'diagram-card').height === card)
+  await app.press('id:diagram-view')
+  await app.waitFor('id:diagram-input')
+  const open = box(app, 'diagram-preview'), field = box(app, 'diagram-input')
+  // It is as large as it was and stands where it stood from side to side, under the source.
+  expect([open.x, open.width, open.height, open.y > field.y + field.height, app.count('id:diagram-image')])
+    .toEqual([closed.x, closed.width, closed.height, true, 0])
+  await app.wait(700)
+  await app.press('id:diagram-preview')
+  await settled()
+  await app.wait(300)
+  expect([app.shows('id:diagram-input'), box(app, 'diagram-image')]).toEqual([false, closed])
+  // Opened while it still closes, it has the keys at once, at the end of its source.
+  await app.press('id:diagram-view')
+  await app.waitFor('id:diagram-input')
+  await app.keyboard.press('escape')
+  await app.press('id:diagram-view')
+  await app.waitUntil(() => app.accessibility('id:diagram-input') != null)
+  await app.wait(100)
+  await app.keyboard.press('c')
+  await app.waitUntil(() => !!app.value('id:diagram-input')?.endsWith('A --> Bc'))
+  // One that cannot be drawn shows what is wrong and its source once it closes.
+  await app.clear('id:diagram-input')
+  await app.type('id:diagram-input', 'flowchart LR\n  A --')
+  await app.waitFor('id:diagram-problem')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:diagram-source')
+  expect([app.count('id:diagram-problem'), app.shows('id:diagram-preview'), app.shows('id:diagram-image')]).toEqual([1, false, false])
+  expect(await source(app)).toContain('A --\n')
+}, 30000)
+
 test('a typed Mermaid fence or $$ and Return opens a card for the source in its place', async () => {
   const app = await launch()
   await app.type('id:rich', '```mermaid')
