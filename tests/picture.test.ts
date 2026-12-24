@@ -1,7 +1,7 @@
 import { effect } from 'nsh'
 import { expect, test } from 'nsh/test'
-import { configure, loadPreferences } from '../src/commands'
-import { PICTURE_SIZES, PICTURE_WIDTH, knownSize, pictureRoom, pictureSizes, rememberSize, textWidth } from '../src/picture'
+import { configure, loadPreferences, measured } from '../src/commands'
+import { PICTURE_SIZES, knownSize, pictureRoom, pictureSizes, rememberSize, textWidth } from '../src/picture'
 
 test('the size a picture loaded at is remembered by its address, so a card made again starts from it', () => {
   pictureSizes.clear()
@@ -31,24 +31,26 @@ test('the cache of sizes is bounded, and lets go the address used longest ago fi
   pictureSizes.clear()
 })
 
-test('the room of a picture moves only when the text it must fit moves past its limits, not with a sidebar', () => {
-  loadPreferences(null)
+test('a picture may be as wide as the text, and its room moves with the text and not with a sidebar', () => {
+  loadPreferences('{"followWindow":false,"width":668}')
   textWidth.set(668)
   const seen: number[] = []
   effect(() => { seen.push(pictureRoom()) })
-  expect(seen).toEqual([PICTURE_WIDTH])
-  // A sidebar folding away widens the pane: the text grows, the room stays 640, and nothing is told.
+  expect(seen).toEqual([668])
+  // A sidebar folding away widens the pane: the text keeps its width, and nothing is told.
   for (const width of [850, 1080, 700, 668, 900]) textWidth.set(width)
-  expect(seen).toEqual([PICTURE_WIDTH])
+  expect(seen).toEqual([668])
   // A narrow window does narrow it, and a wide one gives it back.
   textWidth.set(400)
   textWidth.set(400)
   textWidth.set(1000)
-  expect(seen).toEqual([PICTURE_WIDTH, 400, PICTURE_WIDTH])
-  // Preferences narrower than 640 limit it too.
+  expect(seen).toEqual([668, 400, 668])
+  // It goes with the width chosen, and with the window once the text follows that.
   configure({ width: 560 }, false)
   expect(seen.at(-1)).toBe(560)
-  configure({ width: 1040 }, false)
-  expect(seen.at(-1)).toBe(PICTURE_WIDTH)
+  configure({ width: 960 }, false)
+  expect(seen.at(-1)).toBe(960)
+  configure({ followWindow: true }, false)
+  expect(seen.at(-1)).toBe(measured())
   loadPreferences(null)
 })

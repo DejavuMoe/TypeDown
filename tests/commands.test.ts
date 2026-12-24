@@ -331,8 +331,8 @@ test('settings are validated the same way from storage and from the panel', () =
     '"lineHeight":3,"restore":false,"exportAsk":false,"embedImages":"always","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
     '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"},"headingFont":"SimSun","monoFont":"Fira;}Code",' +
     '"bodyFont":7,"showAllFiles":"yes","imageStore":"cloud","returnKey":"tab","whenClosed":"nap","updateEvery":"hour","updateSource":"cdn"}')
-  expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, width: 520, sideWidth: 244, railWidth: 232,
-    showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true,
+  expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, followWindow: false, width: 520, sideWidth: 244,
+    railWidth: 232, showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true,
     showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
     bodyFont: '', monoFont: 'Fira Code', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
@@ -364,9 +364,13 @@ test('settings are validated the same way from storage and from the panel', () =
     keymap: {} })
   configure({ lineHeight: 1.904 }, false)
   expect(prefs().lineHeight).toBe(1.9)
+  // The width of before 0.1.27: the one it started with now follows the window, and any other stays as it was chosen.
+  const widths = ['{}', '{"width":668}', '{"width":700}', '{"width":560}', '{"width":668,"followWindow":false}',
+    '{"width":960,"followWindow":true}'].map(raw => { loadPreferences(raw); return [prefs().followWindow, prefs().width] })
+  expect(widths).toEqual([[true, 668], [true, 668], [false, 700], [false, 560], [false, 668], [true, 960]])
   for (const damaged of ['{', 'null', '[]', '', '{"keymap":"mod+b"}']) {
     loadPreferences(damaged)
-    expect(prefs()).toMatchObject({ fontSize: 17, width: 668, sideWidth: 244, autoSave: false,
+    expect(prefs()).toMatchObject({ fontSize: 17, width: 668, followWindow: true, sideWidth: 244, autoSave: false,
       lineHeight: 1.72, keymap: {} })
   }
 })

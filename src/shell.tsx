@@ -8,14 +8,14 @@ import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { alive, decorate, holdKeys, typedIn } from './live'
-import { bodyFont, configure, follows, headingFont, insertBlock, look, mono, monoFont, prefs, run,
+import { bodyFont, configure, follows, headingFont, insertBlock, look, measured, mono, monoFont, prefs, run,
   slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
-import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
+import { pagePlace, sourcePlace, type Place } from './place'; import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
 import { standing, w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
@@ -45,11 +45,15 @@ function Splitter(p: { id: string; label: string; class: string; at: (x: number)
 }
 const boxes = { taskCheckbox: 'border-muted-foreground/60 checked:border-primary checked:bg-primary',
   taskCheckmark: 'text-primary-foreground' }
-// The text stands in the middle of the pane, as wide as Preferences say, with margins that narrow with the pane.
+// The text stands in the middle of the pane, as wide as the window or Preferences make it, with margins that narrow
+// with the pane. The page and its source both take their edges from here.
 export function insets(pane: number) {
-  const edge = pane < 500 ? 24 : pane < 700 ? 48 : 72, inset = Math.max(edge, Math.round((pane - prefs().width) / 2))
+  const edge = pane < 500 ? 24 : pane < 700 ? 48 : 72, inset = Math.max(edge, Math.floor((pane - measured()) / 2))
   return { paddingLeft: inset, paddingRight: inset }
-} // The page ends a little below its last line. Typewriter Mode gives it half a pane above and below, so the
+}
+// How wide the text of a pane is.
+const textIn = (pane: number) => pane - 2 * insets(pane).paddingLeft
+// The page ends a little below its last line. Typewriter Mode gives it half a pane above and below, so the
 // line being written can stay in the middle from the first line to the last.
 const ends = (pane: Size) => { const middle = Math.round(pane.height / 2)
   return w.typewriter() ? { paddingTop: Math.max(22, middle - prefs().fontSize), paddingBottom: middle } :
@@ -437,7 +441,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // The outline follows what is read: the section at the top of the view, or near its foot once the text ends
   // there. A scroll the caret made, by typing or moving it, leaves the outline on the caret's section.
   const reading = (pos: number | null | undefined) => { if (pos != null && Date.now() - moved > 400) tab.follow(pos) }
-  if (view.kind === 'source') {
+  // The line being read stays where it is when the text gets another width.
+  const keepsPlace = (place: Place) => { let wide = untracked(() => textIn(p.pane().width))
+    effect(() => { const now = textIn(p.pane().width); if (now !== wide) { wide = now; untracked(place.hold) } }) }
+  if (view.kind === 'source') { const place = sourcePlace(view); keepsPlace(place)
     // Where the text in the middle of the source view starts, for the page to open on, or the start of all while the
     // first line shows, and the section read.
     const middle = async () => { const range = await view.ref?.visibleRange(), starts = tab.index()?.lineStarts
@@ -453,7 +460,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     const drawn = computed(() => plain ? [] : sourceMarks(read(), { fontFamily: monoFont(), fontSize: size() - 2 }))
     let redraw: ReturnType<typeof setTimeout>
     cleanup(() => clearTimeout(redraw))
-    return <View class="flex-1 bg-background" onAuxClick={aside}>
+    return <View class="flex-1 bg-background" onAuxClick={aside} onWheel={place.free}>
       <Editor testID="source" autoFocus={!w.held()} decorations={drawn()}
         accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
         language={plain ? basename(tab.path()) : undefined} lineNumbers={plain} folding={false} softWrap
@@ -463,8 +470,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 72 } }}
         scrollBeyondLastLine={false} search={f.visible() ? f.search() : undefined}
         onSearchChange={e => f.report(e.result)} class="flex-1" onScroll={e => {
-          scrolled(e.offset.y, e.contentSize.height, e.size.height); clearTimeout(wait)
-          wait = setTimeout(() => w.invoke(middle), 90) }} ref={ref => {
+          scrolled(e.offset.y, e.contentSize.height, e.size.height); place.settle(); clearTimeout(wait)
+          wait = setTimeout(() => { place.rest?.(); w.invoke(middle) }, 90) }} ref={ref => {
           view.ref = ref; if (view.selections?.length) ref.setSelections(view.selections) }} onLayout={() => {
           if (positioned) return; positioned = true
           if (!view.selections?.length) tab.jump(tab.position, tab.position, false)
@@ -478,7 +485,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           const last = selections.at(-1); if (tab.closed || view !== tab.view()) return
           view.selections = selections; moved = Date.now(); if (!last) return
           const [from, to] = [last.anchor, last.head].map(at => (tab.index()?.lineStarts?.[at.line] ?? 0) + at.column)
-          tab.select(to); choose(view, from, to) }} />
+          tab.select(to); choose(view, from, to); clearTimeout(still); still = setTimeout(() => place.rest?.(), 90) }} />
     </View>
   }; const editor = view.doc.editor
   const inspect = () => { if (gone) return; frame ||= requestAnimationFrame(() => { frame = 0
@@ -538,9 +545,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   function takeKeys() {
     if (!gone && view === tab.view() && w.active() === tab && !w.held() && !typedIn()) view.ref?.focus()
   }
+  const place = pagePlace(editor, view); keepsPlace(place)
   // A wheel or a touchpad over the page is the reader's own scroll: a jump on its way lets go at once, and its
   // later corrections do not pull the view back. The view around the editor only observes the wheel.
-  return <View class="flex-1" onLayout={relayout} onWheel={cancelReach} onAuxClick={aside}>
+  return <View class="flex-1" onLayout={relayout} onWheel={() => { place.free(); cancelReach() }} onAuxClick={aside}>
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
       accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={t('开始写作，或输入 / 插入块…',
         'Start writing, or type / for blocks…')}
@@ -564,7 +572,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         if (went) followCaret(editor, view.ref, () => view.extent)
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
         const top = e.offset.y, content = e.contentSize.height, height = e.size.height
-        view.extent = { content, height, top }; scrolled(top, content, height); code.scrolled(top, height)
+        view.extent = { content, height, top }; place.settle(); scrolled(top, content, height); code.scrolled(top, height)
         // Read where the page is when the frame comes, so a scroll that set it right after it opened counts.
         probe ||= requestAnimationFrame(() => { probe = 0; const at = view.extent ?? { top, content, height }
           const end = at.top >= at.content - at.height - 2 && at.content > at.height
@@ -639,8 +647,8 @@ function slides(pane: () => number) {
   effect(() => { const next = now(), old = was; was = next
     const files = Number(next.files) - Number(old.files), rail = Number(next.rail) - Number(old.rail)
     if (!files && !rail || untracked(reduceMotion)) return
-    const width = untracked(pane), text = (at: number) => at - 2 * insets(at).paddingLeft
-    if (Math.abs(text(width) - text(width - files * next.wide - rail * next.other)) > 1) return
+    const width = untracked(pane), before = width + files * next.wide + rail * next.other
+    if (Math.abs(textIn(width) - textIn(before)) > 1) return
     // Set first: the new layout is drawn once before an animation starts, and would show for that frame.
     const from = (motion: typeof page, x: number) => { motion.translateX.set(x)
       motion.play({ keyframes: { translateX: [x, 0] } }, SLIDE) }
@@ -710,7 +718,12 @@ function Status(p: { pane: () => number }) {
   </View></If>
 }; export function Shell() {
   const pane = signal<Size>({ width: 850, height: 550 }), shown = computed(() => w.active().view())
-  effect(() => { const width = pane().width; textWidth.set(Math.max(80, width - 2 * insets(width).paddingLeft)) })
+  effect(() => textWidth.set(Math.max(80, textIn(pane().width))))
+  // What a column takes is known before it is there, so the page is laid out once for where all ends, and not first in
+  // the new pane with the margins of the old one. Its layout then tells the size it really has.
+  effect(() => { const width = Math.round(windowSize().width) - (w.filesShown() ? prefs().sideWidth : 0) -
+      (w.outlineShown() ? railWidth() : 0) - (framed() ? 2 : 0), now = untracked(pane)
+    if (width > 0 && width !== now.width) pane.set({ width, height: now.height }) })
   slides(() => pane().width)
   const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()

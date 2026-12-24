@@ -7,7 +7,6 @@ import { alive, holdKeys } from './live'
 // Preferences allow it; a blocked or failed one is a small badge that names its address. A press on either shows
 // its Markdown on a small card under it, to be typed over: nothing on the page moves, and Return, Escape or a
 // press elsewhere puts the card away with what was typed read as the picture it names.
-export const PICTURE_WIDTH = 640
 // The width of the text in the pane that shows the page, which a picture never passes in a narrow window.
 export const textWidth = signal(668)
 export { pictureRoom }
