@@ -39,7 +39,8 @@ async function until(ok: () => unknown) {
 }
 // A workspace whose system is recorded instead of called. Its bin removes what it is given, as the real one does.
 function fake(written = 'copied') {
-  const calls: string[] = [], copied: string[] = []
+  const calls: string[] = [], copied: string[] = [], answers: string[][] = []
+  const asked: { title?: string | null; directory?: string | null; filters?: { name: string }[] | null }[] = []
   for (const tab of w.tabs()) tab.dispose()
   w = make({ reveal: async path => { calls.push('reveal ' + path) },
     perform: role => { calls.push('perform ' + role) }, copy: async text => (copied.push(text), written),
@@ -47,8 +48,11 @@ function fake(written = 'copied') {
     trash: async path => {
       calls.push('trash ' + path)
       await remove(path)
-    } })
-  return { calls, copied }
+    },
+    // The system's dialogs: what is chosen in them is put in `answers` first, and nothing there means Cancel.
+    pickFiles: async options => { asked.push(options); return answers.shift() ?? [] },
+    pickFolder: async options => { asked.push(options); return answers.shift()?.[0] ?? null } })
+  return { calls, copied, asked, answers }
 }
 const png = (fill: number) => Uint8Array.from({ length: 32 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill)
 
@@ -235,7 +239,7 @@ test('folders that stood open in the tree are open again, and follow a rename', 
   await mkdir(other)
   for (const dir of [deep, other]) await writeFile(join(dir, 'note.md'), '')
   await w.start()
-  w.chooseFolder(root)
+  w.showFolder(root)
   await until(() => w.folder() === root)
   w.expand([join(root, 'a'), deep, other])
   await until(async () => (await session()).expanded?.length === 3)
@@ -389,7 +393,7 @@ test('a search hit opens its file once and selects the match, in a tab with unsa
 
 test('pictures are imported beside a note of the open folder and linked from assets, once each', async () => {
   await writeFile(file, '图：')
-  w.chooseFolder(root)
+  w.showFolder(root)
   await until(() => w.folder())
   await w.open(file)
   const tab = w.active(), editor = tab.editor()!
@@ -481,7 +485,7 @@ test('a note outside the open folder, or a draft, keeps its screenshots in TypeD
   // A note from outside the open folder is as good as standalone: the folder gets no assets either.
   const inside = join(root, 'inside')
   await mkdir(inside)
-  w.chooseFolder(inside)
+  w.showFolder(inside)
   await until(() => w.folder() !== root)
   await w.image([{ name: 'late.png', data: png(5) }])
   expect(await readdir(inside)).toEqual([])
@@ -492,7 +496,7 @@ test('Preferences choose where the pictures of a note in the open folder go: ass
   const base = join(root, 'shots'), stash = join(base, 'temp-images')
   keeping(base)
   await writeFile(file, '图：')
-  w.chooseFolder(root)
+  w.showFolder(root)
   await until(() => w.folder())
   await w.open(file)
   const tab = w.active(), dropped = join(root, '拖入 图.png')
@@ -596,6 +600,49 @@ test('a restored tab whose file went away before it was shown leaves quietly, on
   expect(w.tabs().map(tab => [tab.path(), tab.snapshot(), tab.conflict()])).toEqual([['', '', false]])
 })
 
+test('files and folders are chosen in the dialogs of the system, one dialog at a time', async () => {
+  const sub = join(root, 'sub'), one = join(sub, 'one.md'), two = join(sub, 'two.txt')
+  await mkdir(sub)
+  for (const path of [file, one, two]) await writeFile(path, 'text')
+  const { asked, answers } = fake()
+  await w.start()
+  configure({ language: 'en' }, false)
+  // With nothing open the system starts where it was last. Cancel changes nothing.
+  await w.openFile()
+  await w.openFolder()
+  expect(asked.map(ask => [ask.title, ask.directory])).toEqual([['Open File', undefined], ['Open Folder', undefined]])
+  expect([w.folder(), w.tabs().length, w.toast()]).toEqual(['', 1, undefined])
+  // Every file chosen opens, and the folder they lie in does not. The notes are offered first, with the text files
+  // for those who list them too.
+  answers.push([one, two])
+  await w.openFile()
+  expect([w.tabs().map(tab => tab.path()), w.folder()]).toEqual([[one, two], ''])
+  expect(asked.at(-1)!.filters!.map(filter => filter.name)).toEqual(['Markdown', 'Markdown and Plain Text'])
+  configure({ showAllFiles: true }, false)
+  // The next one starts beside the document in the window.
+  await w.openFile()
+  expect([asked.at(-1)!.directory, asked.at(-1)!.filters!.map(filter => filter.name)])
+    .toEqual([sub, ['Markdown and Plain Text', 'Markdown']])
+  // A folder is offered among its neighbours, so the one the document lies in can be chosen, and later the one beside.
+  answers.push([sub])
+  await w.openFolder()
+  expect([asked.at(-1)!.directory, w.folder(), w.recentFolders()]).toEqual([root, sub, [sub]])
+  w.closeFolder()
+  // Finding in a folder with none open asks for the folder first, then looks in it. Cancel leaves it at that.
+  w.showPanel('search')
+  await until(() => asked.at(-1)!.title === 'Choose a Folder to Search')
+  await pause(20)
+  expect([w.panel(), w.folder()]).toEqual([null, ''])
+  answers.push([root])
+  w.showPanel('search')
+  await until(() => w.panel() === 'search')
+  expect([w.panel(), w.folder()]).toEqual(['search', root])
+  // While one is up another does not come up over it.
+  const count = asked.length
+  await Promise.all([w.openFile(), w.openFolder()])
+  expect(asked.length).toBe(count + 1)
+})
+
 test('no folder is open until one is chosen, and leaving it stays left across restarts', async () => {
   const sub = join(root, 'sub')
   await mkdir(sub)
@@ -606,12 +653,10 @@ test('no folder is open until one is chosen, and leaving it stays left across re
   await Storage.setItem('workspace', JSON.stringify({ paths: [], folder: root, recent: [] }))
   await w.start()
   expect([w.folder(), w.tree(), w.recentFolders()]).toEqual(['', [], []])
-  // A file opens in a tab and leaves the folder alone. Finding in a folder asks for one first.
+  // A file opens in a tab and leaves the folder alone.
   await w.open(file)
   expect(w.folder()).toBe('')
-  w.showPanel('search')
-  expect([w.panel(), w.toast()?.text]).toEqual(['folder', 'Open a folder first'])
-  w.chooseFolder(root)
+  w.showFolder(root)
   await until(() => w.folder() === root)
   expect(w.tree().map(item => item.label)).toEqual(['sub', '山湖.md'])
   expect([w.panel(), w.filesShown(), prefs().showFiles, w.recentFolders()]).toEqual([null, true, true, [root]])
@@ -631,7 +676,7 @@ test('no folder is open until one is chosen, and leaving it stays left across re
   for (const tab of next.tabs()) tab.dispose()
   // A folder that is open when TypeDown quits is open again with its files listed, unless it is gone by then.
   await unlink(join(sub, 'inner.md'))
-  w.chooseFolder(sub)
+  w.showFolder(sub)
   await until(async () => (await session()).folder === sub)
   await writeFile(join(sub, 'note.md'), 'note')
   const same = make()
@@ -848,8 +893,7 @@ test('the bin is asked for first, takes a file or a folder, and an unsaved edit 
   await w.reopen()
   expect(w.tabs().length).toBe(2)
   // A bin that fails is said calmly, and nothing is closed or forgotten.
-  w = make({ ...{ reveal: async () => {}, perform: () => {}, copy: async () => 'copied',
-    browse: async () => ({ opened: true }) },
+  w = make({
     trash: async () => { throw Object.assign(Error('remove failed (os error 5)'), { code: 'EACCES' }) } })
   await w.open(file)
   const failing = w.trash({ path: file, directory: false })
@@ -1112,7 +1156,7 @@ test('a plain text file opens in Source Mode only, saves as it was typed, and jo
   await writeFile(code, text); await writeFile(file, '# 山湖')
   await mkdir(join(root, 'src')); await writeFile(join(root, 'src', 'b.ts'), 'b')
   await w.start()
-  w.chooseFolder(root)
+  w.showFolder(root)
   await until(() => w.folder() === root && w.tree().length)
   expect(w.tree().map(item => item.label)).toEqual(['山湖.md'])
   w.toggleAllFiles()
@@ -1137,7 +1181,7 @@ test('a folder listed again and found as it was keeps its rows, and leaving a fo
   const sub = join(root, 'sub'), other = join(root, '..', `.typedown-workspace-else-${randomUUID()}.md`)
   await mkdir(sub); await mkdir(join(sub, 'deep'))
   await writeFile(file, 'lake'); await writeFile(join(sub, 'a.md'), 'a'); await writeFile(join(sub, 'deep', 'b.md'), 'b')
-  w.chooseFolder(root)
+  w.showFolder(root)
   // What lies one level on is read ahead, so a folder has its rows before it is opened.
   await until(() => w.tree().find(item => item.label === 'sub')?.children?.length === 2)
   // Opened, it is listed again, and what lies under it is read ahead in turn.
@@ -1161,7 +1205,7 @@ test('a folder listed again and found as it was keeps its rows, and leaving a fo
     await w.leaveFolder()
     expect([w.folder(), w.tabs().map(tab => tab.path()), w.confirmDialog()]).toEqual(['', [resolve(other)], undefined])
     // One with edits asks first, and the folder stays open while the question is not answered.
-    w.chooseFolder(root); await until(() => w.folder() === root)
+    w.showFolder(root); await until(() => w.folder() === root)
     await w.open(file)
     w.active().editor()!.run(insertContentAt(1, 'edited ')); w.changed(w.active())
     await until(() => w.active().dirty())

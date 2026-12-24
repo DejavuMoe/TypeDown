@@ -9,8 +9,6 @@ import check from '../resources/lucide/check.svg'
 import chevronRight from '../resources/lucide/chevron-right.svg'
 import code from '../resources/lucide/code.svg'
 import copy from '../resources/lucide/clipboard-copy.svg'
-import download from '../resources/lucide/download.svg'
-import drive from '../resources/lucide/hard-drive.svg'
 import externalLink from '../resources/lucide/external-link.svg'
 import fileText from '../resources/lucide/file-text.svg'
 import folder from '../resources/lucide/folder.svg'
@@ -20,7 +18,6 @@ import heading1 from '../resources/lucide/heading-1.svg'
 import heading2 from '../resources/lucide/heading-2.svg'
 import heading3 from '../resources/lucide/heading-3.svg'
 import highlight from '../resources/lucide/highlighter.svg'
-import home from '../resources/lucide/folder-user.svg'
 import imageOff from '../resources/lucide/image-off.svg'
 import info from '../resources/lucide/info.svg'
 import italic from '../resources/lucide/italic.svg'
@@ -31,7 +28,6 @@ import orderedList from '../resources/lucide/list-ordered.svg'
 import taskList from '../resources/lucide/list-todo.svg'
 import menu from '../resources/lucide/menu.svg'
 import indent from '../resources/lucide/indent.svg'
-import monitor from '../resources/lucide/monitor.svg'
 import more from '../resources/lucide/more-horizontal.svg'
 import palette from '../resources/lucide/palette.svg'
 import pencil from '../resources/lucide/pencil-line.svg'
@@ -60,9 +56,8 @@ import maximize from '../resources/lucide/square.svg'
 import restore from '../resources/lucide/squares-unite.svg'
 import x from '../resources/lucide/x.svg'
 export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, bulletList, caseSensitive, check,
-  chevronRight, code, codeBlock, copy, download, drive, externalLink, fileText, folder, folderOpen, folderPlus,
-  heading1, heading2, heading3, highlight, home, imageOff, indent, info, italic, keyboard, link, maximize,
-  menu, minimize, monitor, more, orderedList, palette, pencil, plus, quote, regex, reset, restore, rule, search,
-  settings, sidebar, sigma, sliders, sparkles, squarePen, strike, table, taskList, textSelect, trash, underline,
-  wholeWord, workflow, x }
+  chevronRight, code, codeBlock, copy, externalLink, fileText, folder, folderOpen, folderPlus, heading1, heading2,
+  heading3, highlight, imageOff, indent, info, italic, keyboard, link, maximize, menu, minimize, more, orderedList,
+  palette, pencil, plus, quote, regex, reset, restore, rule, search, settings, sidebar, sigma, sliders, sparkles,
+  squarePen, strike, table, taskList, textSelect, trash, underline, wholeWord, workflow, x }
 export type IconName = keyof typeof icons

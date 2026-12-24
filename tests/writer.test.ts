@@ -59,12 +59,6 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
     const app = await launched(root, 'a.md')
     await app.waitFor('id:heading-0')
     await app.type('id:rich', '未保存 ')
-    // With no folder open there is nowhere to look: the browser for one comes up, and says why.
-    await app.keyboard.press('mod+shift+f')
-    await app.waitFor('id:folder-panel')
-    expect(app.texts()).toContain('请先打开一个文件夹')
-    await app.press('id:folder-cancel')
-    await app.waitFor('id:panel', { state: 'gone' })
     await openPath(app, root)
     await app.waitFor('id:tree')
     await app.keyboard.press('mod+shift+f')

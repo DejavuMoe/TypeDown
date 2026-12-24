@@ -5,7 +5,7 @@ import { keymap } from 'nsh'
 import { command, setNodeAttribute, setNodeSelection, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
 import { NSH_VERSION, canonical, commands, configure, fileMenu, follows, friendlyError, insertBlock, keysOf,
-  loadPreferences, mac, menu, menuGroups, menus, ownerOf, palette, paperMenu, prefs, reserved, resetShortcut, rowOf,
+  loadPreferences, mac, menu, menuGroups, menus, openMenu, ownerOf, palette, paperMenu, prefs, reserved, resetShortcut, rowOf,
   run, setShortcut, slashMatches, t, tableMenu, windows, type Item } from '../src/commands'
 import { removeRecovery } from '../src/disk'
 import { icons } from '../src/icons'
@@ -54,7 +54,7 @@ test('commands have unique ids, unique bindable shortcuts on every platform and 
     }
     const key = (id: string) => keysOf(rowOf(id), apple)
     expect(key('new')).toEqual(apple ? ['mod+n', 'mod+t'] : ['mod+n'])
-    expect([key('open'), key('openFolder')]).toEqual([['mod+p'], ['mod+o']])
+    expect([key('open'), key('openFile'), key('openFolder')]).toEqual([['mod+p'], ['mod+o'], []])
     expect(key('table')).toEqual([apple ? 'mod+alt+t' : 'mod+t'])
     expect(key('strike')).toEqual([apple ? 'ctrl+shift+`' : 'alt+shift+5'])
     expect(key('findNext')).toEqual([apple ? 'mod+g' : 'f3'])
@@ -543,6 +543,37 @@ test('About names the NSH release the build is pinned to', async () => {
   expect(NSH_VERSION).toBe(pinned.version)
 })
 
+test('a menu opens a file or a folder, and has the folders opened before, told apart where two share a name', () => {
+  w = createWorkspace()
+  configure({ language: 'en' }, false)
+  const shown = w, at = (...names: string[]) => join(resolve('/'), ...names)
+  const rows = () => openMenu(shown).map(item => item && [item.id, item.label])
+  const open = [['openFile', 'Open File…'], ['openFolder', 'Open Folder…']], clear = ['clearRecent', 'Clear Recent Folders']
+  expect(rows()).toEqual(open)
+  shown.recentFolders.set([at('work', 'notes'), at('lake'), at('home', 'notes')])
+  expect(rows()).toEqual([...open, null, ['recent-0', 'notes — work'], ['recent-1', 'lake'],
+    ['recent-2', 'notes — home'], clear])
+  // The folder that is open is not offered again, and no more than five are.
+  shown.folder.set(at('lake'))
+  expect(rows()).toEqual([...open, null, ['recent-0', 'notes — work'], ['recent-1', 'notes — home'], clear])
+  shown.recentFolders.set(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(name => at(name)))
+  expect(rows().length).toBe(2 + 1 + 5 + 1)
+  // The list is what goes, and none of the folders.
+  openMenu(shown).at(-1)!.run()
+  expect([shown.recentFolders(), rows()]).toEqual([[at('lake')], open])
+})
+
+test('a key a person gave to a command is not taken by one that a later version brings', () => {
+  const key = (id: string) => keysOf(rowOf(id))
+  expect([key('openFile'), key('openFolder')]).toEqual([['mod+o'], []])
+  // As an earlier version kept it: `mod+o` was moved to another command before Open File was there.
+  loadPreferences('{"keymap":{"new":"mod+o","openFolder":""}}')
+  expect([key('new'), key('openFile'), key('openFolder')]).toEqual([['mod+o'], [], []])
+  loadPreferences('{"keymap":{"openFolder":"mod+alt+o"}}')
+  expect([key('openFile'), key('openFolder')]).toEqual([['mod+o'], ['mod+alt+o']])
+  loadPreferences(null)
+})
+
 test('a row of the files can make, rename, bin, copy and reveal, and the folder that is open keeps its name', async () => {
   const calls: string[] = []
   w = createWorkspace({ trash: async path => { calls.push('trash ' + path) },
@@ -557,7 +588,8 @@ test('a row of the files can make, rename, bin, copy and reveal, and the folder 
     'copyAiContext', 'reveal'])
   // The folder that is open can give way to the one around it, which the files' header no longer shows a button for.
   expect(ids(fileMenu(shown, { path: dir, directory: true, root: true }))).toEqual(['newNote', 'newFolder', null,
-    'openFolder', 'parent', 'closeFolder', null, 'showAllFiles', 'showHidden', null, 'copyPath', 'copyAiContext', 'reveal'])
+    'openFile', 'openFolder', null, 'parent', 'closeFolder', null, 'showAllFiles', 'showHidden', null, 'copyPath',
+    'copyAiContext', 'reveal'])
   // The hidden folders' switch lives here, where the files are browsed, and flips the list of the sidebar.
   const hidden = fileMenu(shown, { path: dir, directory: true, root: true }).find(item => item?.id === 'showHidden')!
   expect([hidden.checked, hidden.label]).toEqual([false, 'Show Hidden and Build Folders'])
