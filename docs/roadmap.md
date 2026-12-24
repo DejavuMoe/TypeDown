@@ -1,6 +1,16 @@
-# TypeDown 0.1.25 功能与验证清单
+# TypeDown 0.1.26 功能与验证清单
 
-这是 `0.1.25`（build 26）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.1.26`（build 27）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.1.26 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 跟随文件（[#58](https://github.com/DejavuMoe/TypeDown/issues/58)） | 没有未保存编辑的文稿在文件被别的程序改动后自己更新，只换改过的块，光标、阅读位置和撤销记录都留着，原来的内容进本地版本，不设开关。用随机改动核对过 7,083 次：169 次放弃后重建，其余的结果逐字节一致 |
+| 按大小保留编辑会话（[#60](https://github.com/DejavuMoe/TypeDown/issues/60)） | 不在眼前的文稿合计保留约 48 MB，不再只留一篇。Windows 11 打包应用里依次打开 30 篇：每篇 9 KB 时 166 MB（之前 136 MB），每篇 100 KB 时 365 MB（之前 355 MB） |
+| 成批解析（[#59](https://github.com/DejavuMoe/TypeDown/issues/59)） | 1,620 块的文稿打开从 162 毫秒降到 128 毫秒，另一份从 190 毫秒降到 157 毫秒；试验里测到的减半没有重现。解析器出错的块显示成原文，分隔线后面的空标题仍是标题 |
+| AppImage 自带 GTK（[#23](https://github.com/DejavuMoe/TypeDown/issues/23)） | 在 Ubuntu 22.04、Debian 12、Debian 13、Fedora 和 Alpine 的容器里打开过，Ubuntu 22.04 上用 Fcitx 5 和 IBus 输入过中文，X11 和 Wayland（weston）都试过；真实桌面和独立显卡没有验证。文件从 20.9 MB 变成约 32 MB，不再带 `linux` 字样，旧版本用 zsync 更新到新文件核对过 |
+| glibc 2.35（[#47](https://github.com/DejavuMoe/TypeDown/issues/47)） | Linux 的程序不再要求 2.39（上游 [#7726](https://github.com/longbridge/nsh/issues/7726)）。点开链接、更新后自动重启都在容器里走过 |
 
 ## 0.1.25 新增
 
@@ -339,6 +349,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 | 0.1.23 | 回车可以改成换行，Linux 上用户自己的 GTK 主题不再盖住光标和编辑框 |
 | 0.1.24 | 在文件树里拖动，系统的打开对话框，右上角的大纲开关，关闭窗口后留在托盘 |
 | 0.1.25 | 内容特别多的文稿用源码视图打开，打不开的文件说得清楚，重启后全部文稿回来，没有显卡的 Linux 少用内存 |
+| 0.1.26 | 文稿跟随被别的程序改动的文件，切回小文稿不必等，长文稿打开更快，AppImage 自带 GTK 4 |
 
 ## 接下来的版本
 
@@ -351,7 +362,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 2026-12-24 用 12 月 23 日的 nightly（b57d470）逐条核对过一遍，换到下一个正式版要做的事列在 [#49](https://github.com/DejavuMoe/TypeDown/issues/49)：
 
 - **已经修好，等正式版**　圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)，在 Ubuntu 24.04 的 X11 和合成器上核对过）、deb 不再依赖 WebKitGTK（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）、macOS 测试宿主的双击（[#32](https://github.com/DejavuMoe/TypeDown/issues/32)，没有在 macOS 上核对）。排版时给出的焦点（[#29](https://github.com/DejavuMoe/TypeDown/issues/29)）和 `Ctrl+End`（[#40](https://github.com/DejavuMoe/TypeDown/issues/40)）的修复比这个 nightly 还新，没有核对。
-- **还没有修**　用户目录里的 GTK 主题（[#45](https://github.com/DejavuMoe/TypeDown/issues/45)，上游 [#7662](https://github.com/longbridge/nsh/issues/7662)），以及这次新报的四条：插件钩子里读编辑器会卡死（[#48](https://github.com/DejavuMoe/TypeDown/issues/48)，上游 [#7723](https://github.com/longbridge/nsh/issues/7723)）、`nsh run` 留下的启动项盖住已安装的应用（[#46](https://github.com/DejavuMoe/TypeDown/issues/46)，上游 [#7724](https://github.com/longbridge/nsh/issues/7724)）、deb 没有写明需要的 GTK 版本（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)，上游 [#7725](https://github.com/longbridge/nsh/issues/7725)）、多要求了 glibc 2.39（[#47](https://github.com/DejavuMoe/TypeDown/issues/47)，上游 [#7726](https://github.com/longbridge/nsh/issues/7726)）。
+- **还没有修**　用户目录里的 GTK 主题（[#45](https://github.com/DejavuMoe/TypeDown/issues/45)，上游 [#7662](https://github.com/longbridge/nsh/issues/7662)），以及这次新报的四条：插件钩子里读编辑器会卡死（[#48](https://github.com/DejavuMoe/TypeDown/issues/48)，上游 [#7723](https://github.com/longbridge/nsh/issues/7723)）、`nsh run` 留下的启动项盖住已安装的应用（[#46](https://github.com/DejavuMoe/TypeDown/issues/46)，上游 [#7724](https://github.com/longbridge/nsh/issues/7724)）、deb 没有写明需要的 GTK 版本（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)，上游 [#7725](https://github.com/longbridge/nsh/issues/7725)）、多要求了 glibc 2.39（0.1.26 已经绕开，[#47](https://github.com/DejavuMoe/TypeDown/issues/47)，上游 [#7726](https://github.com/longbridge/nsh/issues/7726)）。
 - **要跟着改的**　图片默认变成独立的块，正文行内的图片要写明 `inline: true`（[#51](https://github.com/DejavuMoe/TypeDown/issues/51)），0.1.24 已经写上，0.11.0 不受影响。加上它以后，类型检查、无界面测试和 Windows 的界面测试在这个 nightly 上通过。
 
 ### 方向
