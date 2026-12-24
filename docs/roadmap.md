@@ -1,6 +1,16 @@
-# TypeDown 0.1.23 功能与验证清单
+# TypeDown 0.1.24 功能与验证清单
 
-这是 `0.1.23`（build 24）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.1.24`（build 25）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.1.24 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 在文件树里移动（[#12](https://github.com/DejavuMoe/TypeDown/issues/12)） | 把文稿或文件夹拖到另一个文件夹、或它里面的任何一行上；拖到空处移到打开着的文件夹。会接收它的文件夹标出来，停在收起的文件夹上会展开，Esc 取消。「移动到…」按名字选，只用键盘就能完成。只移动文件，不改任何文稿的文字；未保存的编辑和本地版本跟着走，重名时另取名字，提示里可以撤销。没有自由排序：文件系统不记顺序 |
+| 系统的对话框（[#7](https://github.com/DejavuMoe/TypeDown/issues/7)） | 打开文稿、打开文件夹都用系统的对话框，自绘的文件夹浏览器已删除；最近的文件夹在文件夹的 `⋯` 菜单和「已打开文稿」旁的菜单里。另存为和导出从文稿所在的文件夹开始。在 Windows 11 打包应用里走过打开、另存为和取消；在 Ubuntu 24.04 容器的 X11 上，打开和保存都经过桌面门户，没有门户时用 GTK 自己的，两种情形打开的文件都进入系统的最近文件 |
+| 大纲的开关（[#13](https://github.com/DejavuMoe/TypeDown/issues/13)） | 在右上角，挨着窗口按钮，大纲栏打开和收起时位置不变；左下角的胶囊只剩源码和设置 |
+| 托盘（[#14](https://github.com/DejavuMoe/TypeDown/issues/14)） | 「关闭窗口时」：退出（默认），或留在托盘、macOS 的菜单栏。菜单里有打开、新建、最近的五篇和退出。在 Windows 11 打包应用里核对了图标、菜单、收起、点图标和再启动一次；在 Ubuntu 24.04 容器里用一个最小的托盘程序核对了 Linux 的注册、菜单和点击。macOS 的菜单栏和真实的 Linux 桌面没有验证 |
+| 再启动一次 | 窗口回到最前，最小化时也一样；之前要自己去找窗口 |
 
 ## 0.1.23 新增
 
@@ -225,7 +235,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 | 场景 | 可以完成的操作 | 当前边界 |
 | --- | --- | --- |
-| 桌面操作 | 多篇文稿（点文稿名、`Ctrl+Tab` 或文件侧栏的「已打开文稿」切换）、重开关闭的文稿、最近文件、快速打开、图形化的文件夹浏览器、命令面板，确认和菜单都在 TypeDown 自己的卡片里。两条侧栏各自开合，左上角是菜单和文件侧栏的开关，左下角的玻璃胶囊放着大纲、源码和设置，字数在右下角的胶囊里，查找用 `Ctrl+F` 或菜单打开，支持字号缩放、可调分栏、中英文、明暗主题、减少动态效果 | 关闭后重开读取磁盘版本。拖入和系统文件关联只接收 Markdown 文件。保存和导出的目标路径仍用系统保存面板 |
+| 桌面操作 | 多篇文稿（点文稿名、`Ctrl+Tab` 或文件侧栏的「已打开文稿」切换）、重开关闭的文稿、最近文件、快速打开、在文件树里移动、留在托盘、命令面板，确认和菜单都在 TypeDown 自己的卡片里。两条侧栏各自开合，左上角是菜单和文件侧栏的开关，右上角是大纲的开关，左下角的玻璃胶囊放着源码和设置，字数在右下角的胶囊里，查找用 `Ctrl+F` 或菜单打开，支持字号缩放、可调分栏、中英文、明暗主题、减少动态效果 | 关闭后重开读取磁盘版本。拖入和系统文件关联只接收 Markdown 文件。移动文件不会改写别的文稿里指向它的链接。选文件、文件夹和保存位置用系统的对话框 |
 | 偏好设置与快捷键 | 窗口内的偏好设置页，通用、外观、快捷键、关于四个分类。「通用」的「网络与隐私」里有远程图片和外部链接两个开关（默认开），「更新」里有自动检查更新（默认关）、检查频率和更新来源，「诊断」里有记录运行日志。「关于」里有「检查更新」。所有命令的快捷键都能搜索、录制、清除和恢复默认，冲突时先确认再从另一条命令上拿走组合 | 录制的组合需包含 `⌘`、`⌃`、`⌥`（Windows 和 Linux 上是 `Ctrl` 或 `Alt`），或是 F1 至 F12。录制一次只设一个组合，有多个默认组合的命令恢复默认后找回全部。系统保留的组合（如 `⌘Q`、`Alt+F4`）和系统编辑操作的组合不能占用。设置里无法识别的按键在载入时丢弃 |
 | 当前文稿 | 大纲导航、整词、大小写、正则、选区内查找和替换。全部替换可一次撤销 | 替换文本中的 `$1` 等按字面插入。命中超过 10000 条时限制批量替换。其他编辑导致选区失效时关闭受限查找 |
 | 当前文件夹 | 逐层展开目录树，默认只列 Markdown 文稿和装着 Markdown 的文件夹，用文件夹标题行的按钮改为列出全部文件，纯文本文件只在源码模式里打开；过滤隐藏项、Windows 配置目录和构建目录，可在文件夹标题行的菜单里显示隐藏与构建目录。上次打开着的文件夹在启动时连同文件树一起回来，可随时退出文件夹。文件树可就地新建文稿和文件夹、重命名、移到回收站、复制路径、复制为 AI 上下文和在系统文件管理器中显示。在文件夹中查找按文稿分组列出带行号的命中行，未保存的编辑按当前内容搜索，选中结果后打开文稿、定位并短暂亮起 | 重命名拒绝覆盖已有的同名项，正在打开的根目录不能重命名或移走。移到回收站依赖系统回收站，删除后在系统里恢复。快速打开查整个文件夹的文稿名和内容。跨文件搜索按字面匹配，忽略大小写，不支持正则，跳过隐藏项、构建目录和符号链接，达到上限时提示结果不完整 |
@@ -272,7 +282,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 - 三次之间的起伏：解析为 150.37、156.04 和 152.20 毫秒，查找为 41.08、34.96 和 35.14 毫秒，未命中搜索为 354.87、332.68 和 338.29 毫秒，普通输入的 P95 为 0.194、0.416 和 0.527 毫秒，代码块里输入的 P95 为 0.612、0.719 和 0.429 毫秒。本版只改图标、工具坞、滚动条、源码视图的装饰和大纲跳转的取消，没有碰解析、索引、查找、着色和输入的路径；解析的中位数 152.20 毫秒比 0.1.14 的 142.95 毫秒高，没有进一步排查，各次测量之间的差别与机器负载有关。代码块里输入的 P95 中位数 0.612 毫秒比 0.1.14 的 0.553 毫秒高，仍列入待办在空闲的机器上复查。
 - 打包检查确认 `capabilities.json` 的网络授权只有对 `http`、`https` 地址的 `GET`（`hosts` 为空），`openUrl` 只放行 `http`、`https` 和 `mailto`，`process.execute` 为空。Windows 包另外检查 `TypeDown.exe` 不含 syntect，带有读网络图片的 HTTP 客户端和 WebP 解码器，支持每显示器 DPI，版本号为 0.1.15。本版没有新增任何联网或授权。
 - 打包应用在 Windows 11 上实测：用 Cua Driver 驱动 `dist\windows\TypeDown` 的一份副本，副本里把应用 id 改成另一个，应用数据放在临时的 `APPDATA` 目录里，示例文稿放在临时文件夹里，结束后两处都已删除。打包应用是单实例的，所以只按进程号结束测试实例。实测前后真实的 `%APPDATA%\com.packr2.typedown` 的校验和相同。实测逐项看过：工具坞是四枚 Lucide 图标，没有间隙也没有底块，文件侧栏和大纲开着时是墨色、源码关着时是淡墨色，切到源码视图后源码是墨色；查找不在工具坞里；滚轮滚动页面时，页面的滚动条以一条 8 像素宽（200% 缩放下 4 点）的细线出现在正文画布的右缘，两秒后消失；源码视图里没有光标所在行的底带和缩进参考线。没有验证的：滚轮取消大纲跳转（只有已有的 `cancelReach` 单元测试和一条对源码的断言覆盖）、深色和和纸・印刷主题下的新图标、macOS 和 Linux。
-- Rich 和 Source 视图共享 668pt 光学居中画布。右下角的字数通过原生 `<Popover>` 展开统计，命令面板使用原生 `<Command>`，冲突和历史比较使用原生 `<DiffView>`。确认、导出模板卡片、菜单、斜杠命令列表、链接卡片、表格工具条、链接提示和文件夹浏览器由 TypeDown 绘制，代码中没有 `AlertDialog` 和 `Menu.popup`。
+- Rich 和 Source 视图共享 668pt 光学居中画布。右下角的字数通过原生 `<Popover>` 展开统计，命令面板使用原生 `<Command>`，冲突和历史比较使用原生 `<DiffView>`。确认、导出模板卡片、菜单、斜杠命令列表、链接卡片、表格工具条和链接提示由 TypeDown 绘制，代码中没有 `AlertDialog` 和 `Menu.popup`。
 
 ## 大文稿限制
 
@@ -316,6 +326,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 | 0.1.21 | 修复 Windows 和 macOS 上快速开合文件夹时的闪退，打开单个文件，更稳的选区工具，和页面同一层的侧栏，磨砂玻璃胶囊，不着色的 front matter，Linux deb 包和 Dock 图标 |
 | 0.1.22 | 打开就写不再替换开头的 front matter，撤销不再被打开的卡片写回，页面跟着光标到文末，和正文同一字体的源码视图，一次找名字和内容的快速打开，重启后仍展开的文件夹，嵌套的脚注，英特尔 Mac 的包，NSH 0.11.0 |
 | 0.1.23 | 回车可以改成换行，Linux 上用户自己的 GTK 主题不再盖住光标和编辑框 |
+| 0.1.24 | 在文件树里拖动，系统的打开对话框，右上角的大纲开关，关闭窗口后留在托盘 |
 
 ## 接下来的版本
 
@@ -323,20 +334,19 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 每版的版本号只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的四种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
 
-每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。0.1.23 开工时最新的正式版仍是 0.11.0。
+每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。0.1.23 和 0.1.24 开工时最新的正式版仍是 0.11.0。
 
 2026-12-24 用 12 月 23 日的 nightly（b57d470）逐条核对过一遍，换到下一个正式版要做的事列在 [#49](https://github.com/DejavuMoe/TypeDown/issues/49)：
 
 - **已经修好，等正式版**　圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)，在 Ubuntu 24.04 的 X11 和合成器上核对过）、deb 不再依赖 WebKitGTK（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）、macOS 测试宿主的双击（[#32](https://github.com/DejavuMoe/TypeDown/issues/32)，没有在 macOS 上核对）。排版时给出的焦点（[#29](https://github.com/DejavuMoe/TypeDown/issues/29)）和 `Ctrl+End`（[#40](https://github.com/DejavuMoe/TypeDown/issues/40)）的修复比这个 nightly 还新，没有核对。
 - **还没有修**　用户目录里的 GTK 主题（[#45](https://github.com/DejavuMoe/TypeDown/issues/45)，上游 [#7662](https://github.com/longbridge/nsh/issues/7662)），以及这次新报的四条：插件钩子里读编辑器会卡死（[#48](https://github.com/DejavuMoe/TypeDown/issues/48)，上游 [#7723](https://github.com/longbridge/nsh/issues/7723)）、`nsh run` 留下的启动项盖住已安装的应用（[#46](https://github.com/DejavuMoe/TypeDown/issues/46)，上游 [#7724](https://github.com/longbridge/nsh/issues/7724)）、deb 没有写明需要的 GTK 版本（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)，上游 [#7725](https://github.com/longbridge/nsh/issues/7725)）、多要求了 glibc 2.39（[#47](https://github.com/DejavuMoe/TypeDown/issues/47)，上游 [#7726](https://github.com/longbridge/nsh/issues/7726)）。
-- **要跟着改的**　图片默认变成独立的块，正文行内的图片要写明 `inline: true`（[#51](https://github.com/DejavuMoe/TypeDown/issues/51)）。加上它以后，类型检查、无界面测试和 Windows 的界面测试在这个 nightly 上通过。
+- **要跟着改的**　图片默认变成独立的块，正文行内的图片要写明 `inline: true`（[#51](https://github.com/DejavuMoe/TypeDown/issues/51)），0.1.24 已经写上，0.11.0 不受影响。加上它以后，类型检查、无界面测试和 Windows 的界面测试在这个 nightly 上通过。
 
 ### 方向
 
 - **写作本身**　不能无损解析的语法继续收窄。
 - **真实的机器**　macOS 和 Linux 的包来自 CI，还没有在实机上看过的列在 [#18](https://github.com/DejavuMoe/TypeDown/issues/18)。
 - **性能**　先测量再改，待复查的数字在 [#17](https://github.com/DejavuMoe/TypeDown/issues/17)。
-- **操作习惯**　在文件树里拖动文稿（[#12](https://github.com/DejavuMoe/TypeDown/issues/12)）、大纲的开关移到右上角（[#13](https://github.com/DejavuMoe/TypeDown/issues/13)）、关闭窗口后留在托盘（[#14](https://github.com/DejavuMoe/TypeDown/issues/14)）、用系统的对话框打开文稿和文件夹（[#7](https://github.com/DejavuMoe/TypeDown/issues/7)）。2026-12-24 用可交互的原型定下。自由排序不做：文件系统不记顺序。
 - **导出的 PDF**　页面仍是图片，上面叠一层看不见的文字和可点的链接（[#16](https://github.com/DejavuMoe/TypeDown/issues/16)），不再等 NSH 的文字绘制接口。
 - **等上游的**　系统打印（[#50](https://github.com/DejavuMoe/TypeDown/issues/50)）取决于 NSH 的接口。图片解码缓存的上限 NSH 已经自带：内存的十六分之一，最多 256 MiB。
 - **暂时不做的**　安装包的正式签名（[#19](https://github.com/DejavuMoe/TypeDown/issues/19)）。
