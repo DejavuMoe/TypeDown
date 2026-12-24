@@ -134,10 +134,14 @@ function leanRunner(env) {
   return kept
 }
 
-// The Linux runner does four things of its own (scripts/linux-start.c says which and why). NSH links it from
+// The Linux runner does five things of its own (scripts/linux-start.c says which and why). NSH links it from
 // the objects of its link kit; one more object and the linker's --wrap add them.
 const wrapped = ['gtk_widget_add_controller', 'gtk_style_context_add_provider', 'gsk_gl_renderer_get_type',
-  'gsk_vulkan_renderer_get_type'].map(name => `"--wrap=${name}"`)
+  'gsk_vulkan_renderer_get_type', 'readlink'].map(name => `"--wrap=${name}"`)
+// Rust's library asks for two functions of glibc 2.39 where they are, and does without them where they are not: they
+// start a program and hand back a descriptor of it, which nothing here wants. The loader refuses the whole app for
+// them on an older system. Said to be nowhere, they are not asked for, and 2.35 is enough.
+const absent = ['pidfd_getpid', 'pidfd_spawnp'].map(name => `"--defsym=${name}=0"`), GLIBC = '2.35'
 const START = 'typedown: linked with linux-start.c'
 function linuxStart() {
   // The store Nix keeps NSH in is read-only: the kit is added to in a copy, which NSH is told to take.
@@ -156,28 +160,36 @@ function linuxStart() {
   const [compiler, ...to] = target === 'linux' ? [process.env.CC || 'cc'] : ['clang', '--target=x86_64-unknown-linux-gnu']
   const built = spawnSync(compiler, [...to, '-c', '-O2', '-fPIC', '-Wall', '-Werror', source, '-o', object], { stdio: 'inherit' })
   if (built.status !== 0) throw built.error ?? Error(`${compiler} did not compile ${source}`)
-  const own = /^"(?:--wrap=g[st]k_\w+|.*linux-(?:ime|start)\.o)"$/
+  const own = /^"(?:--wrap=(?:g[st]k_\w+|readlink)|--defsym=pidfd_\w+=0|.*linux-(?:ime|start)\.o)"$/
   const lines = readFileSync(kit, 'utf8').split('\n').filter(line => line && !own.test(line))
-  writeFileSync(kit, [...lines, ...wrapped, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
+  writeFileSync(kit, [...lines, ...wrapped, ...absent, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
 }
 function verifyLinux() {
-  if (!readFileSync(resolve('dist/linux/TypeDown/TypeDown')).includes(START))
-    throw Error('The Linux runner was linked without scripts/linux-start.c.')
-  console.log('TypeDown: linked with scripts/linux-start.c')
+  const runner = readFileSync(resolve('dist/linux/TypeDown/TypeDown'))
+  if (!runner.includes(START)) throw Error('The Linux runner was linked without scripts/linux-start.c.')
+  const asked = [...runner.toString('latin1').matchAll(/\0GLIBC_(\d+)\.(\d+)(?=\0)/g)].map(([, a, b]) => a * 1000 + +b)
+  const newest = Math.max(...asked), [major, minor] = GLIBC.split('.').map(Number)
+  if (newest !== major * 1000 + minor)
+    throw Error(`TypeDown asks for glibc ${Math.floor(newest / 1000)}.${newest % 1000}, and its Debian package for ${GLIBC}`)
+  console.log(`TypeDown: linked with scripts/linux-start.c, for glibc ${GLIBC} and later`)
 }
 
-// The AppImage, one file to run on a Linux with GTK 4: NSH lays the package out for it and calls appimagetool, which
-// on its own would fetch whatever start-up code is newest. Both are of one release here and checked, and AppRun is
-// ours. The files are the ones of the archive, which stays what an installed TypeDown updates from.
+// The AppImage, one file to run on any Linux: NSH lays the package out for it and calls appimagetool, which on its own
+// would fetch whatever start-up code is newest. Both are of one release here and checked, and AppRun is ours. The files
+// are the ones of the archive, which stays what an installed TypeDown updates from, and beside them is the GTK of the
+// Debian or Ubuntu that packages, for the systems without one (scripts/appimage-gtk.sh). A system of another kind
+// packages an AppImage that needs GTK 4.14 where it runs, and is no good for a release.
 // AppImage managers and AppImageUpdate read where new versions are from the image itself, and download only what
-// changed by the `.zsync` published beside it, whose name holds the version.
+// changed by the `.zsync` published beside it, whose name holds the version. Images of 0.1.25 and before look for a
+// name with `linux` in it: the same `.zsync` is published under that name too, and leads to the new image.
 const APPIMAGE = [
   ['appimagetool', 'https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage',
     'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0'],
   ['runtime', 'https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64',
     '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'],
 ]
-const imageName = version => `TypeDown-${version}-linux-x86_64.AppImage`
+const imageName = version => `TypeDown-${version}-x86_64.AppImage`
+const brings = () => spawnSync('dpkg-query', ['--version']).status === 0
 const updateInfo = (owner, name) => `gh-releases-zsync|${owner}|${name}|latest|${imageName('*')}.zsync`
 async function appImageTool() {
   const folder = resolve('.tools/appimage'), hash = data => createHash('sha256').update(data).digest('hex')
@@ -200,9 +212,13 @@ async function appImageTool() {
   // NSH calls it with --no-appstream, the folder and the file to write. The image is made under the name it is
   // released with, which its .zsync gives as the address, and then moved to where NSH looks for it.
   const tool = resolve(folder, 'tool.sh'), quoted = path => `'${path.replaceAll("'", "'\\''")}'`
-  writeFileSync(tool, `#!/bin/sh\nset -e\ninstall -m 755 ${quoted(resolve('scripts/AppRun'))} "$2/AppRun"\n` +
-    `sed -i 's|^\\[Desktop Entry\\]$|&\\n${keys.slice(0, -2)}|' "$2/${id}.desktop"\nfrom="$(realpath "$2")"\ncd "$(dirname "$3")"\n` +
+  // The folder itself stays as it is, for the Debian package.
+  writeFileSync(tool, `#!/bin/sh\nset -e\nroot="$(mktemp -d)"\ntrap 'rm -rf "$root"' EXIT\nfrom="$root/TypeDown.AppDir"\n` +
+    `cp -a "$2" "$from"\ninstall -m 755 ${quoted(resolve('scripts/AppRun'))} "$from/AppRun"\n` +
+    `sed -i 's|^\\[Desktop Entry\\]$|&\\n${keys.slice(0, -2)}|' "$from/${id}.desktop"\n` +
+    (brings() ? `sh ${quoted(resolve('scripts/appimage-gtk.sh'))} "$from"\n` : '') + `cd "$(dirname "$3")"\n` +
     `${quoted(resolve(folder, 'appimagetool'))} "$1" --runtime-file ${quoted(resolve(folder, 'runtime'))} ` +
+    '--comp zstd --mksquashfs-opt -Xcompression-level --mksquashfs-opt 22 --mksquashfs-opt -b --mksquashfs-opt 1M ' +
     `-u ${quoted(updateInfo(owner, name))} "$from" ${imageName(version)}\nmv ${imageName(version)} "$(basename "$3")"\n`)
   chmodSync(tool, 0o755)
   process.env.NSH_APPIMAGETOOL = tool
@@ -219,6 +235,7 @@ function appImage() {
     .map(line => line.split(': ')))
   deepStrictEqual([head.Filename, head.URL, head.Length, head['SHA-1']], [imageName(version), imageName(version),
     String(statSync(image).size), createHash('sha1').update(readFileSync(image)).digest('hex')])
+  cpSync(`${image}.zsync`, resolve(cwd, `TypeDown-${version}-linux-x86_64.AppImage.zsync`))
   const check = mkdtempSync(resolve('.tools/verify-appimage-'))
   try {
     execFileSync(image, ['--appimage-extract'], { cwd: check, stdio: 'ignore' })
@@ -232,7 +249,12 @@ function appImage() {
       if (!files.includes(file)) throw Error(`The AppImage has no ${file}`)
     for (const file of files) if (!readFileSync(resolve(held, file)).equals(readFileSync(resolve(cwd, 'TypeDown', file))))
       throw Error(`${file} in the AppImage is not the package's`)
-    console.log(`AppImage: ${statSync(image).size} bytes, ${files.length} files as in the package`)
+    const lib = resolve(root, 'usr/lib')
+    if (brings()) for (const file of ['gtk/libgtk-4.so.1', 'glibc/libc.so.6', 'glibc/ld-linux-x86-64.so.2', 'gio/launch',
+      'base/libstdc++.so.6/libstdc++.so.6', ...['fcitx5', 'ibus'].map(name => `gtk-4.0/4.0.0/immodules/libim-${name}.so`)])
+      if (!existsSync(resolve(lib, file))) throw Error(`The AppImage brings no ${file}`)
+    console.log(`AppImage: ${statSync(image).size} bytes, ${files.length} files as in the package, ${
+      brings() ? 'with a GTK of its own' : 'for systems with GTK 4.14'}`)
   } finally { rmSync(check, { recursive: true, force: true }) }
 }
 
@@ -260,7 +282,7 @@ function debian() {
     mkdirSync(resolve(root, 'DEBIAN'))
     writeFileSync(resolve(root, 'DEBIAN/control'), `Package: typedown\nVersion: ${version}\nArchitecture: amd64\n` +
       `Maintainer: ${owner} <${owner}@users.noreply.github.com>\nInstalled-Size: ${size}\n` +
-      `Depends: libgtk-4-1 (>= 4.14), libc6 (>= 2.39)\nSection: editors\nPriority: optional\nHomepage: ${home}\n` +
+      `Depends: libgtk-4-1 (>= 4.14), libc6 (>= ${GLIBC})\nSection: editors\nPriority: optional\nHomepage: ${home}\n` +
       'Description: Native Markdown editor\n The page takes shape as you type: formulas, tables and Mermaid diagrams, with\n' +
       ' export to PDF, pictures and HTML. No account and no telemetry.\n')
     execFileSync('dpkg-deb', ['--root-owner-group', '-Zxz', '--build', root, file], { stdio: 'ignore' })
