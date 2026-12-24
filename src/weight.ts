@@ -60,6 +60,10 @@ export function measure(text: string, linux: boolean): Limits {
   } settle(text.length); if (read < text.length) style(text.length)
   return { entries, cells: table, items: list, layout }
 }
+// About how many bytes a page takes while its editor is live. Counted in processes that held 2 to 100 of them: 0.45 MB
+// for the editor itself, 280 to 340 bytes for an entry, and 9 to 14 for a character, which is kept more than once.
+export const footprint = (source: string) =>
+  450_000 + measure(source.replace(/\r\n?/g, '\n'), false).entries * 290 + source.length * 10
 // Few documents have the lines, the cells or the length to reach a limit, and the others are told by those alone. A
 // table of two columns may be written with one bar to a line.
 export function weigh(source: string, linux = process.platform === 'linux'): Weight {

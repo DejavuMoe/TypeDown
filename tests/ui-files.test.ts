@@ -3,7 +3,7 @@
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
 import { expect, test } from 'nsh/test'
-import { box, folderMenu, inFolder, launch, openPath, taken } from './kit'
+import { box, folderMenu, inFolder, launch, openPath, source, taken } from './kit'
 
 test('documents close from their list after asking on a card of TypeDown’s own, and the title is typed over in place',
   async () => {
@@ -467,6 +467,36 @@ test('a file that is not opened is named until its message is closed, and one to
       expect(app.texts()).toContain('内容太多，已用源码模式打开')
       expect([app.shows('id:toast-close'), app.shows('id:dirty')]).toEqual([false, false])
     }), 30000)
+
+test('a page without edits follows its file, with the caret and the lines being read where they were, and one with edits does not',
+  () => inFolder(async root => {
+  const part = (i: number, more = '') => `## 第 ${i} 节${more}\n\n` + `第 ${i} 节的正文，写到一行放不下为止。`.repeat(6) + '\n\n'
+  const all = (change: (i: number) => string) => Array.from({ length: 30 }, (_, i) => change(i)).join('')
+  const file = join(root, '日志.md'), before = all(i => part(i))
+  await writeFile(file, before)
+  const app = await launch(), rows = () => app.texts()
+  await openPath(app, file)
+  await app.waitFor('id:heading-20')
+  await app.press('id:heading-20')
+  await app.waitUntil(() => app.accessibility('id:heading-20')?.selected === true && app.shows('id:heading-level'))
+  await app.wait(1500)
+  const at = box(app, 'heading-level').y
+  // Written above, changed on the way, and written below: the line with the caret does not move in the window.
+  const after = all(i => i === 3 ? '新的一段\n\n'.repeat(4) + part(i) : part(i, i === 12 || i === 25 ? '（改过）' : ''))
+  await writeFile(file, after)
+  await app.waitUntil(() => rows().includes('第 12 节（改过）'), { timeout: 8000 })
+  await app.wait(600)
+  expect(Math.abs(box(app, 'heading-level').y - at)).toBeLessThan(2)
+  expect([app.shows('id:conflict'), app.shows('id:dirty')]).toEqual([false, false])
+  // Typing goes on where it was. From then on the file is not followed, and the bar says that it changed.
+  await app.type('id:rich', '湖')
+  await app.waitFor('id:dirty')
+  await writeFile(file, after + '又一行\n')
+  await app.waitFor('id:conflict', { timeout: 8000 })
+  const text = await source(app)
+  expect(text!.replace('湖', '')).toBe(after)
+  expect(text).toMatch(/## 湖?第 20 节湖?\n/)
+}), 40000)
 
 test('a row of the tree is dragged onto a folder, which lights up and opens, and the message puts it back', () =>
   inFolder({ '渡口.md': '# 渡口', '草稿/夏至.md': '# 夏至', '草稿/深处/底.md': '# 底', '笔记/水位.md': '# 水位' }, async root => {

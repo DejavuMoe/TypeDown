@@ -77,6 +77,72 @@ test("a block reads the same among others as alone", () => {
   }
 });
 
+test("a document that takes in a changed file is the one opened from it, to the byte", () => {
+  const strip = (v: unknown) => JSON.stringify(v, (key, value) => key === "sourceIndex" ? undefined : value);
+  const base = ["# A *b*", "one", "two **bold**", "- a\n- b", "```js\nlet a\n```", "[^n]: a note", "$$\nx\n$$", "last  "];
+  const changes: [string, string][] = [
+    ...base.map((block, i): [string, string] => [base.join("\n\n"), base.map((b, k) => k === i ? `new ${block} more` : b).join("\n\n")]),
+    ...base.map((_, i): [string, string] => [base.join("\n\n"), base.filter((_, k) => k !== i).join("\n\n")]),
+    ...base.map((_, i): [string, string] => [base.join("\r\n\r\n"), base.toSpliced(i, 0, "put *in*").join("\r\n\r\n") + "\r\n"]),
+    // The space between blocks and at the ends, and the start of a block that takes in what follows it.
+    ["a\n\nb\n", "\n\na\n\n\n\nb"], ["# a\nb", "# a\n\nb"], ["a\n\nb\n\nc", "a\n\n```\nb\n\nc"], ["- a\n\nb", "- a\n\n- b"],
+    ["\n---\n\na\n\n---\n", "---\n\na\n\n---\n"], ["x\n\n---\na: b\n---\n\nc", "---\na: b\n---\n\nc"], ["\ufeffa", "b"], ["a\nb", "a\r\nb"],
+    ["$$\nx\n$$", "$$\nx\n$$\n\nafter"], ["a", ""],
+  ];
+  let anew = 0;
+  for (const [from, to] of changes) {
+    const doc = createDocument(from), fresh = createDocument(to);
+    expect(doc.snapshot()).toBe(from);
+    if (!doc.adopt(to)) anew++;
+    else {
+      expect(doc.snapshot()).toBe(to);
+      expect(strip(doc.editor.doc)).toBe(strip(fresh.editor.doc));
+      // It takes in the next change as well, and goes back.
+      if (doc.adopt(from)) expect(doc.snapshot()).toBe(from);
+    }
+    doc.dispose();
+    fresh.dispose();
+  }
+  // A few are made anew: the byte order mark, the line ends, front matter and a page of nothing but cards.
+  expect(anew).toBe(5);
+});
+
+test("what was written here before a file changed can still be undone, and is written where it stands", () => {
+  const doc = createDocument("one\n\ntwo\n\nthree"), { editor } = doc;
+  editor.run(setTextSelection(4));
+  editor.run(insertText(" more"));
+  editor.run(command("splitBlock"));
+  editor.run(insertText("typed"));
+  expect(doc.snapshot()).toBe("one more\n\ntyped\n\ntwo\n\nthree");
+  expect(doc.adopt("one more\n\ntyped\n\ntwo, changed\n\nthree")).toBeTruthy();
+  expect(doc.adopt("zero\n\none more\n\ntyped\n\ntwo, changed\n\nthree")).toBeTruthy();
+  editor.run(insertText("!"));
+  expect(doc.snapshot()).toBe("zero\n\none more\n\ntyped!\n\ntwo, changed\n\nthree");
+  for (let i = 0; i < 8 && editor.can(undo()); i++) editor.run(undo());
+  expect(doc.snapshot()).toBe("zero\n\none\n\ntwo, changed\n\nthree");
+});
+
+test("the caret stays with its words when a file changes in several places, and beside them when they are gone", () => {
+  const near = (from: string, caret: number, to: string) => {
+    const doc = createDocument(from), { editor } = doc;
+    editor.run(setTextSelection(caret));
+    expect(doc.adopt(to)).toBeTruthy();
+    editor.run(insertText("§"));
+    const next = doc.snapshot();
+    doc.dispose();
+    return next;
+  };
+  expect(near("a\n\nb\n\nhere it is\n\nc\n\nd", 12, "A\n\nnew\n\nb\n\nhere it is\n\nC\n\nd"))
+    .toBe("A\n\nnew\n\nb\n\nhere §it is\n\nC\n\nd");
+  expect(near("a\n\n- one\n- two\n\nb", 13, "A\n\n- one\n- two\n\nB")).toBe("A\n\n- one\n- §two\n\nB");
+  // Of the same words in several places, the nearest.
+  expect(near("a\n\nx\n\nx\n\nx\n\nb", 10, "A\n\nx\n\nx\n\nx\n\nB")).toBe("A\n\nx\n\nx\n\n§x\n\nB");
+  // The block with the caret was written anew: it is still the one after the same block. Or it is gone.
+  expect(near("a\n\nb\n\nhere it is\n\nc", 12, "A\n\nnew\n\nb\n\nhere it was, longer\n\nC"))
+    .toBe("A\n\nnew\n\nb\n\nhere §it was, longer\n\nC");
+  expect(near("a\n\ngone\n\nb", 6, "a\n\nb")).toMatch(/^a§?\n\n§?b$/);
+});
+
 // The parser NSH uses gives up on a comment left open in a list before a list of another kind.
 test("a block the parser gives up on opens as its source, and what follows it as it is", () => {
   const raw = "# A title\n\n- <!-- open\n\n1. *one*\n\nand *more*\n";

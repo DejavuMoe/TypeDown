@@ -4,10 +4,11 @@ import { dirname, join, resolve } from 'path'
 import { pathToFileURL } from 'url'
 import { afterEach, beforeEach, expect, test } from 'nsh/test'
 import { Storage } from 'nsh'
-import { insertContentAt, setTextSelection, undo } from 'nsh/base'
+import { insertContentAt, redo, setTextSelection, undo } from 'nsh/base'
 import { configure, loadPreferences, prefs } from '../src/commands'
-import { basename, listRecoveries, listVersions, readDocument, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
-import { createTab, createWorkspace, type Workspace } from '../src/workspace'
+import { basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
+import { footprint } from '../src/weight'
+import { AWAKE, SETTLES, createTab, createWorkspace, type Workspace } from '../src/workspace'
 import { makeFolder, remove, removeFolder } from './kit'
 
 let root: string, file: string
@@ -848,7 +849,7 @@ test('a file written anew with the same words has not changed, for a clean docum
     for (let i = 0; i < 100 && (await lstat(file)).mtimeMs === mtimeMs; i++) { await pause(20)
       await writeFile(file, 'Disk') } }
   await touch()
-  await w.checkDisk()
+  await until(async () => (await w.checkDisk(), tab.stamp!.mtimeMs === (await lstat(file)).mtimeMs))
   expect([tab.conflict(), tab.gone(), tab.stamp!.mtimeMs]).toEqual([false, false, (await lstat(file)).mtimeMs])
   tab.editor()!.insertContent('My ')
   w.changed(tab)
@@ -860,11 +861,11 @@ test('a file written anew with the same words has not changed, for a clean docum
   expect(await w.save()).toBe(true)
   expect([await readFile(file, 'utf8'), tab.conflict(), tab.dirty()]).toEqual(['My Disk', false, false])
   // Other words of the same length are a change.
+  tab.editor()!.insertContent('Not ')
+  w.changed(tab)
   await writeFile(file, 'My Desk')
   await w.checkDisk()
   expect(tab.conflict()).toBe(true)
-  tab.editor()!.insertContent('Not ')
-  w.changed(tab)
   expect(await w.save()).toBe(false)
   expect(await readFile(file, 'utf8')).toBe('My Desk')
   // Back to the words it was read with, it is in step again.
@@ -873,23 +874,97 @@ test('a file written anew with the same words has not changed, for a clean docum
   expect(tab.conflict()).toBe(false)
 })
 
-test('a file that changes on disk is told apart from one that is gone, and its text stays either way', async () => {
+test('a file that changes on disk is told apart from one that is gone, and edited text stays either way', async () => {
   await writeFile(file, 'Disk')
   await w.open(file)
   const tab = w.active()
   expect([tab.conflict(), tab.gone()]).toEqual([false, false])
+  tab.editor()!.insertContent('My ')
+  w.changed(tab)
   await writeFile(file, 'Other words')
   await w.checkDisk()
-  expect([tab.conflict(), tab.gone(), tab.snapshot()]).toEqual([true, false, 'Disk'])
+  expect([tab.conflict(), tab.gone(), tab.snapshot()]).toEqual([true, false, 'My Disk'])
   await unlink(file)
   await w.checkDisk()
-  expect([tab.conflict(), tab.gone(), tab.snapshot()]).toEqual([true, true, 'Disk'])
+  expect([tab.conflict(), tab.gone(), tab.snapshot()]).toEqual([true, true, 'My Disk'])
   // The file comes back: the tab can be reloaded from it, and is in step with the disk again.
   await writeFile(file, 'Back')
   await w.checkDisk()
   expect([tab.conflict(), tab.gone()]).toEqual([true, false])
-  await w.reload()
+  const asked = w.reload()
+  await until(() => w.confirmDialog())
+  await w.answer('primary')
+  await asked
   expect([tab.snapshot(), tab.conflict(), tab.gone(), tab.dirty()]).toEqual(['Back', false, false, false])
+})
+
+test('a document without edits takes in what another program writes, with its caret, its history and its last text kept',
+  async () => {
+  const { after } = SETTLES
+  await writeFile(file, '# Lake\n\nFirst line\n\nLast line\n')
+  await w.open(file)
+  const tab = w.active(), editor = tab.editor()!, words = () => [tab.snapshot(), tab.dirty(), tab.conflict(), tab.gone()]
+  tab.jump(12, 12, false)
+  editor.insertContent('!')
+  w.changed(tab)
+  expect(await w.save()).toBe(true)
+  // A file written a moment ago may be written on, and is left alone until it rests.
+  await writeFile(file, '# Lake\n\nNew above\n\nFirst! line\n\nLast line\n')
+  await w.checkDisk()
+  await w.look()
+  expect(words()).toEqual(['# Lake\n\nFirst! line\n\nLast line\n', false, false, false])
+  try { SETTLES.after = 0
+    await w.look()
+    expect(words()).toEqual(['# Lake\n\nNew above\n\nFirst! line\n\nLast line\n', false, false, false])
+    // It is the same page, with the caret after the same word, and undo takes back what was written here alone.
+    expect([tab.editor() === editor, editor.selection.head]).toEqual([true, 13 + 11])
+    expect(tab.index()!.headings.map(h => h.title)).toEqual(['Lake'])
+    editor.run(undo())
+    expect(tab.snapshot()).toBe('# Lake\n\nNew above\n\nFirst line\n\nLast line\n')
+    editor.run(redo())
+    w.changed(tab)
+    expect(await w.save()).toBe(true)
+    // What the program wrote over is among the versions. The next change within ten minutes adds none.
+    const versions = async () => Promise.all((await listVersions(file)).map(v => readVersion(file, v.id)))
+    const before = (await versions()).length
+    await writeFile(file, '# Sea\n')
+    await w.checkDisk()
+    await writeFile(file, '# Sky\n')
+    await w.checkDisk()
+    expect([words()[0], (await versions()).length]).toEqual(['# Sky\n', before])
+    expect(await versions()).toContain('# Lake\n\nFirst! line\n\nLast line\n')
+    // Emptied, or no text any more, it is not taken in, and the bar says that it changed.
+    await writeFile(file, '')
+    await w.checkDisk()
+    expect(words()).toEqual(['# Sky\n', false, true, false])
+    await writeFile(file, new Uint8Array([0xff, 0xfe, 0, 1]))
+    await w.checkDisk()
+    expect(words()).toEqual(['# Sky\n', false, true, false])
+    // Gone, it empties nothing, and once it is back it is followed again.
+    await unlink(file)
+    await w.look()
+    expect(words()).toEqual(['# Sky\n', false, true, true])
+    await writeFile(file, '\ufeff# Back\r\n\r\nText')
+    await w.look()
+    expect(words()).toEqual(['\ufeff# Back\r\n\r\nText', false, false, false])
+    // While an input method composes, nothing changes under it.
+    tab.composing = true
+    await writeFile(file, 'Later')
+    await w.look()
+    expect(words()).toEqual(['\ufeff# Back\r\n\r\nText', false, false, false])
+    await w.checkDisk()
+    expect(words()).toEqual(['\ufeff# Back\r\n\r\nText', false, true, false])
+    tab.composing = false
+    await w.look()
+    expect(words()).toEqual(['Later', false, false, false])
+    // In the source view the text is the file's as well.
+    w.toggleSource()
+    await writeFile(file, 'Later\n\nand more')
+    await w.look()
+    expect([tab.view().kind, ...words()]).toEqual(['source', 'Later\n\nand more', false, false, false])
+    w.toggleSource()
+    expect(tab.editor()!.getText()).toContain('and more')
+  } finally { SETTLES.after = after; tab.composing = false }
 })
 
 test('the tree makes and renames notes and folders, refuses a taken name in place, and what is open follows', async () => {
@@ -1251,26 +1326,47 @@ test('a draft is offered to be saved under its first heading, made a name every 
   } finally { for (const tab of [named, plain, odd, long]) tab.dispose() }
 })
 
-test('documents shown longest ago rest while clean, and wake with their text and caret; edited ones stay awake',
+test('documents shown longest ago rest while clean once the room is taken, and wake with their text and caret',
   async () => {
-  const paths = ['一.md', '二.md', '三.md'].map(name => join(root, name))
+  const paths = ['一.md', '二.md', '三.md', '四.md'].map(name => join(root, name)), { bytes } = AWAKE
   for (const [i, path] of paths.entries()) await writeFile(path, `# ${i + 1}\n\n正文 ${i + 1}`)
-  await w.open(paths[0])
-  await w.open(paths[1])
-  const [first, second] = w.tabs()
-  first.jump(4, 4, false)
-  await w.open(paths[2])
-  await until(() => first.asleep())
-  expect([first.asleep(), second.asleep(), first.mode(), first.snapshot()]).toEqual([true, false, undefined,
-    '# 1\n\n正文 1'])
-  // An edited document never rests. One woken is the same document, its caret where it was.
-  second.editor()!.insertContent('改')
-  w.changed(second)
-  await w.activate(first)
-  await pause(20)
-  expect([first.asleep(), first.view().kind, first.editor()!.selection.head, first.snapshot()]).toEqual([false,
-    'rich', 4, '# 1\n\n正文 1'])
-  expect([second.asleep(), second.dirty(), second.snapshot()]).toEqual([false, true, '# 改2\n\n正文 2'])
+  try {
+    // Room for two of them out of sight.
+    AWAKE.bytes = 2.5 * footprint('# 1\n\n正文 1')
+    await w.open(paths[0])
+    const first = w.active()
+    first.jump(4, 4, false)
+    await w.open(paths[1])
+    const second = w.active()
+    await w.open(paths[2])
+    await pause(20)
+    expect(w.tabs().map(tab => tab.asleep())).toEqual([false, false, false])
+    await w.open(paths[3])
+    await until(() => first.asleep())
+    expect(w.tabs().map(tab => tab.asleep())).toEqual([true, false, false, false])
+    expect([first.mode(), first.snapshot()]).toEqual([undefined, '# 1\n\n正文 1'])
+    // An edited document never rests, and takes its room. One woken is the same document, its caret where it was.
+    second.editor()!.insertContent('改')
+    w.changed(second)
+    await w.activate(first)
+    await until(() => w.tabs()[2].asleep())
+    expect([first.asleep(), first.view().kind, first.editor()!.selection.head, first.snapshot()]).toEqual([false,
+      'rich', 4, '# 1\n\n正文 1'])
+    expect([second.asleep(), second.dirty(), second.snapshot()]).toEqual([false, true, '# 改2\n\n正文 2'])
+    expect(w.tabs()[3].asleep()).toBe(false)
+  } finally { AWAKE.bytes = bytes }
+})
+
+test('a large document rests as soon as another is shown, and small ones beside it stay awake', async () => {
+  const rows = Array.from({ length: 1400 }, (_, i) => `| ${i} | *a* | b | c |`).join('\n')
+  await writeFile(join(root, '大.md'), '| 1 | 2 | 3 | 4 |\n| - | - | - | - |\n' + rows)
+  for (const name of ['甲.md', '乙.md']) await writeFile(join(root, name), '短文')
+  const { bytes } = AWAKE; AWAKE.bytes = 20 << 20
+  try {
+    for (const name of ['甲.md', '大.md', '乙.md']) await w.open(join(root, name))
+    const [small, large] = w.tabs(); await until(() => large.asleep())
+    expect([small.asleep(), large.asleep()]).toEqual([false, true])
+  } finally { AWAKE.bytes = bytes }
 })
 
 test('a link from the page opens the browser, a note beside the document or a heading; others are shown to copy',

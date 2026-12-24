@@ -11,16 +11,17 @@ import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, glid
   type DocumentIndex, type Extent, type Tally } from './analysis'
 import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
   type Target } from './commands'
-import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, freeName, importImage, isConflict,
-  isFolder, isMarkdownFile, isMissing, isOpenable, isTaken, linkExisting, linkOf, listFolder, listRecoveries,
-  listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureKinds, readDocument,
-  readVersion, recordVersion, removeRecovery, renameEntry, sameStamp, saveFile, stashImage, uniqueId, writeRecovery,
+import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, exportStamp, freeName, importImage,
+  isConflict, isFolder, isMarkdownFile, isMissing, isOpenable, isTaken, linkExisting, linkOf, listFolder,
+  listRecoveries, listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureKinds,
+  readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameMeta, sameStamp, saveFile, stashImage,
+  unfitting, uniqueId, writeRecovery,
   type Entry, type Hit, type Stamp, type Version } from './disk'
 import { contextBundle, exportDocument, type Format } from './export'
 import { editorKey, openNext, pageHooks } from './diagram'
-import { alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
+import { alike, alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { log, named } from './log'; import { findReference } from './notes'
-import { isTemplate, type TemplateId } from './themes'; import { weigh } from './weight'
+import { isTemplate, type TemplateId } from './themes'; import { footprint, weigh } from './weight'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 // `middle` is where the text in the middle of the source view starts, once it was scrolled.
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
@@ -73,6 +74,25 @@ function release(view?: Mode) {
       best = (toSource ? found : at) + Math.min(pos - from, text.length); cursor = found + text.length
       } at += text.length
     } }; return best
+} // How far down the page the line at a place is, and the page scrolled so that it is as far down the window as it was,
+// once what changed above it is laid out.
+const lineAt = (editor: MarkdownDocument['editor'], pos: number) =>
+  (editor.coordsAtPos(pos) as { y: number } | null)?.y ?? null
+function keepInPlace(v: Rich, pos: number, y: number, tries = 3) { requestAnimationFrame(() => {
+    const ref = v.ref, at = ref && v.extent && v.doc.alive() ? lineAt(v.doc.editor, pos) : null
+    if (at != null && Math.abs(at - v.extent!.top - y) >= 1) ref!.setScrollOffset({ x: 0, y: Math.max(0, at - y) })
+    else if (ref && tries > 1) keepInPlace(v, pos, y, tries - 1) }) }
+// Only what differs is set in the source view, so the caret keeps its place, and the line at its top stays there.
+function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref || old === text) return
+  const least = Math.min(old.length, text.length); let from = alike(old, text, least)
+  if (/[\ud800-\udbff]/.test(old[from - 1] ?? '')) from--
+  let end = alike(old, text, least - from, true); if (/[\udc00-\udfff]/.test(old[old.length - end] ?? '')) end--
+  const at = (pos: number) => { const before = old.slice(0, pos)
+    return { line: before.split('\n').length - 1, column: pos - before.lastIndexOf('\n') - 1 } }
+  const range = { start: at(from), end: at(old.length - end) }, put = text.slice(from, text.length - end)
+  const by = put.split('\n').length - 1 - (range.end.line - range.start.line), seen = by ? ref.visibleRange() : undefined
+  ref.edit([{ range, text: put }]); seen?.then(({ start }) => {
+    if (v.ref === ref && range.end.line <= start.line) ref.revealLineAtTop(start.line + by) }).catch(() => {})
 }; export function createTab(pending: string | null | undefined = '', file = '', stamp?: Stamp, id = uniqueId()) {
   const path = signal(file), mode = signal<Mode>(), dirty = signal(false), conflict = signal(false)
   const saving = signal(false), index = signal<DocumentIndex>(), outlineRow = signal(-1), gone = signal(false)
@@ -83,9 +103,12 @@ function release(view?: Mode) {
     reveal: undefined as number[] | undefined, anchor: undefined as number | undefined, saved: pending ?? null,
     // Why the document opened in its source and not as a page, until the reader is told.
     unfit: undefined as unknown,
+    // What the file was like when it was last looked at, and when a text another program took the place of was kept.
+    looked: '', kept: 0,
     saveTask: undefined as Promise<boolean> | undefined,
     autoTimer: undefined as Timer | undefined, recoveryTimer: undefined as Timer | undefined }
   let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true, asleep = false, insisted = false
+  let weighed: { source: string | null; bytes: number } | undefined
   const deferred = () => pending === null
   async function load() { const current = guard(), at = path()
     const data = await readDocument(at).catch(e => { throw unopened(e, at) })
@@ -146,6 +169,23 @@ function release(view?: Mode) {
     const old = mode(); Object.assign(state, { serial: state.serial + 1, saved: source, stamp: next })
     pending = undefined; asleep = false; batch(() => { dirty.set(false); conflict.set(false); gone.set(false) })
     switchView(show(source)); release(old)
+  } // Takes in what another program wrote into the file of a clean document. The caret, and what is read in the middle
+  // of the page or at the top of the source, stay with their text.
+  function renew(source: string, next: Stamp) { const v = mode()
+    const known = () => { Object.assign(state, { serial: state.serial + 1, saved: source, stamp: next }); stale = true
+      batch(() => { dirty.set(false); conflict.set(false); gone.set(false); if (mode()) refresh() }) }
+    if (!v) { pending = source; return known() }
+    if (v.kind === 'source') { const { text, bom, eol } = sourceOf(source), old = v.text
+      if (v.previous) { release(v); v.previous = undefined }
+      Object.assign(v, { original: source, bom, eol, text, initial: text, tally: undefined })
+      replaceText(v, old); return known() }
+    const { extent, ref } = v, editor = v.doc.editor, seen = !ref || !extent || extent.top < 1 ? null :
+      editor.posAtCoords({ x: 0, y: extent.top + extent.height / 2 }), was = seen == null ? null : lineAt(editor, seen)
+    const moved = weigh(source) === 'light' ? v.doc.adopt(source) : undefined
+    if (moved) { state.position = editor.selection.head ?? 0; known()
+      if (was != null) keepInPlace(v, moved(seen!), was - extent!.top)
+      return }
+    const left = place(); reload(source, next); comeBack(left, false)
   }; function changed() { const v = mode(); if (v?.kind === 'source' && v.previous && v.text !== v.initial) {
        release(v); v.previous = undefined
     }; state.serial++; dirty.set(true); stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
@@ -216,12 +256,16 @@ function release(view?: Mode) {
     if (v?.kind !== 'rich' || v.ref || state.closed || state.composing || dirty() || conflict() || saving() ||
       state.saveTask) return false
     pending = v.doc.snapshot(); asleep = true; stale = true; mode.set(undefined); release(v); return true
+  } // What its live editor takes, told from the file: what was typed since adds little to it, and it is weighed once.
+  function takes() { if (mode()?.kind !== 'rich') return 0; const source = state.saved
+    if (weighed?.source !== source) weighed = { source, bytes: footprint(source ?? '') }
+    return weighed!.bytes
   }; function dispose() {
     state.closed = true; for (const timer of [indexing, state.autoTimer, state.recoveryTimer]) clearTimeout(timer)
     release(mode())
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName,
     deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump, place, carryPlaces, comeBack,
-    checkpoint, hibernate, shifted, asleep: () => asleep, plain, dispose })
+    checkpoint, hibernate, takes, renew, shifted, asleep: () => asleep, plain, dispose })
 }; const paths = (value: unknown, most = 32): string[] =>
   Array.isArray(value) ? value.filter(v => typeof v === 'string' && isAbsolute(v)).slice(0, most) : []
 const parse = (json: string | null) => { try { return JSON.parse(json || '{}') ?? {} } catch { return {} } }
@@ -238,8 +282,12 @@ const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
   browse: (url: string): Promise<{ opened: boolean }> => openUrl(url),
   pickFiles: (options: OpenFileOptions) => FileDialog.openFiles(options),
   pickFolder: (options: OpenFolderOptions) => FileDialog.openFolder(options) }
-// How many documents keep a live editor: the one shown and the one before it. The others rest while clean.
-export const LIVE_TABS = 2
+// How much the live editors of the documents out of sight may take together. Those shown last keep theirs, and their
+// history of edits with it, as long as there is room: some twenty notes of 9 KiB, while a document of many tables or of
+// a few hundred KiB rests as soon as another is shown. The script engine has 256 MB for everything.
+export const AWAKE = { bytes: 48 << 20 }
+// How long a file another program wrote must have stood still before it is read, in milliseconds.
+export const SETTLES = { after: 1000 }
 // Below this width the outline gives the page its room, and comes back only when asked for.
 export const NARROW = 980
 export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof stashImage = stashImage) {
@@ -396,9 +444,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     notify(typeof why === 'string' ? t('内容太多，已用源码模式打开', 'Too much for a page: opened in Source Code Mode') :
       t('页面放不下这篇文稿，已用源码模式打开', 'The page cannot hold this document: opened in Source Code Mode'),
       false, undefined, 6000)
-  } // The documents shown longest ago rest once their editors are out of sight.
-  function rest() { used = used.filter(tab => !tab.closed && tabs().includes(tab))
-    for (const tab of used.slice(LIVE_TABS)) if (tab !== active()) tab.hibernate()
+  } // The clean documents there is no room for rest once their editors are out of sight, those shown longest ago first.
+  function rest() { used = used.filter(tab => !tab.closed && tabs().includes(tab)); let room = AWAKE.bytes
+    for (const tab of used) if (tab !== active()) { const bytes = tab.takes()
+      if (bytes <= room || !tab.hibernate()) room -= bytes }
   } const cycle = (by: number) => activate(tabs()[(tabs().indexOf(active()) + by + tabs().length) % tabs().length])
   // A file opens in a tab and a folder becomes the one browsed. Neither follows the other on its own.
   async function open(input: string) { log('open', named(input))
@@ -527,13 +576,42 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     clearTimeout(tab.autoTimer); tab.recoveryTimer = setTimeout(() => invoke(() => tab.checkpoint()), 1100)
     const due = () => !quitting && !confirming && !tab.composing && tab.dirty() && !tab.conflict()
     if (tab.path()) tab.autoTimer = setTimeout(() => { if (prefs().autoSave && due()) save(tab) }, 2200)
-  } async function checkDisk(tab = active()) {
-    const path = tab.path(), stamp = tab.stamp, busy = () => !path || tab.saving() || tab.closed
-    if (busy()) return; const actual = await documentStamp(path, tab.dirty() || tab.conflict() ? undefined : stamp)
-    if (busy() || path !== tab.path() || stamp !== tab.stamp) return; const same = sameStamp(stamp, actual)
+  } // Whether a file was written a moment ago, and may be written on.
+  const fresh = (at: Pick<Stamp, 'mtimeMs'>) => Math.abs(Date.now() - at.mtimeMs) < SETTLES.after
+  // What another program made of a file. A clean document takes it in, once the file rests. One with edits, or in
+  // which an input method composes, keeps its text and says so, and so does one whose file is gone, was emptied, or
+  // holds no text any more.
+  async function checkDisk(tab = active()) {
+    const path = tab.path(), stamp = tab.stamp
+    const still = () => !!path && !tab.saving() && !tab.closed && path === tab.path() && stamp === tab.stamp
+    const clean = () => still() && !tab.dirty() && !tab.composing
+    const say = (same: boolean, there = true) => batch(() => { tab.gone.set(!there); tab.conflict.set(!same) })
+    if (!still()) return; const at = await exportStamp(path); if (!still()) return; if (!at) return say(false, false)
+    const known = !!stamp && sameMeta(at, stamp); if (clean() && known && !tab.conflict()) return say(true)
+    if (clean() && !known && fresh(at)) return
+    // Changed or gone while it was read: it is looked at again. One that holds no text any more is not taken in.
+    const data = await readDocument(path).catch(e => {
+      if (isConflict(e) || isMissing(e)) return null; if (!unfitting(e)) throw e })
+    if (!still() || data === null) return
     // Written anew with the same words: its new time is known from now on, and the file is not read again for it.
-    if (same && stamp) stamp.mtimeMs = actual!.mtimeMs
-    batch(() => { tab.gone.set(!actual); tab.conflict.set(!same) })
+    if (data && (data.source === tab.saved || sameStamp(stamp, data.stamp))) {
+      if (stamp) stamp.mtimeMs = at.mtimeMs; return say(true) }
+    if (data && (data.source.trim() || !tab.saved?.trim()) && clean() && tab.snapshot() === tab.saved &&
+        await takeIn(tab, data, clean)) return
+    if (still()) say(false)
+  } // The text that goes is kept among the versions first, or stays. A program that writes again and again does not
+  // push the writer's own versions out: of what it wrote, one is kept every ten minutes.
+  async function takeIn(tab: Tab, { source, stamp }: { source: string; stamp: Stamp }, clean: () => boolean) {
+    if (Date.now() - tab.kept > 600_000) { await recordVersion(tab.path(), tab.saved!, undefined, tab.stamp)
+      tab.kept = Date.now(); if (!clean()) return false }
+    tab.renew(source, stamp); if (tab === active()) { finder.edited(); explain(tab) }; return true
+  } // Looks at the file of the document in front. Only its size and time are asked for, unless they are new.
+  let looking = false; async function look() { const tab = active(), path = tab.path(), stamp = tab.stamp
+    if (looking || !path || !stamp || tab.saving() || tab.composing || tab.deferred()) return; looking = true
+    try { const at = await exportStamp(path), key = at ? at.size + ':' + at.mtimeMs : 'gone'
+      if (key === tab.looked || at && (fresh(at) || !tab.conflict() && sameMeta(at, stamp)) || tab.closed) return
+      await checkDisk(tab); tab.looked = key
+    } catch { /* In use, or not to be read just now: it is looked at again. */ } finally { looking = false }
   } async function reload(tab = active()) {
     const current = tab.guard(), path = tab.path(), title = t('放弃编辑并重新载入？', 'Discard edits and reload?')
     if (!path || tab.saving() || tab.composing) return
@@ -941,7 +1019,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
-    held, answer, changed, toggleSource, toggleAllFiles, checkDisk, reload, save, saveName, openCopy, compare,
+    held, answer, changed, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
     exportFile, close, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
     copyAiContext, copyPath, perform,
     pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,

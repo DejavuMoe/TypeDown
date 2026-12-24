@@ -16,7 +16,7 @@ import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outl
   Sidebar, Stats, Tool, WindowControls, card, figure, fitRail, glide, minutesOf, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
-import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
+import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
 import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
@@ -467,7 +467,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           if (at == null || !starts || !view.ref) return; const next = starts.findIndex(s => s > at)
           const line = (next < 0 ? starts.length : next) - 1
           view.ref.revealPosition({ line, column: at - starts[line] }, true)
-        }} onChange={({ value }) => { if (view.text === value) return; view.text = value; w.changed(tab, view)
+        }} onChange={({ value }) => { if (view.text !== value) { view.text = value; w.changed(tab, view) }
           if (!plain) { clearTimeout(redraw); redraw = setTimeout(() => read.set(view.text), 160) }
         }} onSelectionChange={({ selections }) => {
           const head = selections.at(-1)?.head; if (tab.closed || view !== tab.view()) return
@@ -502,7 +502,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // Showing the Markdown at the caret and putting it away again is no edit: the document stays as clean as it was,
   // and only what is counted and listed from it is read again.
   cleanup(editor.on('transaction', value => { const change = value as { origin?: string; docChanged?: boolean }
-    quietly = change.origin === QUIET; if (change.docChanged && !quietly) written = true }))
+    quietly = change.origin === QUIET || change.origin === OUTSIDE; if (change.docChanged && !quietly) written = true }))
   cleanup(editor.on('update', () => { calm = true; wrote = Date.now()
     if (written) w.changed(tab, view); else tab.shifted(); written = false
     inspect(); if (hover()) hover.set(undefined) }))

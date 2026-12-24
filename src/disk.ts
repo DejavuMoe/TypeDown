@@ -34,6 +34,9 @@ const r = (x: number, n: number) => x >>> n | x << (32 - n); export function dig
 }; function fail(code: string, message = code): never { throw Object.assign(Error(message), { code }) }
 function missing(e: Coded): undefined { if (e.code !== 'ENOENT') throw e }
 const conflict = () => fail('ERR_CONFLICT', 'The file changed on disk.')
+// A file that can be read and holds no document: other than UTF-8 text, or too much of it.
+export const unfitting = (e: unknown) =>
+  ['ERR_OUT_OF_RANGE', 'ERR_BINARY', 'EILSEQ', 'EINVAL'].includes((e as Coded)?.code ?? '')
 export const isConflict = (e: unknown) => (e as Coded)?.code === 'ERR_CONFLICT'
 export const local = (s: string) => isAbsolute(s) && !/^[/\\]{2}|\0|(?:^|[/\\])\.\.(?:[/\\]|$)/.test(s)
 const check = (s: string) => local(s) ? s : fail(s ? 'EINVAL' : 'ERR_UNSAVED', 'Select a local file.')
@@ -79,7 +82,7 @@ export async function pickSave(fileName: string, directory?: string, extensions 
   const file = await FileDialog.saveFile({ fileName, directory, filters: [{ name, extensions }] })
   return file && !extensionOf(file) ? `${file}.${extensions[0]}` : file
 }
-const sameMeta = (a: Pick<Stamp, 'size' | 'mtimeMs'>, b: typeof a) => a.size === b.size && a.mtimeMs === b.mtimeMs
+export const sameMeta = (a: Pick<Stamp, 'size' | 'mtimeMs'>, b: typeof a) => a.size === b.size && a.mtimeMs === b.mtimeMs
 // Two readings of a document hold the same words. When they were written says nothing: a program that syncs files, or
 // switches a branch and back, writes what was there.
 export const sameStamp = (a?: Stamp, b?: Stamp) => a === b || !!a && !!b && a.size === b.size && a.digest === b.digest
