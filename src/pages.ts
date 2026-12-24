@@ -56,9 +56,10 @@ export function inInks<T>(dim: boolean | Skin, work: () => T) {
   inks(dim === true ? night : dim === false ? day : dim); try { return work() } finally { inks(day) } }
 const os = platform.os
 // The faces Preferences chose for the body, the headings and code, each ending in the system's CJK face and its
-// emoji, so a canvas falls to them for what the chosen face lacks.
+// emoji, so a canvas falls to them for what the chosen face lacks. Linux finds the emoji by itself: named in a list,
+// their face is also taken for every digit, which it draws twice as wide.
 const tail = os === 'windows' ? '"Microsoft YaHei UI", "Segoe UI Emoji", "Segoe UI Symbol"' : os === 'macos' ?
-  '"PingFang SC", "Apple Color Emoji"' : '"Noto Sans CJK SC", "Noto Sans SC", "DejaVu Sans", "Noto Color Emoji"'
+  '"PingFang SC", "Apple Color Emoji"' : '"Noto Sans CJK SC", "Noto Sans SC", "DejaVu Sans"'
 const ended = new Map<string, string>()
 const ending = (list: string) => ended.get(list) ?? end(list)
 const end = (list: string) => { if (ended.size > 16) ended.clear()
