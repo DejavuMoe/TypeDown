@@ -11,8 +11,8 @@ import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, glid
   type DocumentIndex, type Extent, type Rest, type Tally } from './analysis'
 import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
   type Target } from './commands'
-import { basename, collectMarkdown, createEntry, documentStamp, entryName, entryShown, exists, exportStamp, freeName, importImage,
-  isConflict, isFolder, isMarkdownFile, isMissing, isOpenable, isTaken, linkExisting, linkOf, listFolder,
+import { basename, collectMarkdown, createEntry, documentStamp, entryName, entryShown, exists, exportStamp, freeName,
+  importImage, inOrder, isConflict, isFolder, isMarkdownFile, isMissing, isOpenable, isTaken, linkExisting, linkOf, listFolder,
   listRecoveries, listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureKinds,
   readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameMeta, sameStamp, saveFile, stashImage,
   unfitting, uniqueId, writeRecovery,
@@ -555,15 +555,16 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (folder() === root) closeFolder()
   } const sameList = (a: Entry[], b: Entry[]) => a.length === b.length && a.every((e, i) => e.path === b[i].path &&
     e.name === b[i].name && e.directory === b[i].directory)
-  async function browse(dir = folder(), root = false) { if (!dir) return
+  // `also` runs with the change of the rows, or once they are known to be as they were.
+  async function browse(dir = folder(), root = false, also = () => {}) { if (!dir) return
     log(root ? 'folder' : 'list', named(dir))
     const request = root ? ++rootRequest : rootRequest, list = await listFolder(dir, 1000, prefs().showHidden,
       prefs().showAllFiles, madeFolders)
       .catch(e => { if (isMissing(e)) forget(dir); if (isMissing(e) && dir === folder()) closeFolder(); throw e })
     if (request !== rootRequest) return
     // Listed again and found as it was, a folder keeps its rows.
-    const known = folders().get(dir); if (!root && known && sameList(known, list)) return ahead(known, request)
-    batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list))
+    const known = folders().get(dir); if (!root && known && sameList(known, list)) { batch(also); return ahead(known, request) }
+    batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list)); also()
       if (root) { naming.set(undefined); expanded.set([]) }
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
     remember(); ahead(list, request).catch(() => {}) }
@@ -964,11 +965,14 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     batch(() => { namingProblem.set(''); naming.set({ dir, directory, name }); revealed.set(dir + '\0naming') })
   } function cancelNaming() { if (!naming()) return; batch(() => { naming.set(undefined); namingProblem.set('') })
     if (!held()) active().view().ref?.focus()
-  } async function finishNaming(input: string) { const at = naming(); if (!at) return; let made = ''
-    try { made = await createEntry(at.dir, input, at.directory); if (at.directory) madeFolders.add(made) } catch (e) {
-      if (naming() === at) namingProblem.set(friendlyError(e)); return }
-    if (naming() === at) batch(() => { naming.set(undefined); namingProblem.set('') })
-    await browse(at.dir); batch(() => { chosen.set(made); revealed.set(made) }); if (!at.directory) await open(made)
+  } // The row the name was typed in stays until its folder is listed with the new entry, and both change at once.
+  let making: Naming | undefined
+  async function finishNaming(input: string) { const at = naming(); if (!at || at === making) return; let made = ''
+    making = at; try { made = await createEntry(at.dir, input, at.directory); if (at.directory) madeFolders.add(made)
+    } catch (e) { making = undefined; if (naming() === at) namingProblem.set(friendlyError(e)); return }
+    const done = () => { if (naming() === at) { naming.set(undefined); namingProblem.set('') } }
+    try { await browse(at.dir, false, () => { done(); chosen.set(made); revealed.set(made) }) } finally { batch(done) }
+    if (!at.directory) await open(made)
   } // Whatever is open from a renamed entry follows it: tabs, drafts, the lists of the session and its versions.
   async function rename(target: Target) { const from = target.path, old = basename(from); let to = ''
     const within = () => tabs().filter(tab => under(tab.path(), from))
@@ -1014,17 +1018,25 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     for (let dir = parentPath(to); dir !== root && under(dir, root); dir = parentPath(dir)) {
       const beside = folders().get(parentPath(dir)); if (beside && !beside.some(e => e.path === dir))
         await browse(parentPath(dir)) }
-  } async function moved(from: string, to: string, directory: boolean, show = true) {
+  } // The rows, the tabs and the lists take the new path together, before the folder is read again: no row goes only to
+  // come back, and a folder that stands open stays open.
+  async function moved(from: string, to: string, directory: boolean, show = true) {
     const swap = (path: string) => under(path, from) ? to + path.slice(from.length) : path
-    const opened = expanded().filter(path => under(path, from)).map(swap)
-    for (const tab of tabs().filter(tab => under(tab.path(), from))) { const next = swap(tab.path())
-      owner(tab.mode())?.doc.setPath(next); tab.path.set(next); if (tab.dirty()) invoke(() => tab.checkpoint()) }
-    batch(() => { for (const list of [recent, closed, recentFolders]) list.update(all => all.map(swap))
-      expanded.update(all => all.filter(path => !under(path, from)))
-      folders.set(new Map([...folders()].filter(([dir]) => !under(dir, from)))) })
+    const own = tabs().filter(tab => under(tab.path(), from)), [left, home] = [from, to].map(parentPath), name = basename(to)
+    const entry = folders().get(left)?.find(e => e.path === from)
+    const now = entry && entryShown(name, directory, prefs().showHidden, prefs().showAllFiles) ?
+      [{ ...entry, path: to, name }] : []
+    batch(() => { for (const tab of own) { const next = swap(tab.path())
+        owner(tab.mode())?.doc.setPath(next); tab.path.set(next) }
+      for (const list of [recent, closed, recentFolders]) list.update(all => all.map(swap)); expanded.update(all => all.map(swap))
+      folders.set(new Map([...folders()].map(([dir, list]) => [swap(dir), under(dir, from) ?
+        list.map(e => ({ ...e, path: swap(e.path) })) : dir !== left && dir !== home ? list :
+        [...list.filter(e => e.path !== from), ...dir === home ? now : []].sort(inOrder)])))
+      chosen.set(to); if (show) revealed.set(to) })
+    for (const tab of own) if (tab.dirty()) invoke(() => tab.checkpoint())
     invoke(() => carry(from, to, directory))
     if (folders().has(parentPath(to)) || folder() && under(parentPath(to), folder())) await browse(parentPath(to))
-    await unfold(opened); batch(() => { chosen.set(to); if (show) revealed.set(to) }); remember()
+    remember()
   } // A link followed from the page: a web or mail address opens in the system's browser while Preferences allow
   // it, a Markdown file beside the document opens here and a heading of the page is glided to. Anything else is
   // shown under the pointer, to be copied.

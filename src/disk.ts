@@ -8,6 +8,9 @@ export const nameOf = (path: string) => dirname(path) === path ? path : basename
 export type Stamp = { size: number; mtimeMs: number; digest: string }
 export type Version = { id: string; updatedAt: number }
 export type Entry = { path: string; name: string; directory: boolean }
+// The order of a folder's entries: folders first, then by name whatever its case.
+const rank = (e: { name: string; directory: boolean }) => +!e.directory + e.name.toLowerCase()
+export const inOrder = (a: Entry, b: Entry) => rank(a) < rank(b) ? -1 : 1
 // `of` is on the last line kept of a note that has more of them: how many there are.
 export type Hit = { path: string; line: number; text: string; of?: number }
 export type Hits = Hit[] & { partial?: boolean; names?: string[] }
@@ -189,8 +192,8 @@ export async function listFolder(dir: string, limit = 1000, all = false, every =
   const entries = await Promise.all(listed.map(async ({ name }) => {
     const path = join(dir, name), info = await lstat(path).catch(() => null), directory = !!info?.isDirectory()
     const real = directory ? every || !!keep?.has(path) || await holdsMarkdown(path, kept, budget) : info?.isFile()
-    return { path, name, directory, key: +!directory + name.toLowerCase(), real }
-  })); return entries.filter(e => e.real).sort((a, b) => a.key < b.key ? -1 : 1).slice(0, limit) }
+    return { path, name, directory, real }
+  })); return entries.filter(e => e.real).sort(inOrder).slice(0, limit) }
 // How many entries one listing reads to learn which of its folders hold Markdown, and how deep it looks.
 export const MARKDOWN_SCAN = 4000, MARKDOWN_DEPTH = 6
 // Whether a folder holds a Markdown file within `MARKDOWN_DEPTH` levels, breadth first, through folders the tree
