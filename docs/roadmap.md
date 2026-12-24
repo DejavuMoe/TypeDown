@@ -14,6 +14,7 @@
 | 回到原处（[#65](https://github.com/DejavuMoe/TypeDown/issues/65)） | 重新启动后每篇文稿回到上次的光标和阅读位置，源码视图也一样；启动 40 篇的时间没有变化（20 毫秒）。由 lyeeo 提出 |
 | 空行（[#66](https://github.com/DejavuMoe/TypeDown/issues/66)） | 文件里多余的空行显示在页面上，两个换行是一个空行，打开不改动文件；一千多次随机改动写出后读回都相同。2,000 段、每段之间五个空行的文稿打开从 33 毫秒变成 53 毫秒，没有多余空行的没有变化。由 lyeeo 提出 |
 | 导出的 PDF（[#16](https://github.com/DejavuMoe/TypeDown/issues/16)） | 文字可以选中、复制和查找，网页链接、目录、标题和脚注可以点按；画面不变，35 页的文件多 0.3%。在 Chrome 和 Edge 里看过，用 PDFium、PDFKit、poppler、pdf.js 和 MuPDF 读过，没有在 Acrobat 里试过 |
+| 导出里的数字（Linux） | 系统装了 Noto Color Emoji 时，数字、`#` 和 `*` 不再用表情字体排，宽度恢复正常，彩色表情照样显示；从 0.1.6 起就有。在 Ubuntu 24.04 容器里装上这个字体核对过 |
 
 ## 0.1.26 新增
 
