@@ -3,7 +3,7 @@
 import { mkdir, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { expect, test } from 'nsh/test'
-import { inFolder, launch, openPath, source } from './kit'
+import { box, inFolder, launch, openPath, source } from './kit'
 
 test('outline, find and replace in the focused native document', async () => {
   const app = await launch()
@@ -200,6 +200,51 @@ test('finding in the folder lists each line with the words found marked, and a p
     await app.keyboard.press('x')
     expect((await source(app))?.includes('湖面上有雾 x on the lake')).toBe(true)
   }), 30000)
+
+test('the find bar gives the page its keys back as it goes, comes back when it is asked for on its way, and grows by a row', async () => {
+  const app = await launch({ clock: {} }), clock = app.clock!, bar = () => box(app, 'find-bar'), told = () => app.accessibility('id:query')
+  await app.type('id:rich', 'Lake and lake')
+  await app.keyboard.press('mod+f')
+  await app.waitFor('id:query')
+  await app.type('id:query', 'lake')
+  await clock.runFor(1000)
+  const at = bar()
+  clock.pause()
+  // On its way out it is still drawn, but nobody can reach it, and what is typed goes into the page.
+  await app.keyboard.press('escape')
+  await clock.runFor(32)
+  expect([app.shows('id:find-bar'), told()]).toEqual([true, null])
+  // Asked for again it turns round, with what it held, and has the keys.
+  await app.keyboard.press('mod+f')
+  await clock.runFor(1000)
+  expect([app.value('id:query'), told() != null, app.count('id:find-bar'), bar()]).toEqual(['lake', true, 1, at])
+  await app.keyboard.press('escape')
+  await clock.runFor(1000)
+  expect(app.shows('id:find-bar')).toBe(false)
+  // The row to replace with stands under the first one, which does not move.
+  await app.keyboard.press('mod+f')
+  await clock.runFor(1000)
+  const field = box(app, 'query')
+  await app.press('id:toggle-replace')
+  await clock.runFor(1000)
+  expect([bar().height > at.height + 24, box(app, 'query')]).toEqual([true, field])
+  await app.press('id:toggle-replace')
+  await clock.runFor(1000)
+  expect([app.shows('id:replacement'), bar()]).toEqual([false, at])
+})
+
+test('the find bar and the card of a link are there and gone at once where motion is reduced', async () => {
+  const app = await launch({ clock: {}, reducedMotion: true })
+  await app.type('id:rich', 'Lake')
+  await app.clock!.runFor(500)
+  app.clock!.pause()
+  for (const [keys, id] of [['mod+f', 'find-bar'], ['mod+k', 'link-card']]) {
+    await app.keyboard.press(keys)
+    expect([id, app.shows('id:' + id)]).toEqual([id, true])
+    await app.keyboard.press('escape')
+    expect([id, app.shows('id:' + id)]).toEqual([id, false])
+  }
+})
 
 test('the field of a card to choose from stays where it is, however many rows its text leaves', () => inFolder(async root => {
   await writeFile(join(root, '湖.md'), '# 湖\n\n' + Array.from({ length: 30 }, (_, i) => `Mist ${i}.`).join('\n\n'))

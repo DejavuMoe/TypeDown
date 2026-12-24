@@ -20,6 +20,16 @@ export function lingers<T>(now: () => T | undefined, time: number) {
     if (next !== undefined || untracked(reduceMotion)) kept.set(next); else timer = setTimeout(() => kept.set(undefined), time) })
   return kept
 }
+// A bar that comes down from the upper edge of the page and goes back up to it, turning round where it is when it is
+// asked for again on its way.
+export const LEAVES = 120
+export function hangs(leaving: () => boolean) {
+  const calm = untracked(reduceMotion), ink = new AnimatedValue(calm ? 1 : 0), way = new AnimatedValue(calm ? 0 : -12)
+  effect(() => { const goes = leaving(); if (untracked(reduceMotion)) return
+    const time = { duration: goes ? LEAVES : 150, easing: goes ? 'easeIn' : 'easeOut' } as const
+    ink.timing(goes ? 0 : 1, time); way.timing(goes ? -12 : 0, time) })
+  return { opacity: ink, transform: [{ translateY: way }] }
+}
 // The transitions of `animateLayout`. A column, or rows that close up: `steady`. An edge that follows what was typed:
 // `quick`. A mark that goes to another row: `glideTo`. A card that opens out of a button or a line, and goes back.
 const curve = (duration: number, ...bezier: [number, number, number, number]) => ({ type: 'bezier', bezier, duration }) as const

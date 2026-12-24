@@ -15,7 +15,7 @@ import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, bar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
-import { Grow, through } from './grow'; import { lingers, pageTurn } from './motion'
+import { Grow, through } from './grow'; import { LEAVES, lingers, pageTurn } from './motion'
 import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
@@ -789,6 +789,8 @@ function Status(p: { pane: () => number }) {
     untracked(() => { if (!w.ready()) return
       const all = same || !w.filesShown() ? [] : rows(), from = rowOfDoc(was, all), to = rowOfDoc(now, all)
       page.turn(from < 0 || to < 0 ? 0 : Math.sign(to - from)) }) })
+  const finding = lingers(() => w.finder.visible() || undefined, LEAVES)
+  const linking = lingers(() => w.panel() === 'link' || undefined, LEAVES)
   const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
@@ -840,9 +842,9 @@ function Status(p: { pane: () => number }) {
             <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
           </View>
         </View>
-        <If when={w.finder.visible()}><View class="absolute inset-0"
+        <If when={finding()}><View class="absolute inset-0"
           style={{ ...shifts.corner(railWidth), pointerEvents: 'box-none' }}><FindBar /></View></If>
-        <If when={w.panel() === 'link'}><LinkCard /></If>
+        <If when={linking()}><LinkCard /></If>
       </View>
     </View>
     <If when={w.outlineShown()}>
