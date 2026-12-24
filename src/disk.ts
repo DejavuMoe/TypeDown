@@ -73,8 +73,10 @@ export const isFolder = async (s: string) => (await lstat(check(s))).isDirectory
 export const isMissing = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as Coded)?.code ?? '')
 // Whether something is at the path. Only a path the system reports as absent counts as missing.
 export const exists = async (s: string) => !!await lstat(check(s)).catch(e => { if (!isMissing(e)) throw e })
-export async function pickSave(fileName: string, extensions = kinds) {
-  const file = await FileDialog.saveFile({ fileName, filters: [{ name: extensions[0].toUpperCase(), extensions }] })
+// Where to save, asked in the system's dialog, which starts in `directory`.
+export async function pickSave(fileName: string, directory?: string, extensions = kinds) {
+  const name = extensions === kinds ? 'Markdown' : extensions[0].toUpperCase()
+  const file = await FileDialog.saveFile({ fileName, directory, filters: [{ name, extensions }] })
   return file && !extensionOf(file) ? `${file}.${extensions[0]}` : file
 }
 const sameMeta = (a: Pick<Stamp, 'size' | 'mtimeMs'>, b: typeof a) => a.size === b.size && a.mtimeMs === b.mtimeMs

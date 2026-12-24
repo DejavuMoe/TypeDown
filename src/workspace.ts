@@ -461,10 +461,12 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   let picking = false
   async function pick<T>(ask: () => Promise<T>) { if (picking) return; picking = true
     try { return await ask() } finally { picking = false } }
-  async function openFile() { const own = active().path(), directory = own ? parentPath(own) : folder() || undefined
+  // Where the system's dialogs start for a document: the folder it lies in, or for a new one the open folder.
+  const near = (tab: Tab) => { const own = tab.path(); return own ? parentPath(own) : folder() || undefined }
+  async function openFile() {
     const notes = { name: 'Markdown', extensions: openKinds.notes }
     const texts = { name: t('Markdown 与纯文本', 'Markdown and Plain Text'), extensions: openKinds.texts }
-    const files = await pick(() => system.pickFiles({ title: t('打开文稿', 'Open File'), directory,
+    const files = await pick(() => system.pickFiles({ title: t('打开文稿', 'Open File'), directory: near(active()),
       filters: prefs().showAllFiles ? [texts, notes] : [notes, texts] }))
     for (const path of files ?? []) await open(path).catch(fail)
   } async function openFolder(title = t('打开文件夹', 'Open Folder')) { const own = active().path()
@@ -516,7 +518,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       .replace(/^[.\s]+|[.\s]+$/g, '')
     try { return entryName(name || tab.title()) + '.md' } catch { return tab.title() + '.md' }
   } async function write(tab: Tab, as: boolean) { const original = tab.path()
-    const path = original && !as ? original : await pickSave(original ? basename(original) : saveName(tab))
+    const path = original && !as ? original : await pickSave(original ? basename(original) : saveName(tab), near(tab))
     if (!path || tab.closed) return false
     if (!isMarkdownFile(path) && !(tab.plain() && path === original))
       throw Error(t('请使用 Markdown 文件扩展名', 'Use a Markdown extension'))
@@ -562,7 +564,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (picked !== current) configure({ exportTemplate: picked }); return picked
   } async function exportFile(format: Format) { const dark = colorScheme() === 'dark'
     const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text), dark,
-      template: pickTemplate })
+      near: near(active()), template: pickTemplate })
     if (done) notify(done.text, done.warn)
   } async function close(tab = active()) { if (tab.closed || tab.composing || confirming || quitting) return
     confirming = true
