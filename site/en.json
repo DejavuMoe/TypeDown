@@ -16,7 +16,10 @@
   "words": "words · {n} min",
   "toolFiles": "Files",
   "toolOutline": "Outline",
-  "toolSource": "Source",
+  "toolRead": "Reading Mode",
+  "toolSource": "Source Code Mode",
+  "toolFocus": "Focus Mode",
+  "toolRoll": "Typewriter Mode",
   "toolPaper": "Paper",
   "paper1": "Warm Paper",
   "paper2": "Kami",
@@ -34,6 +37,7 @@
     ["Underneath, always a plain .md", "Switch to the source at any time. What you did not touch keeps its line endings and spaces."],
     ["Files and outline, when you ask", "Most of the time there is one sheet of paper. The rest comes in from the sides."],
     ["In focus, only this paragraph is lit", "Press F8. The tools leave and the other words go dim."],
+    ["Then just read", "Press F7. No caret, no marks, no toolbars, and nothing you press changes a word."],
     ["At night, Charcoal Ink", "The paper goes dark and the words stay clear."],
     ["For slower days, Kami", "Warm paper and ink-blue rules. Code and diagrams change with the page."]
   ],
@@ -63,8 +67,8 @@
     ["100,000 words, no lag", "In a document that long, half of all keystrokes are handled within 0.178 ms and 95 in 100 within 0.306 ms. Medians of nine runs of 0.1.26 on a Windows 11 workstation."],
     ["What you leave alone stays as it was", "Byte for byte, line endings and trailing spaces included. When another program changes the file, the page follows. With unsaved edits of your own, TypeDown asks before it saves."],
     ["Your words stay on your computer", "No account, no telemetry, no cloud. Only web pictures, links you open and update checks go online, and you can do without all three."],
-    ["Take it with you", "Export to PDF, a long picture, HTML or plain text, in any of four layouts."],
-    ["Closed by mistake? Still there", "Unsaved words are kept for the next time you open TypeDown. Saved ones have a local history."]
+    ["Take it with you", "Export to PDF, a long picture, HTML or plain text, in any of four layouts. In the PDF, words can be selected and searched, and links work."],
+    ["Closed by mistake? Still there", "Unsaved words are kept for the next time you open TypeDown, and every document opens where you left it. Saved ones have a local history."]
   ],
   "version": "Version",
   "windows": "Windows, installer",

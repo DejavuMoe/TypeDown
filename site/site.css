@@ -32,26 +32,30 @@ h1 { font-size: clamp(28px, 3vw, 40px); line-height: 1.3; letter-spacing: -.015e
 
 /* One window for the whole story. It is held in place while the page scrolls past, and does what the words above it say. */
 /* A phone's own bars come and go: `svh` is the height that is always there. */
-.stage { --say: 104px; --tall: 100vh; position: relative; } @supports (height: 100svh) { .stage { --tall: 100svh; } } .js .stage { height: 560vh; margin-top: calc(56px - var(--say)); }
+.stage { --say: 104px; --tall: 100vh; position: relative; } @supports (height: 100svh) { .stage { --tall: 100svh; } } .js .stage { height: 640vh; margin-top: calc(56px - var(--say)); }
 .hold { display: grid; justify-items: center; } .js .hold { position: sticky; top: 0; height: var(--tall); grid-template-rows: var(--say) minmax(0, 1fr); overflow: hidden; overflow: clip; }
 .says { position: relative; width: 100%; } .says div { text-align: center; padding: 26px 24px 0; }
 .js .says div { position: absolute; inset: 0; opacity: 0; transition: opacity .25s; } .js .says .on { opacity: 1; transition-delay: .12s; }
 .says h2 { font-size: 21px; line-height: 1.4; } .says p { color: var(--muted-foreground); text-wrap: balance; }
 .window { position: relative; display: grid; grid-template: minmax(0, 1fr) / 0 minmax(0, 1fr) 0; width: min(var(--wide), 100% - 48px); height: 720px; overflow: hidden; border: 1px solid var(--border); border-radius: 10px;
-  background: var(--background); box-shadow: 0 1px 2px #0000000a, 0 24px 60px -18px #2a251a33; transition: grid-template-columns .28s cubic-bezier(.3, .7, .2, 1), background-color .5s, border-color .5s; }
+  background: var(--background); box-shadow: 0 1px 2px #0000000a, 0 24px 60px -18px #2a251a33; transition: grid-template-columns .3s cubic-bezier(.2, .7, .2, 1), background-color .5s, border-color .5s; }
 html:not(.js) .window { margin-top: 48px; } .count:empty { display: none; }
 .js .window { height: min(750px, var(--tall) - var(--say) - 36px); margin-top: 10px; }
 .files-on { grid-template-columns: 220px minmax(0, 1fr) 0; } .outline-on { grid-template-columns: 0 minmax(0, 1fr) 208px; } .files-on.outline-on { grid-template-columns: 220px minmax(0, 1fr) 208px; }
-.side, .rail { overflow: hidden; min-width: 0; font-size: 13.5px; line-height: 30px; white-space: nowrap; visibility: hidden; transition: visibility .28s, background-color .5s; }
-.files-on .side, .outline-on .rail { visibility: visible; } .side { border-right: 1px solid transparent; color: var(--sidebar-foreground); } .files-on .side { border-color: var(--border); }
-.side > div { width: 220px; padding: 40px 8px; } .side p { display: flex; justify-content: space-between; align-items: center; padding: 0 8px; color: var(--muted-foreground); font-size: 12.5px; }
-.side ul, .rail ul { margin: 0; padding: 0; list-style: none; } .side li { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px; border-radius: 8px; } .side li.on { background: var(--sidebar-accent); }
+.side, .rail { overflow: hidden; min-width: 0; font-size: 13.5px; line-height: 30px; white-space: nowrap; visibility: hidden; transition: visibility .3s, background-color .5s; }
+.files-on .side, .outline-on .rail { visibility: visible; } .side { display: flex; justify-content: flex-end; border-right: 1px solid transparent; color: var(--sidebar-foreground); } .files-on .side { border-color: var(--border); }
+.side > div { flex: none; width: 220px; padding: 40px 8px; } .side p { display: flex; justify-content: space-between; align-items: center; padding: 0 8px; color: var(--muted-foreground); font-size: 12.5px; }
+.side ul, .rail ul { margin: 0; padding: 0; list-style: none; } .side li { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px 0 10px; border-radius: 8px; } .side li.on { background: var(--sidebar-accent); }
 .side li span, .rail li { overflow: hidden; text-overflow: ellipsis; } .side li .icon { flex: none; color: var(--muted-foreground); }
 .rail { border-left: 1px solid transparent; } .outline-on .rail { border-color: var(--border); } .rail ul { width: 207px; padding: 38px 10px; }
 .rail li { padding: 0 12px 0 24px; border-radius: 8px; color: var(--muted-foreground); } .rail .h1 { padding-left: 12px; } .rail li:first-child { background: var(--muted); color: var(--foreground); font-weight: 600; }
 .bar { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 13px; font-size: 13.5px; pointer-events: none; }
 .bar .icon { width: 15px; } .bar > span:last-child { display: flex; gap: 28px; } .bar > span:last-child .icon { width: 13px; stroke-width: 1.5; }
 .name { position: absolute; inset: 0; line-height: 36px; text-align: center; }
+/* One dot says how an open document stands: the accent with nothing to be done, amber with edits that are not saved. The
+   name over the page has one only then. */
+:is(.side li, .name) i { flex: none; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); } .name i { margin-left: 8px; vertical-align: .13em; }
+.window:not(.dirty) .name i { display: none; } .dirty :is(.side .on, .name) i { background: var(--warning); }
 .paper { position: relative; min-width: 0; padding-top: 36px; }
 .page { height: 100%; overflow: hidden; padding: 22px 32px 80px; font-size: 17px; line-height: 1.72; } .writing .page { overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
 .page > * { max-width: 668px; margin-inline: auto; }
@@ -85,19 +89,21 @@ code { padding: 1.5px 5px; border-radius: 4px; background: var(--muted); font: .
 .source-on .m, .source-on .run.open > .m { font-size: 1em; opacity: 1; color: var(--muted-foreground); } .source-on .sheet > :is(.h1, .h2, .h3) { font-weight: 700; } .source-on .sheet code { padding: 0; background: none; } .source-on .typed span { font-family: var(--mono); font-size: .88em; } .source-on .sheet :is(mark, em) { background: none; font-style: normal; }
 .source-on .set { display: none; } .source-on .typed { display: block; }
 
-.dock, .count { position: absolute; z-index: 3; bottom: 12px; display: flex; height: 32px; align-items: center; border: 1px solid var(--border); border-radius: 16px; background: linear-gradient(#ffffff2e, #ffffff08), var(--popover-72); -webkit-backdrop-filter: blur(18px) saturate(1.7); backdrop-filter: blur(18px) saturate(1.7); box-shadow: 0 4px 14px #00000017, inset 0 1px 0 #ffffff33; color: var(--muted-foreground); transition: opacity .3s; }
-.dock { left: 12px; padding: 0 5px; } :is(.dock, .switch, .turn) button { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 14px; background: none; color: inherit; cursor: pointer; } :is(.dock, .switch, .turn) :is(button:hover, [aria-pressed=true], [aria-expanded=true]) { color: var(--foreground); }
+.dock { position: absolute; z-index: 3; left: 12px; bottom: 12px; display: flex; height: 32px; align-items: center; padding: 0 3px; border: 1px solid var(--border); border-radius: 16px; background: linear-gradient(#ffffffbf, #ffffff0d 55%, #ffffff59), var(--popover-72); -webkit-backdrop-filter: blur(18px) saturate(1.7); backdrop-filter: blur(18px) saturate(1.7); box-shadow: 0 4px 14px #25282d21, 0 1px 3px #25282d1a; color: var(--muted-foreground); transition: opacity .3s; }
+[data-paper=dark] .dock { background: linear-gradient(#ffffff21, #ffffff08 55%, #ffffff0f), var(--popover-72); box-shadow: 0 4px 14px #00000073, 0 1px 3px #00000059; } :is(.dock, .switch, .turn) button { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 14px; background: none; color: inherit; cursor: pointer; } :is(.dock, .switch, .turn) :is(button:hover, [aria-pressed=true], [aria-expanded=true]) { color: var(--foreground); } .dock button[aria-pressed=true] { color: var(--primary); } .dock :disabled { opacity: .4; pointer-events: none; }
 /* The switch of the files stands at the end of their bar, and beside the menu once they are away. */
-.switch { position: absolute; z-index: 3; top: 4px; left: 40px; color: var(--muted-foreground); transition: left .28s cubic-bezier(.3, .7, .2, 1), opacity .3s; } .files-on .switch { left: 184px; }
+.switch { position: absolute; z-index: 3; top: 4px; left: 40px; color: var(--muted-foreground); transition: left .3s cubic-bezier(.2, .7, .2, 1), opacity .3s; } .files-on .switch { left: 184px; }
 /* The switch of the outline stays beside the window's buttons, where its column opens. */
 .turn { position: absolute; z-index: 3; top: 4px; right: 128px; color: var(--muted-foreground); transition: opacity .3s; }
-.count { right: 12px; padding: 0 13px; font-size: 12.5px; } html:not(.js) :is(.dock, .switch, .turn) { display: none; }
+.count { position: absolute; z-index: 3; right: 20px; bottom: 20px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; transition: opacity .3s; } html:not(.js) :is(.dock, .switch, .turn) { display: none; }
 .papers { position: absolute; z-index: 4; left: 12px; bottom: 52px; display: flex; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); box-shadow: 0 10px 30px #00000026; } .papers[hidden] { display: none; }
 .papers button { display: grid; justify-items: center; gap: 5px; padding: 7px 8px 5px; border: 0; border-radius: 8px; background: none; color: inherit; font: 12.5px/1.4 var(--sans); cursor: pointer; } .papers button:hover, .papers [aria-pressed=true] { background: var(--accent); }
 .papers i { display: grid; align-content: center; gap: 5px; width: 76px; height: 50px; padding: 0 11px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); } .papers i::before, .papers i::after { content: ""; height: 4px; border-radius: 2px; background: var(--foreground); } .papers i::before { width: 60%; } .papers i::after { height: 3px; opacity: .3; }
 
-/* In focus the paragraph with the caret keeps its ink. */
-.focus-on :is(.dock, .switch, .turn, .count, .name, .papers) { opacity: 0; pointer-events: none; } .focus-on .sheet > div:not(.lit), .focus-on .rest { opacity: .3; } .sheet > div { transition: opacity .4s; }
+/* In focus the paragraph with the caret keeps its ink, and the tools at the foot come back under the pointer. */
+.focus-on :is(.dock:not(:hover, :focus-within), .count) { opacity: 0; } .focus-on :is(.switch, .turn) { opacity: 0; pointer-events: none; } .focus-on .sheet > div:not(.lit), .focus-on .rest { opacity: .3; } .sheet > div { transition: opacity .4s; }
+/* A page that is read has all its ink, whatever else is on, and nothing on it to write with. */
+.read-on.focus-on .sheet > div, .read-on.focus-on .rest { opacity: 1; } .read-on .task::before { cursor: default; } .read-on .sheet { caret-color: transparent; }
 
 .part { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 8fr); gap: 28px 48px; padding: 88px 0 0; } .stage + .part { padding-top: 72px; }
 .part > h2, .part > div > h2 { font-size: 21px; line-height: 1.4; }
@@ -122,7 +128,7 @@ footer { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 72px 0 44px; co
   .part { grid-template-columns: minmax(0, 1fr); padding-top: 60px; } .facts { grid-template-columns: 1fr; gap: 24px; }
 }
 @media (max-width: 560px) { .files-on .page { width: calc(100vw - 26px); } }
-@media (max-width: 350px) { h1 { font-size: 25px; } .hero p { font-size: 15px; } .count { display: none; } }
+@media (max-width: 350px) { h1 { font-size: 25px; } .hero p { font-size: 15px; } }
 /* A phone on its side has room for the heading alone, and a finger needs more room than a pointer. */
 @media (max-height: 520px) { .stage { --say: 52px; } .says div { padding-top: 12px; } .says h2 { font-size: 18px; } .js .says p { display: none; } }
 @media (pointer: coarse) { .dock { height: 40px; border-radius: 20px; } .dock button { width: 40px; height: 38px; } :is(.switch, .turn) { top: 0; } :is(.switch, .turn) button { width: 36px; height: 36px; } .papers { bottom: 60px; } .command button { width: 40px; height: 40px; } .languages div a { padding-block: 9px; } nav > a, summary { padding-block: 8px; } footer { row-gap: 18px; } }
