@@ -325,11 +325,20 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。0.1.23 开工时最新的正式版仍是 0.11.0。
 
+2026-12-24 用 12 月 23 日的 nightly（b57d470）逐条核对过一遍，换到下一个正式版要做的事列在 [#49](https://github.com/DejavuMoe/TypeDown/issues/49)：
+
+- **已经修好，等正式版**　圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)，在 Ubuntu 24.04 的 X11 和合成器上核对过）、deb 不再依赖 WebKitGTK（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）、macOS 测试宿主的双击（[#32](https://github.com/DejavuMoe/TypeDown/issues/32)，没有在 macOS 上核对）。排版时给出的焦点（[#29](https://github.com/DejavuMoe/TypeDown/issues/29)）和 `Ctrl+End`（[#40](https://github.com/DejavuMoe/TypeDown/issues/40)）的修复比这个 nightly 还新，没有核对。
+- **还没有修**　用户目录里的 GTK 主题（[#45](https://github.com/DejavuMoe/TypeDown/issues/45)，上游 [#7662](https://github.com/longbridge/nsh/issues/7662)），以及这次新报的四条：插件钩子里读编辑器会卡死（[#48](https://github.com/DejavuMoe/TypeDown/issues/48)，上游 [#7723](https://github.com/longbridge/nsh/issues/7723)）、`nsh run` 留下的启动项盖住已安装的应用（[#46](https://github.com/DejavuMoe/TypeDown/issues/46)，上游 [#7724](https://github.com/longbridge/nsh/issues/7724)）、deb 没有写明需要的 GTK 版本（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)，上游 [#7725](https://github.com/longbridge/nsh/issues/7725)）、多要求了 glibc 2.39（[#47](https://github.com/DejavuMoe/TypeDown/issues/47)，上游 [#7726](https://github.com/longbridge/nsh/issues/7726)）。
+- **要跟着改的**　图片默认变成独立的块，正文行内的图片要写明 `inline: true`（[#51](https://github.com/DejavuMoe/TypeDown/issues/51)）。加上它以后，类型检查、无界面测试和 Windows 的界面测试在这个 nightly 上通过。
+
 ### 方向
 
 - **写作本身**　不能无损解析的语法继续收窄。
 - **真实的机器**　macOS 和 Linux 的包来自 CI，还没有在实机上看过的列在 [#18](https://github.com/DejavuMoe/TypeDown/issues/18)。
 - **性能**　先测量再改，待复查的数字在 [#17](https://github.com/DejavuMoe/TypeDown/issues/17)。
-- **等上游的**　PDF 里可选中的文字和系统打印（[#16](https://github.com/DejavuMoe/TypeDown/issues/16)）、图片解码缓存的限额（[#22](https://github.com/DejavuMoe/TypeDown/issues/22)）取决于 NSH 的接口。
+- **操作习惯**　在文件树里拖动文稿（[#12](https://github.com/DejavuMoe/TypeDown/issues/12)）、大纲的开关移到右上角（[#13](https://github.com/DejavuMoe/TypeDown/issues/13)）、关闭窗口后留在托盘（[#14](https://github.com/DejavuMoe/TypeDown/issues/14)）、用系统的对话框打开文稿和文件夹（[#7](https://github.com/DejavuMoe/TypeDown/issues/7)）。2026-12-24 用可交互的原型定下。自由排序不做：文件系统不记顺序。
+- **导出的 PDF**　页面仍是图片，上面叠一层看不见的文字和可点的链接（[#16](https://github.com/DejavuMoe/TypeDown/issues/16)），不再等 NSH 的文字绘制接口。
+- **等上游的**　系统打印（[#50](https://github.com/DejavuMoe/TypeDown/issues/50)）取决于 NSH 的接口。图片解码缓存的上限 NSH 已经自带：内存的十六分之一，最多 256 MiB。
+- **暂时不做的**　安装包的正式签名（[#19](https://github.com/DejavuMoe/TypeDown/issues/19)）。
 
 **Rust `nshm` 原生模块（Phase 2）**　只有当基准显示解析、索引或导出绘制存在明确瓶颈，并且 TypeScript 侧的优化已经用尽时才立项。没有数据支持就不写。
