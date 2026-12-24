@@ -1,6 +1,13 @@
-# TypeDown 0.1.22 功能与验证清单
+# TypeDown 0.1.23 功能与验证清单
 
-这是 `0.1.22`（build 23）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.1.23`（build 24）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.1.23 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 回车键（[#37](https://github.com/DejavuMoe/TypeDown/issues/37)） | 「偏好设置 → 通用 → 回车键」：默认另起一段；选「换行」时，正文和引用里的回车在文件里只写一个换行符，空行上再按一次另起一段。列表、标题、表格、代码块和 `$$`、围栏、`[TOC]` 不变，换行之后照样可以用 `- `、`## `、`> `、`---` 和 `/` 开始新的块，一次回车撤销一步，导出按行显示。在 Windows 11 打包应用里核对过存下的文件 |
+| Linux 上的 GTK 主题（[#42](https://github.com/DejavuMoe/TypeDown/issues/42)） | 用户目录里的 GTK 主题不再盖住光标、公式和元数据的编辑框与窗口圆角（上游 [#7662](https://github.com/longbridge/nsh/issues/7662)）。在 Debian 13 容器里装上 Orchis 主题，打包应用的画面与没有主题时逐像素相同；真实桌面没有验证 |
 
 ## 0.1.22 新增
 
@@ -308,6 +315,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 | 0.1.20 | 光标在标题里时页边显示级别，自定义字体不再被预设覆盖，AppImage 的更新信息与 `.zsync` |
 | 0.1.21 | 修复 Windows 和 macOS 上快速开合文件夹时的闪退，打开单个文件，更稳的选区工具，和页面同一层的侧栏，磨砂玻璃胶囊，不着色的 front matter，Linux deb 包和 Dock 图标 |
 | 0.1.22 | 打开就写不再替换开头的 front matter，撤销不再被打开的卡片写回，页面跟着光标到文末，和正文同一字体的源码视图，一次找名字和内容的快速打开，重启后仍展开的文件夹，嵌套的脚注，英特尔 Mac 的包，NSH 0.11.0 |
+| 0.1.23 | 回车可以改成换行，Linux 上用户自己的 GTK 主题不再盖住光标和编辑框 |
 
 ## 接下来的版本
 
@@ -315,7 +323,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 每版的版本号只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的四种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
 
-每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。
+每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。0.1.23 开工时最新的正式版仍是 0.11.0。
 
 ### 方向
 

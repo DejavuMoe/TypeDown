@@ -16,8 +16,8 @@
 ## Why TypeDown
 
 - **Pure native.** Windows, macOS and Linux draw the editor with system controls. No WebView, no DOM, no browser engine, no local server.
-- **Small.** The Windows `TypeDown.exe` is 30.3 MB (28.9 MiB); the portable ZIP is 12.4 MB.
-- **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.174 ms at P50 and 0.421 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
+- **Small.** The Windows `TypeDown.exe` is 31.4 MB (29.9 MiB); the portable ZIP is 12.8 MB.
+- **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.175 ms at P50 and 0.274 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
 - **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. Press `Ctrl+/` (`⌘/`) to switch between the document and its Markdown source and keep typing where you left off.
 - **Lossless Markdown.** What you did not edit is written back byte for byte: BOM, line endings, trailing whitespace, fences, lists, tables. Syntax it cannot parse losslessly stays as editable source.
 - **Private by default.** No account, telemetry, cloud sync or online fonts. The network is used for three things. Two can be switched off in *Preferences → General*: loading `http(s)` pictures and handing a link you Ctrl/⌘-click to your browser. The third is the update check, which asks nothing of the network until you press *Check for Updates* (or switch on *Check for Updates Automatically*, off by default). It reads only the release manifest, from the website or GitHub, accepts it only with a valid Ed25519 signature, and sends nothing about you. Switch the first two off and never check for updates for a strictly offline editor.
@@ -37,7 +37,7 @@
 | **Code** | Local syntax colours for 24 languages, a one-click copy button (the icon changes once copied) and a small language chip at the block's foot while the caret is in it. The source view keeps the page's font, size and line height, and draws Markdown markers (`#`, fences, bullets, `>`, `**`, backticks, link brackets and addresses) in the secondary ink and headings in bold. |
 | **Themes and fonts** | Warm Paper, Charcoal Ink and Kami Editorial, or follow the system. Body and code faces are chosen separately, exports use the same faces, and no bitmap Song face is ever used. |
 | **Export** | Four templates (Editorial, Technical, Share, Minimal) for PDF, 2× long-image PNG, printable A4 HTML, plus plain text. |
-| **Keyboard first** | `/` slash commands, a command palette, a quick open that looks through note names and the text inside them at once, folder-wide search, find and replace with regex, and every shortcut remappable. |
+| **Keyboard first** | `/` slash commands, a command palette, a quick open that looks through note names and the text inside them at once, folder-wide search, find and replace with regex, and every shortcut remappable. Enter starts a paragraph, or writes a single line break if you choose that in *Preferences → General*. |
 | **Copy for AI** | Gather a selection, a document or a folder into one clean context bundle on the clipboard. |
 | **Safe saving** | Atomic writes, conflict detection against outside edits, recovery drafts and local version history. |
 | **Signed updates** | *Preferences → About → Check for Updates* finds a newer release on the [website](https://typedown.wz.io) mirror or GitHub (you choose which is asked first; the other is used when it cannot be reached), shows its notes, and installs it and restarts, installs when you quit, or skips that version. An update is accepted only when its manifest carries a valid Ed25519 signature of the key built into the app and the archive's size and SHA-256 match. Automatic checks are off by default and can run at every start, daily, weekly or monthly. Unsaved text is kept and comes back after the restart. A small dot on the Settings tool and the About tab marks a newer version. |
@@ -80,18 +80,18 @@ macOS and Linux builds come from CI. The Windows build is the one tested by hand
 
 ## Architecture and performance snapshot
 
-Numbers are for `v0.1.22`, release-mode benchmarks on a Windows 11 workstation, median of three runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
+Numbers are for `v0.1.23`, release-mode benchmarks on a Windows 11 workstation, median of nine runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
 
 | Measure | Result |
 | --- | --- |
 | `TypeDown.exe` (Windows) | 31,355,904 bytes; `TypeDown.zip` 12.8 MB |
-| Typing in a 100k-word document | P50 0.176 ms, P95 0.255 ms |
-| Parse that document | 146 ms |
-| Rebuild index, find, jump | 18 ms, 35 ms, 1.9 ms |
-| Search a folder of 400 notes | 262 ms |
-| Typing inside a highlighted code block | P50 0.266 ms, P95 0.808 ms |
-| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.25 ms, P95 0.48 ms; typing in an open run P50 0.08 ms, P95 0.10 ms |
-| Tests | 390 headless, 71 native UI, 4 benchmarks |
+| Typing in a 100k-word document | P50 0.175 ms, P95 0.274 ms |
+| Parse that document | 154 ms |
+| Rebuild index, find, jump | 18 ms, 39 ms, 2.1 ms |
+| Search a folder of 400 notes | 296 ms |
+| Typing inside a highlighted code block | P50 0.268 ms, P95 0.697 ms |
+| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.25 ms, P95 0.61 ms; typing in an open run P50 0.08 ms, P95 0.11 ms |
+| Tests | 396 headless, 75 native UI, 4 benchmarks |
 
 How it stays small and quiet:
 
