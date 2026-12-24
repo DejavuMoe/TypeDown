@@ -53,6 +53,9 @@ export const buildFolders = ['.git', 'node_modules', 'target', 'dist', '.tools',
 const built = new Set(buildFolders), noise = new Set([...buildFolders, 'vendor', 'venv'])
 const folderShown = (name: string, all: boolean) => !hiddenFolders.has(name.toLowerCase()) &&
   (all || !name.startsWith('.') && !built.has(name.toLowerCase()))
+// Whether the tree lists an entry of this name: with `all` also hidden ones, with `every` text files too.
+export const entryShown = (name: string, directory: boolean, all: boolean, every: boolean) => directory ?
+  folderShown(name, all) : (all || !name.startsWith('.')) && (isMarkdownFile(name) || every && isTextFile(name))
 // The pictures TypeDown takes into a document and shows on its page.
 export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp']
 // A name's extension with its dot, as Node gives it, also for a hidden note (`.draft.md`): a leading dot alone
@@ -180,10 +183,8 @@ export async function moveVersions(from: string, to: string, base = process.data
 export async function listFolder(dir: string, limit = 1000, all = false, every = false,
   keep?: ReadonlySet<string>): Promise<Entry[]> {
   const kept = (name: string, directory: boolean) => directory ? folderShown(name, all) : all || !name.startsWith('.')
-  const shown = (name: string, directory: boolean) => kept(name, directory) &&
-    (directory || isMarkdownFile(name) || every && isTextFile(name))
-  const listed = (await readdir(check(dir), { withFileTypes: true })).filter(e => shown(e.name, e.isDirectory()))
-    .slice(0, 4096)
+  const listed = (await readdir(check(dir), { withFileTypes: true }))
+    .filter(e => entryShown(e.name, e.isDirectory(), all, every)).slice(0, 4096)
   const budget = { left: MARKDOWN_SCAN }
   const entries = await Promise.all(listed.map(async ({ name }) => {
     const path = join(dir, name), info = await lstat(path).catch(() => null), directory = !!info?.isDirectory()

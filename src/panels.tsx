@@ -7,7 +7,7 @@ import { createCarry, homeOf } from './carry'; import { chrome, framed } from '.
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
 import { isMarkdownFile, listFolders, nameOf, parentPath, searchFolder, type Hits, type Place } from './disk'
 import { icons, type IconName } from './icons'; import { measure } from './pages'
-import { fits, under, w, type Naming, type Tab as Doc } from './workspace'
+import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the word count capsule, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
 export const row = 'flex-row items-center justify-between gap-4', label = 'text-[13px] text-foreground'
@@ -235,20 +235,28 @@ export function Outline() {
     </View>
   </If>
   </View>
-} // A small dot for unsaved edits, warm amber; a file changed on disk as well shows it red.
-export const Dot = (p: { doc: Doc; id?: string }) => <If when={p.doc.dirty() || p.doc.conflict()}>
-  <View testID={p.id} class={`size-1.5 shrink-0 rounded-full ${p.doc.conflict() ? 'bg-destructive' : 'bg-warning'}`} />
-</If>
-// The documents open in the window that the folder's tree does not show: drafts, and files from elsewhere.
+} // One dot says how an open document stands: blue with nothing to be done, amber with edits that are not saved, red when
+// another program changed or removed its file. The most pressing one counts, and there is never a second dot.
+const TONES = ['', 'bg-primary', 'bg-warning', 'bg-destructive']
+const told = (level: number, inside = false) => [undefined,
+  inside ? t('里面有打开的文稿', 'Open documents inside') : t('已打开', 'Open'),
+  inside ? t('里面有未保存的文稿', 'Unsaved documents inside') : t('未保存', 'Not saved'),
+  inside ? t('里面有被其他程序更改的文稿', 'Documents changed by another program inside') :
+    t('文件已被其他程序更改', 'Changed by another program')][level]
+export const Dot = (p: { level: number; id?: string; class?: string }) =>
+  <View testID={p.id} class={`size-1.5 shrink-0 rounded-full ${TONES[p.level]} ${p.class ?? ''}`} />
+// The documents open in the window that the folder's tree has no row for, or all of them without a folder. Their dots
+// and icons stand in line with those of the tree's first level.
 function Documents() {
   let opener: ViewRef | undefined
-  const shown = () => w.tabs().filter(doc => !w.folder() || !doc.path() || !under(doc.path(), w.folder()))
+  const shown = w.others
   const menu = (doc: Doc, at: { x: number; y: number }) => {
     if (doc.path()) w.showMenu({ kind: 'file', at, target: { path: doc.path(), directory: false } }) }
   return <If when={shown().length}>
     <View testID="open-docs" class="gap-0.5 px-2 pb-1.5">
       <View class="h-7 flex-row items-center pl-2">
-        <Text class="flex-1 text-[11px] font-medium text-muted-foreground">{t('已打开文稿', 'Open Documents')}</Text>
+        <Text class="flex-1 text-[11px] font-medium text-muted-foreground">{w.folder() ?
+          t('其他已打开的', 'Also Open') : t('已打开文稿', 'Open Documents')}</Text>
         <Tool small icon="plus" id="open-new" label={t('新建文稿', 'New Note')} keys={keysOf(rowOf('new'))[0]}
           onPress={() => run(w, 'new')} />
         <If when={!w.folder()}>
@@ -258,16 +266,16 @@ function Documents() {
       </View>
       <Each of={shown()}>{(doc, i) => { const live = () => doc() === w.active()
         return <View testID={`doc-${i()}`} role="button" accessibilityLabel={doc().title()}
-          accessibilityState={{ selected: live() }}
+          accessibilityState={{ selected: live() }} accessibilityDescription={told(standing(doc()))}
           onPress={() => w.activate(doc())} onContextMenu={e => menu(doc(), e.pagePosition)}
           tooltip={doc().path() ? tip(doc().path()) : undefined}
-          class={`group relative h-[30px] cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-2.5 pr-0.5
+          class={`group relative h-[30px] cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-1.5 pr-0.5
             ${live() ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
           {/* A draft has no path to tell, and its dot says that it is not saved. */}
+          <View class="size-3 items-center justify-center"><Dot level={standing(doc())} id={`doc-dot-${i()}`} /></View>
           <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
           <Text testID={`doc-title-${i()}`} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
             'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
-          <Dot doc={doc()} id={`doc-dirty-${i()}`} />
           <View class="opacity-0 transition duration-[130ms]
             motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
             <Tool icon="x" id={`doc-close-${i()}`} label={t('关闭文稿', 'Close Document')}
@@ -306,7 +314,7 @@ function NameRow(p: { depth: number; width: number }) { const at = w.naming()!, 
 function Files() {
   const ready = signal(false), root = (): Target => ({ path: w.folder(), directory: true, root: true })
   // A row is as wide as the pane, whatever its name: the name ends in an ellipsis before the button at its end.
-  const span = signal(0), open = (path: string) => w.tabs().find(doc => doc.path() === path)
+  const span = signal(0)
   // An entry is dragged onto a folder, onto anything in it, or beside the rows, which is the top of the tree. What
   // would take it is lit: the folder's row and what it shows, or the whole tree.
   const carry = createCarry(); cleanup(() => carry.stop())
@@ -366,10 +374,14 @@ function Files() {
               let more: ViewRef | undefined
               const menu = (at: ViewRef | { x: number; y: number }) => { if (e.disabled) return
                 w.chosen.set(e.id); w.showMenu({ kind: 'file', at, target }) }
-              const live = () => !e.folder && e.id === w.active().path(), doc = () => open(e.id)
+              const live = () => !e.folder && e.id === w.active().path()
+              // The dot of an open note, or of the notes open in a folder while it is shut.
+              const level = computed(() => e.folder && w.expanded().includes(e.id) ? 0 : w.standings().get(e.id) ?? 0)
+              const shut = () => { const doc = w.tabs().find(tab => tab.path() === e.id); return doc && w.close(doc) }
               const pick = e.folder || e.disabled ? undefined : () => { w.chosen.set(e.id)
                 w.invoke(() => w.open(e.id)) }
               return <View testID={'file-' + e.label} accessibilityState={{ selected: live() }} focusable={false}
+                accessibilityDescription={told(level(), e.folder)}
                 class={`relative h-7 flex-row items-center gap-1.5 rounded-lg ${taking() ?
                   'bg-primary/10 ring-[1.5px] ring-inset ring-primary/70' : live() ? 'bg-sidebar-accent' : from() ? '' :
                   'group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45'} ${away() ?
@@ -382,18 +394,29 @@ function Files() {
                 <View {...carry.takes(() => dir, target)} style={{ pointerEvents: 'none' }}
                   class={`absolute inset-x-0 -inset-y-px ${lit().includes(e.id) ? 'bg-primary/10' : ''}
                     ${lit()[0] === e.id ? 'rounded-t-lg' : ''} ${lit().at(-1) === e.id ? 'rounded-b-lg' : ''}`} />
-                <Image src={icons.chevronRight} class={`size-3 tint-muted-foreground transition duration-[160ms]
-                  motion-reduce:transition-none ${e.folder ? 'group-aria-expanded:rotate-90' : 'opacity-0'}`} />
+                {/* The dot has the chevron's place, which a note leaves empty. On a shut folder the chevron is back under
+                    the pointer and where the keyboard is. */}
+                <View class="size-3 items-center justify-center">
+                  <If when={e.folder}><Image src={icons.chevronRight} class={`size-3 tint-muted-foreground transition
+                    duration-[160ms] motion-reduce:transition-none group-aria-expanded:rotate-90 ${level() ?
+                    'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100' : ''}`} /></If>
+                  <If when={level()}><Dot level={level()} id={'file-dot-' + e.label} class={`absolute ${e.folder ?
+                    'transition duration-[160ms] motion-reduce:transition-none group-hover:opacity-0 ' +
+                    'group-focus-visible:opacity-0' : ''}`} /></If>
+                </View>
                 <RowIcon path={e.id} folder={e.folder} />
                 <Text class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
                   'text-sidebar-foreground'}`}>{e.label}</Text>
-                <If when={doc()}><Dot doc={doc()!} /></If>
                 <If when={!e.disabled}>
                   <View class={`flex-row opacity-0 transition duration-[130ms] motion-reduce:transition-none
                     ${from() ? '' : 'group-hover:opacity-100'}`}>
                     <If when={e.folder}>
                       <Tool icon="plus" id={'file-new-' + e.label} label={t('在此新建文稿', 'New Note Here')}
                         onPress={() => w.invoke(() => w.startNaming(e.id))} />
+                    </If>
+                    <If when={!e.folder && level()}>
+                      <Tool icon="x" id={'file-close-' + e.label} label={t('关闭文稿', 'Close Document')}
+                        keys={live() ? keysOf(rowOf('close'))[0] : undefined} onPress={() => w.invoke(shut)} />
                     </If>
                     <Tool icon="more" id={'file-menu-' + e.label} label={t('更多操作', 'More')}
                       view={node => { more = node }} onPress={() => menu(more!)} />
@@ -579,8 +602,8 @@ export function Stats() {
     const version = w.versions().find(v => v.id === id), hit = found(id)
     if (kind === 'versions') return w.invoke(() => w.compare(version)); w.showPanel(null)
     if (kind === 'commands') return run(w, id); const doc = w.tabs().find(tab => 'doc:' + tab.id === id)
-    if (kind === 'open' && doc) return w.activate(doc)
-    w.invoke(() => hit ? w.reveal(hit, query().trim()) : w.open(id))
+    w.invoke(async () => { await (kind === 'open' && doc ? w.activate(doc) : hit ? w.reveal(hit, query().trim()) :
+      w.open(id)); w.follow() })
   }; return <Command testID="chooser" autoFocus items={items()} loading={busy()}
     filterable={kind === 'commands' || kind === 'versions'}
     onSelect={({ id }) => choose(id)} onQueryChange={e => search(e.query)} onCancel={() => w.showPanel(null)}

@@ -388,7 +388,11 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
     t('在资源管理器中显示', 'Reveal in Explorer') : t('在文件管理器中显示', 'Reveal in File Manager')
   const bin = mac ? t('移到废纸篓', 'Move to Trash') : windows ? t('移到回收站', 'Move to Recycle Bin') :
     t('移到回收站', 'Move to Trash')
-  return [{ id: 'newNote', icon: 'squarePen', label: t('新建文稿', 'New Note'), run: () => w.startNaming(dir) },
+  const doc = directory ? undefined : w.tabs().find(tab => tab.path() === path)
+  return [...doc ? [{ id: 'closeDoc', icon: 'x' as const, label: t('关闭文稿', 'Close Document'),
+    run: () => w.close(doc) }, { id: 'closeOthers', label: t('关闭其他文稿', 'Close Other Documents'),
+    disabled: w.tabs().length < 2, run: () => w.closeOthers(doc) }, null] : [],
+    { id: 'newNote', icon: 'squarePen', label: t('新建文稿', 'New Note'), run: () => w.startNaming(dir) },
     { id: 'newFolder', icon: 'folderPlus', label: t('新建文件夹', 'New Folder'), run: () => w.startNaming(dir, true) },
     ...(root ? [null, ...openMenu(w), null,
       ...up !== path ? [{ id: 'parent', icon: 'arrowUp' as const, label: t('打开上级文件夹', 'Open Parent Folder'),
