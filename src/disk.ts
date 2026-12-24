@@ -1,5 +1,5 @@
 import { Buffer } from 'buffer'
-import { lstat, mkdir, readFile, readdir, rename, rmdir, stat, unlink, writeFile } from 'fs/promises'
+import { lstat, mkdir, readFile, readdir, rename, rmdir, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, isAbsolute, join, normalize } from 'path'; import process from 'process'
 import { Storage } from 'nsh'; import { FileDialog } from 'nsh/desktop'
 export { basename, dirname as parentPath }
@@ -10,7 +10,7 @@ export type Version = { id: string; updatedAt: number }
 export type Entry = { path: string; name: string; directory: boolean }
 // `of` is on the last line kept of a note that has more of them: how many there are.
 export type Hit = { path: string; line: number; text: string; of?: number }
-export type Hits = Hit[] & { partial?: boolean; names?: string[] }; export type Place = { id: string; path: string }
+export type Hits = Hit[] & { partial?: boolean; names?: string[] }
 // A draft that was never saved may carry the name its writer gave it, offered when it is first saved.
 type Draft = { id: string; path: string; source: string; stamp?: Stamp; name?: string }; type Coded = { code?: string }
 const utf8 = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), max = 8 << 20
@@ -63,6 +63,8 @@ const textKinds = new Set(['txt', 'text', 'log', 'ts', 'tsx', 'mts', 'cts', 'js'
   'org', 'gradle', 'properties', 'lock', 'gitignore', 'editorconfig', 'dockerfile', 'makefile'])
 export const isTextFile = (s: string) => { const name = s.replace(/^.*[\\/]/, '').toLowerCase()
   return textKinds.has(extensionOf(name).slice(1)) || textKinds.has(name.replace(/^\./, '')) }
+// What the system's dialog offers to open: the notes alone, or with the text files that open in Source Mode.
+export const openKinds = { notes: kinds, texts: [...kinds, ...textKinds] }
 // Whether a file opens in TypeDown: a Markdown document, or a plain text file for Source Mode.
 export const isOpenable = (s: string) => isMarkdownFile(s) || isTextFile(s)
 export const isFolder = async (s: string) => (await lstat(check(s))).isDirectory()
@@ -198,18 +200,7 @@ async function holdsMarkdown(root: string, kept: (name: string, directory: boole
     level = next.slice(0, 512) }
   return budget.left <= 0
 }
-// The folders a person starts from, each only when it is there: Documents, Desktop, Downloads, home, and the
-// drives on Windows.
-export async function listPlaces(home: string): Promise<Place[]> {
-  const named = (id: string, ...names: string[]) => names.map(name => ({ id, path: join(home, name) }))
-  const drives = process.platform === 'windows' ? [...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map(d => d + ':\\') : []
-  const all = [...named('documents', 'Documents', '文档'), ...named('desktop', 'Desktop', '桌面'),
-    ...named('downloads', 'Downloads', '下载'), { id: 'home', path: home },
-    ...drives.map(path => ({ id: 'drive', path }))]
-  const found = (await Promise.all(all.map(async place =>
-    await stat(place.path).then(info => info.isDirectory(), () => false) ? [place] : []))).flat()
-  return found.filter((place, i) => place.id === 'drive' || found.findIndex(p => p.id === place.id) === i)
-} // A name typed for a note or a folder: one visible path segment that every desktop file system takes.
+// A name typed for a note or a folder: one visible path segment that every desktop file system takes.
 export function entryName(input: string) { const name = input.trim()
   const bad = !name || name.length > 200 || /[\\/:*?"<>|\0-\x1f]|^\.|[. ]$/.test(name) ||
     /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name); return bad ? fail('ERR_NAME', 'Invalid name.') : name

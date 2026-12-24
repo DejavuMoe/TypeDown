@@ -241,6 +241,7 @@ export const Dot = (p: { doc: Doc; id?: string }) => <If when={p.doc.dirty() || 
 </If>
 // The documents open in the window that the folder's tree does not show: drafts, and files from elsewhere.
 function Documents() {
+  let opener: ViewRef | undefined
   const shown = () => w.tabs().filter(doc => !w.folder() || !doc.path() || !under(doc.path(), w.folder()))
   const menu = (doc: Doc, at: { x: number; y: number }) => {
     if (doc.path()) w.showMenu({ kind: 'file', at, target: { path: doc.path(), directory: false } }) }
@@ -251,8 +252,8 @@ function Documents() {
         <Tool small icon="plus" id="open-new" label={t('新建文稿', 'New Note')} keys={keysOf(rowOf('new'))[0]}
           onPress={() => run(w, 'new')} />
         <If when={!w.folder()}>
-          <Tool small icon="folderOpen" id="open-folder" label={t('打开…', 'Open…')} keys={keysOf(rowOf('openFolder'))[0]}
-            onPress={() => w.openFolder()} />
+          <Tool small icon="folderOpen" id="open-folder" label={t('打开', 'Open')} view={node => { opener = node }}
+            onPress={() => w.showMenu({ kind: 'open', at: opener! })} />
         </If>
       </View>
       <Each of={shown()}>{(doc, i) => { const live = () => doc() === w.active()
@@ -308,7 +309,7 @@ function Files() {
   let more: ViewRef | undefined, tree: TreeRef | undefined; effect(() => { const id = w.revealed()
     if (id && ready() && has(w.tree(), id)) { tree?.revealItem(id); w.revealed.set('') } })
   // With no folder open the sidebar holds the open documents alone: the one way to a folder is the button at
-  // their head, and the folders opened before are offered where a folder is chosen.
+  // their head, whose menu also has the folders opened before.
   const empty = <View class="flex-1" />
   return <View class="flex-1">
     <Documents />

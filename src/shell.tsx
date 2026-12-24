@@ -14,7 +14,7 @@ import { createHighlighter, languageKnown, languageLabel, languageMatches, type 
 import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Stats, Tool, WindowControls, card, figure, fitRail, minutesOf, ring, settle, tip } from './panels'
-import { Confirm, FolderDialog, PaperMenu } from './paper'; import { textWidth } from './picture'
+import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
 import { w, type Mode, type Tab as Doc } from './workspace'
@@ -780,7 +780,7 @@ function Status() {
       </Rise>
     </View>}</If>
     <If when={w.linkPeek()}><LinkPeek /></If>
-    <Each of={dialog()}>{kind => kind() === 'folder' ? <FolderDialog /> : <Panels />}</Each>
+    <Each of={dialog()}>{() => <Panels />}</Each>
     <Each of={asked()}>{() => <Confirm />}</Each>
     <Each of={menu()}>{() => <PaperMenu />}</Each>
   </View><ResizeEdges /></View> }

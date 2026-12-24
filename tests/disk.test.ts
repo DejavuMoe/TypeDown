@@ -7,7 +7,7 @@ import {
   digest, basename, documentStamp, isConflict, isFolder, isMarkdownFile, isTextFile,
   listRecoveries, listVersions, readDocument, readVersion, recordVersion,
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
-  collectMarkdown, createEntry, entryName, exists, isMissing, linkExisting, linkOf, listPlaces, moveVersions, nameOf,
+  collectMarkdown, createEntry, entryName, exists, isMissing, linkExisting, linkOf, moveVersions, nameOf,
   renameEntry, stashImage, tempImages,
   EXPORT_LIMIT, exportStamp, pictureKind,
 } from "../src/disk";
@@ -545,16 +545,10 @@ test("the versions of a renamed file move with it, beside what its new name alre
   expect(await readdir(join(root, "versions"))).toHaveLength(1);
 });
 
-test("the places a person starts from are listed only where they are, and a root keeps its whole name", async () => {
-  for (const name of ["Documents", "Desktop", "文档"]) await mkdir(join(root, name));
+test("a root keeps its whole name, and only what is absent is missing", async () => {
+  await mkdir(join(root, "Documents"));
   await writeFile(join(root, "Downloads"), "a file, not a folder");
-  const places = await listPlaces(root), drives = places.filter(place => place.id === "drive").map(place => place.path);
-  expect(places.filter(place => place.id !== "drive")).toEqual([{ id: "documents", path: join(root, "Documents") },
-    { id: "desktop", path: join(root, "Desktop") }, { id: "home", path: root }]);
   const top = process.platform === "windows" ? root.slice(0, 3).toUpperCase() : "/";
-  if (process.platform === "windows") expect(drives).toContain(top);
-  else expect(drives).toEqual([]);
-  expect((await listPlaces(join(root, "missing"))).filter(place => place.id !== "drive")).toEqual([]);
   expect([nameOf(top), nameOf(join(root, "Documents")), nameOf(root)]).toEqual([top, "Documents", basename(root)]);
   // Only what the system reports as absent counts as missing.
   expect([await exists(root), await exists(join(root, "Downloads")), await exists(join(root, "missing.md")),

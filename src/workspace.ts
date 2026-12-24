@@ -1,18 +1,19 @@
-import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } from 'path'
+import { extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'; import { fileURLToPath } from 'url'
 import { Clipboard, Picker, Storage, batch, colorScheme, openUrl, signal, windowSize, type Bounds, type Point,
   type ViewRef } from 'nsh'
 import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink, setNodeAttribute,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
   type RichNodeJSON, type TreeItem } from 'nsh/base'
-import { Application, Menu, moveToTrash, revealPath } from 'nsh/desktop'
+import { Application, FileDialog, Menu, moveToTrash, revealPath, type OpenFileOptions,
+  type OpenFolderOptions } from 'nsh/desktop'
 import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, gliding, jumpTo, recount, spaceCjk,
   type DocumentIndex, type Extent, type Tally } from './analysis'
 import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
   type Target } from './commands'
 import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, importImage, isConflict,
-  isFolder, isMarkdownFile, isOpenable, isMissing, listFolder, listRecoveries, listVersions, moveVersions, parentPath,
-  pickSave,
+  isFolder, isMarkdownFile, isOpenable, isMissing, listFolder, listRecoveries, listVersions, moveVersions, openKinds,
+  parentPath, pickSave,
   linkExisting, linkOf, pictureKinds, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameStamp,
   saveFile, stashImage, uniqueId, writeRecovery, type Entry, type Hit, type Stamp, type Version } from './disk'
 import { contextBundle, exportDocument, type Format } from './export'
@@ -26,7 +27,7 @@ type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[];
   text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string; middle?: number
   tally?: Tally }
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
-type Panel = 'open' | 'folder' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'stats' | null
+type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'stats' | null
 // The pages of Preferences, which take the window's place while they are open.
 export type Section = 'general' | 'appearance' | 'shortcuts' | 'about'
 // A `/` typed at the start of a line, with what follows it: the blocks it offers are being chosen from.
@@ -37,7 +38,7 @@ export type Slash = { query: string; from: number; to: number }
 // value the one chosen.
 export type Ask = { title: string; description?: string; primary: string; discard?: string; input?: string
   placeholder?: string; stem?: number; template?: TemplateId; act?: (value: string) => unknown }
-export type MenuState = { kind: 'main' | 'table' | 'file' | 'outline'; at: ViewRef | Point | Bounds; target?: Target }
+export type MenuState = { kind: 'main' | 'table' | 'file' | 'outline' | 'open'; at: ViewRef | Point | Bounds; target?: Target }
 // A note or a folder being named in its row of the tree, before it exists, with the name it is offered.
 export type Naming = { dir: string; directory: boolean; name: string }
 // A link shown under the pointer, to be copied or opened, when it is not followed at once.
@@ -198,8 +199,7 @@ function release(view?: Mode) {
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName,
     deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump, place, carryPlaces, comeBack,
     checkpoint, hibernate, shifted, asleep: () => asleep, plain, dispose })
-}; export const home = () => { try { return homedir() || '/' } catch { return '/' } }
-const paths = (value: unknown, most = 32): string[] =>
+}; const paths = (value: unknown, most = 32): string[] =>
   Array.isArray(value) ? value.filter(v => typeof v === 'string' && isAbsolute(v)).slice(0, most) : []
 const parse = (json: string | null) => { try { return JSON.parse(json || '{}') ?? {} } catch { return {} } }
 const unescape = (text: string) => { try { return decodeURIComponent(text) } catch { return text } }
@@ -210,12 +210,15 @@ export function under(path: string, entry: string) { const base = entry.replace(
 const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
   reveal: revealPath as (path: string) => Promise<unknown>, perform: (role: EditRole) => Menu.perform(role),
   copy: (text: string): Promise<string> => Clipboard.writeText(text),
-  browse: (url: string): Promise<{ opened: boolean }> => openUrl(url) }
+  browse: (url: string): Promise<{ opened: boolean }> => openUrl(url),
+  pickFiles: (options: OpenFileOptions) => FileDialog.openFiles(options),
+  pickFolder: (options: OpenFolderOptions) => FileDialog.openFolder(options) }
 // How many documents keep a live editor: the one shown and the one before it. The others rest while clean.
 export const LIVE_TABS = 2
 // Below this width the outline gives the page its room, and comes back only when asked for.
 export const NARROW = 980
-export function createWorkspace(system = desktop, stash: typeof stashImage = stashImage) {
+export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof stashImage = stashImage) {
+  const system = { ...desktop, ...own }
   const first = createTab(), active = signal(first), tabs = signal([first]), typewriter = signal(false)
   const focus = signal(false), settings = signal<Section | null>(null), peek = signal(false)
   const editing = signal(false), panel = signal<Panel>(null), recent = signal<string[]>([]), ready = signal(false)
@@ -436,14 +439,30 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     if (next === 'link' && page) { const { head, anchor } = page.selection
       if (head != null && head === anchor && head > 1 && !page.isActive('link') && page.getMarkRange(head - 1, 'link'))
         page.run(setTextSelection(head - 1)) }
-    if (next === 'search' && !folder()) { next = 'folder'; notify(t('请先打开一个文件夹', 'Open a folder first')) }
+    // With no folder open there is nowhere to look: one is chosen first, and the search comes up in it.
+    if (next === 'search' && !folder()) return invoke(async () => {
+      if (await openFolder(t('选择要查找的文件夹', 'Choose a Folder to Search'))) showPanel('search') })
     finder.close(false); compareRequest++; if (next !== 'compare') comparison.set(undefined)
     batch(() => { menuState.set(undefined); panel.set(next); if (next) settings.set(null) })
     if (next === 'open') invoke(() => browse())
     if (next === 'versions') invoke(async () => {
       versions.set([]); const list = path ? await listVersions(path) : []
       if (active() === tab && tab.path() === path) versions.set(list) }); if (!next) tab.view().ref?.focus()
-  }; const openFolder = () => showPanel('folder')
+  } // What to open is chosen in the system's dialog, one dialog at a time: files where the document in the window lies,
+  // and a folder beside the one that is open. A file picked by itself opens alone, without the folder it lies in.
+  let picking = false
+  async function pick<T>(ask: () => Promise<T>) { if (picking) return; picking = true
+    try { return await ask() } finally { picking = false } }
+  async function openFile() { const own = active().path(), directory = own ? parentPath(own) : folder() || undefined
+    const notes = { name: 'Markdown', extensions: openKinds.notes }
+    const texts = { name: t('Markdown 与纯文本', 'Markdown and Plain Text'), extensions: openKinds.texts }
+    const files = await pick(() => system.pickFiles({ title: t('打开文稿', 'Open File'), directory,
+      filters: prefs().showAllFiles ? [texts, notes] : [notes, texts] }))
+    for (const path of files ?? []) await open(path).catch(fail)
+  } async function openFolder(title = t('打开文件夹', 'Open Folder')) { const own = active().path()
+    const at = folder() || own && parentPath(own), directory = at ? parentPath(at) : undefined
+    const path = await pick(() => system.pickFolder({ title, directory }))
+    if (path) await showFolder(normalize(path)); return !!path && !!folder() }
   // The files at the left and the outline at the right open and close on their own. Focus Mode puts both away;
   // a narrow window keeps the outline away until it is asked for, for as long as the window stays narrow.
   const narrow = () => windowSize().width < NARROW, filesShown = () => prefs().showFiles && !focus()
@@ -452,11 +471,8 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     if (on && folder()) invoke(() => browse())
   } function toggleOutline() { const on = !outlineShown(); focus.set(false)
     if (narrow()) peek.set(on); else batch(() => { peek.set(false); configure({ showOutline: on }) })
-  } function showFolder(root: string) { focus.set(false); configure({ showFiles: true })
-    if (root) invoke(() => browse(root, root !== folder()))
-  } function chooseFolder(path: string) { showPanel(null); showFolder(path)
-  } // A file picked by itself opens alone: the folder it lies in is not opened with it.
-  function chooseFile(path: string) { showPanel(null); invoke(() => open(path))
+  } async function showFolder(root: string) { focus.set(false); configure({ showFiles: true })
+    if (root) await browse(root, root !== folder())
   } // A source switch keeps the place being read: the view opens where the other one stood.
   function toggleSource() { finder.close(false); cancelReach(); slash.set(undefined); active().changeMode()
   }; function changed(tab: Tab, from?: Mode) {
@@ -841,8 +857,7 @@ export function createWorkspace(system = desktop, stash: typeof stashImage = sta
     newTab: () => add(createTab(), false), activate, cycle, goHeading,
     back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
-    open, reopen, receive, browse, rescan, showPanel, showSettings, openFolder, closeFolder, leaveFolder, chooseFolder,
-    chooseFile,
+    open, reopen, receive, browse, rescan, showPanel, showSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, toggleSource, toggleAllFiles, checkDisk, reload, save, saveName, openCopy, compare,
     exportFile, close, quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext,

@@ -4,7 +4,7 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, comm
   deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setNodeSelection, setTextSelection,
   unsetAllMarks,
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
-import { openNext } from './diagram'; import { parentPath, type ImageStore } from './disk'
+import { openNext } from './diagram'; import { nameOf, parentPath, type ImageStore } from './disk'
 import type { IconName } from './icons'
 import { blockPlace, resolve } from './markdown'; import { PICTURE_WIDTH, textWidth } from './picture'
 import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
@@ -175,7 +175,8 @@ const frontMatter: Run = w => { const editor = w.active().editor(); if (!editor 
 }; const flip = (key: 'focus' | 'typewriter'): Run => w => w[key].update(on => !on)
 export const commands: Row[] = [
   ['file', 'new', '新建', 'New', 'mod+n|mod+n mod+t', w => w.newTab()],
-  ['file', 'openFolder', '打开…', 'Open…', 'mod+o', w => w.openFolder()],
+  ['file', 'openFile', '打开文稿…', 'Open File…', 'mod+o', w => w.openFile()],
+  ['file', 'openFolder', '打开文件夹…', 'Open Folder…', '', w => w.openFolder()],
   ['file', 'open', '快速打开…', 'Quick Open…', 'mod+p', w => w.showPanel('open')],
   ['file', 'closeFolder', '退出文件夹', 'Close Folder', '', w => w.leaveFolder()],
   ['file', 'save', '保存', 'Save', 'mod+s', w => w.save()],
@@ -270,8 +271,11 @@ export const defaultKeys = (row: Row, apple = mac) =>
   (row[4].split('|')[+apple] ?? row[4].split('|')[0]).split(' ').filter(Boolean)
 // The keys a person chose in Preferences stand in for the defaults on this system. An empty choice clears them.
 const custom = computed(() => prefs().keymap)
+// A key a person gave to one command is no other's, nor that of a command a later version brings with it.
+const given = computed(() => new Set(Object.values(custom()).flatMap(keys => keys.split(' '))))
 export function keysOf(row: Row, apple = mac) { const own = apple === mac ? custom()[row[1]] : undefined
-  return own == null ? defaultKeys(row, apple) : own.split(' ').filter(Boolean) }
+  if (own != null) return own.split(' ').filter(Boolean)
+  return defaultKeys(row, apple).filter(key => apple !== mac || !given().has(canonical(key))) }
 export const rowOf = (id: string) => commands.find(row => row[1] === id)!
 // One spelling for each keystroke, so two names of the same keys compare equal: Ctrl is Mod outside the Mac,
 // the modifiers come in one order, and a key has one name.
@@ -361,6 +365,18 @@ export function tableMenu(w: Workspace): Item[] {
     row('addColumnBefore', '左侧插入列', 'Insert Column Left'),
     row('addColumnAfter', '右侧插入列', 'Insert Column Right'), null, row('deleteRow', '删除行', 'Delete Row'),
     row('deleteColumn', '删除列', 'Delete Column'), row('deleteTable', '删除表格', 'Delete Table')]
+} // How a file or a folder is opened, in the dialogs of the system, and the folders opened before, the last one first.
+// Two of one name say where they lie as well.
+const RECENT = 5
+export function openMenu(w: Workspace): Item[] { const all = w.recentFolders().filter(path => path !== w.folder())
+  const list = all.slice(0, RECENT), twice = (name: string) => list.filter(path => nameOf(path) === name).length > 1
+  return [{ id: 'openFile', icon: 'fileText', label: t('打开文稿…', 'Open File…'), keys: keysOf(rowOf('openFile'))[0],
+    run: () => w.openFile() }, { id: 'openFolder', icon: 'folderOpen', label: t('打开文件夹…', 'Open Folder…'),
+    keys: keysOf(rowOf('openFolder'))[0], run: () => w.openFolder() }, ...list.length ? [null,
+    ...list.map((path, i): Item => ({ id: `recent-${i}`, icon: 'folder', run: () => w.showFolder(path),
+      label: nameOf(path) + (twice(nameOf(path)) ? ` — ${nameOf(parentPath(path))}` : '') })),
+    { id: 'clearRecent', icon: 'x' as const, label: t('清空最近的文件夹', 'Clear Recent Folders'),
+      run: () => w.clearRecentFolders() }] : []]
 } // What can be done with a file or a folder of the tree. The folder that is open cannot rename or bin itself.
 export function fileMenu(w: Workspace, target: Target): Item[] {
   const { path, directory, root } = target, dir = directory ? path : parentPath(path), up = parentPath(path)
@@ -370,8 +386,7 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
     t('移到回收站', 'Move to Trash')
   return [{ id: 'newNote', icon: 'squarePen', label: t('新建文稿', 'New Note'), run: () => w.startNaming(dir) },
     { id: 'newFolder', icon: 'folderPlus', label: t('新建文件夹', 'New Folder'), run: () => w.startNaming(dir, true) },
-    ...(root ? [null, { id: 'openFolder', icon: 'folderOpen' as const, label: t('打开…', 'Open…'),
-      keys: keysOf(rowOf('openFolder'))[0], run: () => w.openFolder() },
+    ...(root ? [null, ...openMenu(w), null,
       ...up !== path ? [{ id: 'parent', icon: 'arrowUp' as const, label: t('打开上级文件夹', 'Open Parent Folder'),
         run: () => w.browse(up, true) }] : [],
       { id: 'closeFolder', icon: 'x' as const, label: t('退出文件夹', 'Close Folder'), run: () => w.leaveFolder() }, null,
