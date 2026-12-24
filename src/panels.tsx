@@ -462,8 +462,8 @@ export function Sidebar() {
       <View class="flex-row items-center gap-0.5">
         <Input testID="query" ref={ref => { f.field = ref; ref.setSelection(0, f.query().length) }} class={field}
           autoFocus selectTextOnFocus autoCorrect={false} autoCapitalize="none" placeholder={t('查找', 'Find')}
-          value={f.query()} onSubmit={() => f.move(1)} onChange={e => { f.query.set(e.value); f.schedule() }}
-          onFocus={hold('query')} onBlur={drop('query')} />
+          submitBehavior="submit" value={f.query()} onSubmit={() => f.move(1)}
+          onChange={e => { f.query.set(e.value); f.schedule() }} onFocus={hold('query')} onBlur={drop('query')} />
         {option('find-case-sensitive', 'caseSensitive', t('区分大小写', 'Case Sensitive'), f.caseSensitive)}
         {option('find-whole-word', 'wholeWord', t('全字匹配', 'Whole Word'), f.wholeWord)}
         {option('find-regex', 'regex', t('正则表达式', 'Regular Expression'), f.regex)}
@@ -478,7 +478,7 @@ export function Sidebar() {
       </View>
       <If when={f.replacing()}>
         <Rise class="flex-row items-center gap-1">
-          <Input testID="replacement" class={field} autoCorrect={false} autoCapitalize="none"
+          <Input testID="replacement" class={field} autoCorrect={false} autoCapitalize="none" submitBehavior="submit"
             value={f.replacement()} placeholder={t('替换为', 'Replace with')}
             onChange={e => f.replacement.set(e.value)} onSubmit={() => f.replace(false)}
             onFocus={hold('replacement')} onBlur={drop('replacement')} />

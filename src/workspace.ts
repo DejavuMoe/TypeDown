@@ -8,7 +8,7 @@ import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink,
 import { Application, FileDialog, Menu, moveToTrash, revealPath, type OpenFileOptions,
   type OpenFolderOptions } from 'nsh/desktop'
 import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, gliding, jumpTo, recount, spaceCjk,
-  type DocumentIndex, type Extent, type Tally } from './analysis'
+  type DocumentIndex, type Extent, type Rest, type Tally } from './analysis'
 import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
   type Target } from './commands'
 import { basename, collectMarkdown, createEntry, documentStamp, entryName, entryShown, exists, exportStamp, freeName, importImage,
@@ -228,7 +228,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   function follow(pos: number) {
     if (!gliding() && Date.now() - state.jumped > 400) outlineRow.set(activeHeading(index()?.headings ?? [], pos))
   } // With `glide` the view scrolls there in one smooth motion and rests with the place at that part of it.
-  function jump(from: number, to = from, focus = true, glide?: 'start' | 'center') {
+  function jump(from: number, to = from, focus = true, glide?: Rest) {
     const v = view(); if (state.composing) return; if (focus) v.ref?.focus()
     jumpTo(editor() ?? refresh(), from, to, v.ref, () => v.kind === 'rich' ? v.extent : undefined, glide)
     state.jumped = Date.now(); select(to)

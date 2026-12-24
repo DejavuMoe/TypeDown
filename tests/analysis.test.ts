@@ -272,6 +272,24 @@ test('a jump reaches a block the view has not measured, however unevenly the doc
   expect(blind.moves).toEqual([])
 }, 30000)
 
+test('a match that was found is glided to like a heading, and leaves the page where it is while it is near the middle', async () => {
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+  const view = lazyView([20, 20, 20, 900, 900], [6, 6, 6, 6, 6])
+  jumpTo(view.editor, 26, 26, view.ref, view.extent, 'found')
+  expect([view.lands, view.offset(26), gliding()]).toEqual([[[26, { block: 'center', animated: true }]], 300, true])
+  await pause(760)
+  expect([view.lands.length, gliding()]).toEqual([1, false])
+  // A little above or below the middle it is seen well enough, where a heading would be moved to its place.
+  const { setScrollOffset } = view.ref as { setScrollOffset: (at: { x: number; y: number }) => void }
+  setScrollOffset({ x: 0, y: view.extent().top + 100 }); const at = view.offset(26)
+  jumpTo(view.editor, 26, 26, view.ref, view.extent, 'found')
+  await pause(120)
+  expect([view.lands.length, view.offset(26), gliding()]).toEqual([1, at, false])
+  jumpTo(view.editor, 26, 26, view.ref, view.extent, 'center')
+  expect([view.lands.length, view.offset(26)]).toEqual([2, 300])
+  cancelReach()
+})
+
 test('a jump from the outline glides its heading to the top of the view, and reaches one not yet measured without motion', async () => {
   const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
   const near = lazyView([20, 20, 20, 900, 900], [6, 6, 6, 6, 6])
