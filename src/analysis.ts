@@ -2,7 +2,7 @@ import { reduceMotion, signal, type InputRef } from 'nsh'
 import type { EditorRef, EditorSearchResult, RichEditorRef, RichEditorSession as Editor, RichNodeJSON as Node,
   RichRange as Range, RichStepJSON } from 'nsh/base'
 import { alive, blocksOf, codec, contentSize, createDocument, decorate, richTree, sizeOf } from './markdown'
-import type { Tab } from './workspace'
+import { weigh } from './weight'; import type { Tab } from './workspace'
 type Heading = { level: number; title: string; pos: number }
 type Matches = Range[] & { index?: DocumentIndex; truncated?: boolean }
 // A run of text knows the formulas it touches, which spacing reads as Latin text beside it.
@@ -86,10 +86,11 @@ export function recount(text: string, was: Tally): Tally { if (text === was.text
   let head = 0, tail = 0; while (head < short && old[head] === raws[head]) head++
   while (tail < short - head && old[old.length - 1 - tail] === raws[raws.length - 1 - tail]) tail++
   // Only the first block can be front matter: a word before the others keeps them from being read as it.
-  const read = (list: string[]) => { const part = list.slice(head, list.length - tail).join('\n\n')
-    const doc = createDocument((head ? 'x\n\n' : '') + part, '', true)
-    try { const { words, characters } = buildIndex(doc.editor); return { words, characters } } finally { doc.dispose() } }
-  const gone = read(old), come = read(raws)
+  // A block too large for the page is not made into one for its words: both are then counted as they are written.
+  const parts = [old, raws].map(list => list.slice(head, list.length - tail).join('\n\n'))
+  const large = parts.some(part => weigh(part) !== 'light'), [gone, come] = parts.map(part => {
+    if (large) return count(part); const doc = createDocument((head ? 'x\n\n' : '') + part, '', true)
+    try { const { words, characters } = buildIndex(doc.editor); return { words, characters } } finally { doc.dispose() } })
   return { text, raws, words: was.words - gone.words + come.words,
     characters: was.characters - gone.characters + come.characters }
 }

@@ -570,7 +570,7 @@ test('a session forgets files that are gone, and keeps the unsaved draft of one 
   // A file that vanished later is reported in the reader's words, and leaves the lists it was in.
   w.recent.set([gone, file])
   await w.open(gone).catch(w.fail)
-  expect(w.toast()).toEqual({ text: '找不到该文件，可能已被移动或删除', warning: true })
+  expect(w.toast()).toEqual({ text: '「gone.md」没有打开：找不到该文件，可能已被移动或删除', warning: true, stay: true })
   expect([w.recent(), w.tabs().length]).toEqual([[file], 2])
   // Started again, the draft is an untitled one like any other: nothing is said about a file any more.
   const again = make()
@@ -593,7 +593,8 @@ test('a restored tab whose file went away before it was shown leaves quietly, on
   await w.activate(lazy)
   expect(w.tabs().map(tab => basename(tab.path()))).toEqual(['山湖.md', 'third.md'])
   expect([w.active().path(), lazy.closed, w.recent()]).toEqual([file, true, []])
-  expect(w.toast()).toEqual({ text: 'File not found; it may have been moved or deleted', warning: true })
+  expect(w.toast()).toEqual({ text: '“second.md” was not opened. File not found; it may have been moved or deleted',
+    warning: true, stay: true })
   // The neighbor that would be shown next is gone too: it leaves, and an empty document takes the place.
   await unlink(third)
   await w.close()
@@ -707,6 +708,77 @@ test('no folder is open until one is chosen, and leaving it stays left across re
   await w.browse().catch(w.fail)
   expect([w.folder(), w.recentFolders()]).toEqual(['', [root]])
   expect(w.toast()).toEqual({ text: 'File not found; it may have been moved or deleted', warning: true })
+})
+
+test('the message that a file was not opened names it and stays until it is closed or another document is shown', async () => {
+  configure({ language: 'en' })
+  const odd = join(root, 'odd.md'), gone = join(root, 'gone.md')
+  await writeFile(odd, 'a\0b')
+  await writeFile(file, 'here')
+  await w.open(odd).catch(w.fail)
+  const said = '“odd.md” was not opened. This is not a UTF-8 text file'
+  expect(w.toast()).toEqual({ text: said, warning: true, stay: true })
+  // Another document takes its place on the screen: the message is still read, and goes a moment later.
+  await w.open(file)
+  expect([w.active().path(), w.toast()?.text]).toEqual([file, said])
+  // Several files opened at once are told of together, after the last, and the ones that could be opened are.
+  const other = join(root, 'other.md')
+  await writeFile(other, 'there')
+  await w.receive([gone, other, odd])
+  expect(w.active().path()).toBe(other)
+  expect(w.toast()).toEqual({ text: '“gone.md” and 1 more were not opened. File not found; it may have been moved or deleted',
+    warning: true, stay: true })
+  configure({ language: 'zh' })
+  await w.receive([gone, odd])
+  expect(w.toast()?.text).toBe('「gone.md」等 2 个文件没有打开：找不到该文件，可能已被移动或删除')
+  // Any other warning goes by itself, as before.
+  w.fail(Object.assign(Error(''), { code: 'ENOSPC' }))
+  expect(w.toast()).toEqual({ text: '磁盘空间不足', warning: true })
+  await Promise.all([odd, other].map(path => unlink(path)))
+})
+
+const rows = (count: number) => '| a | b | c | d |\n| --- | --- | --- | --- |\n' + '| one | two | three | 4 |\n'.repeat(count)
+test('a document too heavy for the page opens in its source and says so, and its page is a press away', async () => {
+  configure({ language: 'en' })
+  const text = '# Head\n\n' + rows(1600)
+  await writeFile(file, text)
+  await w.open(file)
+  const tab = w.active()
+  expect([tab.view().kind, tab.snapshot() === text, tab.refresh().headings.map(h => h.title), tab.dirty()])
+    .toEqual(['source', true, ['Head'], false])
+  expect(w.toast()).toEqual({ text: 'Too much for a page: opened in Source Code Mode', warning: false })
+  w.toast.set(undefined)
+  // The switch makes the page, and the page is what comes back when the document rested or was read again.
+  w.toggleSource()
+  expect([tab.view().kind, tab.snapshot() === text]).toEqual(['rich', true])
+  expect(tab.hibernate()).toBe(true)
+  expect(tab.view().kind).toBe('rich')
+  tab.reload(text + '\nMore.\n', tab.stamp!)
+  expect([tab.view().kind, w.toast()]).toEqual(['rich', undefined])
+  // Grown past what any page holds, it is its source again.
+  tab.reload(rows(5200), tab.stamp!)
+  expect(tab.view().kind).toBe('source')
+})
+
+test('a page that cannot be made leaves the source as it was and never an empty page', async () => {
+  configure({ language: 'zh' })
+  await writeFile(file, rows(5200))
+  await w.open(file)
+  const tab = w.active(), source = tab.view()
+  expect(w.toast()?.text).toBe('内容太多，已用源码模式打开')
+  expect(source.kind).toBe('source')
+  w.invoke(() => w.toggleSource())
+  expect(w.toast()).toEqual({ text: '内容太多或嵌套太深，页面放不下', warning: true })
+  expect([tab.view() === source, tab.snapshot() === rows(5200), tab.dirty()]).toEqual([true, true, false])
+  // Few words, nested deeper than the page goes: it is found out when the page is made.
+  const deep = join(root, 'deep.md'), nested = '> '.repeat(80) + 'deep\n'
+  await writeFile(deep, nested)
+  await w.open(deep)
+  expect([w.active().view().kind, w.active().snapshot()]).toEqual(['source', nested])
+  expect(w.toast()?.text).toBe('页面放不下这篇文稿，已用源码模式打开')
+  w.invoke(() => w.toggleSource())
+  expect([w.active().view().kind, w.toast()?.text]).toEqual(['source', '内容太多或嵌套太深，页面放不下'])
+  await unlink(deep)
 })
 
 test('questions are asked on a card of TypeDown’s own, one at a time, and each answer does what it says', async () => {
