@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
   symlinkSync, writeFileSync } from 'node:fs'
-import { availableParallelism } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 import release from './nsh-release.json' with { type: 'json' }
@@ -17,7 +17,9 @@ const windowsTar = resolve(process.env.SystemRoot || 'C:/Windows', 'System32/tar
 const tar = windows && existsSync(windowsTar) ? windowsTar : 'tar'
 // NSH stops a computation whose view went while it ran by unwinding out of it, and carries on: a runner built to
 // abort on a panic, as TypeDown's was until 0.1.21, closes the app there (a tree's rows while its folders change).
-const runnerFlags = '-C opt-level=z -C panic=unwind -C debuginfo=0 -C strip=symbols'
+const runnerFlags = '-C opt-level=z -C panic=unwind -C debuginfo=0 -C strip=symbols' +
+  // The runner names the source files it was built from, which on a Mac of our own lie in someone's home folder.
+  (target === 'macos' && !/\s/.test(homedir()) ? ` --remap-path-prefix=${homedir()}=~` : '')
 const dir = resolve('.tools/nsh')
 // Nix supplies the verified CLI and its runtime together in the read-only store.
 const binary = process.env.TYPEDOWN_NSH || resolve(dir, 'nsh/bin', windows ? 'nsh.exe' : 'nsh')
@@ -407,6 +409,38 @@ function manifest(folder, mirror, previous) {
   for (const out of [folder, mirror]) for (const name of ['latest.json', 'latest.json.sig', 'notes.zh.md'])
     if (!existsSync(resolve(out, name))) throw Error(`The manifest was written without ${name}`)
 }
+// macOS decides by the SDK an app was linked with which looks and ways of its own it gives it: the same runner, linked
+// on a Mac with a newer Xcode, gets another window on the newest systems. The app says the SDK it was tried with,
+// whichever Mac makes it, and a newer one is written here once it was looked at on such a system. The app is signed
+// again after that, and its archive names no one's account.
+const MAC_SDK = '15.5'
+function sameMac(folder, args) {
+  const app = `dist/${folder}/TypeDown.app`, file = resolve(app, 'Contents/MacOS/TypeDown'), exe = readFileSync(file)
+  const was = setSdk(exe, MAC_SDK), at = args.lastIndexOf('--sign'), identity = at < 0 ? '-' : args[at + 1]
+  if (exe.includes(homedir() + '/')) throw Error(`${file} names files in ${homedir()}`)
+  writeFileSync(file, exe)
+  execFileSync('codesign', ['--force', '--sign', identity,
+    ...(identity === '-' ? ['--timestamp=none'] : ['--options', 'runtime', '--timestamp']), app], { stdio: 'inherit' })
+  execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' })
+  const { version } = JSON.parse(readFileSync('nsh.json', 'utf8'))
+  const found = readdirSync(resolve('dist', folder)).filter(name =>
+    name.startsWith(`TypeDown-${version}-macos-`) && name.endsWith('.tar.gz'))
+  if (found.length !== 1) throw Error(`Expected one archive in dist/${folder}, found ${found.length}`)
+  execFileSync('/usr/bin/tar', ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'wheel', '-czf', found[0], 'TypeDown.app'],
+    { cwd: resolve('dist', folder), env: { ...process.env, COPYFILE_DISABLE: '1' }, stdio: 'inherit' })
+  console.log(`TypeDown.app: linked with the SDK ${was}, says ${MAC_SDK}`)
+}
+// Writes the SDK into the build version of a Mach-O file for one processor, and returns the one it had.
+function setSdk(exe, sdk) {
+  const [major, minor] = sdk.split('.').map(Number)
+  if (exe.readUInt32LE(0) !== 0xfeedfacf) throw Error('Not a Mach-O file for one processor')
+  for (let n = exe.readUInt32LE(16), at = 32; n--; at += exe.readUInt32LE(at + 4)) if (exe.readUInt32LE(at) === 0x32) {
+    const was = exe.readUInt32LE(at + 16)
+    exe.writeUInt32LE(major << 16 | minor << 8, at + 16)
+    return `${was >> 16}.${was >> 8 & 255}`
+  }
+  throw Error('The app does not say which SDK it was linked with')
+}
 // A runner that unwinds calls the system to raise a panic, and one that aborts never does (`runnerFlags`).
 function verifyUnwinds(platform, folder = platform) {
   const file = `dist/${folder}/` + { windows: 'TypeDown/TypeDown.exe', macos: 'TypeDown.app/Contents/MacOS/TypeDown',
@@ -500,6 +534,7 @@ switch (task) {
     const folder = arch ? `macos-${arch}` : platform
     run('package', '--target', platform, '-o', `dist/${folder}`, ...(platform === 'macos' ? ['--sign', '-'] : []),
       ...(image ? ['--format', 'appimage'] : []), ...args.slice(1))
+    if (platform === 'macos') sameMac(folder, args)
     verifyPackage(platform, folder)
     verifyUnwinds(platform, folder)
     if (arch) {
