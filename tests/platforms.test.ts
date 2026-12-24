@@ -292,6 +292,9 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     await app.keyboard.press('escape')
     await app.waitFor('id:preferences', { state: 'gone' })
     out = join(root, 'note.html')
+    // With an edit of its own the document keeps its text, and the bar offers what to do.
+    await app.type('id:rich', 'Own ')
+    await app.waitFor('id:dirty')
     await writeFile(file, '# Launch\n\nchanged elsewhere')
     await app.keyboard.press('mod+n')
     await app.press('id:doc-0')
@@ -303,6 +306,8 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     expect(app.shows('id:compare-stats')).toBe(true)
     await app.press('id:panel-close')
     await app.press('id:reload')
+    await app.waitFor('id:confirm-primary')
+    await app.press('id:confirm-primary')
     await app.waitFor('text:changed elsewhere')
     expect(app.shows('id:conflict')).toBe(false)
     // Local versions are a row of the ≡ menu.

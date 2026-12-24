@@ -21,6 +21,9 @@ startChrome().then(() => mount(() => { const started = w.start(), launch = Appli
   started.then(() => { log('start', `TypeDown ${appInfo().version} (${appInfo().build})`)
     updates.look(true) })
   const hourly = setInterval(() => updates.look(), 3600_000); cleanup(() => clearInterval(hourly))
+  // The document in front follows its file while the window is on the screen.
+  const files = setInterval(() => { const { visible, minimized } = Window.get('main')?.state() ?? {}
+    if (visible && !minimized && w.ready()) w.look() }, 1500); cleanup(() => clearInterval(files))
   receive(launch.args, launch.cwd); cleanup(Application.on('secondInstance', e => receive(e.args, e.cwd)))
   cleanup(Application.on('openFiles', e => receive(e.paths)))
   cleanup(startTray(w)); cleanup(Application.on('quitRequest', () => w.quit()))

@@ -11,7 +11,9 @@ import { HTML, createSyntax, htmlMarks, settled, syntaxMarks } from './syntax'
 export { sizeOf }; export { alive, contentSize, decorate } from './live'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
-  last?: { nodes: Node[]; value: string }; spare?: boolean }
+  last?: { nodes: Node[]; value: string }; spare?: boolean
+  // The block it follows in the file, where that is not the one read before it.
+  after?: number }
 type CachedTree = { revision: number; tree: Node; caret?: number; until: ReturnType<typeof setTimeout> }
 export type MarkdownDocument = ReturnType<typeof createDocument>
 export const resolve = (editor: Editor, pos: number) => editor.resolve(pos) as Position
@@ -131,6 +133,16 @@ const literalTypes = new Map(Object.entries({ markdown: noteStart, latex: /^\$\$
 const literalCode = (n: Node, b?: Block) =>
   n.type === 'codeBlock' && !n.attrs?.fenced && !fence.test(b?.raw ?? '') &&
   (b?.literal || literalTypes.get(String(n.attrs?.language))?.test(n.content?.[0]?.text ?? ''))
+// Where a run of nodes that one block makes stands in the text it is written as.
+type Run = { from: number; to: number; start: number; end: number }
+// A change to the page that another program made in its file, which is no edit of the writer's.
+export const OUTSIDE = 'remote:file'
+// How many characters two texts share at their start, or at their end, up to `most`.
+export function alike(a: string, b: string, most: number, back = false) { let n = 0
+  const part = (s: string, size: number) => back ? s.slice(s.length - n - size, s.length - n) : s.slice(n, n + size)
+  for (const size of [1 << 16, 1 << 12, 1 << 8, 1 << 4, 1])
+    while (n + size <= most && part(a, size) === part(b, size)) n += size
+  return n }
 // The blocks a text is read as, each as it is written.
 export const blocksOf = (text: string) => splitSource(text).blocks.map(block => block.raw)
 function splitSource(text: string) {
@@ -397,7 +409,8 @@ function firstLine(nodes: Node[], pos = 0): number | undefined {
 }
 export function createDocument(source: string, path = '', readOnly = false) {
   const bom = source.startsWith('\ufeff') ? '\ufeff' : '', eol = /\r\n?|\n/.exec(source)?.[0] ?? '\n'
-  const { blocks, tail } = splitSource(source.slice(bom.length)), location = signal(path); let figures = 0
+  let { blocks, tail } = splitSource(source.slice(bom.length)), lead = blocks[0].gap, figures = 0
+  const location = signal(path)
   // Where a picture is: a local path beside the document, a data URL, or a web address the page may load.
   // Shared drives, other schemes and protocol-relative addresses are none.
   function imageAttrs(src: string) { const url = src.trim(), base = location().replace(/\\/g, '/')
@@ -656,20 +669,20 @@ export function createDocument(source: string, path = '', readOnly = false) {
       editor.run(insertContentAt({ from: at.start - 1, to: at.end + 1 }, { type: 'diagram',
         attrs: { source: '', language } }))
     })
-  } function serialize(content: Node[], whole = true) {
+  } function serialize(content: Node[], whole = true, runs?: Run[]) {
     const added = content[0]?.attrs?.sourceIndex == null &&
       (content[0]?.type === 'frontmatter' || content[0]?.attrs?.language === 'yaml')
-    let output = whole ? bom + (added ? '' : blocks[0].gap) : '', previous = -1, previousChanged = false
+    let output = whole ? bom + (added ? '' : lead) : '', previous = -1, previousChanged = false
     for (let i = 0; i < content.length;) {
       const first = i, node = content[i++], id = node.attrs?.sourceIndex, text = node.content?.[0]
       const block = typeof id === 'number' ? blocks[id] : undefined, fixed = !block || !!block.literal
       if (block?.spare && !node.content?.length && i === content.length) break
       const kind = block?.original?.[0]?.type ?? (block?.level ? 'heading' : 'paragraph')
       while (!fixed && content[i]?.attrs?.sourceIndex === id) i++; const group = content.slice(first, i)
-      if (first && block && id === previous + 1 && (block.gap || output === bom))
+      if (first && block && previous === (block.after ?? (id as number) - 1) && (block.gap || output === bom))
         output += (previousChanged || kind !== node.type) && /^(?:\r\n?|\n)$/.test(block.gap) ? block.gap + eol :
           block.gap; else if (first) output += eol + eol
-      previousChanged = (block?.original?.at(-1)?.type ?? kind) !== content[i - 1].type
+      previousChanged = (block?.original?.at(-1)?.type ?? kind) !== content[i - 1].type; const start = output.length
       previous = block ? id as number : -2
       if (block?.plainText != null && i === first + 1 && node.type === kind && !node.attrs?.textAlign &&
           node.attrs?.level === block.level && node.content?.length === 1 && text?.text === block.plainText &&
@@ -677,7 +690,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
       else if (block?.last && sameTree(group, block.last.nodes)) output += block.last.value; else {
         const value = (!fixed && patchText(block!, group, parse) || write(group, block)).replace(/\n/g, eol)
         if (block) block.last = { nodes: group, value }; output += value
-      } }; return whole ? output + tail : output
+      } runs?.push({ from: first, to: i, start, end: output.length }) }; return whole ? output + tail : output
   }; function slice(from: number, to: number) {
     flushTask(); flushDrafts(editor); const cut = (nodes: Node[], pos: number): Node[] => nodes.flatMap(n => {
       const start = pos, end = pos += sizeOf(n); if (end <= from || start >= to) return []
@@ -691,12 +704,72 @@ export function createDocument(source: string, path = '', readOnly = false) {
   }; let revision = editor.revision, saved = source, live = true; function snapshot() {
     flushTask(); flushDrafts(editor); if (revision !== editor.revision) saved = serialize(shownTree())
     revision = editor.revision; return saved
-  }; // Going away, the document first stops taking anything in (its typing rules, its timers, a decoration or a
+  } // Takes in what another program wrote into the file. Only the blocks that are not as they were are read and set in
+  // the place of the old ones, so the caret, the scrolling and what can be undone here stay. Told back is where a place
+  // of the old page is in the new one. It is checked to the byte: with nothing told back the document is to be made
+  // anew from its file.
+  function adopt(next: string): ((pos: number) => number) | undefined {
+    if (syntax.shown()) syntax.settle()
+    const now = snapshot(), mark = next.startsWith('\ufeff') ? '\ufeff' : ''; if (now === next) return pos => pos
+    if (mark !== bom || (/\r\n?|\n/.exec(next)?.[0] ?? eol) !== eol || editor.composing) return
+    const runs: Run[] = [], content = richTree(editor).content!; serialize(content, true, runs)
+    const fresh = splitSource(next.slice(mark.length)); let at = mark.length
+    const parts = fresh.blocks.map(b => { const start = at + b.gap.length
+      return { start, end: at = start + b.raw.length } })
+    // The blocks at the start and at the end that stand between the same places in both.
+    const least = Math.min(now.length, next.length), same = alike(now, next, least)
+    let a = 0, b = 0; for (let i = 0, j = 0; i < runs.length && j < parts.length;) {
+      const x = runs[i].end, y = parts[j].end; if (Math.min(x, y) > same) break
+      if (x <= y) i++; if (y <= x) j++; if (x === y) { a = i; b = j } }
+    const head = a ? runs[a - 1].end : 0, tailing = alike(now, next, least - head, true)
+    let c = runs.length, d = parts.length; for (let i = c - 1, j = d - 1; i >= a && j >= b;) {
+      const x = now.length - runs[i].start, y = next.length - parts[j].start; if (Math.min(x, y) > tailing) break
+      if (x === y) { c = i; d = j } if (x <= y) i--; if (y <= x) j-- }
+    // Only on the first line of a file do three dashes start its front matter.
+    if ((!c || !d) && [now, next].some(s => /^\ufeff?(?:---|\+\+\+)/.test(s))) return
+    const list = fresh.blocks.slice(b, d), base = blocks.length, first = a ? runs[a - 1].to : 0
+    const last = c < runs.length ? runs[c].from : runs.at(-1)?.to ?? content.length
+    const idAt = (i: number) => { const id = content[i]?.attrs?.sourceIndex; return typeof id === 'number' ? id : -2 }
+    const before = first ? idAt(first - 1) : -1, nodes = readAll(list, base); blocks.push(...list)
+    if (list.length) list[0].after = before
+    // The line to write on after nothing but cards comes and goes with a document that is made anew.
+    const spare = (runs.at(-1)?.to ?? 0) < content.length, lines = [content.slice(0, first), nodes, content.slice(last)]
+    if (spare || firstLine(lines.flat()) == null) return
+    const rest = c < runs.length ? blocks[idAt(last)] : undefined; if (rest) {
+      rest.after = list.length ? blocks.length - 1 : before; rest.gap = fresh.blocks[d].gap }
+    lead = fresh.blocks[0].gap; tail = fresh.tail
+    const place = (list: Node[], i: number) => list.slice(0, i).reduce((sum, n) => sum + sizeOf(n), 0)
+    const from = place(content, first), to = place(content, last), old = content.slice(first, last)
+    const by = place(nodes, nodes.length) - (to - from)
+    // A place in a block that was replaced stays as far into the same words, wherever they are now. In a block that was
+    // written anew, it goes by the nearest one above that is still there.
+    const moved = (pos: number) => { let k = 0, start = from
+      if (pos <= from || pos >= to || !nodes.length) return pos < to ? Math.min(pos, from) : pos + by
+      while (start + sizeOf(old[k]) <= pos) start += sizeOf(old[k++])
+      const rows = runs.slice(a, c), row = rows.findIndex(r => r.to > first + k); let n = -1
+      for (let i = row; i >= 0 && n < 0; i--) { const raw = now.slice(rows[i].start, rows[i].end), id = base + row - i
+        for (let j = 0; j < list.length; j++) if (list[j].raw === raw &&
+            (n < 0 || Math.abs(j - i) < Math.abs(n - base - i))) n = base + j
+        if (n >= 0) n += id - base }
+      if (n < 0) n = base + row; n = Math.min(n, base + list.length - 1)
+      const at = Math.max(0, nodes.findIndex(node => node.attrs?.sourceIndex === n))
+      const within = Math.min(at + first + k - rows[row].from, nodes.length - 1)
+      return from + place(nodes, within) + Math.min(pos - start, sizeOf(nodes[within]) - 1) }
+    const { anchor, head: caret } = editor.selection
+    const inside = !!nodes.length && [anchor, caret].some(p => p != null && p > from && p < to)
+    const change = { steps: [{ stepType: 'replace', from, to, slice: { content: nodes } }], origin: OUTSIDE,
+      meta: { addToHistory: false } }
+    if (from !== to || nodes.length) try { editor.dispatch(inside && anchor != null && caret != null ? { ...change,
+      selection: { type: 'text', anchor: moved(anchor), head: moved(caret) } } : change)
+    } catch { try { editor.dispatch(change) } catch { return } }
+    if (serialize(richTree(editor).content!) !== next) return
+    saved = next; revision = editor.revision; return moved
+  } // Going away, the document first stops taking anything in (its typing rules, its timers, a decoration or a
   // card's change), and only then gives its editor back.
   function dispose() { if (!live) return; live = false; retire(editor); clearTimeout(pendingTask?.timer)
     pendingTask = undefined; cacheTree(editor); try { editor.dispose() } catch { /* Already gone. */ } }
-  return { editor, snapshot, slice, syntax, setPath: (next: string) => location.set(next), dispose, alive: () => live,
-    picture: imageAttrs, isolate: breaks?.isolate ?? (() => 0) }
+  return { editor, snapshot, adopt, slice, syntax, setPath: (next: string) => location.set(next), dispose,
+    alive: () => live, picture: imageAttrs, isolate: breaks?.isolate ?? (() => 0) }
 } // Where a block goes in at the top level of the document: after the block around `pos`, or in place of it
 // when that is an empty paragraph.
 export function blockPlace(editor: Editor, pos: number) {
