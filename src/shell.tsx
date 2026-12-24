@@ -1,5 +1,5 @@
 import { basename, extname } from 'path'
-import { Image, Scroll, Text, View, batch, cleanup, computed, createMotion, effect,
+import { Image, Overlay, Scroll, Text, View, batch, cleanup, computed, createMotion, effect,
   signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
 import { Editor, Input, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
@@ -15,7 +15,8 @@ import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, bar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
-import { pageTurn } from './motion'; import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
+import { Grow, through } from './grow'; import { lingers, pageTurn } from './motion'
+import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
 import { standing, w, type Mode, type Tab as Doc } from './workspace'
@@ -272,14 +273,15 @@ function LanguagePill(p: { badge: () => Badge; editor: Session; typing: Signal<B
 } // A `/` at the start of a line offers blocks under the caret, filtered by what follows it. The arrows walk
 // them and Return puts the chosen one in; Escape, a space or nothing matching leaves the text as typed. The
 // list stays away from code, tables and what an input method is still composing.
-function useSlash(tab: Doc, view: Mode & { kind: 'rich' }) {
+function useSlash(tab: Doc, view: Mode & { kind: 'rich' }, quiet: () => boolean) {
   // The keys the list has seen. It counts from the moment it opens: a key before that, such as the Return that
   // chose a block which an undo then took back, is not pressed again.
-  const editor = view.doc.editor, at = signal(0), refs: (ViewRef | undefined)[] = []; let seen = -1
+  const editor = view.doc.editor, at = signal(0), refs = new Map<string, ViewRef>(); let seen = -1
   const list = computed(() => { const s = w.slash(); return s ? slashMatches(s.query) : [] })
   function choose(id?: string) { const s = w.slash(); if (!id || !s) return
     w.slash.set(undefined); w.invoke(() => insertBlock(w, id, s)) }
-  function show(i: number) { at.set(i); refs[i]?.reveal({ vertical: 'nearest', horizontal: 'nearest', animated: false })
+  function show(i: number) { at.set(i)
+    refs.get(list()[i]?.id)?.reveal({ vertical: 'nearest', horizontal: 'nearest', animated: false })
   } function follow() { if (tab.closed || view !== tab.view() || w.active() !== tab) return
     const s = editor.suggestion('slash'), usable = !!s?.active && !editor.composing && !tab.composing &&
       !editor.isActive('codeBlock') && !editor.isActive('table') && ownLine(editor, s!.range.from)
@@ -294,21 +296,45 @@ function useSlash(tab: Doc, view: Mode & { kind: 'rich' }) {
       show((at() + (s!.lastKey === 'ArrowDown' ? 1 : -1) + found.length) % found.length)
     else if (s!.lastKey === 'Enter') choose(found[Math.min(at(), found.length - 1)]?.id)
   } cleanup(editor.on('transaction', follow)); cleanup(() => { if (w.slash()) w.slash.set(undefined) })
-  const menu = <View testID="slash-menu" role="menu" accessibilityLabel={t('插入块', 'Insert Block')}
-    class={card + ' w-[248px] overflow-hidden'}>
-    <Scroll style={{ height: Math.min(list().length * 32 + 8, 296) }} contentClass="p-1">
-      <Each of={list()}>{(b, i) => <View testID={'slash-' + b().id} ref={node => { refs[i()] = node }}
-        role="menuitem" accessibilityLabel={t(b().zh, b().en)} accessibilityState={{ selected: at() === i() }}
-        focusable={false} onPress={() => choose(b().id)} onMouseEnter={() => at.set(i())}
-        class={`h-8 cursor-pointer flex-row items-center gap-2.5 rounded-lg px-1.5
-          ${at() === i() ? 'bg-accent' : ''}`}>
-        <View class="size-6 items-center justify-center rounded-md border border-border bg-background">
-          <Image src={icons[b().icon]} class="size-3.5 tint-muted-foreground" />
-        </View>
-        <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{t(b().zh, b().en)}</Text>
-      </View>}</Each>
-    </Scroll>
-  </View>; return { menu, shown: () => !!w.slash() && list().length > 0 }
+  // The list hangs under the slash itself, so it stays where it is while its query is typed, and above the line where
+  // there is no room below. What still matches moves up to its place, and the list goes with what it showed last.
+  const shown = () => quiet() && list().length > 0, up = signal(false), spot = signal<Box | undefined>()
+  const kept = lingers(() => shown() ? list() : undefined, 100), last = signal<ReturnType<typeof slashMatches>>([])
+  effect(() => { const now = kept(); if (now) last.set(now) })
+  const tall = () => Math.min(last().length * 32 + 8, 296) + 2
+  function place() { const s = w.slash(); if (!s || !alive(editor)) return; try {
+    const now = editor.coordsAtPos(s.from + 1) as Box | null, page = editor.pageCoordsAtPos(s.from + 1) as Box | null
+    if (!now) return; const old = spot()
+    if (!old && page) { const below = windowSize().height - page.y - (page.height ?? 0)
+      up.set(below < tall() + 14 && page.y > below) }
+    if (!old || old.x !== now.x || old.y !== now.y || old.height !== now.height) spot.set(now) } catch { /* Gone. */ } }
+  // Where the slash is, is known a frame after it was typed.
+  { let frame = 0; cleanup(() => cancelAnimationFrame(frame))
+    effect(() => { if (shown()) { cancelAnimationFrame(frame); frame = requestAnimationFrame(place) } })
+    effect(() => { if (!kept()) spot.set(undefined) }) }
+  const layer = <If when={kept() && spot()}>{() => { const line = signal<ViewRef | undefined>(undefined)
+    return [<View ref={node => { line.set(node) }} style={{ position: 'absolute', left: spot()!.x, top: spot()!.y, width: 0,
+      height: spot()!.height, pointerEvents: 'none' }} />, <If when={line()}>
+      <Overlay anchor={line()!} placement={up() ? 'top' : 'bottom'} offset={6} closing={!shown()}
+        style={through(() => !shown())} onPosition={e => up.set(e.placement === 'top')}>
+        <Grow id="slash-menu" role="menu" label={t('插入块', 'Insert Block')} class={card} wide={248} tall={tall}
+          rows={last} up={up} from={{ width: 248, height: 42 }} leaving={() => !shown()}>
+          <Scroll class="flex-1" contentClass="p-1">
+            <View class={`absolute left-1 right-1 top-1 h-8 rounded-lg bg-accent ${glide}`}
+              style={{ translate: [0, at() * 32], pointerEvents: 'none' }} />
+            <Each of={last()}>{(b, i) => <View testID={'slash-' + b().id} ref={node => { refs.set(b().id, node) }}
+              role="menuitem" accessibilityLabel={t(b().zh, b().en)} accessibilityState={{ selected: at() === i() }}
+              focusable={false} onPress={() => choose(b().id)} onMouseEnter={() => at.set(i())}
+              class="h-8 cursor-pointer flex-row items-center gap-2.5 rounded-lg px-1.5">
+              <View class="size-6 items-center justify-center rounded-md border border-border bg-background">
+                <Image src={icons[b().icon]} class="size-3.5 tint-muted-foreground" />
+              </View>
+              <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{t(b().zh, b().en)}</Text>
+            </View>}</Each>
+          </Scroll>
+        </Grow>
+      </Overlay></If>] }}</If>
+  return { layer, place }
 } // The link of the character under a press or the pointer, if any. The place told is the one nearest, on either side of
 // the character, and the start of the next line where a line ends.
 function linkAt(editor: Session, page: Point) { if (!alive(editor)) return
@@ -545,13 +571,13 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     told({ kind: type, from: anchor ?? 0, to: head ?? 0 }) }
   const caret = signal<number | undefined>(editor.selection.head ?? undefined), refocus = () => view.ref?.focus()
   const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus)
-  const slash = useSlash(tab, view), table = useTableBar(editor, refocus), links = useLinkTip(editor)
-  const level = useLevel(editor, p.pane), placeOver = () => { table.place(); level.place() }
-  // The layer over the text: the code blocks' buttons, the bar of the table the caret is in, the level of the
-  // heading it is in, and where the link under the pointer goes.
-  const layer = [code.layer, table.bar, level.label, links.tip]
-  const hover = links.hover
   const quiet = () => !w.reading() && !f.visible() && !w.panel() && !w.menuState() && !w.settings()
+  const slash = useSlash(tab, view, quiet), table = useTableBar(editor, refocus), links = useLinkTip(editor)
+  const level = useLevel(editor, p.pane), placeOver = () => { table.place(); level.place(); slash.place() }
+  // The layer over the text: the code blocks' buttons, the bar of the table the caret is in, the level of the
+  // heading it is in, the blocks a slash offers, and where the link under the pointer goes.
+  const layer = [code.layer, table.bar, level.label, slash.layer, links.tip]
+  const hover = links.hover
   // A sidebar opening or closing changes the width of the page without always changing its height: the code
   // blocks' buttons and the table bar are measured again once the text has settled into its new width.
   let settle: ReturnType<typeof setTimeout> | undefined, again = 0
@@ -593,11 +619,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         // Laying out more of the page changes its height with no scroll to tell of it. This is without the margins.
         const { paddingTop, paddingBottom } = ends(p.pane()), content = e.contentSize.height
         if (view.extent) view.extent = { ...view.extent, content: content + paddingTop + paddingBottom } }}
-      bubbleMenuPlacement={slash.shown() ? 'bottom' : 'top'} bubbleMenuOffset={slash.shown() ? 6 : 8}
-      bubbleMenu={<If when={quiet() && (slash.shown() || selected() && rested())}>
-        <If when={slash.shown()} else={<Rise id="selection-bar" class={card + ' flex-row gap-0.5 p-1'}>
+      bubbleMenuPlacement="top" bubbleMenuOffset={8} bubbleMenu={<If when={quiet() && selected() && rested()}>
+        <Rise id="selection-bar" class={card + ' flex-row gap-0.5 p-1'}>
           {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
-        </Rise>}>{slash.menu}</If>
+        </Rise>
       </If>} onLayout={() => setTimeout(takeKeys, 0)}
       onFocus={() => { w.editing.set(true); keyed.set(true); inspect() }}
       onBlur={() => { w.editing.set(false); keyed.set(false) }}

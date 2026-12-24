@@ -579,6 +579,43 @@ test('a slash at the start of a line offers blocks in either language, and Retur
   expect(await source(app)).toBe('/l\n\na/b')
 }, 30000)
 
+test('the list of blocks stays where it opened while its query is typed, and stands above a line at the foot of the window',
+  async () => {
+  const app = await launch(), menu = () => box(app, 'slash-menu'), line = () => box(app, 'rich').y + box(app, 'rich').height
+  // Its height once it has settled on this many rows, each 32 points high.
+  const settled = (rows: number) => app.waitUntil(() => app.shows('id:slash-menu') && Math.abs(menu().height - rows * 32 - 10) < 0.6)
+  await app.type('id:rich', '/ta')
+  await settled(2)
+  const { x, y } = menu()
+  // One that matches no more goes, and the other one keeps its look and takes its place.
+  await app.type('id:rich', 'b')
+  await settled(1)
+  expect([Math.abs(menu().x - x) < 0.6, Math.abs(menu().y - y) < 0.6]).toEqual([true, true])
+  // The first place, inside the line and the margin of the card.
+  await app.waitUntil(() => app.shows('id:slash-table') && Math.abs(box(app, 'slash-table').y - y - 5) < 0.6)
+  // A query that nothing matches takes the list away, and the next one that does brings it back in the same place.
+  await app.type('id:rich', 'x')
+  await app.waitFor('id:slash-menu', { state: 'gone' })
+  await app.keyboard.press('backspace')
+  await settled(1)
+  expect([Math.abs(menu().x - x) < 0.6, Math.abs(menu().y - y) < 0.6]).toEqual([true, true])
+  // Where there is no room under the line the list stands on it, and its lower edge is the one that stays.
+  await app.keyboard.press('mod+n')
+  await app.paste('id:rich', { text: Array.from({ length: 40 }, (_, i) => 'Line ' + i).join('\n\n') })
+  await app.keyboard.press('enter')
+  await app.type('id:rich', '/')
+  await app.waitFor('id:slash-menu')
+  await app.waitUntil(() => menu().height > 290)
+  const foot = menu().y + menu().height
+  expect(foot).toBeLessThan(line())
+  await app.type('id:rich', 'ta')
+  await settled(2)
+  await app.waitUntil(() => Math.abs(menu().y + menu().height - foot) < 0.6)
+  await app.keyboard.press('enter')
+  await app.waitFor('id:slash-menu', { state: 'gone' })
+  expect(await source(app)).toContain('Line 39\n\n- [ ]')
+}, 30000)
+
 test('the Markdown of styled text shows where the caret is, leaves the note clean, and goes for the finder', () =>
   inFolder(async root => {
     const text = '一段 **粗体** 和 [山湖](https://example.org/lake) 末尾', plain = '一段 粗体 和 山湖 末尾'
