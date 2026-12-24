@@ -396,17 +396,19 @@ test('folded away, the files leave the menu and their switch at the page’s top
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
   expect([menu.x - page.x < 96, menu.y < 24]).toEqual([true, true])
   expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
-  // The count lies in the window's bottom right corner, whatever the outline does.
+  // The count lies in the window's bottom right corner, whatever the outline does. The page begins at the window's edge
+  // now, or a point inside it where the app draws the frame.
+  const inside = 20 + page.x
   const gaps = () => { const status = box(app, 'status')
     return [width - (status.x + status.width), height - (status.y + status.height)].map(Math.round) }
-  expect(gaps()).toEqual([20, 20])
+  expect(gaps()).toEqual([inside, inside])
   // The outline's switch is where it was once the outline is away, and the title is in the middle of the wider page.
   const knob = box(app, 'do-outline')
   await app.press('id:do-outline')
   await app.waitFor('id:outline-rail', { state: 'gone' })
   // The files are away as well, so the margin beside the text has room for the minutes.
   await app.waitUntil(() => app.texts().some(text => /^\d+ 字 · \d+ 分钟$/.test(text)))
-  expect(gaps()).toEqual([20, 20])
+  expect(gaps()).toEqual([inside, inside])
   await app.waitUntil(() => { const page = box(app, 'rich'), title = box(app, 'doc-title')
     return Math.abs(title.x + title.width / 2 - (page.x + page.width / 2)) < 2 })
   expect([box(app, 'do-outline').x, box(app, 'do-outline').y]).toEqual([knob.x, knob.y])
@@ -427,7 +429,7 @@ test('folded away, the files leave the menu and their switch at the page’s top
 }, 30000)
 
 test('the text is half as wide as the window within bounds, the same in its source and whatever stands beside it', async () => {
-  const app = await launch({ width: 1920, height: 1000, reducedMotion: true })
+  const app = await framedApp('macos', 'native', { width: 1920, height: 1000, reducedMotion: true })
   await app.type('id:rich', '# 雪')
   await app.keyboard.press('enter')
   await app.paste('id:rich', { text: '雪'.repeat(400) })
@@ -440,16 +442,17 @@ test('the text is half as wide as the window within bounds, the same in its sour
     for (const [id, letter] of [['side', 'f'], ['outline-rail', 'o']]) if (app.shows('id:' + id) !== columns.includes(letter)) {
       await app.press(id === 'side' ? 'id:do-sidebar' : 'id:do-outline')
       await app.waitFor('id:' + id, { state: columns.includes(letter) ? 'shown' : 'gone' }) }
-    await app.waitUntil(() => Math.abs(box(app, 'rich').width - width + (columns.includes('f') ? 244 : 0) +
+    await app.waitUntil(() => Math.abs(box(app, 'rich').width - box(app, 'shell').width + (columns.includes('f') ? 244 : 0) +
       (columns.includes('o') ? 232 : 0)) < 2)
     return edges() }
   const widths: Record<number, number[]> = { 1920: [960, 960, 960, 960], 1540: [770, 770, 770, 770],
     1300: [668, 668, 668, 668], 1090: [518, 668, 668, 668] }
-  // A native window is no wider than its screen, so the widths that do not fit there are left to the headless run.
+  // A native window is no wider than its screen, so the widths that do not fit there are left to the headless run. On
+  // Linux it comes out two points narrower than asked.
   const fits = async (width: number) => { await app.setViewport(width, 1000); return box(app, 'shell').width > width - 4 }
   for (const width in widths) if (await fits(+width)) for (const [i, columns] of ['fo', 'f', 'o', ''].entries()) {
     const [left, text, same] = await at(+width, columns) as [number, number, boolean], pane = box(app, 'rich').width
-    expect([width, columns, Math.abs(text - widths[width][i]) < 2, Math.abs(pane - 2 * left - text) < 2, same])
+    expect([width, columns, Math.abs(text - widths[width][i]) < 3, Math.abs(pane - 2 * left - text) < 2, same])
       .toEqual([width, columns, true, true, true])
   }
 }, 60000)
@@ -516,11 +519,10 @@ test('the count keeps to the margin beside the text: without its minutes in a na
   await app.paste('id:rich', { text: '雪'.repeat(400) })
   // The outline is open: the count rests at its foot, in full.
   await app.waitFor('text:400 字 · 1 分钟')
-  const clear = () => { const page = box(app, 'rich'), status = box(app, 'status')
-    return status.x - (page.x + page.width - (page.width - 668) / 2) }
+  const clear = () => { const text = app.layout('text:' + '雪'.repeat(400))!; return box(app, 'status').x - (text.x + text.width) }
   await app.press('id:do-outline')
   await app.waitFor('id:outline-rail', { state: 'gone' })
-  // The files alone leave 89 points beside the text.
+  // The files alone leave 89 points beside the text, and 72 on a screen of 1024.
   await app.waitFor('text:400 字')
   expect([clear() > 7, app.viewStyle('id:status')?.opacity]).toEqual([true, 1])
   await app.press('id:do-sidebar')

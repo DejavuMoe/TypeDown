@@ -38,8 +38,11 @@ export async function inFolder(...[first, second]: [Body] | [Record<string, stri
 // Without --target this requests the simulated desktop. A native --target
 // uses its own OS, regardless of the desktop platform chosen here.
 // The window opens once its chrome is known, a moment after the app starts, so a test waits for the shell first.
+// Motion is the same on every machine: a native host takes the system's setting unless a test names one, and Windows
+// Server, which CI runs on, has it off.
 export async function launch(options: Parameters<typeof open>[1] = {}) {
-  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN', ...options })
+  const app = await open('../App.tsx', { platform: 'macos', width: 1090, height: 750, locale: 'zh-CN',
+    reducedMotion: false, ...options })
   await app.waitFor('id:shell')
   return app
 }
