@@ -248,6 +248,15 @@ test('the window closes to the tray only where Preferences say so, its unsaved w
   await last.waitUntil(() => last.quit())
 })
 
+test('a folder and a note named at launch open from the working directory, each in its own place', () =>
+  inFolder({ 'Notes/one.md': '', 'plain.txt': 'text', 'two.md': '# Two' }, async root => {
+    const app = await launch({ modules: { 'nsh/desktop': {
+      'Application.launch': { args: ['Notes', 'plain.txt', 'two.md'], cwd: root } } } })
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'two.md')
+    await app.waitFor('id:file-one.md')
+    expect(app.shows('id:doc-1')).toBe(false)
+  }))
+
 test('a file named at launch opens, saves in place, exports, and a change on disk is shown before anything is lost', () =>
   inFolder(async root => {
     const file = join(root, 'note.md'), starts: (string | undefined)[] = []; let out = join(root, 'note.html')

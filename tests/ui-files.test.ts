@@ -2,6 +2,7 @@
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
+import { pathToFileURL } from 'url'
 import { expect, test } from 'nsh/test'
 import { box, folderMenu, inFolder, launch, openPath, source, taken } from './kit'
 
@@ -351,6 +352,16 @@ test('a folder is opened from a menu, left with one press, and its notes are mad
     await app.waitFor('id:paper-menu', { state: 'gone' })
     expect([app.dialogs().length, app.menu()]).toEqual([0, null])
   }), 60000)
+
+test('a folder dropped on the page opens in the tree and leaves the draft alone', () =>
+  inFolder({ 'My notes/one.md': '# One' }, async root => {
+    const app = await launch()
+    await app.type('id:rich', 'draft')
+    const folder = pathToFileURL(join(root, 'My notes')).href + '/'
+    if (!await taken(app.dropFiles('id:rich', [folder]))) return
+    await app.waitFor('id:file-one.md')
+    expect(await source(app)).toBe('draft')
+  }))
 
 test('a folder that stood open in the tree is open again after a restart', async () =>
   inFolder({ '归档/旧稿.md': '', '山湖.md': '' }, async root => {
