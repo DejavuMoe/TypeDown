@@ -1,7 +1,7 @@
 import { extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'; import { fileURLToPath } from 'url'
-import { Clipboard, Picker, Storage, batch, colorScheme, computed, openUrl, signal, untracked, windowSize, type Bounds, type Point,
-  type ViewRef } from 'nsh'
+import { Clipboard, Picker, Storage, batch, colorScheme, computed, openUrl, reduceMotion, signal, untracked, windowSize, type Bounds,
+  type Point, type ViewRef } from 'nsh'
 import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink, setNodeAttribute,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
   type RichNodeJSON, type TreeItem } from 'nsh/base'
@@ -1105,7 +1105,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const tab = active(), v = tab.mode(); if (v?.kind !== 'rich' || editorKey(v.doc.editor) !== key) return
     if (pos < 0 || pos > contentSize(v.doc.editor)) return; leave(here(false))
     if (select) return tab.jump(pos, pos, true, 'center')
-    v.ref?.scrollToPosition(pos, { block: 'center', animated: true }) },
+    v.ref?.scrollToPosition(pos, { block: 'center', animated: !reduceMotion() }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, focus, reading, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
     tree, treeRows, rowsWith, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
