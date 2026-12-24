@@ -14,7 +14,8 @@ test('documents close from their list after asking on a card of TypeDown’s own
   await app.type('id:rich', 'two')
   await app.waitFor('id:doc-1')
   // The edited documents wear the amber dot in the list and beside the title.
-  expect(['doc-dirty-0', 'doc-dirty-1', 'dirty'].map(id => app.shows('id:' + id))).toEqual([true, true, true])
+  expect(['doc-dot-0', 'doc-dot-1', 'dirty'].map(id => app.shows('id:' + id))).toEqual([true, true, true])
+  expect(['doc-0', 'doc-1'].map(id => app.accessibility('id:' + id)?.description)).toEqual(['未保存', '未保存'])
   await app.hover('id:doc-1')
   await app.press('id:doc-close-1')
   await app.waitFor('id:confirm-title')
@@ -107,10 +108,12 @@ test('long titles stay on one line in the bar and in the list of open documents,
       })
       expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.label)).toEqual(names)
       expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.selected)).toEqual(names.map((_, i) => i === live))
-      // The dot of the edited document stands between its title and its close button.
-      const dot = box(app, 'doc-dirty-4'), last = box(app, 'doc-title-4')
-      expect(dot.x).toBeGreaterThan(last.x + last.width - 0.5)
-      expect(dot.x + dot.width).toBeLessThan(box(app, 'doc-close-4').x + 0.5)
+      // Every document has one dot, of one size, in one column before the names. The edited one's says so.
+      const dots = names.map((_, i) => box(app, `doc-dot-${i}`))
+      expect(dots.map(dot => [dot.x, dot.width, dot.height])).toEqual(names.map(() => [dots[0].x, 6, 6]))
+      expect(dots[0].x + 6).toBeLessThan(box(app, 'doc-title-0').x - 16)
+      expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.description)).toEqual(names.map((_, i) =>
+        i === 4 ? '未保存' : '已打开'))
       // In the bar the title stays on its line inside the page, and the dot follows it. The tools at the foot of
       // the files stay inside the window.
       const bar = box(app, 'doc-title'), page = box(app, 'rich'), source = box(app, 'do-source')
@@ -606,3 +609,89 @@ test('an entry is moved by the name of a folder, and a name that is taken there 
     await app.waitFor('id:panel', { state: 'gone' })
     expect((await readdir(root)).sort()).toEqual(['空', '笔记', '草稿'].sort())
   }), 40000)
+
+test('one dot tells which notes are open and how each stands, on a shut folder the most pressing one in it', () =>
+  inFolder({ '甲/一.md': '# 一', '甲/深/二.md': '# 二', '乙.md': '# 乙', '丙.md': '# 丙', '账目.txt': '12' }, async root => {
+    const app = await launch(), told = (name: string) => app.accessibility('id:file-' + name)?.description ?? ''
+    const ink = (name: string) => app.viewStyle('id:file-dot-' + name)?.backgroundColor
+    const titled = (name: string) => app.waitUntil(() => app.accessibility('id:doc-title')?.label === name)
+    await openPath(app, root)
+    await app.waitFor('id:file-甲')
+    await app.press('id:file-甲')
+    await app.waitFor('id:file-一.md')
+    expect(app.shows('id:file-dot-一.md')).toBe(false)
+    for (const name of ['一.md', '乙.md']) { await app.press('id:file-' + name); await titled(name) }
+    expect(['一.md', '乙.md', '丙.md', '甲', '深'].map(told)).toEqual(['已打开', '已打开', '', '', ''])
+    // It has the place of a folder's chevron, so the names stand where they stood.
+    const dot = box(app, 'file-dot-乙.md'), row = box(app, 'file-乙.md')
+    expect([dot.width, dot.height, dot.x + 3 - row.x, Math.round(dot.y + 3 - row.y)]).toEqual([6, 6, 12, 14])
+    const open = ink('乙.md')
+    // Unsaved edits change its color and nothing else, and what another program does to the file then goes before them.
+    await app.type('id:rich', '改')
+    await app.waitUntil(() => told('乙.md') === '未保存')
+    const unsaved = ink('乙.md')
+    await writeFile(join(root, '乙.md'), '# 乙\n\n别处写的')
+    await app.waitUntil(() => told('乙.md') === '文件已被其他程序更改')
+    expect([box(app, 'file-dot-乙.md'), app.count('id:file-dot-乙.md'), new Set([open, unsaved, ink('乙.md')]).size])
+      .toEqual([dot, 1, 3])
+    // A note reached by its path in a folder that is shut marks that folder, which stays shut. Its row is not there.
+    await openPath(app, join(root, '甲', '深', '二.md'))
+    await titled('二.md')
+    expect([told('深'), told('甲'), app.shows('id:file-二.md')]).toEqual(['里面有打开的文稿', '', false])
+    await app.type('id:rich', '改')
+    await app.waitUntil(() => told('深') === '里面有未保存的文稿')
+    await app.press('id:file-甲')
+    await app.waitFor('id:file-一.md', { state: 'gone' })
+    expect([told('甲'), ink('甲')]).toEqual(['里面有未保存的文稿', unsaved])
+    await app.press('id:file-甲')
+    await app.waitFor('id:file-一.md')
+    expect([told('甲'), app.shows('id:file-dot-甲')]).toEqual(['', false])
+    // A text file of the folder that the tree leaves out is listed above it, under a name that promises no more.
+    await openPath(app, join(root, '账目.txt'))
+    await app.waitFor('id:open-docs')
+    expect([app.texts().includes('其他已打开的'), app.texts().includes('已打开文稿'), app.accessibility('id:doc-0')?.label,
+      app.shows('id:doc-1')]).toEqual([true, false, '账目.txt', false])
+    // A note closes from its row, and the one in the window stays.
+    await app.hover('id:file-一.md')
+    await app.press('id:file-close-一.md')
+    await app.waitUntil(() => told('一.md') === '')
+    expect([app.accessibility('id:doc-title')?.label, app.shows('id:file-close-丙.md')]).toEqual(['账目.txt', false])
+    // The others close together from the menu of a row. Each with edits asks, and Cancel leaves the rest open.
+    const others = async () => { await app.press('id:file-丙.md'); await titled('丙.md'); await app.hover('id:file-丙.md')
+      await app.press('id:file-menu-丙.md'); await app.waitFor('id:menu-closeOthers')
+      await app.press('id:menu-closeOthers'); await app.waitFor('id:confirm-title') }
+    await others()
+    await app.press('id:confirm-cancel')
+    await app.waitFor('id:confirm-title', { state: 'gone' })
+    expect([told('乙.md'), told('深'), told('丙.md')]).toEqual(['文件已被其他程序更改', '里面有未保存的文稿', '已打开'])
+    await others()
+    await app.press('id:confirm-discard')
+    await app.waitUntil(() => told('乙.md') === '' && app.texts().includes('保存对「二.md」的修改？'))
+    await app.press('id:confirm-discard')
+    await app.waitUntil(() => told('深') === '')
+    expect([app.accessibility('id:doc-title')?.label, told('丙.md'), app.shows('id:open-docs')]).toEqual(['丙.md', '已打开',
+      false])
+  }), 40000)
+
+test('the tree scrolls to a note that Ctrl+Tab or Quick Open brings up, and opens no folder for it', () => inFolder(
+  Object.fromEntries([...Array.from({ length: 60 }, (_, i) => [`${String(i).padStart(2, '0')}.md`, '# x']),
+    ['夹/里.md', '# x']]), async root => {
+    const app = await launch(), titled = (name: string) => app.waitUntil(() =>
+      app.accessibility('id:doc-title')?.label === name)
+    const inside = (name: string) => { const row = app.layout('id:file-' + name), tree = box(app, 'tree')
+      return !!row && row.y >= tree.y - 1 && row.y + row.height <= tree.y + tree.height + 1 }
+    await openPath(app, root)
+    await app.waitFor('id:file-00.md')
+    await app.press('id:file-00.md')
+    await titled('00.md')
+    expect(inside('59.md')).toBe(false)
+    await openPath(app, join(root, '59.md'))
+    await titled('59.md')
+    await app.waitUntil(() => inside('59.md') && !inside('00.md'))
+    await app.keyboard.press('ctrl+tab')
+    await titled('00.md')
+    await app.waitUntil(() => inside('00.md'))
+    await openPath(app, join(root, '夹', '里.md'))
+    await titled('里.md')
+    expect([app.shows('id:file-里.md'), app.accessibility('id:file-夹')?.description]).toEqual([false, '里面有打开的文稿'])
+  }), 30000)

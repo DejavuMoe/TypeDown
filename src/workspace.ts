@@ -1,6 +1,6 @@
 import { extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'; import { fileURLToPath } from 'url'
-import { Clipboard, Picker, Storage, batch, colorScheme, openUrl, signal, windowSize, type Bounds, type Point,
+import { Clipboard, Picker, Storage, batch, colorScheme, computed, openUrl, signal, windowSize, type Bounds, type Point,
   type ViewRef } from 'nsh'
 import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink, setNodeAttribute,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
@@ -11,7 +11,7 @@ import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, glid
   type DocumentIndex, type Extent, type Tally } from './analysis'
 import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
   type Target } from './commands'
-import { basename, collectMarkdown, createEntry, documentStamp, entryName, exists, exportStamp, freeName, importImage,
+import { basename, collectMarkdown, createEntry, documentStamp, entryName, entryShown, exists, exportStamp, freeName, importImage,
   isConflict, isFolder, isMarkdownFile, isMissing, isOpenable, isTaken, linkExisting, linkOf, listFolder,
   listRecoveries, listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureKinds,
   readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameMeta, sameStamp, saveFile, stashImage,
@@ -274,6 +274,9 @@ const unescape = (text: string) => { try { return decodeURIComponent(text) } cat
 const slash = process.platform === 'windows' ? /^[\\/]/ : /^\//
 export function under(path: string, entry: string) { const base = entry.replace(/[\\/]$/, '')
   return path === entry || path.startsWith(base) && slash.test(path.slice(base.length)) }
+// How an open document stands, the more pressing the higher: 1 with nothing to be done, 2 with edits that are not saved,
+// 3 when its file was changed or removed by another program and the two do not match any more.
+export const standing = (tab: Tab) => tab.conflict() ? 3 : tab.dirty() ? 2 : 1
 // Whether an entry can go into a folder: neither the one it is in, nor itself, nor one inside it.
 export const fits = (path: string, dir: string) => dir !== parentPath(path) && !under(dir, path)
 const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
@@ -448,7 +451,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   function rest() { used = used.filter(tab => !tab.closed && tabs().includes(tab)); let room = AWAKE.bytes
     for (const tab of used) if (tab !== active()) { const bytes = tab.takes()
       if (bytes <= room || !tab.hibernate()) room -= bytes }
-  } const cycle = (by: number) => activate(tabs()[(tabs().indexOf(active()) + by + tabs().length) % tabs().length])
+  } async function cycle(by: number) {
+    await activate(tabs()[(tabs().indexOf(active()) + by + tabs().length) % tabs().length]); follow() }
   // A file opens in a tab and a folder becomes the one browsed. Neither follows the other on its own.
   async function open(input: string) { log('open', named(input))
     const path = normalize(input); if (!input) return; if (byPath(path)) return activate(byPath(path)!)
@@ -478,7 +482,27 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       ...list.map((e, i) => ({ id: e.path, label: e.name, expandable: e.directory, children: kids[i] })),
       ...list.length < 1000 ? [] : [{ id: dir + '\0', label: more, disabled: true }]]
     made.set(dir, { list, kids, key, rows }); return rows
-  }; const tree = () => folder() ? items(folder()) : []; function closeFolder() { rootRequest++; made.clear()
+  }; const tree = () => folder() ? items(folder()) : []
+  // Whether the tree has a row for a file, be the folders above it open or shut. A folder that was listed says what is
+  // in it; what lies in one that was not is told by its name.
+  function inTree(path: string) { const root = folder(), way: string[] = []; if (!root || !under(path, root)) return false
+    for (let at = path; at !== root; at = parentPath(at)) { if (at === parentPath(at)) return false; way.unshift(at) }
+    return !!way.length && way.every((at, i) => { const list = folders().get(way[i - 1] ?? root)
+      return list ? list.some(e => e.path === at) :
+        entryShown(basename(at), i < way.length - 1, prefs().showHidden, prefs().showAllFiles) })
+  } // The open documents the tree has no row for: drafts, files from elsewhere, and files it leaves out.
+  const others = computed(() => tabs().filter(tab => !inTree(tab.path())))
+  // How the other ones stand, by path, and for each folder above them the most pressing of those in it. It is worked
+  // out once for all rows, when a document opens, closes or stands differently, and not as one types.
+  const standings = computed(() => { const all = new Map<string, number>(), root = folder()
+    for (const tab of tabs()) if (inTree(tab.path())) for (let at = tab.path(); at !== root; at = parentPath(at))
+      all.set(at, Math.max(all.get(at) ?? 0, standing(tab)))
+    return all })
+  // The tree scrolls to the document in the window when it was reached some other way. No folder opens for it.
+  function follow() { const path = active().path(), root = folder(); if (!inTree(path)) return
+    for (let at = parentPath(path); at !== root; at = parentPath(at)) if (!expanded().includes(at)) return
+    revealed.set(path) }
+  function closeFolder() { rootRequest++; made.clear()
     batch(() => { folder.set(''); folders.set(new Map()); expanded.set([]); chosen.set(null); naming.set(undefined)
       namingProblem.set('') }); remember()
   } // Leaving the folder takes its documents along: those as they are on disk close without a word, and one with
@@ -703,6 +727,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       }; const path = tab.path(); tab.dispose()
       if (path) closed.update(list => [path, ...list.filter(item => item !== path)].slice(0, 20)); remember()
       await tab.checkpoint(true) } finally { confirming = false } }
+  // Every document but one closes, and that one is shown. One with edits asks, and Cancel leaves the rest open.
+  async function closeOthers(tab: Tab) { await activate(tab)
+    for (const other of tabs().filter(item => item !== tab)) { await close(other); if (!other.closed) return } }
   // What is not saved yet goes into the recovery drafts, and the documents open are remembered.
   const keep = async () => { await Promise.all(tabs().filter(tab => tab.dirty()).map(tab => tab.checkpoint()))
     await Promise.all([remember(true), persistPreferences()]) }
@@ -1012,7 +1039,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     v.ref?.scrollToPosition(pos, { block: 'center', animated: true }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
-    tree, recentFolders, chosen, revealed, expanded, expand, confirmDialog, problem, menuState, versions, comparison,
+    tree, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog, problem, menuState, versions, comparison,
     ready, finder, placing, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,
     back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
@@ -1020,7 +1047,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
-    exportFile, close, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
+    exportFile, close, closeOthers, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
     copyAiContext, copyPath, perform,
     pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
     createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, askPlace, move, trash, detach,

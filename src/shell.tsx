@@ -17,7 +17,7 @@ import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outl
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
-import { w, type Mode, type Tab as Doc } from './workspace'
+import { standing, w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
 // The outline rail at the right is as wide as it was dragged to. A window too small for that leaves the page
@@ -663,7 +663,7 @@ function Header() { const doc = () => w.active()
           items-center justify-center gap-2 rounded-lg px-3 ${settle} hover:bg-accent/70 ${ring}`}>
         <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
           {doc().title()}</Text>
-        <Dot doc={doc()} id="dirty" />
+        <If when={standing(doc()) > 1}><Dot level={standing(doc())} id="dirty" /></If>
       </View>}><TitleInput /></If>
       {space(() => -lean())}
       <View class="flex-row justify-end" style={{ width: beside() }}>

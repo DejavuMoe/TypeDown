@@ -75,7 +75,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     expect([trashed, app.shows('id:file-note.md'), app.shows('id:conflict')]).toEqual([[file], false, false])
     expect([app.accessibility('id:doc-title')?.label, app.shows('id:dirty'), app.texts().includes('More Note')]).toEqual(['Untitled', true, true])
     // The draft is no longer in the folder, so it is listed with the open documents above the tree.
-    expect([app.accessibility('id:doc-0')?.label, app.shows('id:doc-dirty-0'), app.shows('id:doc-1')]).toEqual(['Untitled', true, false])
+    expect([app.accessibility('id:doc-0')?.label, app.accessibility('id:doc-0')?.description, app.shows('id:doc-1')]).toEqual(['Untitled', 'Not saved', false])
     // Nothing was asked of the system: no dialog, no menu popped up.
     expect([app.dialogs().length, app.menu(), popups.length]).toEqual([0, null, 0])
   }), 30000)
