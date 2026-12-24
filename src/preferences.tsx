@@ -1,5 +1,5 @@
 import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, type JSX } from 'nsh'
-import { Input, Switch, Tab, Tabs } from 'nsh/base'
+import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
 import { NSH_VERSION, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type Preferences as Prefs } from './commands'
@@ -7,7 +7,7 @@ import { listVersions } from './disk'; import { logPath } from './log'; import {
 import { chrome } from './chrome'
 import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
 import { Paper } from './templates'; import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
-import { updates } from './updates'; import { w, type Section } from './workspace'
+import { stays } from './tray'; import { updates } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
 // returns to the document as it was left. Four pages, and no switch that does not earn its place.
@@ -67,6 +67,15 @@ function General() { const versions = signal<number>(), path = w.active().path()
     <Line first label={t('界面语言', 'Interface Language')}>
       <View class={column}><Segments id="lang" value={prefs().language} change={language => configure({ language })}
         options={[['system', t('自动', 'Auto')], ['zh', '中文'], ['en', 'English']]} /></View>
+    </Line>
+  </Group>, <Group title={t('窗口', 'Window')}>
+    <Line first label={t('关闭窗口时', 'When the Window Closes')} note={process.platform === 'linux' && stays() ?
+      t('GNOME 装上 AppIndicator 扩展才显示托盘图标。再启动一次 TypeDown，窗口也会回来。',
+        'GNOME shows the tray icon with the AppIndicator extension. Starting TypeDown again also brings the window ' +
+        'back.') : undefined}>
+      <View class={column}><Segments id="when-closed" value={prefs().whenClosed}
+        change={whenClosed => configure({ whenClosed })} options={[['quit', t('退出', 'Quit')],
+          ['tray', mac ? t('留在菜单栏', 'Stay in Menu Bar') : t('留在托盘', 'Stay in Tray')]]} /></View>
     </Line>
   </Group>, <Group title={t('文稿', 'Documents')}>
     <Line first label={t('自动保存', 'Auto Save')} note={t('停止输入约 2 秒后写回磁盘。',

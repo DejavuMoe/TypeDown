@@ -584,14 +584,18 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       }; const path = tab.path(); tab.dispose()
       if (path) closed.update(list => [path, ...list.filter(item => item !== path)].slice(0, 20)); remember()
       await tab.checkpoint(true) } finally { confirming = false } }
+  // What is not saved yet goes into the recovery drafts, and the documents open are remembered.
+  const keep = async () => { await Promise.all(tabs().filter(tab => tab.dirty()).map(tab => tab.checkpoint()))
+    await Promise.all([remember(true), persistPreferences()]) }
+  // The window goes out of sight and TypeDown stays: nothing is asked, since nothing is closed.
+  async function putAway(hide: () => unknown) { if (!quitting && ready()) await keep(); hide() }
   // `leave` is how the app goes once everything is kept: a quit, or the restart into an update.
   async function quit(leave: () => unknown = () => Application.quit()) {
     if (quitting) return; if (confirming || !ready() || active().composing) return Application.cancelQuitRequest()
     quitting = true
     try {
       const list = tabs(), serials = list.map(tab => tab.serial); await Promise.all(list.map(tab => tab.saveTask))
-      await Promise.all(list.filter(tab => tab.dirty()).map(tab => tab.checkpoint()))
-      await Promise.all([remember(true), persistPreferences()])
+      await keep()
       if (list !== tabs() || list.some((tab, i) => tab.serial !== serials[i] || tab.composing || tab.saving()))
         throw Error(t('文档仍在修改，请稍后再退出。', 'A document changed during quit. Try again.')); await leave()
     } catch (e) { fail(e); Application.cancelQuitRequest()
@@ -897,8 +901,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, toggleSource, toggleAllFiles, checkDisk, reload, save, saveName, openCopy, compare,
-    exportFile, close, quit, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown, copyAiContext,
-    copyPath, perform,
+    exportFile, close, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
+    copyAiContext, copyPath, perform,
     pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
     createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, askPlace, move, trash, detach,
     revealInFolder: (path: string) => system.reveal(path) }
