@@ -86,16 +86,18 @@ code { padding: 1.5px 5px; border-radius: 4px; background: var(--muted); font: .
 .source-on .set { display: none; } .source-on .typed { display: block; }
 
 .dock, .count { position: absolute; z-index: 3; bottom: 12px; display: flex; height: 32px; align-items: center; border: 1px solid var(--border); border-radius: 16px; background: linear-gradient(#ffffff2e, #ffffff08), var(--popover-72); -webkit-backdrop-filter: blur(18px) saturate(1.7); backdrop-filter: blur(18px) saturate(1.7); box-shadow: 0 4px 14px #00000017, inset 0 1px 0 #ffffff33; color: var(--muted-foreground); transition: opacity .3s; }
-.dock { left: 12px; padding: 0 5px; } :is(.dock, .switch) button { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 14px; background: none; color: inherit; cursor: pointer; } :is(.dock, .switch) :is(button:hover, [aria-pressed=true], [aria-expanded=true]) { color: var(--foreground); }
+.dock { left: 12px; padding: 0 5px; } :is(.dock, .switch, .turn) button { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 14px; background: none; color: inherit; cursor: pointer; } :is(.dock, .switch, .turn) :is(button:hover, [aria-pressed=true], [aria-expanded=true]) { color: var(--foreground); }
 /* The switch of the files stands at the end of their bar, and beside the menu once they are away. */
 .switch { position: absolute; z-index: 3; top: 4px; left: 40px; color: var(--muted-foreground); transition: left .28s cubic-bezier(.3, .7, .2, 1), opacity .3s; } .files-on .switch { left: 184px; }
-.count { right: 12px; padding: 0 13px; font-size: 12.5px; } html:not(.js) :is(.dock, .switch) { display: none; }
+/* The switch of the outline stays beside the window's buttons, where its column opens. */
+.turn { position: absolute; z-index: 3; top: 4px; right: 128px; color: var(--muted-foreground); transition: opacity .3s; }
+.count { right: 12px; padding: 0 13px; font-size: 12.5px; } html:not(.js) :is(.dock, .switch, .turn) { display: none; }
 .papers { position: absolute; z-index: 4; left: 12px; bottom: 52px; display: flex; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); box-shadow: 0 10px 30px #00000026; } .papers[hidden] { display: none; }
 .papers button { display: grid; justify-items: center; gap: 5px; padding: 7px 8px 5px; border: 0; border-radius: 8px; background: none; color: inherit; font: 12.5px/1.4 var(--sans); cursor: pointer; } .papers button:hover, .papers [aria-pressed=true] { background: var(--accent); }
 .papers i { display: grid; align-content: center; gap: 5px; width: 76px; height: 50px; padding: 0 11px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); } .papers i::before, .papers i::after { content: ""; height: 4px; border-radius: 2px; background: var(--foreground); } .papers i::before { width: 60%; } .papers i::after { height: 3px; opacity: .3; }
 
 /* In focus the paragraph with the caret keeps its ink. */
-.focus-on :is(.dock, .switch, .count, .name, .papers) { opacity: 0; pointer-events: none; } .focus-on .sheet > div:not(.lit), .focus-on .rest { opacity: .3; } .sheet > div { transition: opacity .4s; }
+.focus-on :is(.dock, .switch, .turn, .count, .name, .papers) { opacity: 0; pointer-events: none; } .focus-on .sheet > div:not(.lit), .focus-on .rest { opacity: .3; } .sheet > div { transition: opacity .4s; }
 
 .part { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 8fr); gap: 28px 48px; padding: 88px 0 0; } .stage + .part { padding-top: 72px; }
 .part > h2, .part > div > h2 { font-size: 21px; line-height: 1.4; }
@@ -116,12 +118,12 @@ footer { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 72px 0 44px; co
 @media (max-width: 760px) {
   .top, .part, footer { width: calc(100% - 40px); } .hero p { font-size: 16px; } .window { width: calc(100% - 24px); } .stage { --say: 128px; } .says div { padding-top: 20px; } .says h2 { font-size: 19px; } .says p { font-size: 14.5px; line-height: 1.6; }
   .page { padding-inline: 20px; font-size: 16px; } .page .h1 { font-size: 27px; } .page .h2 { font-size: 22px; } .rest :is(th, td) { padding: 7px 10px; } .chart { font-size: 20px; } .chart .small { font-size: 17px; }
-  .files-on, .files-on.outline-on { grid-template-columns: 184px minmax(0, 1fr) 0; } .files-on .rail { display: none; } .side > div { width: 184px; } .files-on .switch { left: 148px; } .bar > span:last-child { gap: 18px; } .name { font-size: 13px; }
+  .files-on, .files-on.outline-on { grid-template-columns: 184px minmax(0, 1fr) 0; } .files-on .rail { display: none; } .side > div { width: 184px; } .files-on .switch { left: 148px; } .bar > span:last-child { gap: 18px; } .turn { right: 98px; } .name { inset: 0 130px 0 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; } .files-on .name { visibility: hidden; }
   .part { grid-template-columns: minmax(0, 1fr); padding-top: 60px; } .facts { grid-template-columns: 1fr; gap: 24px; }
 }
 @media (max-width: 560px) { .files-on .page { width: calc(100vw - 26px); } }
 @media (max-width: 350px) { h1 { font-size: 25px; } .hero p { font-size: 15px; } .count { display: none; } }
 /* A phone on its side has room for the heading alone, and a finger needs more room than a pointer. */
 @media (max-height: 520px) { .stage { --say: 52px; } .says div { padding-top: 12px; } .says h2 { font-size: 18px; } .js .says p { display: none; } }
-@media (pointer: coarse) { .dock { height: 40px; border-radius: 20px; } .dock button { width: 40px; height: 38px; } .switch { top: 0; } .switch button { width: 36px; height: 36px; } .papers { bottom: 60px; } .command button { width: 40px; height: 40px; } .languages div a { padding-block: 9px; } nav > a, summary { padding-block: 8px; } footer { row-gap: 18px; } }
+@media (pointer: coarse) { .dock { height: 40px; border-radius: 20px; } .dock button { width: 40px; height: 38px; } :is(.switch, .turn) { top: 0; } :is(.switch, .turn) button { width: 36px; height: 36px; } .papers { bottom: 60px; } .command button { width: 40px; height: 40px; } .languages div a { padding-block: 9px; } nav > a, summary { padding-block: 8px; } footer { row-gap: 18px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
