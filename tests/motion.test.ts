@@ -1,5 +1,11 @@
 // How things of the interface move: where they start, where they end, and when they do not move at all.
 import { expect, open, test } from 'nsh/test'
+import { lessOf } from '../src/grow'
+
+test('rows glide only while some of them go and the others keep their order', () => {
+  const rows = ['a', 'b', 'c', 'd'], cases: [string, boolean][] = [['bd', true], ['', true], ['abcd', true], ['db', false], ['abx', false]]
+  for (const [now, glides] of cases) expect([now, lessOf(rows, [...now])]).toEqual([now, glides])
+})
 
 test('a page comes from faint ink and from the side of its row, and one that follows at once is simply there', async () => {
   const start = async (reducedMotion: boolean) => { const app = await open('./motion-app.tsx', { reducedMotion })
