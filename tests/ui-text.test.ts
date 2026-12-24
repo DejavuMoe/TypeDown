@@ -556,8 +556,9 @@ test('the Markdown of styled text shows where the caret is, leaves the note clea
     expect(app.texts().includes('一段 **粗体** 和 山湖 末尾')).toBe(true)
     for (let i = 0; i < 5; i++) await app.keyboard.press('right')
     await page(plain)
-    // A link shows its address the same way.
-    for (let i = 0; i < 2; i++) await app.keyboard.press('right')
+    // A link shows its address the same way, once the caret rests before it. Another step at once would come before
+    // or after that as the machine is slow or fast, and end in another place.
+    await app.keyboard.press('right')
     await page('一段 粗体 和 [山湖](https://example.org/lake) 末尾')
     // Walking through is no edit: the note is as clean as it was opened, and there is nothing to undo.
     expect(app.shows('id:dirty')).toBe(false)
