@@ -197,6 +197,17 @@ test('typing Markdown directly formats a heading, emphasis and GFM tasks', async
   expect(await source(app)).toBe('- [x] Done')
 }, 25000)
 
+test('the keys that would align a paragraph, which Markdown cannot say, leave the document as it is', () =>
+  inFolder({ 'a.md': '一段文字\n' }, async root => {
+    const app = await launch()
+    await openPath(app, join(root, 'a.md'))
+    await app.waitFor('text:一段文字')
+    for (const key of ['mod+shift+e', 'mod+shift+r', 'mod+shift+j']) await app.keyboard.press(key)
+    expect(app.shows('id:dirty')).toBe(false)
+    await app.type('id:rich', '新')
+    await app.waitFor('id:dirty')
+  }), 20000)
+
 test('a typed formula stands on its line, and typewriter scrolling leaves the Markdown editable', async () => {
   const app = await launch()
   await app.type('id:rich', 'Area $r^2$')

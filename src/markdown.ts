@@ -82,8 +82,12 @@ const numericMath = String.raw`${number}(?:[^$0-9.,\s]|[ \t]+(?:[-+=/<>^\\]|\*[ 
 const mathBody = String.raw`(?:${number}|(?:[^$0-9\\]|\\.|${numericMath})${atom}*)?`
 const mathPrefix = String.raw`^(?:${atom}|\$${number}[.,;:!?]?[ \t]+|\$${mathBody}\$)*\$${mathBody}`
 const literalPrefix = String.raw`(?:${mathPrefix}|\[\^[^\]]*)`, codePrefix = '^(?:[^`]|`[^`]*`)*`[^`]*'
+// The keys the kit has for aligning a paragraph do nothing: Markdown has no place for it, so a page would show what its
+// file does not hold.
+const unaligned = Object.fromEntries([...'lerj'].map(key => ['Mod-Shift-' + key, chain([])]))
 const typing = defineExtension({ name: 'markdownLiterals', priority: 2000,
-  addKeyboardShortcuts: () => ({ Enter: first([goToNextCell(), chain([addRowAfter(), goToNextCell()])]) }),
+  addKeyboardShortcuts: () => ({ ...unaligned,
+    Enter: first([goToNextCell(), chain([addRowAfter(), goToNextCell()])]) }),
   addInputRules: () => [...['*', '_', '~', '=', '`'].map(char => textRule((char === '`' ? literalPrefix :
     `(?:${literalPrefix}|${codePrefix})`) + `(${char === '*' ? '\\' : ''}${char})$`, char)),
     markRule(String.raw`==([^\s=](?:[^=]*[^\s=])?)==$`, 'highlight')] })
