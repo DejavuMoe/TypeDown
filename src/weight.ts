@@ -14,11 +14,12 @@ const kinds = Object.keys(heavy) as (keyof Limits)[]
 const PARAGRAPH = 10, CELL = 18, ITEM = 14, QUOTE = 14, STYLE = 4.5, LINK = 12
 const item = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/, opening = /^[ \t>]*(`{3,}|~{3,})/
 const underline = /^[ \t>]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
-// How often a mark stands in a text, a run of it once. Nothing is made of what is found: the text may be 8 MiB of
-// nothing else, and past `most` the answer is known.
+// How often a mark stands in a text, a run of it once, and every end of a line and edge of a cell. Nothing is made of
+// what is found: the text may be 8 MiB of nothing else, and past `most` the answer is known.
 function many(text: string, mark: string, most = Infinity) { let n = 0
+  const each = mark === '\n' || mark === '|'
   for (let at = text.indexOf(mark); at >= 0 && n <= most; at = text.indexOf(mark, at)) { n++
-    at += mark.length; if (mark !== '\n') while (text[at] === mark[0]) at++ }
+    at += mark.length; if (!each) while (text[at] === mark[0]) at++ }
   return n
 }
 const bytes = (text: string) => new TextEncoder().encode(text).length
@@ -59,11 +60,12 @@ export function measure(text: string, linux: boolean): Limits {
   } settle(text.length); if (read < text.length) style(text.length)
   return { entries, cells: table, items: list, layout }
 }
-// Few documents have the lines, the cells or the length to reach a limit, and the others are told by those alone.
+// Few documents have the lines, the cells or the length to reach a limit, and the others are told by those alone. A
+// table of two columns may be written with one bar to a line.
 export function weigh(source: string, linux = process.platform === 'linux'): Weight {
   if (source.length < 2 * heavy.cells) return 'light'
   const text = source.includes('\r') ? source.replace(/\r\n?/g, '\n') : source, lines = many(text, '\n', heavy.items)
-  if (lines < heavy.items && many(text, '|', heavy.cells) < heavy.cells && text.length * STYLE < heavy.entries &&
+  if (lines < heavy.items && many(text, '|', heavy.cells) < heavy.cells / 2 && text.length * STYLE < heavy.entries &&
       !(linux && lines * text.length * 3 > heavy.layout)) return 'light'
   const found = measure(text, linux), over = (limit: Limits) => kinds.some(key => found[key] > limit[key])
   return over(beyond) ? 'beyond' : over(heavy) ? 'heavy' : 'light'

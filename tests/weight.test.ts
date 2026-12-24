@@ -10,6 +10,9 @@ test('a document is weighed by its largest table and list, by all it is made of,
   expect(both(table(2900))).toEqual(['light', 'light'])
   expect(both(table(3100))).toEqual(['heavy', 'heavy'])
   expect(both(table(10_100))).toEqual(['beyond', 'beyond'])
+  // However the rows are written: without a bar at their ends, or with nothing in them.
+  expect(both('a | b\n- | -\n' + times('1 | 2\n', 3100))).toEqual(['heavy', 'heavy'])
+  expect(both('|a|b|c|d|\n|-|-|-|-|\n' + times('|||||\n', 2100))).toEqual(['heavy', 'heavy'])
   expect(both(times('- item\n', 14_000))).toEqual(['light', 'light'])
   expect(both(times('- item\n', 16_000))).toEqual(['heavy', 'heavy'])
   // An item after an empty line is of the same list, and one after a paragraph is of the next.
