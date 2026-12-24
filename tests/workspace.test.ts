@@ -57,6 +57,25 @@ function fake(written = 'copied') {
 }
 const png = (fill: number) => Uint8Array.from({ length: 32 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill)
 
+test('the caret on an empty line of the page is on that line in the source, and back', () => {
+  for (const eol of ['\n', '\r\n']) {
+    w.openCopy('\n\n甲\n\n\n\n\n\n```js\nx\n\n\ny\n```\n\n\n$$\nE\n$$\n\n\n\n乙\n'.replace(/\n/g, eol)); const tab = w.active()
+    const blanks = () => { const v = tab.view(); return v.kind === 'rich' ? v.doc.blanks() : [] }, all = blanks()
+    expect(all.length).toBe(5)
+    for (const { pos, at } of all) {
+      tab.editor()!.run(setTextSelection(pos)); tab.select(pos); w.toggleSource()
+      const v = tab.view(); expect([v.kind, tab.position]).toEqual(['source', at])
+      if (v.kind === 'source') expect([v.text[at - 1] ?? '\n', v.text[at]]).toEqual(['\n', '\n'])
+      w.toggleSource(); expect([tab.view().kind, tab.position]).toEqual(['rich', pos])
+    }
+    // A caret at the start of what comes after them is there, and not on the line above it.
+    const text = tab.snapshot().replace(/\r\n/g, '\n'); w.toggleSource(); const v = tab.view(); if (v.kind !== 'source') throw Error()
+    const lines = text.slice(0, text.indexOf('乙')).split('\n'), at = { line: lines.length - 1, column: 0 }
+    v.selections = [{ anchor: at, head: at }]; v.text += ' '; w.toggleSource()
+    expect(tab.editor()!.textBetween(tab.position, tab.position + 1)).toBe('乙')
+  }
+})
+
 test('source mode is lossless until an edit and keeps the first newline convention and BOM', () => {
   const original = '\uFEFF# 山\r\n\r\nLake  \n'
   const tab = createTab(original)

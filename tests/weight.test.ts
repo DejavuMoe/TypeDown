@@ -20,6 +20,9 @@ test('a document is weighed by its largest table and list, by all it is made of,
   expect(both(times(times('- item\n', 8000) + '\nWords.\n\n', 2))).toEqual(['light', 'light'])
   expect(both(times(line + '\n', 30_000))).toEqual(['light', 'light'])
   expect(both(times(line + '\n', 50_000))).toEqual(['heavy', 'heavy'])
+  // Every two empty lines more than one are a paragraph of the page.
+  expect(both(times('\n', 70_000))).toEqual(['light', 'light'])
+  expect(both(times('\n', 90_000))).toEqual(['heavy', 'heavy'])
   // The lines of one paragraph or one block of code cost more on Linux, and a paragraph on a single line nothing.
   for (const text of [times(line, 7000), '```js\n' + times(line, 7000) + '```\n']) expect(both(text)).toEqual(['light', 'heavy'])
   expect(both(times(line, 60_000))).toEqual(['heavy', 'beyond'])

@@ -248,19 +248,20 @@ test('a footnote takes the first free number, and its note leads back to its mar
 })
 
 test('a contents marker goes in as its own block, and metadata opens the document once', () => {
-  const { tab, editor, press } = editing('\n\n# 标题\n\n正文', 6)
+  // The two empty lines at the start are an empty line of the page.
+  const { tab, editor, press } = editing('\n\n# 标题\n\n正文', 8)
   press('toc')
   // It goes in after the paragraph the caret is in, which stays whole.
   expect(tab.snapshot()).toBe('\n\n# 标题\n\n正文\n\n[TOC]')
-  expect(editor.doc.content![2]).toMatchObject({ type: 'toc', attrs: { source: '[TOC]' } })
+  expect(editor.doc.content![3]).toMatchObject({ type: 'toc', attrs: { source: '[TOC]' } })
   press('frontMatter')
-  expect(tab.snapshot()).toBe('---\ntitle: \n---\n\n# 标题\n\n正文\n\n[TOC]')
+  expect(tab.snapshot()).toBe('---\ntitle: \n---\n\n\n\n# 标题\n\n正文\n\n[TOC]')
   expect(editor.doc.content![0]).toMatchObject({ type: 'frontmatter', attrs: { source: '---\ntitle: \n---' } })
   editor.run(setNodeAttribute(0, 'source', '---\ntitle: 山\n---'))
   editor.run(setTextSelection(4))
   press('frontMatter')
   expect(editor.selection).toMatchObject({ type: 'node', anchor: 0 })
-  expect(tab.snapshot()).toBe('---\ntitle: 山\n---\n\n# 标题\n\n正文\n\n[TOC]')
+  expect(tab.snapshot()).toBe('---\ntitle: 山\n---\n\n\n\n# 标题\n\n正文\n\n[TOC]')
   // Taken back, the document opens with its own blank lines again.
   while (editor.undoDepth) editor.run(undo())
   expect(tab.snapshot()).toBe('\n\n# 标题\n\n正文')

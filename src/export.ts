@@ -145,7 +145,7 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
   function block(n: Node): string { const inner = () => (n.content ?? []).map(block).join('')
     const align = n.attrs?.textAlign ? ` style="text-align:${escape(String(n.attrs.textAlign))}"` : ''
     switch (n.type) {
-      case 'paragraph': return `<p${align}>${inline(n.content)}</p>`
+      case 'paragraph': return `<p${align}>${inline(n.content) || '<br>'}</p>`
       case 'heading': { const level = Math.min(6, Math.max(1, Number(n.attrs?.level) || 1))
         const id = titles && titlesOf([n]).length ? ` id="h-${++at}"` : ''
         return `<h${level}${id}${align}>${inline(n.content)}</h${level}>` }

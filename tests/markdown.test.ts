@@ -1,7 +1,7 @@
-import { command, insertContentAt, insertText, setNodeAttribute, setTextSelection, undo } from "nsh/base";
+import { command, deleteRange, insertContentAt, insertText, setNodeAttribute, setTextSelection, undo } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { buildIndex, findMatches } from "../src/analysis";
-import { blocksOf, createDocument } from "../src/markdown";
+import { blocksOf, createDocument, sizeOf } from "../src/markdown";
 import { findNote } from "../src/notes";
 import { launch } from "./kit";
 
@@ -890,3 +890,72 @@ test("a line break at the edge of a style, or an empty line in it, is written ou
   // One between two styled words stays inside, as it is read.
   expect(styled("a\nb", 1, 4)).toBe("**a\nb**");
 });
+
+// What is on the page, block by block, with each empty line as a dot.
+const onPage = (doc: ReturnType<typeof createDocument>) =>
+  (doc.editor.doc.content ?? []).map((n) =>
+    n.type === "paragraph" && !n.content?.length
+      ? "·"
+      : n.type + JSON.stringify(n.content ?? n.attrs).replace(/"sourceIndex":\d+,?/g, ""),
+  );
+
+test("two empty lines more than the one that parts two blocks are an empty line of the page, and one left over is as well", () => {
+  for (const eol of ["\n", "\r\n"])
+    for (let n = 0; n < 8; n++)
+      for (const [source, before] of [
+        [eol.repeat(n) + "# a" + eol, 0],
+        ["a" + eol.repeat(n + 2) + "b" + eol, 1],
+        ["\ufeff---\nt: 1\n---".replace(/\n/g, eol) + eol.repeat(n + 2) + "b", 1],
+      ] as const) {
+        const doc = createDocument(source), dots = onPage(doc).map((block) => (block === "·" ? block : "#"));
+        expect([source, dots.join("")]).toEqual([source, "#".repeat(before) + "·".repeat(Math.ceil(n / 2)) + "#"]);
+        expect(doc.snapshot()).toBe(source);
+      }
+  // As many come back as were left on the page.
+  const doc = createDocument("first\n\nsecond\n");
+  doc.editor.run(setTextSelection(6));
+  for (let i = 0; i < 4; i++) doc.editor.run(command("splitBlock"));
+  expect(onPage(createDocument(doc.snapshot()))).toEqual(onPage(doc));
+  expect(doc.snapshot()).toBe("first" + "\n".repeat(10) + "second\n");
+});
+
+test("whatever is changed among empty lines or beside them, what is written is read back as the page that was left", async () => {
+  const blocks = ["词", "# 题", "- 一\n- 二", "> 引", "```js\nx\n```", "$$\nE\n$$", "| a | b |\n| --- | --- |\n| 1 | 2 |", "---",
+    "![](a.png)", "<div>x</div>", "```mermaid\ngraph TD\nA-->B\n```", "有 **粗** 的"];
+  let seed = 7, ran = 0;
+  const pick = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let round = 0; round < 260; round++) {
+    // One call may not run for longer than two seconds.
+    if (round % 40 === 0) await new Promise((done) => setTimeout(done, 0));
+    const gap = (least: number) =>
+      Array.from({ length: least + (pick(3) ? pick(7) : 0) }, () => (pick(6) ? "\n" : "  \n")).join("");
+    let source = pick(3) ? "" : gap(0);
+    for (let i = 0, count = 2 + pick(4); i < count; i++) source += (i ? "\n" + gap(1) : "") + blocks[pick(blocks.length)];
+    source = (source + "\n").replace(/\n/g, pick(4) ? "\n" : "\r\n");
+    const doc = createDocument(source), { editor } = doc, blanks = doc.blanks();
+    expect(doc.snapshot()).toBe(source);
+    if (!blanks.length) continue;
+    const { pos } = blanks[pick(blanks.length)], content = editor.doc.content!, k = pick(content.length);
+    const start = content.slice(0, k).reduce((sum, node) => sum + sizeOf(node as never), 0), how = pick(6);
+    ran++;
+    if (how === 0) editor.run(insertContentAt(pos, "字"));
+    if (how === 1) editor.run(deleteRange({ from: pos - 1, to: pos + 1 }));
+    if (how === 2) editor.run(setTextSelection(pos)), editor.run(command("splitBlock"));
+    if (how === 3 && content.length > 2) editor.run(deleteRange({ from: start, to: start + sizeOf(content[k] as never) }));
+    if (how === 4) editor.run(insertContentAt(start, { type: "paragraph", content: [{ type: "text", text: "新" }] }));
+    if (how === 5) {
+      editor.run(insertContentAt(pos, "字"));
+      editor.run(undo());
+      expect(doc.snapshot()).toBe(source);
+    }
+    const text = doc.snapshot(), again = createDocument(text), lines = text.replace(/\r\n/g, "\n");
+    expect([how, source, onPage(again)]).toEqual([how, source, onPage(doc)]);
+    // Each is told where it is in the file, and there is an empty line.
+    for (const { at } of again.blanks()) expect([lines[at - 1] ?? "\n", /^ *\n/.test(lines.slice(at))]).toEqual(["\n", true]);
+    // Written by another program, the same page comes of it.
+    const other = createDocument(source);
+    if (other.adopt(text)) expect([source, text, onPage(other)]).toEqual([source, text, onPage(again)]);
+    for (const one of [doc, again, other]) one.dispose();
+  }
+  expect(ran).toBeGreaterThan(150);
+}, 20000);
