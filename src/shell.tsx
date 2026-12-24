@@ -15,7 +15,7 @@ import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, bar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
-import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
+import { pageTurn } from './motion'; import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
 import { standing, w, type Mode, type Tab as Doc } from './workspace'
@@ -755,6 +755,15 @@ function Status(p: { pane: () => number }) {
   effect(() => { const now = untracked(pane), width = wideWith(stand())
     if (width > 0 && width !== now.width) pane.set({ width, height: now.height }) })
   moveColumns(stand, (was, next) => untracked(() => textIn(wideWith(was)) !== textIn(wideWith(next))))
+  // The page of another document comes from the side its row lies on, and the other view of the same one from nowhere.
+  const page = pageTurn(), rows = () => [...w.others(), ...w.treeRows()]
+  const rowOfDoc = (doc: Doc, all: (Doc | string)[]) => { const at = all.indexOf(doc); return at < 0 ? all.indexOf(doc.path()) : at }
+  let front = untracked(w.active), kind = untracked(shown).kind
+  effect(() => { const now = w.active(), view = shown().kind, was = front, same = now === was
+    if (same && view === kind) return; front = now; kind = view
+    untracked(() => { if (!w.ready()) return
+      const all = same || !w.filesShown() ? [] : rows(), from = rowOfDoc(was, all), to = rowOfDoc(now, all)
+      page.turn(from < 0 || to < 0 ? 0 : Math.sign(to - from)) }) })
   const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
@@ -802,7 +811,9 @@ function Status(p: { pane: () => number }) {
         if (width !== now.width || height !== now.height) pane.set({ width, height }) }}
         onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
         <View class="flex-1" style={{ ...shifts.page(railWidth), ...shifts.ink() }}>
-          <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
+          <View testID="page" class="flex-1" style={page.style}>
+            <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
+          </View>
         </View>
         <If when={w.finder.visible()}><View class="absolute inset-0"
           style={{ ...shifts.corner(railWidth), pointerEvents: 'box-none' }}><FindBar /></View></If>

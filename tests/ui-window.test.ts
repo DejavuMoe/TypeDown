@@ -503,6 +503,20 @@ test('a column glides out over the page, which is laid out once for the whole wa
   await app.keyboard.press('f8'); await app.clock!.runFor(1000); expect(seen()).toEqual(['side', 'outline-rail'])
 })
 
+test('another document takes what is typed while it is still coming up, and stands where the last one stood', async () => {
+  for (const reducedMotion of [false, true]) {
+    const app = await framedApp('macos', 'native', { clock: {}, reducedMotion })
+    await app.type('id:rich', 'one'); await app.keyboard.press('mod+n'); await app.type('id:rich', 'two')
+    await app.waitFor('id:doc-1'); await app.clock!.runFor(1000); app.clock!.pause(); const at = box(app, 'rich')
+    await app.press('id:doc-0'); await app.clock!.runFor(16); expect(app.value('id:rich')).toContain('one')
+    await app.type('id:rich', '!'); await app.clock!.runFor(1000)
+    expect([app.value('id:rich')?.includes('!'), app.viewStyle('id:page')?.opacity ?? 1, box(app, 'rich')]).toEqual([true, 1, at])
+    // Back and forth without a pause ends on the last one chosen.
+    for (const id of ['doc-1', 'doc-0', 'doc-1']) await app.press('id:' + id)
+    await app.clock!.runFor(1000); expect(app.value('id:rich')).toContain('two')
+  }
+})
+
 test('a column is there or gone at once where motion is reduced', async () => {
   const app = await framedApp('macos', 'native', { clock: {}, reducedMotion: true }); app.clock!.pause()
   await app.press('id:do-sidebar'); expect([app.shows('id:side'), app.shows('id:side-leaving')]).toEqual([false, false])

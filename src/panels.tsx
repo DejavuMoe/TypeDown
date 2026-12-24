@@ -1,12 +1,12 @@
 import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } from 'path'
 import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotion, effect, keymap, signal, token,
-  windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
+  untracked, windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'
 import { createCarry, homeOf } from './carry'; import { chrome, framed } from './chrome'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
 import { isMarkdownFile, listFolders, nameOf, parentPath, searchFolder, type Hits, type Place } from './disk'
-import { icons, type IconName } from './icons'; import { quick } from './motion'; import { measure } from './pages'
+import { icons, type IconName } from './icons'; import { glideTo, quick, steady } from './motion'; import { measure } from './pages'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
@@ -177,7 +177,7 @@ export const fitRail = () => Math.max(0, ...shownRows(w.active()).slice(0, 500).
 // rounded pill in ink. The pill is one view at the head of the list, which glides from row to row unless
 // motion is reduced. Rows stand two points apart, so the pill and the tint under the pointer never touch. A heading
 // with headings under it folds them away with its chevron; a section folded away is marked on the heading that
-// holds it.
+// holds it. Each document has a pill of its own, which stands on its section at once as the document is shown.
 const PITCH = 32
 export function Outline() {
   const doc = () => w.active(), visible = signal<[number, number]>([0, -1]), ready = signal(false)
@@ -193,9 +193,9 @@ export function Outline() {
       ref?.scrollToIndex({ index: row, viewPosition: 0.5, animated: false })
   }); return <View class="flex-1" onContextMenu={e => { if (rows().some(row => row.parent))
     w.showMenu({ kind: 'outline', at: e.pagePosition }) }}><List testID="outline" ref={node => { ref = node }} onLayout={() => ready.set(true)}
-    header={<View class="h-0"><View testID="outline-pill" class={`absolute left-3 right-2 top-0 h-[30px] rounded-lg
-      bg-accent/65 transition duration-200 motion-reduce:transition-none ${marked() < 0 ? 'opacity-0' : ''}`}
-      style={{ translate: [0, Math.max(0, marked()) * PITCH] }} /></View>}
+    header={<View class="h-0"><Each of={[doc()]}>{() => <View testID="outline-pill" class={`absolute left-3 right-2 top-0
+      h-[30px] rounded-lg bg-accent/65 transition duration-200 motion-reduce:transition-none ${marked() < 0 ? 'opacity-0' :
+      ''}`} style={{ translate: [0, Math.max(0, marked()) * PITCH] }} />}</Each></View>}
     each={rows()} estimatedItemSize={PITCH} keyExtractor={r => r ? `${r.h.pos}:${r.key}` : ''}
     onViewableItemsChange={({ viewableItems }) => { const indexes = viewableItems.map(item => item.index)
       if (indexes.length) visible.set([Math.min(...indexes), Math.max(...indexes)])
@@ -248,15 +248,28 @@ const told = (level: number, inside = false) => [undefined,
     t('文件已被其他程序更改', 'Changed by another program')][level]
 export const Dot = (p: { level: number; id?: string; class?: string }) =>
   <View testID={p.id} class={`size-1.5 shrink-0 rounded-full ${TONES[p.level]} ${p.class ?? ''}`} />
+// The fill of the row of the document in the window, one view for all rows of a list, that glides to another row as another
+// document is shown. When rows come or go it stays with its own, however that one gets to its new place.
+function Fill(p: { id: string; at: () => number; pitch: number; top: number; class: string; rows: () => number }) {
+  let tile: ViewRef | undefined, doc = untracked(w.active), was = untracked(p.at), many = untracked(p.rows)
+  effect(() => { const now = w.active(), at = p.at(), rows = p.rows()
+    if (now !== doc && at >= 0 && was >= 0 && rows === many) tile?.animateLayout(glideTo); doc = now; was = at; many = rows })
+  return <View testID={p.id} ref={node => { tile = node }} class={`absolute inset-x-0 rounded-lg bg-sidebar-accent
+    ${p.at() < 0 ? 'opacity-0' : ''} ${p.class}`}
+    style={{ top: p.top + Math.max(0, p.at()) * p.pitch, pointerEvents: 'none' }} />
+}
 // The documents open in the window that the folder's tree has no row for, or all of them without a folder. Their dots
 // and icons stand in line with those of the tree's first level.
-function Documents() {
-  let opener: ViewRef | undefined
-  const shown = w.others
+function Documents(p: { below: () => ViewRef | undefined }) {
+  let opener: ViewRef | undefined, list: ViewRef | undefined
+  const shown = w.others; let many = untracked(() => shown().length)
+  // One that is closed leaves its place to what is below it, which closes up: its rows, and the files.
+  effect(() => { const now = shown().length
+    if (now < many) (now ? list : p.below())?.animateLayout(steady); many = now })
   const menu = (doc: Doc, at: { x: number; y: number }) => {
     if (doc.path()) w.showMenu({ kind: 'file', at, target: { path: doc.path(), directory: false } }) }
   return <If when={shown().length}>
-    <View testID="open-docs" class="gap-0.5 px-2 pb-1.5">
+    <View testID="open-docs" ref={node => { list = node }} class="gap-0.5 px-2 pb-1.5">
       <View class="h-7 flex-row items-center pl-2">
         <Text class="flex-1 text-[11px] font-medium text-muted-foreground">{w.folder() ?
           t('其他已打开的', 'Also Open') : t('已打开文稿', 'Open Documents')}</Text>
@@ -267,13 +280,16 @@ function Documents() {
             onPress={() => w.showMenu({ kind: 'open', at: opener! })} />
         </If>
       </View>
+      <View class="-mb-0.5 h-0">
+        <Fill id="open-docs-fill" at={() => shown().indexOf(w.active())} rows={() => shown().length} pitch={32} top={0}
+          class="h-[30px]" /></View>
       <Each of={shown()}>{(doc, i) => { const live = () => doc() === w.active()
         return <View testID={`doc-${i()}`} role="button" accessibilityLabel={doc().title()}
           accessibilityState={{ selected: live() }} accessibilityDescription={told(standing(doc()))}
           onPress={() => w.activate(doc())} onContextMenu={e => menu(doc(), e.pagePosition)}
           tooltip={doc().path() ? tip(doc().path()) : undefined}
           class={`group relative h-[30px] cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-1.5 pr-0.5
-            ${live() ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
+            ${live() ? '' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
           {/* A draft has no path to tell, and its dot says that it is not saved. */}
           <View class="size-3 items-center justify-center"><Dot level={standing(doc())} id={`doc-dot-${i()}`} /></View>
           <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
@@ -321,21 +337,22 @@ function Files() {
   // An entry is dragged onto a folder, onto anything in it, or beside the rows, which is the top of the tree. What
   // would take it is lit: the folder's row and what it shows, or the whole tree.
   const carry = createCarry(); cleanup(() => carry.stop())
+  const away = (path: string) => !!carry.from() && under(path, carry.from())
   const lit = computed(() => { const dir = carry.into(), rows: string[] = []
     const walk = (items: TreeItem[]) => { for (const { id, children } of items) {
       if (id !== dir && under(id, dir)) rows.push(id); if (children && w.expanded().includes(id)) walk(children) } }
     if (dir && dir !== w.folder()) walk(w.tree()); return rows })
   const has = (items: TreeItem[], id: string): boolean => items.some(i => i.id === id || has(i.children ?? [], id))
   const entryOf = (id: string | null) => [...w.folders().values()].flat().find(e => e.path === id)
-  let more: ViewRef | undefined, tree: TreeRef | undefined; effect(() => { const id = w.revealed()
+  let more: ViewRef | undefined, tree: TreeRef | undefined, area: ViewRef | undefined; effect(() => { const id = w.revealed()
     if (id && ready() && has(w.tree(), id)) { tree?.revealItem(id); w.revealed.set('') } })
   // With no folder open the sidebar holds the open documents alone: the one way to a folder is the button at
   // their head, whose menu also has the folders opened before.
   const empty = <View class="flex-1" />
   return <View class="flex-1">
-    <Documents />
+    <Documents below={() => area} />
     <If when={w.folder()} else={empty}>
-      <View testID="files" class="flex-1" {...carry.takes(w.folder)} onContextMenu={e => {
+      <View testID="files" ref={node => { area = node }} class="flex-1" {...carry.takes(w.folder)} onContextMenu={e => {
         const picked = e.pointerType === null ? entryOf(w.chosen()) : undefined
         w.showMenu({ kind: 'file', at: e.pagePosition,
           target: picked ? { path: picked.path, directory: picked.directory } : root() }) }}>
@@ -360,7 +377,10 @@ function Files() {
             flex-row items-center gap-1.5 rounded-lg border border-border bg-popover pl-2 pr-3 shadow-lg">
             <RowIcon path={held().path} folder={held().directory} />
             <Text class="shrink text-[13px] text-foreground line-clamp-1">{nameOf(held().path)}</Text></View>}</If>}>
-          <Tree testID="tree" ref={node => { tree = node }} items={w.tree()}
+          <Tree testID="tree" ref={node => { tree = node }} items={w.tree()} header={<View class="-mb-0.5 h-0">
+            <Fill id="tree-fill" at={() => w.treeRows().indexOf(w.active().path())} rows={() => w.treeRows().length}
+              pitch={30} top={1} class={`h-7 ${away(w.active().path()) ? 'group-data-dragging/tree:opacity-[.38]' : ''}`} />
+          </View>}
             onLayout={e => { span.set(e.bounds.size.width); ready.set(true) }} selected={w.chosen()}
             onSelectedChange={({ selected }) => w.chosen.set(selected)}
             expanded={w.expanded()} onExpandedChange={e => w.expand(e.expanded)} accessibilityLabel={t('文件', 'Files')}
@@ -373,7 +393,7 @@ function Files() {
             renderItem={e => { if (e.id.endsWith('\0naming')) return <NameRow depth={e.depth}
                 width={Math.max(0, span() - 16)} />
               const target = { path: e.id, directory: e.folder }, dir = homeOf(e.id, e.folder), { from, into } = carry
-              const taking = () => e.folder && into() === e.id, away = () => !!from() && under(e.id, from())
+              const taking = () => e.folder && into() === e.id
               let more: ViewRef | undefined
               const menu = (at: ViewRef | { x: number; y: number }) => { if (e.disabled) return
                 w.chosen.set(e.id); w.showMenu({ kind: 'file', at, target }) }
@@ -386,8 +406,8 @@ function Files() {
               return <View testID={'file-' + e.label} accessibilityState={{ selected: live() }} focusable={false}
                 accessibilityDescription={told(level(), e.folder)}
                 class={`relative h-7 flex-row items-center gap-1.5 rounded-lg ${taking() ?
-                  'bg-primary/10 ring-[1.5px] ring-inset ring-primary/70' : live() ? 'bg-sidebar-accent' : from() ? '' :
-                  'group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45'} ${away() ?
+                  'bg-primary/10 ring-[1.5px] ring-inset ring-primary/70' : live() || from() ? '' :
+                  'group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45'} ${away(e.id) ?
                   'group-data-dragging/tree:opacity-[.38]' : ''}`} onPress={pick}
                 style={{ paddingLeft: 6 + e.depth * 14, width: Math.max(0, span() - 16) }}
                 onMouseEnter={() => carry.hover(e.disabled ? undefined : target)} onMouseLeave={() => carry.hover()}

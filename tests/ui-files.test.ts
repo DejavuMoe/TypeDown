@@ -673,6 +673,52 @@ test('one dot tells which notes are open and how each stands, on a shut folder t
       false])
   }), 40000)
 
+test('one fill stands on the row of the document in the window, in the tree or in the list, and goes along with it', () =>
+  inFolder({ '甲/一.md': '# 一', '乙.md': '# 乙', '丙.md': '# 丙', '丁.md': '# 丁' }, async root => {
+    const app = await launch(), titled = (name: string) => app.waitUntil(() => app.accessibility('id:doc-title')?.label === name)
+    const seen = (id: string) => app.shows('id:' + id) && app.viewStyle('id:' + id)?.opacity !== 0
+    // Where a row is and where the fill is, which is only drawn under the row it stands on.
+    const on = (fill: string, row: string) => app.waitUntil(() => { if (!seen(fill) || !app.shows('id:' + row)) return false
+      const a = box(app, fill), b = box(app, row)
+      return Math.abs(a.y - b.y) < 0.6 && Math.abs(a.height - b.height) < 0.6 && Math.abs(a.x - b.x) < 0.6 })
+    await openPath(app, root)
+    await app.waitFor('id:file-丁.md')
+    for (const name of ['乙.md', '丁.md', '丙.md']) {
+      await app.press('id:file-' + name); await titled(name); await on('tree-fill', 'file-' + name)
+      expect(app.accessibility('id:file-' + name)?.selected).toBe(true)
+    }
+    // A folder that opens above it moves the row, and the fill with it. In a folder that is shut there is no row to fill.
+    await app.press('id:file-甲')
+    await app.waitFor('id:file-一.md')
+    await on('tree-fill', 'file-丙.md')
+    await app.press('id:file-一.md')
+    await titled('一.md')
+    await on('tree-fill', 'file-一.md')
+    await app.press('id:file-甲')
+    await app.waitFor('id:file-一.md', { state: 'gone' })
+    await app.waitUntil(() => !seen('tree-fill'))
+    // Notes the tree has no row for are listed above it, with a fill of their own.
+    for (const text of ['one', 'two', 'three']) { await app.keyboard.press('mod+n'); await app.type('id:rich', text) }
+    await on('open-docs-fill', 'doc-2')
+    expect(seen('tree-fill')).toBe(false)
+    await app.press('id:doc-1')
+    await on('open-docs-fill', 'doc-1')
+    // One that is closed above it leaves the fill with its own note, and the rows stand as close as they stood.
+    const step = box(app, 'doc-1').y - box(app, 'doc-0').y, tree = box(app, 'files').y
+    await app.hover('id:doc-0')
+    await app.press('id:doc-close-0')
+    await app.waitFor('id:confirm-discard')
+    await app.press('id:confirm-discard')
+    await app.waitFor('id:doc-2', { state: 'gone' })
+    await on('open-docs-fill', 'doc-0')
+    await app.waitUntil(() => Math.abs(tree - step - box(app, 'files').y) < 0.6)
+    expect(app.accessibility('id:doc-0')?.selected).toBe(true)
+    await app.press('id:file-丁.md')
+    await titled('丁.md')
+    await on('tree-fill', 'file-丁.md')
+    expect(seen('open-docs-fill')).toBe(false)
+  }), 40000)
+
 test('the tree scrolls to a note that Ctrl+Tab or Quick Open brings up, and opens no folder for it', () => inFolder(
   Object.fromEntries([...Array.from({ length: 60 }, (_, i) => [`${String(i).padStart(2, '0')}.md`, '# x']),
     ['夹/里.md', '# x']]), async root => {

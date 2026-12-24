@@ -519,6 +519,12 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       ...list.length < 1000 ? [] : [{ id: dir + '\0', label: more, disabled: true }]]
     made.set(dir, { list, kids, key, rows }); return rows
   }; const tree = () => folder() ? items(folder()) : []
+  // The paths of its rows from top to bottom, as they stand with these folders open.
+  function rowsWith(open: string[]) { const rows: string[] = [], opened = new Set(open)
+    const walk = (list: TreeItem[]) => { for (const { id, children } of list) { rows.push(id)
+      if (children && opened.has(id)) walk(children) } }
+    walk(tree()); return rows
+  }; const treeRows = computed(() => rowsWith(expanded()))
   // Whether the tree has a row for a file, be the folders above it open or shut. A folder that was listed says what is
   // in it; what lies in one that was not is told by its name.
   function inTree(path: string) { const root = folder(), way: string[] = []; if (!root || !under(path, root)) return false
@@ -1090,7 +1096,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     v.ref?.scrollToPosition(pos, { block: 'center', animated: true }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, focus, reading, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
-    tree, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog, problem, menuState, versions, comparison,
+    tree, treeRows, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog, problem, menuState, versions, comparison,
     ready, finder, placing, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,
     back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
