@@ -16,7 +16,7 @@
 ## Why TypeDown
 
 - **Pure native.** Windows, macOS and Linux draw the editor with system controls. No WebView, no DOM, no browser engine, no local server.
-- **Small.** The Windows `TypeDown.exe` is 31.4 MB (29.9 MiB); the portable ZIP is 12.8 MB.
+- **Small.** The Windows `TypeDown.exe` is 31.4 MB (29.9 MiB); the portable ZIP is 12.9 MB.
 - **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.175 ms at P50 and 0.274 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
 - **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. Press `Ctrl+/` (`⌘/`) to switch between the document and its Markdown source and keep typing where you left off.
 - **Lossless Markdown.** What you did not edit is written back byte for byte: BOM, line endings, trailing whitespace, fences, lists, tables. Syntax it cannot parse losslessly stays as editable source.
@@ -81,18 +81,18 @@ macOS and Linux builds come from CI. The Windows build is the one tested by hand
 
 ## Architecture and performance snapshot
 
-Numbers are for `v0.1.23`, release-mode benchmarks on a Windows 11 workstation, median of nine runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
+Numbers are for `v0.1.26`, release-mode benchmarks on a Windows 11 workstation, median of nine runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
 
 | Measure | Result |
 | --- | --- |
-| `TypeDown.exe` (Windows) | 31,355,904 bytes; `TypeDown.zip` 12.8 MB |
-| Typing in a 100k-word document | P50 0.175 ms, P95 0.274 ms |
-| Parse that document | 154 ms |
-| Rebuild index, find, jump | 18 ms, 39 ms, 2.1 ms |
-| Search a folder of 400 notes | 296 ms |
-| Typing inside a highlighted code block | P50 0.268 ms, P95 0.697 ms |
-| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.25 ms, P95 0.61 ms; typing in an open run P50 0.08 ms, P95 0.11 ms |
-| Tests | 396 headless, 75 native UI, 4 benchmarks |
+| `TypeDown.exe` (Windows) | 31,355,904 bytes; `TypeDown.zip` 12.9 MB |
+| Typing in a 100k-word document | P50 0.178 ms, P95 0.306 ms |
+| Parse that document | 146 ms |
+| Rebuild index, find, jump | 18 ms, 36 ms, 2.0 ms |
+| Search a folder of 400 notes | 254 ms |
+| Typing inside a highlighted code block | P50 0.274 ms, P95 0.439 ms |
+| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.26 ms, P95 0.52 ms; typing in an open run P50 0.09 ms, P95 0.11 ms |
+| Tests | 426 headless, 81 native UI, 5 benchmarks |
 
 How it stays small and quiet:
 
