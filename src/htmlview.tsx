@@ -1,6 +1,6 @@
 import { Image, Text, View, cleanup, computed, signal, type InputRef, type JSX } from 'nsh'
 import { Input, type RichNodeViewProps } from 'nsh/base'
-import { monoFont, prefs, t } from './commands'; import { pageHooks, useLiveSource } from './diagram'
+import { monoFont, prefs, t } from './commands'; import { cardLook, pageHooks, useLiveSource } from './diagram'
 import { htmlText, inlineTags, isElement, parseHtml, type HElement, type HNode } from './html'
 import { alive } from './live'; import { knownSize, rememberSize, type Natural } from './picture'
 // A block of HTML drawn as a reader of the file on the web would see it, with native views: paragraphs keep their
@@ -200,10 +200,10 @@ export function HtmlCard(props: RichNodeViewProps, place: (src: string) => strin
   }
   return <View testID="html-card" onLayout={e => room.set(e.bounds.size.width)}
     class={`my-1.5 rounded-lg border transition duration-150
-      motion-reduce:transition-none ${live.open() ? 'border-border/60 bg-muted/35' :
-      props.selected ? 'border-border/60 bg-muted/25' : 'border-transparent hover:bg-muted/25'}`}>
-    <If when={live.open()} else={<View testID="html-view" role="button" accessibilityLabel="HTML"
-      accessibilityHint={t('编辑 HTML', 'Edit HTML')} onPress={open} class="cursor-pointer px-1 py-1">
+      motion-reduce:transition-none ${cardLook(live.open(), props.selected)}`}>
+    <If when={live.open()} else={<View testID="html-view" role={pageHooks.reading() ? undefined : 'button'}
+      accessibilityLabel="HTML" accessibilityHint={pageHooks.reading() ? undefined : t('编辑 HTML', 'Edit HTML')}
+      onPress={open} class={'px-1 py-1' + (pageHooks.reading() ? '' : ' cursor-pointer')}>
       <HtmlView source={live.value} place={place} room={() => room() - 10} pressed={pressed} />
     </View>}><Editing /></If>
   </View>

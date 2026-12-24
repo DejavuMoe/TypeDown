@@ -113,7 +113,7 @@ function spansOf(nodes: Node[], pressed: () => void, bare: () => void) {
       ${on('strike') ? 'line-through' : ''} ${href ? 'text-primary underline' : ''}
       ${on('code') ? 'rounded bg-muted' : ''}`} style={on('code') ? { fontFamily: mono, fontSize: '0.9em' } : undefined}
       role={href ? 'link' : undefined} accessibilityLabel={href ? n.text : undefined}
-      onPress={href ? e => { if (!follows(e.modifiers)) return bare()
+      onPress={href ? e => { if (!pageHooks.reading() && !follows(e.modifiers)) return bare()
         pressed(); pageHooks.openLink(href) } : undefined}>{n.text}</Text> })
 }
 // A note: its label, its text in smaller type, and an arrow back to where it is referred to. A press on the text
@@ -143,13 +143,14 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
     <Text testID="note-label" class="tabular-nums text-muted-foreground" style={{ fontSize: small(),
       lineHeight: lead(), minWidth: Math.round(small() * 1.1) }}>{label()}.</Text>
     <View class="flex-1 gap-1">
-      <If when={live.open()} else={<Text testID="note-text" role="button"
-        accessibilityHint={t('编辑脚注', 'Edit note')}
+      <If when={live.open()} else={<Text testID="note-text" role={pageHooks.reading() ? undefined : 'button'}
+        accessibilityHint={pageHooks.reading() ? undefined : t('编辑脚注', 'Edit note')}
         onPress={() => setTimeout(() => { if (!linked) live.begin() }, 0)}
-        class="cursor-text text-foreground/85" style={{ fontFamily: bodyFont(), fontSize: small(),
+        class={`text-foreground/85 ${pageHooks.reading() ? '' : 'cursor-text'}`} style={{ fontFamily: bodyFont(), fontSize: small(),
           lineHeight: lead() }}>
         <If when={live.value().trim()} else={<Text class="text-muted-foreground">
-          {t('空脚注，点按填写', 'Empty note: press to write it')}</Text>}>
+          {pageHooks.reading() ? t('（空脚注）', '(empty note)') :
+            t('空脚注，点按填写', 'Empty note: press to write it')}</Text>}>
           {spansOf(noteContent(live.value()), () => { linked = true; setTimeout(() => { linked = false }, 60) },
             () => live.begin())}
         </If></Text>}>
@@ -183,7 +184,8 @@ export function FrontMatter(props: RichNodeViewProps): JSX.Element {
   effect(() => { if (live.open()) setTimeout(() => { if (live.open()) input?.focus() }, 0) })
   return <View testID="frontmatter" class={`my-1.5 rounded-lg px-3 py-2 transition duration-150
     motion-reduce:transition-none ${live.open() || props.selected ? 'bg-muted/70' : 'bg-muted/45'}`}>
-    <Input testID="frontmatter-input" ref={ref => { input = ref }} multiline scrollbar={false} autoCorrect={false}
+    <Input testID="frontmatter-input" readonly={pageHooks.reading()} ref={ref => { input = ref }} multiline
+      scrollbar={false} autoCorrect={false}
       autoCapitalize="none" value={live.open() ? live.draft() : body()}
       accessibilityLabel={t('文稿元数据', 'Document metadata')} placeholder={format() === 'toml' ? 'title = ""' : 'title: '}
       onFocus={() => { pressed = !live.open(); live.begin() }} onChange={e => { live.begin(); live.draft.set(e.value) }}

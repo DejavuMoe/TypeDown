@@ -210,7 +210,8 @@ export const editorKey = (editor?: Editor | null) => editor ? keys.get(editor) ?
 export const keyOf = (props: RichNodeViewProps) => String((props.extension.options as { doc?: unknown })?.doc ?? '')
 // What a node view asks of the page it is on: to glide to a place of its document, to follow a link. The
 // workspace answers; until it does, nothing happens.
-export const pageHooks = { jump: (_key: string, _pos: number, _select?: boolean) => {},
+// It also tells whether the page is only read, and nothing on it opens to be written.
+export const pageHooks = { reading: () => false, jump: (_key: string, _pos: number, _select?: boolean) => {},
   openLink: (_href: string) => {}, toHeading: (_key: string, _index: number) => {},
   headings: (_key: string): { level: number; title: string; pos: number }[] => [] }
 // What is typed in an open card goes into the document a moment later. A snapshot (saving, switching to the
@@ -281,7 +282,7 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
   effect(() => { const now = value(), old = known; known = now
     if (now !== old) untracked(() => {
       if (open() && clean(draft()) === clean(toDraft(old))) draft.set(toDraft(now)) }) })
-  function begin() { if (open()) return; draft.set(toDraft(value())); caret = 0; opened = Date.now(); open.set(true) }
+  function begin() { if (open() || pageHooks.reading()) return; draft.set(toDraft(value())); caret = 0; opened = Date.now(); open.set(true) }
   function done(exit?: Exit) { if (!open()) return
     const pos = !unmounted && alive(props.editor) ? props.getPos() : null
     const gone = pos != null && !clean(draft()) && !o.keepEmpty
@@ -293,6 +294,7 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
     else done() }
   let was = props.selected
   effect(() => { const now = props.selected; if (now && !was && !untracked(open)) begin(); was = now })
+  effect(() => { if (pageHooks.reading()) untracked(() => done()) })
   holdDraft(keyOf(props), keep); holdKeys(open)
   // Bound while the source shows: the keys that close it, and the arrows that leave it from its edges.
   function bindKeys() { const options = { scope: 'app' as const, when: 'always' as const, overFocused: true }
@@ -324,6 +326,10 @@ function Figure(p: { picture: Picture; room: number; id: string; dim?: boolean }
         height: (p.picture as { height: number }).height * scale(), opacity: p.dim ? 0.45 : 1 }} />
   </If>
 }
+// A card that can be opened answers the pointer and wears an edge while it is chosen. One that is only read does neither.
+export const cardLook = (open: boolean, selected: boolean) => open ? 'border-border/60 bg-muted/35' :
+  pageHooks.reading() ? 'border-transparent' : selected ? 'border-border/60 bg-muted/25' :
+  'border-transparent hover:bg-muted/25'
 // A diagram or a display formula as a quiet figure of the page. Pressing it, or reaching it with the arrows,
 // opens its source in place with a preview that follows the typing.
 function SourceCard(props: RichNodeViewProps, card: Card) {
@@ -364,13 +370,12 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
   }
   return <View testID={card.id + '-card'} onLayout={e => room.set(e.bounds.size.width)}
     class={`group my-2.5 rounded-lg border transition duration-150
-      motion-reduce:transition-none ${live.open() ? 'border-border/60 bg-muted/35' :
-      props.selected ? 'border-border/60 bg-muted/25' : 'border-transparent hover:bg-muted/25'}`}>
+      motion-reduce:transition-none ${cardLook(live.open(), props.selected)}`}>
     <If when={live.open()} else={<View>
-      <View testID={card.id + '-view'} role="button"
+      <View testID={card.id + '-view'} role={pageHooks.reading() ? 'image' : 'button'}
         accessibilityLabel={shown().ok ? (shown() as { label: string }).label : card.title()}
-        accessibilityHint={t('编辑源码', 'Edit source')} onPress={live.begin}
-        class={`min-h-[44px] cursor-pointer items-center justify-center px-4
+        accessibilityHint={pageHooks.reading() ? undefined : t('编辑源码', 'Edit source')} onPress={live.begin}
+        class={`min-h-[44px] ${pageHooks.reading() ? '' : 'cursor-pointer'} items-center justify-center px-4
           ${card.id === 'math' ? 'py-2' : 'py-4'}`}>
         <If when={shown().ok} else={<If when={!waiting()} else={<Text testID={card.id + '-waiting'}
           class="text-xs text-muted-foreground">{(shown() as { error: string }).error}</Text>}>
@@ -396,8 +401,9 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
   const tex = live.value, dark = look, size = () => prefs().fontSize
   const shown = computed(() => formula(tex(), false, dark(), size())); let input: InputRef | undefined
   const preview = computed(() => formula(live.draft(), false, dark(), size()))
-  const chip = <View testID="math-inline" role="button" accessibilityLabel={tex() || t('公式', 'Formula')}
-    class={`cursor-text rounded ${props.selected || live.open() ? 'bg-primary/15' : ''}`}
+  const chip = <View testID="math-inline" role={pageHooks.reading() ? 'image' : 'button'}
+    accessibilityLabel={tex() || t('公式', 'Formula')}
+    class={`rounded ${pageHooks.reading() ? '' : 'cursor-text'} ${props.selected || live.open() ? 'bg-primary/15' : ''}`}
     style={{ marginBottom: shown().ok ? -((shown() as { height: number }).height -
       (shown() as { baseline: number }).baseline) : 0 }}>
     <If when={shown().ok} else={<Text class="text-warning" style={{ fontFamily: mono, fontSize: size() - 2 }}>

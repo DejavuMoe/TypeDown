@@ -4,6 +4,7 @@ import alignRight from '../resources/lucide/align-right.svg'
 import arrowLeft from '../resources/lucide/arrow-left.svg'
 import arrowUp from '../resources/lucide/arrow-up.svg'
 import bold from '../resources/lucide/bold.svg'
+import book from '../resources/lucide/book-open.svg'
 import caseSensitive from '../resources/lucide/case-sensitive.svg'
 import check from '../resources/lucide/check.svg'
 import chevronRight from '../resources/lucide/chevron-right.svg'
@@ -58,7 +59,7 @@ import minimize from '../resources/lucide/minus.svg'
 import maximize from '../resources/lucide/square.svg'
 import restore from '../resources/lucide/squares-unite.svg'
 import x from '../resources/lucide/x.svg'
-export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, bulletList, caseSensitive, check,
+export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, book, bulletList, caseSensitive, check,
   chevronRight, code, codeBlock, copy, externalLink, fileText, folder, folderInput, folderOpen, folderPlus, heading1,
   heading2, heading3, highlight, imageOff, indent, info, italic, keyboard, lamp, link, maximize, menu, minimize, more,
   orderedList, palette, pencil, plus, quote, regex, reset, restore, rule, search, settings, sidebar, sigma, signature,

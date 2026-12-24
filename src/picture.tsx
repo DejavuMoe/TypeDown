@@ -1,7 +1,7 @@
 import { Clipboard, Image, Overlay, Text, View, cleanup, effect, keymap, signal, untracked, type ViewRef } from 'nsh'
 import { Input, Tooltip, setTextSelection, type RichNodeViewProps } from 'nsh/base'
 import { mono, pictureRoom, prefs, t } from './commands'; import { icons } from './icons'
-import { alive, holdKeys } from './live'
+import { pageHooks } from './diagram'; import { alive, holdKeys } from './live'
 // A picture of the page. Its box takes the picture's own proportions once the picture has loaded, up to the width
 // of the text, and keeps a quiet placeholder of the same width meanwhile. A remote picture is loaded only while
 // Preferences allow it; a blocked or failed one is a small badge that names its address. A press on either shows
@@ -42,7 +42,7 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
     const raw = String(markdownSrc ?? src ?? '')
     return `![${String(alt ?? '')}](${/[\s()]/.test(raw) ? `<${raw}>` : raw}` +
       (title ? ` "${String(title).replace(/"/g, '\\"')}"` : '') + ')' }
-  const begin = () => { if (!open()) { draft.set(spell()); open.set(true) } }
+  const begin = () => { if (!open() && !pageHooks.reading()) { draft.set(spell()); open.set(true) } }
   function done(back = false) { if (!open()) return; open.set(false); const text = draft().trim()
     if (!alive(props.editor)) return
     try { const pos = props.getPos()
@@ -53,7 +53,7 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
       if (back && pos != null) { props.editor.run(setTextSelection(text ? pos + 1 : pos)); props.editor.focus() }
     } catch { /* The picture is gone. */ } }
   effect(() => { const now = props.selected; if (now && !was && !untracked(open)) begin(); was = now })
-  holdKeys(open)
+  effect(() => { if (pageHooks.reading()) untracked(() => done()) }); holdKeys(open)
   function Source() { keymap.bind('escape', () => done(true), { scope: 'app', when: 'always', overFocused: true })
     return <Overlay anchor={anchor ?? null} placement="bottom" align="start" offset={6} margin={8}
       onCancel={() => done(true)} onPressOutside={() => done()}>
@@ -105,7 +105,7 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
         else if (!knownSize(at)) unsized.set(at) }, () => unsized.set(at)) }
     return <View testID={known ? 'picture' : 'picture-pending'} accessibilityLabel={label || nameOf(raw)}
       ref={node => { anchor = node }} onPress={begin} style={{ ...box, maxWidth: '100%' }}
-      class={`self-start cursor-pointer overflow-hidden rounded-md ${known ? '' : 'bg-muted/70'}`}>
+      class={`self-start ${pageHooks.reading() ? '' : 'cursor-pointer'} overflow-hidden rounded-md ${known ? '' : 'bg-muted/70'}`}>
       <If when={!!(w && h) || unsized() === at}>
         <Image src={at} accessibilityLabel={label} style={{ width: '100%', height: '100%', objectFit: 'contain' }}
           onLoad={e => { rememberSize(at, e.size); const r = rendered

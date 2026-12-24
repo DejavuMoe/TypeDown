@@ -86,11 +86,11 @@ export const settle = 'transition duration-150 motion-reduce:transition-none'
 // tile comes under the pointer. A `mode` of the page that is on wears the accent.
 export function Tool(p: { icon: IconName; label: string; id?: string; keys?: string; on?: boolean; class?: string
   text?: string; plain?: boolean; mode?: boolean; small?: boolean; mark?: boolean; view?: (node: ViewRef) => void
-  onPress: () => void }) {
-  return <View testID={p.id} ref={p.view} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
+  disabled?: boolean; onPress: () => void }) {
+  return <View testID={p.id} ref={p.view} disabled={p.disabled} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
     accessibilityState={p.on == null ? undefined : { pressed: p.on }} onPress={() => p.onPress()}
     class={`group cursor-pointer flex-row items-center justify-center gap-1.5
-      rounded-lg ${glide} active:scale-[0.95] ${ring}
+      rounded-lg ${glide} active:scale-[0.95] disabled:opacity-40 ${ring}
       ${p.small ? 'size-6' : p.text ? 'h-7 px-2' : 'h-7 w-7'}
       ${p.plain ? '' : p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
     <Image src={icons[p.icon]} class={`${p.small ? 'size-3.5' : 'size-4'} transition duration-[160ms]
@@ -107,10 +107,10 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
   </View>
 } // The tool of a command. One for a mode of the page gives the keys back to the page, so writing goes on.
 export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean; label?: string
-  plain?: boolean; mode?: boolean; mark?: boolean }) {
+  plain?: boolean; mode?: boolean; mark?: boolean; disabled?: boolean }) {
   const command = rowOf(p.id), name = () => p.label ?? t(command[2], command[3]).replace(/…$/, '')
   return <Tool icon={p.icon} id={'do-' + p.id} label={name()} keys={keysOf(command)[0]} on={p.on} plain={p.plain}
-    mode={p.mode} mark={p.mark} text={p.text ? name() : undefined} onPress={() => { run(w, p.id)
+    mode={p.mode} mark={p.mark} disabled={p.disabled} text={p.text ? name() : undefined} onPress={() => { run(w, p.id)
       if (p.mode) w.active().view().ref?.focus() }} />
 }; export function Action(p: { label: string; id?: string; primary?: boolean; danger?: boolean; class?: string
   disabled?: boolean; compact?: boolean; name?: string; onPress: () => void }) {
@@ -451,9 +451,10 @@ export function Sidebar() {
   // fields of both rows begin at the same edge in the column beside it.
   return <Rise id="find-bar" class={float + ' w-[460px] flex-row items-start gap-1'}>
     <View testID="toggle-replace" role="button" accessibilityLabel={t('替换', 'Replace')}
-      accessibilityState={{ expanded: f.replacing() }} tooltip={tip(t('替换', 'Replace'))}
+      disabled={w.reading()} accessibilityState={{ expanded: f.replacing() }} tooltip={tip(t('替换', 'Replace'))}
       onPress={() => f.replacing.update(on => !on)}
-      class={`h-7 w-6 cursor-pointer items-center justify-center rounded-md ${glide} hover:bg-accent ${ring}`}>
+      class={`h-7 w-6 cursor-pointer items-center justify-center rounded-md ${glide} hover:bg-accent disabled:opacity-40
+        ${ring}`}>
       <Image src={icons.chevronRight} class={`size-3.5 tint-muted-foreground transition duration-150
         motion-reduce:transition-none ${f.replacing() ? 'rotate-90' : ''}`} />
     </View>

@@ -1,6 +1,6 @@
 import { extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'; import { fileURLToPath } from 'url'
-import { Clipboard, Picker, Storage, batch, colorScheme, computed, openUrl, signal, windowSize, type Bounds, type Point,
+import { Clipboard, Picker, Storage, batch, colorScheme, computed, openUrl, signal, untracked, windowSize, type Bounds, type Point,
   type ViewRef } from 'nsh'
 import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink, setNodeAttribute,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
@@ -54,8 +54,11 @@ const PLACES = 64
 export type EditRole = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
 type Picture = { name: string; data: Uint8Array | string }; export type Mode = Rich | Source
 export type Tab = ReturnType<typeof createTab>; export type Workspace = ReturnType<typeof createWorkspace>
+// While a window turns to being read in only, what the cards of its page still hold is taken in before it is shut.
+let taking = false
 const owner = (view?: Mode) => view?.kind === 'rich' ? view : view?.previous
-const rich = (text: string, path: string): Rich => ({ kind: 'rich', doc: createDocument(text, path) })
+const rich = (text: string, path: string, locked?: () => boolean): Rich =>
+  ({ kind: 'rich', doc: createDocument(text, path, false, locked) })
 // An error of opening a file carries the file, which is named when the error is told.
 const unopened = (error: unknown, path: string) => Object.assign(error instanceof Error ? error :
   Error(String(error)), { unopened: path })
@@ -98,6 +101,8 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   const saving = signal(false), index = signal<DocumentIndex>(), outlineRow = signal(-1), gone = signal(false)
   // The name a draft was given in the title bar, before it has a file.
   const draftName = signal('')
+  // A draft begun while the window is only read in is there to be written, so it is left out of that.
+  const fresh = signal(!file), locked = () => prefs().reading && !fresh(), shut = () => !taking && untracked(locked)
   // `anchor` is the place a view that was just switched to opens on, in the middle of the page.
   const state = { id, serial: 0, offset: 0, position: 0, composing: false, closed: false, stamp, jumped: 0,
     reveal: undefined as number[] | undefined, anchor: undefined as number | undefined, saved: pending ?? null,
@@ -126,7 +131,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   // asked for its page before, and so does one the page refuses: it is never an empty page in its place.
   function show(source: string): Mode { if (plain()) return sourceOf(source)
     const weight = weigh(source); state.unfit = undefined
-    if (weight === 'light' || insisted && weight === 'heavy') try { return rich(source, path())
+    if (weight === 'light' || insisted && weight === 'heavy') try { return rich(source, path(), shut)
     } catch (e) { log('no page', named(path()), e); state.unfit = e } else state.unfit = weight
     return sourceOf(source)
   } function view() {
@@ -158,7 +163,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
         previousOffset: state.offset }, 0, middle == null ? undefined : mapCaret(index, text, middle, true))
     }; const previous = v.text === v.initial ? v.previous : undefined, source = previous ? '' : snapshot()
     if (weigh(source) === 'beyond') throw tooMuch()
-    const next = previous ?? rich(source, path()); insisted = true
+    const next = previous ?? rich(source, path(), shut); insisted = true
     const head = v.selections?.at(-1)?.head
     const pos = head ? (refresh().lineStarts?.[head.line] ?? 0) + head.column : state.position
     const same = previous && pos === v.start, index = same && v.middle == null ? undefined : buildIndex(next.doc.editor)
@@ -263,7 +268,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   }; function dispose() {
     state.closed = true; for (const timer of [indexing, state.autoTimer, state.recoveryTimer]) clearTimeout(timer)
     release(mode())
-  }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName,
+  }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName, fresh, locked,
     deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump, place, carryPlaces, comeBack,
     checkpoint, hibernate, takes, renew, shifted, asleep: () => asleep, plain, dispose })
 }; const paths = (value: unknown, most = 32): string[] =>
@@ -400,7 +405,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       for (const d of [...drafts].reverse()) {
         // A draft whose file is gone stays as an untitled one. No conflict is claimed with a file that is gone.
         const lost = !!d.path && !(await present([d.path])).length, named = !lost && !byPath(d.path)
-        const tab = createTab(d.source, named ? d.path : '', lost ? undefined : d.stamp, d.id); tab.saved = null
+        const tab = createTab(d.source, named ? d.path : '', lost ? undefined : d.stamp, d.id); tab.saved = null; tab.fresh.set(false)
         if (!tab.path() && d.name) tab.draftName.set(d.name)
         tab.dirty.set(true); tabs.update(list => [...list, tab]); if (tab.path()) await checkDisk(tab).catch(fail)
         if (lost) { orphans++; await tab.checkpoint().catch(fail) }
@@ -584,6 +589,19 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (path) await showFolder(normalize(path)); return !!path && !!folder() }
   // The files at the left and the outline at the right open and close on their own. Focus Mode puts both away;
   // a narrow window keeps the outline away until it is asked for, for as long as the window stays narrow.
+  // A window that is only read in shows nothing about writing, and no document in it changes. It starts by taking in what
+  // was typed last. In front of a draft begun since, which can be written in, the same press locks the draft as well.
+  const reading = () => active().locked(), centering = () => typewriter() && !reading()
+  function toggleReading() { const tab = active(); if (tab.composing) return
+    if (reading()) return configure({ reading: false })
+    const v = tab.view(); if (v.kind === 'rich') v.doc.rest()
+    slash.set(undefined); if (panel() === 'link') showPanel(null); finder.replacing.set(false)
+    // An open card closes as the mode begins, and what was typed in it still goes in.
+    taking = true
+    try { batch(() => { for (const one of prefs().reading ? [tab] : tabs()) one.fresh.set(false); configure({ reading: true }) }) }
+    finally { taking = false }
+  } // Something was tried that only writing can do: the switch of the mode lights up once, and says why.
+  const told = signal(0), tell = () => told.update(n => n + 1)
   const narrow = () => windowSize().width < NARROW, filesShown = () => prefs().showFiles && !focus()
   const outlineShown = () => !focus() && (narrow() ? peek() : prefs().showOutline)
   function toggleFiles() { const on = !filesShown(); focus.set(false); configure({ showFiles: on })
@@ -746,6 +764,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         throw Error(t('文档仍在修改，请稍后再退出。', 'A document changed during quit. Try again.')); await leave()
     } catch (e) { fail(e); Application.cancelQuitRequest()
     } finally { quitting = false } }; function edit(command: RichCommand) { const editor = active().editor()
+    if (reading()) return tell()
     if (editor && !active().composing && editor.run(command)) editor.focus()
   }; function paragraph() { const editor = active().editor(), found = editor?.findParentNode('paragraph') as {
       pos: number; depth: number; node: RichNodeJSON } | null
@@ -801,7 +820,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     await copy(bundle); notify(t(`已复制 AI 上下文：${files.length} 个文件，约 ${tokens} tokens${cut}`,
       `Copied AI context: ${files.length} ${files.length > 1 ? 'files' : 'file'}, ~${tokens} tokens${cut}`))
   } // The system's own edits from the menu TypeDown draws, in the document, which takes the focus back first.
-  function perform(role: EditRole) { const v = active().view(), own = { undo, redo, selectAll }[role as 'undo']
+  function perform(role: EditRole) { if (reading() && role !== 'copy' && role !== 'selectAll') return
+    const v = active().view(), own = { undo, redo, selectAll }[role as 'undo']
     v.ref?.focus(); if (v.kind === 'source') return v.ref?.run(role)
     if (own) v.doc.editor.run(own()); else setTimeout(() => system.perform(role), 40)
   } async function pastePlain() {
@@ -855,6 +875,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   } async function drop(uris: string[], files: Picture[] = []) {
     const paths = uris.map(uri => fileURLToPath(uri)), pictures = paths.filter(p =>
       pictureKinds.includes(extname(p).toLowerCase().slice(1))); await receive(paths)
+    if (reading()) return pictures.length || files.length ? tell() : undefined
     await image([...files, ...pictures.map(data => ({ name: '', data }))])
   } // A footnote takes the first free number: its reference goes in at the caret and its note at the end of the
   // page, open for its text. On a note, the command leads back to its first reference.
@@ -1027,10 +1048,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   // A heading of a document, by its place in the outline, glided to from wherever its name was pressed. What was
   // typed a moment ago has moved the headings after it, so they are read again first.
   function goHeading(tab: Tab, index: number) { leave(); const pos = tab.refresh().headings[index]?.pos
-    if (pos != null) tab.jump(pos, pos, true, typewriter() ? 'center' : 'start') }
+    if (pos != null) tab.jump(pos, pos, true, centering() ? 'center' : 'start') }
   const keyed = (key: string) => tabs().find(tab => { const v = tab.mode()
     return v?.kind === 'rich' && editorKey(v.doc.editor) === key })
-  Object.assign(pageHooks, { headings: (key: string) => keyed(key)?.index()?.headings ?? [],
+  Object.assign(pageHooks, { reading, headings: (key: string) => keyed(key)?.index()?.headings ?? [],
     toHeading(key: string, index: number) { const tab = active(); if (tab === keyed(key)) goHeading(tab, index) },
     jump(key: string, pos: number, select = true) {
     const tab = active(), v = tab.mode(); if (v?.kind !== 'rich' || editorKey(v.doc.editor) !== key) return
@@ -1038,7 +1059,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (select) return tab.jump(pos, pos, true, 'center')
     v.ref?.scrollToPosition(pos, { block: 'center', animated: true }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
-  return { active, tabs, focus, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
+  return { active, tabs, focus, reading, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
     tree, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog, problem, menuState, versions, comparison,
     ready, finder, placing, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,

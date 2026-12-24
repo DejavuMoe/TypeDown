@@ -1,11 +1,11 @@
 import { basename, extname } from 'path'
-import { Image, Scroll, Text, View, batch, cleanup, computed, effect,
+import { Image, Scroll, Text, View, batch, cleanup, computed, createMotion, effect,
   signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
 import { Editor, Input, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
 import { titleBar, windowState } from 'nsh/desktop'
-import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Run } from './analysis'
+import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Extent, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { moveColumns, shifts, there } from './columns'; import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, follows, headingFont, insertBlock, look, measured, mono, monoFont, prefs, run,
@@ -15,7 +15,8 @@ import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, bar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
-import { pagePlace, sourcePlace, type Place } from './place'; import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
+import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
+import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
 import { standing, w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
@@ -56,7 +57,7 @@ const textIn = (pane: number) => pane - 2 * insets(pane).paddingLeft
 // The page ends a little below its last line. Typewriter Mode gives it half a pane above and below, so the
 // line being written can stay in the middle from the first line to the last.
 const ends = (pane: Size) => { const middle = Math.round(pane.height / 2)
-  return w.typewriter() ? { paddingTop: Math.max(22, middle - prefs().fontSize), paddingBottom: middle } :
+  return w.centering() ? { paddingTop: Math.max(22, middle - prefs().fontSize), paddingBottom: middle } :
     { paddingTop: 22, paddingBottom: 72 } }
 function pageStyles(pane: Size): RichEditorStyles {
   const f = prefs().fontSize, ink = token('foreground'), quiet = token('muted-foreground'), rule = token('border')
@@ -64,7 +65,7 @@ function pageStyles(pane: Size): RichEditorStyles {
   // The ground of code in a line: the same shade as `soft`, as a thin ink, so a selection shows through it whole.
   const tint = ink.slice(0, 7) + '0C'
   const base = { fontSize: f, lineHeight: Math.round(f * lead), fontFamily: bodyFont() }
-  const dim = w.focus(), kami = look() === 'kami'
+  const dim = w.focus() && !w.reading(), kami = look() === 'kami'
   const code = monoFont(), fixed = { fontFamily: code, fontSize: f - 2, lineHeight: Math.round(f * 1.5) }
   const cell = { paddingHorizontal: 14, paddingVertical: 9, borderColor: rule }
   // Headings are set in the heading face (the body's unless Preferences say otherwise); Kami Editorial rules the
@@ -76,7 +77,8 @@ function pageStyles(pane: Size): RichEditorStyles {
   return {
     root: { ...base, color: dim ? ink.slice(0, 7) + '61' : ink, backgroundColor: token('background') },
     content: { ...insets(pane.width), ...ends(pane) },
-    caret: { backgroundColor: accent, width: 2 }, placeholder: { ...base, color: quiet },
+    // A page that is only read has no caret.
+    caret: { backgroundColor: accent, width: w.reading() ? 0 : 2 }, gapCursor: w.reading() ? { width: 0 } : {}, placeholder: { ...base, color: quiet },
     selection: { backgroundColor: accent.slice(0, 7) + '40' }, focusedNode: dim ? { color: ink } : {},
     bulletMarker: { color: quiet }, orderedMarker: { color: quiet },
     taskCheckbox: { width: f, height: f, alignSelf: 'flex-start', marginTop: Math.round(f * (lead - 1) / 2),
@@ -196,9 +198,10 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
   } // The block the caret is in wears its language at its foot, to be typed over; so does the block whose
   // language is being typed while the field has the focus.
   const typing = signal<Badge | undefined>()
-  const current = computed(() => { const head = caret(); if (head == null) return typing()
+  const current = computed(() => { const head = caret(); if (w.reading()) return
+    if (head == null) return typing()
     return badges().find(b => b.pos <= head && head <= b.end) ?? typing() })
-  const layer = <If when={!w.focus()}>
+  const layer = <If when={!w.focus() || w.reading()}>
     <Each of={badges()}>{(b, i) => <View class="flex-row justify-end pr-1.5"
       style={{ position: 'absolute', left: b().x, top: b().y + 4, width: b().width, pointerEvents: 'box-none' }}>
       <View testID={`code-badge-${i()}`} class="h-6 flex-row items-center rounded-lg opacity-45 transition duration-150
@@ -306,14 +309,15 @@ function useSlash(tab: Doc, view: Mode & { kind: 'rich' }) {
       </View>}</Each>
     </Scroll>
   </View>; return { menu, shown: () => !!w.slash() && list().length > 0 }
-} // The link under a press or the pointer, if any: its mark at the place pressed, or just after it.
+} // The link of the character under a press or the pointer, if any. The place told is the one nearest, on either side of
+// the character, and the start of the next line where a line ends.
 function linkAt(editor: Session, page: Point) { if (!alive(editor)) return
-  const pos = editor.posAtPageCoords(page); if (pos == null) return
-  for (const at of [pos, pos + 1]) try {
-    const { marks } = editor.resolve(at) as { marks?: { type: string; attrs?: { href?: unknown } }[] }
+  try { const near = editor.posAtPageCoords(page), box = near == null ? null : editor.pageCoordsAtPos(near) as Box | null
+    if (near == null || !box) return; const pos = page.x < box.x || page.y < box.y ? near - 1 : near
+    const { marks } = (editor.nodeAt(pos) ?? {}) as { marks?: { type: string; attrs?: { href?: unknown } }[] }
     const href = marks?.find(mark => mark.type === 'link')?.attrs?.href
-    if (typeof href === 'string' && href.trim()) return { href, pos: at }
-  } catch { /* Past the end of the document. */ }
+    if (typeof href === 'string' && href.trim()) return { href, pos }
+  } catch { /* Outside the document. */ }
 }; const hrefAt = (editor: Session, page: Point) => linkAt(editor, page)?.href
 // What the pointer over a link is told: where it goes, as the address, the path or the heading it names.
 function describeLink(href: string) { const url = href.trim()
@@ -340,7 +344,7 @@ function useTableBar(editor: Session, refocus: () => void) {
       <Image src={icons[p.icon]} class="size-3.5 tint-muted-foreground" />
       <If when={p.text}><Text class="text-[11px] text-muted-foreground">{p.text}</Text></If>
     </View>
-  const bar = <If when={box() && !w.focus()}>{() => <View class="flex-row justify-end"
+  const bar = <If when={box() && !w.focus() && !w.reading()}>{() => <View class="flex-row justify-end"
     style={{ position: 'absolute', left: box()!.x, top: box()!.y - 27, width: box()!.width,
       pointerEvents: 'box-none' }}>
     <View testID="table-bar" role="toolbar" accessibilityLabel={t('表格', 'Table')}
@@ -370,7 +374,7 @@ function useLevel(editor: Session, pane: () => Size) {
     const old = mark(); on.set(!!next)
     if (next && (next.level !== old.level || next.y !== old.y || next.height !== old.height)) mark.set(next) }
   const edge = () => insets(pane().width).paddingLeft, slim = () => edge() < 48
-  const label = <If when={mark().level && !w.focus()}><View testID="heading-level" accessibilityElementsHidden
+  const label = <If when={mark().level && !w.focus() && !w.reading()}><View testID="heading-level" accessibilityElementsHidden
     class={`items-end justify-center transition duration-[130ms] motion-reduce:transition-none ${on() ? 'opacity-100' : 'opacity-0'}`}
     style={{ position: 'absolute', left: 0, top: mark().y, width: edge() - (slim() ? 5 : 9), height: mark().height,
       pointerEvents: 'none' }}>
@@ -422,7 +426,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   let calm = true, held = false, wrote = 0, range = ''
   // The first scroll a view reports puts it where it opens: at the match it was opened for, on the text the other
   // view showed in its middle, or where it was left, never past the end of the text.
-  function scrolled(y: number, content: number, height: number) {
+  function scrolled(y: number, content: number, height: number) { spot = { top: y, content, height }
     const [from, to] = tab.reveal ?? [], anchor = view.kind === 'rich' ? tab.anchor : undefined
     tab.reveal = undefined; if (view.kind === 'rich') tab.anchor = undefined
     if (from != null && view.ref) tab.jump(from, to, false, 'center')
@@ -441,10 +445,14 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // The outline follows what is read: the section at the top of the view, or near its foot once the text ends
   // there. A scroll the caret made, by typing or moving it, leaves the outline on the caret's section.
   const reading = (pos: number | null | undefined) => { if (pos != null && Date.now() - moved > 400) tab.follow(pos) }
+  // The keys of a page that is only read, while it has the keyboard.
+  const keyed = signal(false); let spot: Extent | undefined
+  const reads = (place: Place) => readerKeys({ on: () => w.reading() && keyed() && !w.held(), ref: () => view.ref,
+    seen: () => spot, before: () => { cancelReach(); place.free() }, told: w.tell })
   // The line being read stays where it is when the text gets another width.
   const keepsPlace = (place: Place) => { let wide = untracked(() => textIn(p.pane().width))
-    effect(() => { const now = textIn(p.pane().width); if (now !== wide) { wide = now; untracked(place.hold) } }) }
-  if (view.kind === 'source') { const place = sourcePlace(view); keepsPlace(place)
+    effect(() => { const now = textIn(p.pane().width); if (now !== wide) { wide = now; untracked(() => place.hold()) } }) }
+  if (view.kind === 'source') { const place = sourcePlace(view); keepsPlace(place); reads(place)
     // Where the text in the middle of the source view starts, for the page to open on, or the start of all while the
     // first line shows, and the section read.
     const middle = async () => { const range = await view.ref?.visibleRange(), starts = tab.index()?.lineStarts
@@ -462,13 +470,15 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     cleanup(() => clearTimeout(redraw))
     return <View class="flex-1 bg-background" onAuxClick={aside} onWheel={place.free}>
       <Editor testID="source" autoFocus={!w.held()} decorations={drawn()}
-        accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text}
+        accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text} readOnly={w.reading()}
         language={plain ? basename(tab.path()) : undefined} lineNumbers={plain} folding={false} softWrap
         autoClose={false} tabSize={2} activeLine={false} indentGuides={false}
         fontFamily={plain ? monoFont() : bodyFont()} fontSize={size()}
         lineHeight={Math.round(prefs().fontSize * (plain ? 1.5 : prefs().lineHeight))}
-        styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 72 } }}
+        styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 72 },
+          ...(w.reading() ? { caret: { width: 0 } } : {}) }}
         scrollBeyondLastLine={false} search={f.visible() ? f.search() : undefined}
+        onFocus={() => keyed.set(true)} onBlur={() => keyed.set(false)}
         onSearchChange={e => f.report(e.result)} class="flex-1" onScroll={e => {
           scrolled(e.offset.y, e.contentSize.height, e.size.height); place.settle(); clearTimeout(wait)
           wait = setTimeout(() => { place.rest?.(); w.invoke(middle) }, 90) }} ref={ref => {
@@ -492,12 +502,13 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       if (gone || !alive(editor) || tab.composing || tab.closed || view !== tab.view() || w.active() !== tab) return
       // The Markdown of the styled text the caret is in shows there, and goes when the caret leaves or the
       // finder marks its matches. It takes room in the line, so nothing comes or goes under a mouse that selects.
-      if (calm && !held) syntax.sync(!f.visible())
+      if (calm && !held) syntax.sync(!f.visible() && !w.reading())
       const { head, anchor } = editor.selection; caret.set(head ?? undefined); if (!held) placeOver()
       // A jump from the outline glides to its heading. Centering the caret waits until it has landed.
-      if (w.typewriter() && !gliding() && !f.visible() && head != null && head === anchor)
+      if (w.centering() && !parked && !gliding() && !f.visible() && head != null && head === anchor)
         view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
-  }; const syntax = view.doc.syntax; let written = false, quietly = false, stood = editor.selection.head
+  } // The caret is not brought to the middle where reading ends, until it is moved.
+  let parked = false; const syntax = view.doc.syntax; let written = false, quietly = false, stood = editor.selection.head
   // The tools of a selection come once it rests, and go as it changes: they never run after the pointer.
   function rest(after: number) { clearTimeout(resting); resting = setTimeout(() => { held = false; inspect()
     if (gone || !alive(editor) || !selected()) return
@@ -534,7 +545,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // heading it is in, and where the link under the pointer goes.
   const layer = [code.layer, table.bar, level.label, links.tip]
   const hover = links.hover
-  const quiet = () => !f.visible() && !w.panel() && !w.menuState() && !w.settings()
+  const quiet = () => !w.reading() && !f.visible() && !w.panel() && !w.menuState() && !w.settings()
   // A sidebar opening or closing changes the width of the page without always changing its height: the code
   // blocks' buttons and the table bar are measured again once the text has settled into its new width.
   let settle: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settle))
@@ -545,14 +556,20 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   function takeKeys() {
     if (!gone && view === tab.view() && w.active() === tab && !w.held() && !typedIn()) view.ref?.focus()
   }
-  const place = pagePlace(editor, view); keepsPlace(place)
+  const place = pagePlace(editor, view); keepsPlace(place); reads(place)
+  // A page that is only read takes nothing in, and Typewriter Mode's room above and below it goes while it is read. What
+  // is on the screen stays where it is.
+  { let rolling = untracked(w.centering), locked = untracked(w.reading)
+    effect(() => { const now = w.reading(), rolls = w.centering(); if (alive(editor)) editor.setEditable(!now)
+      if (now !== locked) { if (rolls !== rolling) untracked(() => place.hold(true)); parked = rolls; inspect() }
+      locked = now; rolling = rolls }) }
   // A wheel or a touchpad over the page is the reader's own scroll: a jump on its way lets go at once, and its
   // later corrections do not pull the view back. The view around the editor only observes the wheel.
   return <View class="flex-1" onLayout={relayout} onWheel={() => { place.free(); cancelReach() }} onAuxClick={aside}>
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
-      accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={t('开始写作，或输入 / 插入块…',
-        'Start writing, or type / for blocks…')}
-      class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() ? 'shallowest' : undefined}
+      accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={w.reading() ? '' :
+        t('开始写作，或输入 / 插入块…', 'Start writing, or type / for blocks…')}
+      class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() && !w.reading() ? 'shallowest' : undefined}
       pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
       onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
       contentLayer={layer} onContentSizeChange={e => { code.measure(); placeOver()
@@ -565,9 +582,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
         </Rise>}>{slash.menu}</If>
       </If>} onLayout={() => setTimeout(takeKeys, 0)}
-      onFocus={() => { w.editing.set(true); inspect() }} onBlur={() => w.editing.set(false)}
+      onFocus={() => { w.editing.set(true); keyed.set(true); inspect() }}
+      onBlur={() => { w.editing.set(false); keyed.set(false) }}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
-        moved = Date.now(); select(selection); tab.select(selection.head); inspect(); told(selection)
+        parked = false; moved = Date.now(); select(selection); tab.select(selection.head); inspect(); told(selection)
         const went = selection.head !== stood && !quietly && !held && !!view.extent; stood = selection.head
         if (went) followCaret(editor, view.ref, () => view.extent)
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
@@ -579,17 +597,20 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           if (!gone && alive(editor) && !tab.closed && view === tab.view()) reading(editor.posAtCoords({ x: 0,
             y: at.top + (end ? at.height * 0.85 : Math.min(120, at.height * 0.3)) })) })
       }} onMouseUp={e => { if (e.button === 'left') hold(false)
-        // ⌘-click on the Mac, Ctrl-click elsewhere, follows the link under the pointer.
-        const href = e.button === 'left' && follows(e.modifiers) ? hrefAt(editor, e.pagePosition) : undefined
+        // ⌘-click on the Mac, Ctrl-click elsewhere, follows the link under the pointer, and so does any press on a page
+        // that is only read, unless it selects.
+        const href = e.button === 'left' && (follows(e.modifiers) || w.reading() && !selected()) ?
+          hrefAt(editor, e.pagePosition) : undefined
         if (href) w.invoke(() => w.openLink(href, e.pagePosition))
       }} onMouseMove={e => { hold(e.pressedButton === 'left')
         if (!held) links.move(e.pagePosition) }} onMouseLeave={() => links.leave()}
       onContextMenu={e => { if (!alive(editor)) return; const pos = editor.posAtPageCoords(e.pagePosition)
         if (pos == null) return
         // A right press in a table's cell puts the caret there and opens the table's menu.
+        if (w.reading()) return
         try { if (!editor.findParentNode('table', pos)) return; editor.run(setTextSelection(pos)) } catch { return }
         w.showMenu({ kind: 'table', at: e.pagePosition })
-      }} onTableMenu={({ bounds }) => w.showMenu({ kind: 'table', at: bounds })} />
+      }} onTableMenu={({ bounds }) => w.reading() || w.showMenu({ kind: 'table', at: bounds })} />
   </View>
 } // The document's name in the title bar, typed over in place: Return renames the file on disk, or names the
 // draft for its first save; Escape leaves it as it was, and so does a name that did not change.
@@ -622,12 +643,19 @@ const aloof = () => w.focus() ? 'opacity-0 hover:opacity-100 focus-within:opacit
 // At the lower left: the ways to see the page, each an icon that wears the accent while it is on, and Preferences.
 // It stays where it is as the files come and go.
 function Dock() {
+  // What only writing can do lights the book up once, also where the capsule is away.
+  const book = createMotion(), lit = signal(false); let timer: ReturnType<typeof setTimeout> | undefined
+  cleanup(() => clearTimeout(timer)); let heard = untracked(w.told)
+  effect(() => { const now = w.told(); if (now === heard) return; heard = now
+    lit.set(true); clearTimeout(timer); timer = setTimeout(() => lit.set(false), 900)
+    book.play({ keyframes: { scale: [1, 1.22, 1] } }, { duration: 600, easing: 'easeOut' }) })
   return <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost()}
     class={`absolute bottom-3 left-3 h-8 flex-row items-center rounded-full border border-foreground/12 bg-card/50
-      px-0.5 ${settle} ${aloof()}`}>
+      px-0.5 ${settle} ${lit() ? 'opacity-100' : aloof()}`}>
+    <View style={{ transform: book.transform }}><Do plain mode id="reading" icon="book" on={w.reading()} /></View>
     <Do plain mode id="source" icon="code" on={!w.active().editor()} />
     <Do plain mode id="focus" icon="lamp" on={w.focus()} />
-    <Do plain mode id="typewriter" icon="signature" on={w.typewriter()} />
+    <Do plain mode id="typewriter" icon="signature" on={w.centering()} disabled={w.reading()} />
     <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
       mark={updates.pending()} />
   </View>
