@@ -50,7 +50,12 @@ export type Toast = { text: string; warning: boolean; action?: { label: string; 
 export type Peek = { href: string; at?: Point }
 // Where the reader was before a jump: the caret, the text in the middle of the page and how long the document was.
 type Place = { tab: Tab; path: string; kind: Mode['kind']; from: number; to: number; seen: number; size: number }
-const PLACES = 64
+// Where a document was left: what the session keeps of a place, as numbers alone.
+type Left = Omit<Place, 'tab' | 'path'>
+const PLACES = 64, ARRIVES = 3000
+const leftAt = (value: unknown): Left | undefined => { if (!Array.isArray(value) || value.length !== 5 ||
+  !value.every(n => Number.isSafeInteger(n) && n >= 0)) return
+  const [from, to, seen, size, source] = value as number[]; return { kind: source ? 'source' : 'rich', from, to, seen, size } }
 export type EditRole = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
 type Picture = { name: string; data: Uint8Array | string }; export type Mode = Rich | Source
 export type Tab = ReturnType<typeof createTab>; export type Workspace = ReturnType<typeof createWorkspace>
@@ -106,6 +111,9 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   // `anchor` is the place a view that was just switched to opens on, in the middle of the page.
   const state = { id, serial: 0, offset: 0, position: 0, composing: false, closed: false, stamp, jumped: 0,
     reveal: undefined as number[] | undefined, anchor: undefined as number | undefined, saved: pending ?? null,
+    // Where the document was left, in this session or in the one before, and until when the page may still be on its
+    // way there: its caret then says whether the reader went on.
+    left: undefined as Left | undefined, sent: undefined as { to: number; until: number } | undefined,
     // Why the document opened in its source and not as a page, until the reader is told.
     unfit: undefined as unknown,
     // What the file was like when it was last looked at, and when a text another program took the place of was kept.
@@ -138,10 +146,13 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     if (pending === null) throw Error('Document has not loaded.')
     // A document opens with its caret in the first block, so the outline marks that section from the start. One
     // woken from its rest gets back the caret it had.
-    if (!mode()) { const first = show(pending ?? ''); if (first.kind === 'rich') {
-        if (asleep) jumpTo(first.doc.editor, state.position)
+    if (!mode()) { const first = show(pending ?? ''), left = asleep ? undefined : state.left
+      if (first.kind === 'rich') { if (asleep) jumpTo(first.doc.editor, state.position)
         else state.position = first.doc.editor.selection.head ?? 0 }
-      asleep = false; mode.set(first) } pending = undefined; return mode()!
+      asleep = false; pending = undefined; mode.set(first)
+      // One that was open when TypeDown was last quit opens where it was left, as a page or in its source.
+      if (left) untracked(() => { if (left.kind === 'source' && first.kind === 'rich') changeMode()
+        comeBack(left, false) }) } pending = undefined; return mode()!
   }; const editor = (v = view()) => v.kind === 'rich' ? v.doc.editor : null; function snapshot(): string {
     if (pending != null) return pending; const v = view(); if (v.kind === 'rich') return v.doc.snapshot()
     return v.initial === v.text ? v.original : v.bom + v.text.replace(/\n/g, v.eol)
@@ -232,7 +243,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
       for (const key of ['from', 'to', 'seen'] as const) if (p[key] > at) p[key] = Math.max(at, p[key] + by) }
   } // Back at a place. One left in the other view is found in this one. In a document just switched to, the page
   // opens there.
-  function comeBack(p: Omit<Place, 'tab' | 'path'>, shown: boolean) { const v = view(); if (state.composing) return
+  function comeBack(p: Left, shown: boolean) { const v = view(); if (state.composing) return
     if (v.kind === 'rich' && v.doc.syntax.shown()) { v.doc.syntax.settle(); stale = true }
     const index = refresh(), size = v.kind === 'rich' ? contentSize(v.doc.editor) : v.text.length
     let map = (pos: number) => pos
@@ -248,7 +259,15 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     jumpTo(editor() ?? index, from, to, shown ? v.ref : undefined, () => v.kind === 'rich' ? v.extent : undefined,
       'center', seen)
     if (!shown) { state.anchor = seen; if (v.kind === 'source') v.selections = undefined }
-    state.jumped = Date.now(); select(to)
+    state.jumped = Date.now(); select(to); if (shown) return
+    state.left = { kind: v.kind, from, to, seen, size }; state.sent = { to, until: Date.now() + ARRIVES }
+  } // Where the document is being read or was left, for the session. It is told without waking or changing it. A page on
+  // its way to a place shows others until it is there, so that place is the one told.
+  function whereabouts() { const v = mode(); if (!v?.ref) return state.left
+    const p = place(false), bare = v.kind === 'rich' && v.doc.syntax.shown() ? v.doc.syntax.bare : undefined
+    if (state.sent && Date.now() < state.sent.until && p.to === state.sent.to) return state.left
+    state.sent = undefined; if (bare) for (const key of ['from', 'to', 'seen', 'size'] as const) p[key] = bare(p[key])
+    return state.left = p
   }; function checkpoint(clear = false) {
     clearTimeout(state.recoveryTimer); return recovery = recovery.catch(() => {}).then(async () => {
       const source = clear || state.closed || !dirty() ? undefined : snapshot(), name = draftName()
@@ -269,7 +288,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     state.closed = true; for (const timer of [indexing, state.autoTimer, state.recoveryTimer]) clearTimeout(timer)
     release(mode())
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName, fresh, locked,
-    deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump, place, carryPlaces, comeBack,
+    deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump, place, carryPlaces, comeBack, whereabouts,
     checkpoint, hibernate, takes, renew, shifted, asleep: () => asleep, plain, dispose })
 }; const paths = (value: unknown, most = 32): string[] =>
   Array.isArray(value) ? value.filter(v => typeof v === 'string' && isAbsolute(v)).slice(0, most) : []
@@ -392,7 +411,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     remember()
   } async function start() { try {
       const [raw, saved] = await Promise.all([Storage.getItem('preferences'), Storage.getItem('workspace')])
-      const session = parse(saved), drafts = await listRecoveries(); loadPreferences(raw)
+      const session = parse(saved), left = Object(session.places) as Record<string, unknown>
+      const back = (tab: Tab) => { tab.left = leftAt(left[tab.path() || tab.id]); return tab }
+      const drafts = await listRecoveries(); loadPreferences(raw)
       // Only a folder the user opened comes back. A session from before folders were chosen kept the one its
       // last file was in, which nobody chose: it is left behind.
       const [files, places, root, kept] = await Promise.all([present(paths(session.recent)),
@@ -406,10 +427,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         // A draft whose file is gone stays as an untitled one. No conflict is claimed with a file that is gone.
         const lost = !!d.path && !(await present([d.path])).length, named = !lost && !byPath(d.path)
         const tab = createTab(d.source, named ? d.path : '', lost ? undefined : d.stamp, d.id); tab.saved = null; tab.fresh.set(false)
-        if (!tab.path() && d.name) tab.draftName.set(d.name)
+        back(tab); if (!tab.path() && d.name) tab.draftName.set(d.name)
         tab.dirty.set(true); tabs.update(list => [...list, tab]); if (tab.path()) await checkDisk(tab).catch(fail)
         if (lost) { orphans++; await tab.checkpoint().catch(fail) }
-      }; const rest = kept.filter(p => !byPath(p) && isOpenable(p)).map(p => createTab(null, p))
+      }; const rest = kept.filter(p => !byPath(p) && isOpenable(p)).map(p => back(createTab(null, p)))
       tabs.update(list => [...list, ...rest])
       const restored = tabs().find(tab => tab.id === session.activeId) ?? byPath(session.active ?? '') ?? tabs()[1]
       if (restored) await activate(restored)
@@ -423,7 +444,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (ready()) rememberTimer = setTimeout(() => invoke(() => remember(true)), 300); return Promise.resolve()
     }; const data = JSON.stringify({ paths: tabs().map(tab => tab.path()).filter(Boolean),
       active: active().path(), activeId: active().id, folder: folder(), recent: recent(),
-      folders: recentFolders(), expanded: expanded() })
+      folders: recentFolders(), expanded: expanded(), places: Object.fromEntries(tabs().flatMap(tab => {
+        const p = tab.whereabouts(); return p ? [[tab.path() || tab.id,
+          [p.from, p.to, p.seen, p.size, +(p.kind === 'source')]]] : [] })) })
     return sessionWrites = sessionWrites.catch(() => {}).then(() => Storage.setItem('workspace', data))
   }; function record(path: string) {
     recent.update(list => [path, ...list.filter(p => p !== path)].slice(0, 20)); remember()
@@ -440,7 +463,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (tab.deferred()) return tab.load().then(() => { if (latest() && !tab.deferred()) activate(tab) })
       .catch(e => { const lost = isMissing(e) && !tab.closed; if (lost) discard(tab)
         if (lost || latest() && !tab.closed) fail(e) })
-    finder.close(false); compareRequest++
+    finder.close(false); compareRequest++; if (tab !== current) current.whereabouts(); tab.view()
     batch(() => { panel.set(null); menuState.set(undefined); comparison.set(undefined); linkPeek.set(undefined)
       renaming.set(false); active.set(tab) })
     // The outline marks the section of the document switched to at once, before its page reports where it is.
@@ -1067,7 +1090,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
-    held, answer, changed, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
+    held, answer, changed, remember, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
     exportFile, close, closeOthers, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
     copyAiContext, copyPath, perform,
     pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,

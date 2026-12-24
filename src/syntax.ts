@@ -202,6 +202,10 @@ export function createSyntax(editor: Editor, inline: Inline,
     const at = head == null ? undefined : block(head), run = at && shownIn(at.list); if (!at || !run) return
     const from = at.start + run[0].from, to = at.start + run.at(-1)!.to; hold(at.start, at.list, run)
     if (head! < from || head! > to) send([], false, { anchor: to, head: to }) }
-  return { sync, shown: () => !!open, settle: () => { if (open && !editor.composing) collapse(open.start) } }
+  // Where a place is once what is shown is put away again. Nothing is changed for it.
+  function bare(pos: number) { const at = open && block(open.start)
+    return pos - (at?.list ?? []).reduce((sum, piece) => sum + (!marked(piece.node) ? 0 :
+      Math.max(0, Math.min(size(piece.node), pos - at!.start - piece.from))), 0) }
+  return { sync, bare, shown: () => !!open, settle: () => { if (open && !editor.composing) collapse(open.start) } }
 }
 export type Syntax = ReturnType<typeof createSyntax>
