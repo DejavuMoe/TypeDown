@@ -249,10 +249,11 @@ test('the window closes to the tray only where Preferences say so, its unsaved w
 
 test('a file named at launch opens, saves in place, exports, and a change on disk is shown before anything is lost', () =>
   inFolder(async root => {
-    const file = join(root, 'note.md'); let out = join(root, 'note.html')
+    const file = join(root, 'note.md'), starts: (string | undefined)[] = []; let out = join(root, 'note.html')
     await writeFile(file, '# Launch\n\ntext')
     const app = await launch({ platform: 'windows', locale: 'en-US', modules: {
-      'nsh/desktop': { 'Application.launch': { args: ['--inspect', '1090x750', 'note.md'], cwd: root }, 'FileDialog.saveFile': () => out } } })
+      'nsh/desktop': { 'Application.launch': { args: ['--inspect', '1090x750', 'note.md'], cwd: root },
+        'FileDialog.saveFile': (asked: { directory?: string }) => { starts.push(asked.directory); return out } } } })
     await app.waitFor('id:heading-0')
     expect(app.texts().includes('note.md')).toBe(true)
     expect(app.shows('id:dirty')).toBe(false)
@@ -270,6 +271,8 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     expect(app.accessibility('id:template-tech')?.checked).toBe('true')
     await app.press('id:confirm-primary')
     await app.waitFor('text:Exported note.html')
+    // Where to put it is asked beside the document.
+    expect(starts).toEqual([root])
     const page = await readFile(out, 'utf8')
     expect(page.startsWith('<!doctype html>') && page.includes('<h1>New Launch</h1><p>text</p>')).toBe(true)
     expect(page).toContain('data-template="tech"')

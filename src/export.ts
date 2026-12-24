@@ -18,7 +18,7 @@ import type { Tab } from './workspace'
 export type Format = 'pdf' | 'png' | 'html' | 'txt'
 // `template` asks which of the four templates a PDF, long picture or page is made in; no answer ends the export, and
 // without it the Editorial template is used.
-export type Asking = { overwrite: (path: string) => Promise<boolean>
+export type Asking = { overwrite: (path: string) => Promise<boolean>; near?: string
   embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string) => void; dark?: boolean
   template?: (format: 'pdf' | 'png' | 'html') => Promise<TemplateId | undefined> }
 // A string for CSS that is safe inside a style element: the characters that could close it or start an entity are
@@ -247,7 +247,7 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
   // The template comes first, so a person who changes their mind about it has not yet chosen a file.
   const template = format === 'txt' ? undefined : asking.template ? await asking.template(format) : 'editorial'
   if (format !== 'txt' && !template || !alive()) return
-  const path = await pickSave(`${title}.${format}`, [format]); if (!path || !alive()) return
+  const path = await pickSave(`${title}.${format}`, asking.near, [format]); if (!path || !alive()) return
   if (!path.toLowerCase().endsWith('.' + format)) throw Error(t('请保留导出文件的扩展名', 'Keep the export extension'))
   const expected = await exportStamp(path); if (expected && !await asking.overwrite(path) || !alive()) return
   const nodes = snapshotNodes(source, base), count = format === 'txt' ? 0 : localPictures(nodes).size
