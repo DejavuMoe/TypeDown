@@ -132,9 +132,10 @@ function leanRunner(env) {
   return kept
 }
 
-// The Linux runner does three things of its own (scripts/linux-start.c says which and why). NSH links it from
+// The Linux runner does four things of its own (scripts/linux-start.c says which and why). NSH links it from
 // the objects of its link kit; one more object and the linker's --wrap add them.
-const wrapped = ['gtk_widget_add_controller', 'gtk_style_context_add_provider'].map(name => `"--wrap=${name}"`)
+const wrapped = ['gtk_widget_add_controller', 'gtk_style_context_add_provider', 'gsk_gl_renderer_get_type',
+  'gsk_vulkan_renderer_get_type'].map(name => `"--wrap=${name}"`)
 const START = 'typedown: linked with linux-start.c'
 function linuxStart() {
   // The store Nix keeps NSH in is read-only: the kit is added to in a copy, which NSH is told to take.
@@ -153,7 +154,7 @@ function linuxStart() {
   const [compiler, ...to] = target === 'linux' ? [process.env.CC || 'cc'] : ['clang', '--target=x86_64-unknown-linux-gnu']
   const built = spawnSync(compiler, [...to, '-c', '-O2', '-fPIC', '-Wall', '-Werror', source, '-o', object], { stdio: 'inherit' })
   if (built.status !== 0) throw built.error ?? Error(`${compiler} did not compile ${source}`)
-  const own = /^"(?:--wrap=gtk_\w+|.*linux-(?:ime|start)\.o)"$/
+  const own = /^"(?:--wrap=g[st]k_\w+|.*linux-(?:ime|start)\.o)"$/
   const lines = readFileSync(kit, 'utf8').split('\n').filter(line => line && !own.test(line))
   writeFileSync(kit, [...lines, ...wrapped, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
 }
