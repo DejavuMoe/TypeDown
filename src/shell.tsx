@@ -599,13 +599,12 @@ const frost = () => { const dark = look() === 'dark'
     'linear-gradient(180deg, rgba(255,255,255,0.75), rgba(255,255,255,0.05) 55%, rgba(255,255,255,0.35))',
   boxShadow: dark ? '0 4px 14px rgba(0,0,0,0.45), 0 1px 3px rgba(0,0,0,0.35)' :
     '0 4px 14px rgba(37,40,45,0.13), 0 1px 3px rgba(37,40,45,0.10)' } }
-// At the lower left: the outline's switch, the source's and Preferences. It stays where it is as the files come and
-// go, and Focus puts it away.
+// At the lower left: the source's switch and Preferences. It stays where it is as the files come and go, and Focus
+// puts it away.
 function Dock() {
   return <If when={!w.focus()}>
     <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost()}
       class={glass + ' left-3 px-0.5'}>
-      <Do plain id="outline" icon="indent" on={w.outlineShown()} />
       <Do plain id="source" icon="code" on={!w.active().editor()} />
       <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
         mark={updates.pending()} />
@@ -618,6 +617,9 @@ const SLIDE = { duration: 180, easing: 'easeOut' } as const
 const page = createMotion(), side = createMotion(), knob = createMotion()
 const FilesSwitch = () => <View style={{ transform: knob.transform }}>
   <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} /></View>
+// The outline's switch is at the top right of the window, left of its buttons, as the outline opens on that side: in the
+// page's bar, or in the outline's own while it is open, at the same place in either.
+const OutlineSwitch = () => <Do plain id="outline" icon="indent" on={w.outlineShown()} />
 function slides(pane: () => number) {
   const now = () => ({ files: w.filesShown(), wide: prefs().sideWidth, rail: w.outlineShown(), other: railWidth() })
   let was = untracked(now)
@@ -634,9 +636,10 @@ function slides(pane: () => number) {
     // From beside ≡ to the end of the files' bar, and back.
     if (files) from(knob, files * (76 + (chrome.custom() ? 0 : titleBar().left) - next.wide)) })
 } // The bar over the page. At the left the menu and the files' switch while the files are away; in the middle the
-// document's name, which a press lets be typed over; at the right nothing but the window's buttons, the system's or,
-// in a frame the app draws, its own. The name is centered on the page, not on what the buttons leave of the bar: the
-// space beside the name on their side is that much narrower, and gives way first when the bar is short.
+// document's name, which a press lets be typed over; at the right the outline's switch while it is away, and the
+// window's buttons, the system's or, in a frame the app draws, its own. The name is centered on the page, not on what
+// the buttons leave of the bar: the space beside the name on their side is that much narrower, and gives way first
+// when the bar is short.
 function Header() { const doc = () => w.active()
   const where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
   const right = () => chrome.custom() ? CONTROLS : titleBar().right, left = () => chrome.custom() ? 0 : titleBar().left
@@ -663,7 +666,9 @@ function Header() { const doc = () => w.active()
         <Dot doc={doc()} id="dirty" />
       </View>}><TitleInput /></If>
       {space(() => -lean())}
-      <View style={{ width: beside() }} />
+      <View class="flex-row justify-end" style={{ width: beside() }}>
+        <If when={!w.outlineShown() && !w.focus()}><OutlineSwitch /></If>
+      </View>
     </View>
     <If when={chrome.custom() && !w.outlineShown() && !w.settings()}><WindowControls /></If>
   </ChromeBar>
@@ -749,14 +754,15 @@ function Status() {
       </View>
     </View>
     <If when={w.outlineShown()}>
-      {/* The bar over the rail is empty: only the window's buttons stand in it. A hairline at its left edge holds
-          it to the page, and the edge to drag lies on the rail's side of it, clear of the page's scroll bar. */}
+      {/* The outline's switch and the window's buttons stand in the bar over the rail, and no title. A hairline at
+          its left edge holds it to the page, and the edge to drag lies on the rail's side of it, clear of the page's
+          scroll bar. */}
       <Splitter id="rail-splitter" label={t('调整大纲宽度', 'Resize outline')} grows={-1} class="-mr-[5px] items-start"
         at={x => configure({ railWidth: windowSize().width - x })} by={d => configure({ railWidth: railWidth() - d })}
         fit={() => { const wide = fitRail(); if (wide) configure({ railWidth: wide }) }} />
       <View testID="outline-rail" class="border-l border-border/45 bg-background pb-12"
         style={{ width: railWidth() }}>
-        <ChromeBar><View class="flex-1" />
+        <ChromeBar><View class="flex-1 flex-row justify-end px-2"><OutlineSwitch /></View>
           <If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar>
         <Outline />
       </View>

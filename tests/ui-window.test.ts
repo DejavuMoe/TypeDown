@@ -258,7 +258,7 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect(Math.abs(edge.x + 1 - (side.x + side.width))).toBeLessThan(0.5)
   expect(app.viewStyle('id:outline-rail')?.borderWidths).toEqual([0, 0, 0, 1])
   // Top left: the menu, in the files' column (past the traffic lights on macOS), and the title in the middle of the page with nothing beside it. The
-  // top right is the system's window buttons alone: no find, no source, no outline switch, no name for the rail.
+  // top right is the outline's switch and the system's window buttons: no find, no source, no name for the rail.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
   expect([menu.x - side.x < 96, menu.y < 24, menu.x + menu.width < side.x + side.width]).toEqual([true, true, true])
   expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
@@ -267,14 +267,18 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect(app.viewStyle('id:outline-rail')?.backgroundColor).toBe(app.viewStyle('id:shell')?.backgroundColor)
   expect(['tab-strip', 'do-new', 'do-more'].map(id => app.shows('id:' + id))).toEqual([false, false, false])
   expect([app.accessibility('id:doc-title')?.label, app.accessibility('id:menu')?.label]).toEqual(['未命名', '菜单'])
-  // In the files' bar stand the menu and, at its other end, the files' switch. The outline's, the source's and
-  // Preferences float in a capsule of glass at the window's lower left, side by side. All are 28-point ink-only buttons.
+  // In the files' bar stand the menu and, at its other end, the files' switch; the outline's stands in the outline's
+  // bar, at its right end. The source's and Preferences float in a capsule of glass at the window's lower left, side by
+  // side. All are 28-point ink-only buttons.
   const tools = ['menu', 'do-sidebar', 'do-outline', 'do-source', 'do-settings'], boxes = tools.map(id => box(app, id))
   const dock = box(app, 'dock')
   expect(app.accessibility('id:dock')?.role).toBe('toolbar')
   expect(boxes.every(b => b.width === 28 && b.height === 28)).toBe(true)
   expect([Math.abs(boxes[1].y - menu.y) < 0.5, side.x + side.width - boxes[1].x - 28]).toEqual([true, 8])
-  expect(boxes.slice(2).every(b => Math.abs(b.y - boxes[2].y) < 0.5 && b.x >= dock.x && b.y >= dock.y &&
+  const knob = boxes[2]
+  expect([Math.abs(knob.y - menu.y) < 0.5, knob.x > rail.x, knob.x + 28 <= rail.x + rail.width - 7.5])
+    .toEqual([true, true, true])
+  expect(boxes.slice(3).every(b => Math.abs(b.y - boxes[3].y) < 0.5 && b.x >= dock.x && b.y >= dock.y &&
     b.x + b.width <= dock.x + dock.width && b.y + b.height <= dock.y + dock.height)).toBe(true)
   expect(tools.map(id => app.accessibility('id:' + id)?.label)).toEqual(['菜单', '文件侧栏', '大纲', '源码模式', '设置'])
   // The capsule is round and blurs what lies under it, and its ink is whole, so it can be read; so is the count's.
@@ -290,12 +294,12 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect(dock.x + dock.width).toBeLessThan(side.x + side.width)
   // A wheel over the page ends a jump that is on its way.
   expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onLayout={relayout} onWheel={cancelReach}')
-  // The three of the capsule stand side by side with no gap, and find is not among them.
-  expect([3, 4].map(i => boxes[i].x - boxes[i - 1].x)).toEqual([28, 28])
+  // The two of the capsule stand side by side with no gap, and find is not among them.
+  expect(boxes[4].x - boxes[3].x).toBe(28)
   expect(app.shows('id:do-find')).toBe(false)
   // They have one look, the ink alone: no tile under the pointer and none when on.
   expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain("p.plain ? '' : p.on ? 'bg-accent'")
-  // Outline is the Lucide indent icon, and nothing else is drawn on the top right of the page.
+  // Outline is the Lucide indent icon.
   expect(await readFile(resolve('src/icons.ts'), 'utf8')).toContain("indent from '../resources/lucide/indent.svg'")
   expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('<Do plain id="outline" icon="indent"')
   // Bottom right of the window: the count's capsule, on one line, over the foot of the outline.
@@ -383,8 +387,7 @@ test('folded away, the files leave the menu and their switch at the page’s top
   expect([[top.x, top.y], [dock.x, dock.y, dock.width], box(app, 'do-sidebar').y])
     .toEqual([[was.menu.x, was.menu.y], [was.dock.x, was.dock.y, was.dock.width], was.knob.y])
   expect([dock.x - page.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
-  expect(['do-outline', 'do-source', 'do-settings'].map(id => box(app, id).x - dock.x).map(Math.round))
-    .toEqual([3, 31, 59])
+  expect(['do-source', 'do-settings'].map(id => box(app, id).x - dock.x).map(Math.round)).toEqual([3, 31])
   // The title stays centered on the page.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
   expect([menu.x - page.x < 96, menu.y < 24]).toEqual([true, true])
@@ -393,16 +396,21 @@ test('folded away, the files leave the menu and their switch at the page’s top
   const gaps = () => { const status = box(app, 'status')
     return [width - (status.x + status.width), height - (status.y + status.height)].every(gap => gap > 8 && gap < 24) }
   expect(gaps()).toBe(true)
+  // The outline's switch is where it was once the outline is away, and the title is in the middle of the wider page.
+  const knob = box(app, 'do-outline')
   await app.press('id:do-outline')
   await app.waitFor('id:outline-rail', { state: 'gone' })
   expect(gaps()).toBe(true)
+  await app.waitUntil(() => { const page = box(app, 'rich'), title = box(app, 'doc-title')
+    return Math.abs(title.x + title.width / 2 - (page.x + page.width / 2)) < 2 })
+  expect([box(app, 'do-outline').x, box(app, 'do-outline').y]).toEqual([knob.x, knob.y])
   await app.press('id:do-sidebar')
   await app.waitFor('id:side')
   await app.waitUntil(() => box(app, 'do-sidebar').x === was.knob.x)
   // Focus puts the switch away with the rest, and leaves the menu.
   await app.keyboard.press('f8')
   await app.waitFor('id:dock', { state: 'gone' })
-  expect([app.shows('id:do-sidebar'), app.shows('id:menu')]).toEqual([false, true])
+  expect([app.shows('id:do-sidebar'), app.shows('id:do-outline'), app.shows('id:menu')]).toEqual([false, false, true])
   await app.keyboard.press('f8')
   await app.waitFor('id:do-settings')
   await app.press('id:do-settings')
@@ -526,11 +534,14 @@ test('a frame the app draws has one soft border round rounded corners, its own w
   // The sidebar's bar moves the window like a title bar, and the rail's has no tutorial in it.
   expect(side.width).toBeGreaterThan(0)
   // With the outline away the buttons stand at the top right of the page's own bar, and the title keeps its place.
+  const knob = box(app, 'do-outline')
   await app.press('id:do-outline')
   await app.waitFor('id:outline-rail', { state: 'gone' })
   const alone = box(app, 'rich'), near = box(app, 'window-close'), at = box(app, 'doc-title')
   expect(shell.x + shell.width - (near.x + near.width)).toBeLessThanOrEqual(1)
   expect(Math.round(mid(near) - mid(at))).toEqual(0)
+  // The outline's switch is left of them, where it was over the open outline.
+  expect([box(app, 'do-outline').x, box(app, 'window-minimize').x - (knob.x + knob.width)]).toEqual([knob.x, 8])
   expect(Math.abs(at.x + at.width / 2 - (alone.x + alone.width / 2))).toBeLessThan(2)
   expect(at.x + at.width).toBeLessThan(box(app, 'window-minimize').x)
   // Preferences take the whole window, and the buttons stand in their bar.
