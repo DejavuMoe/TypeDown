@@ -1,7 +1,7 @@
 import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, type JSX } from 'nsh'
 import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
-import { NSH_VERSION, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
+import { NSH_VERSION, TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
 import { chrome } from './chrome'
@@ -178,6 +178,9 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
     ['system', t('跟随系统', 'System')]]
   const heights: [string, number, string][] = [['compact', 1.55, t('紧凑', 'Compact')], ['standard', 1.72,
     t('标准', 'Standard')], ['loose', 1.9, t('宽松', 'Loose')]]
+  // A width of one's own from before 0.1.27 is none of the four, and none is marked until one is picked.
+  const width = () => prefs().followWindow ? 'window' :
+    Object.entries(TEXT).find(([, value]) => value === prefs().width)?.[0] ?? ''
   const height = () => heights.find(([, value]) => Math.abs(value - prefs().lineHeight) < 0.005)?.[0] ?? ''
   return [<Group title={t('主题', 'Theme')}>
     <View class="flex-row flex-wrap gap-3 py-4" role="radiogroup" accessibilityLabel={t('主题', 'Theme')}>
@@ -207,8 +210,10 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
       <Stepper id="fontSize" label={t('字号', 'Font Size')} value={prefs().fontSize} min={13} max={28} by={1} unit="pt"
         change={fontSize => configure({ fontSize })} /></Line>
     <Line label={t('正文宽度', 'Text Width')}>
-      <Stepper id="width" label={t('正文宽度', 'Text Width')} value={prefs().width} min={520} max={1040} by={20}
-        unit="pt" change={width => configure({ width })} /></Line>
+      <View class="w-[264px]"><Segments id="width" value={width()} change={id => configure(id === 'window' ?
+        { followWindow: true } : { followWindow: false, width: TEXT[id as keyof typeof TEXT] })}
+        options={[['window', t('跟随窗口', 'Window')], ['narrow', t('窄', 'Narrow')], ['standard', t('标准', 'Standard')],
+          ['wide', t('宽', 'Wide')]]} /></View></Line>
     <Line label={t('行高', 'Line Height')}>
       <View class={column}><Segments id="line" value={height()} change={id => configure({ lineHeight:
         heights.find(([key]) => key === id)![1] })} options={heights.map(([id, , name]) => [id, name])} /></View>

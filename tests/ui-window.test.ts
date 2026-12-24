@@ -1,10 +1,10 @@
 // The window, its menu, themes and Preferences.
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { readFile } from 'fs/promises'
-import { resolve } from 'path'
+import { join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import project from '../nsh.json'
-import { box, launch, source, undo } from './kit'
+import { box, inFolder, launch, openPath, source, undo } from './kit'
 
 test('source edits, focus mode, Preferences and quick open use native controls', async () => {
   const app = await launch()
@@ -44,9 +44,9 @@ test('source edits, focus mode, Preferences and quick open use native controls',
   expect(app.accessibility('id:autosave')?.checked).toBe('true')
   await app.press('id:prefs-appearance')
   await app.waitFor('id:theme-dark')
-  for (const id of ['fontSize', 'width', 'line-standard', 'font-body-default', 'font-mono-default']) expect(app.shows('id:' + id)).toBe(true)
+  for (const id of ['fontSize', 'width-window', 'line-standard', 'font-body-default', 'font-mono-default']) expect(app.shows('id:' + id)).toBe(true)
   for (const id of ['motion', 'font-heading']) expect(app.shows('id:' + id)).toBe(false)
-  expect(app.texts().filter(text => /^\d+ pt$/.test(text))).toEqual(['17 pt', '668 pt'])
+  expect(app.texts().filter(text => /^\d+ pt$/.test(text))).toEqual(['17 pt'])
   expect(app.accessibility('id:theme-system')?.checked).toBe('true')
   await app.press('id:theme-dark')
   expect(app.accessibility('id:theme-dark')?.checked).toBe('true')
@@ -60,7 +60,7 @@ test('source edits, focus mode, Preferences and quick open use native controls',
     const preferences = app.storage().preferences ?? ''
     return /"appearance":"dark"/.test(preferences) && /"language":"en"/.test(preferences) && /"autoSave":true/.test(preferences)
   })
-  expect(JSON.parse(app.storage().preferences)).toMatchObject({ appearance: 'dark', language: 'en', width: 668,
+  expect(JSON.parse(app.storage().preferences)).toMatchObject({ appearance: 'dark', language: 'en', followWindow: true,
     lineHeight: 1.9 })
   await app.keyboard.press('mod+p')
   expect(app.shows('id:chooser')).toBe(true)
@@ -139,21 +139,24 @@ test('Preferences keep every control of the right column on one grid, and the sh
   // Appearance: both steppers are 30 high and narrower than the column, with the unit inside, and the rest line up with them.
   await app.press('id:prefs-appearance')
   await app.waitFor('id:fontSize')
-  const steps = ['fontSize', 'width'].map(id => box(app, id))
-  expect(steps.map(b => b.height)).toEqual([30, 30])
-  expect(steps[0].width).toBe(steps[1].width)
-  expect(steps[0].width).toBeLessThan(196)
-  expect(steps[0].x + steps[0].width).toBe(steps[1].x + steps[1].width)
+  const step = box(app, 'fontSize')
+  expect([step.height, step.width < 196]).toEqual([30, true])
+  // The width of the text is picked from four, and follows the window until then.
+  expect(['window', 'narrow', 'standard', 'wide'].map(id => app.accessibility('id:width-' + id)?.selected))
+    .toEqual([true, false, false, false])
+  expect(right('width-wide') + 3).toBe(right('fontSize'))
   expect([right('line-loose') + 3, right('font-body-custom') + 3, right('font-mono-custom') + 3])
     .toEqual([right('fontSize'), right('fontSize'), right('fontSize')])
-  expect(app.texts().filter(text => /^\d+ pt$/.test(text))).toEqual(['17 pt', '668 pt'])
+  expect(app.texts().filter(text => /^\d+ pt$/.test(text))).toEqual(['17 pt'])
   expect(app.texts()).not.toContain('pt')
   await app.press('id:fontSize-plus')
   await app.waitUntil(() => app.texts().includes('18 pt'))
-  await app.press('id:width-minus')
-  await app.waitUntil(() => app.texts().includes('648 pt'))
+  await app.press('id:width-narrow')
+  await app.waitUntil(() => app.accessibility('id:width-narrow')?.selected === true)
+  expect(app.accessibility('id:width-window')?.selected).toBe(false)
   await app.press('id:fontSize-minus')
-  await app.press('id:width-plus')
+  await app.press('id:width-window')
+  await app.waitUntil(() => app.accessibility('id:width-window')?.selected === true)
   // Shortcuts: the keys of what has them, one search box and one button of the same height, no wall of "None".
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
@@ -303,7 +306,7 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect([dock.x - side.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
   expect(dock.x + dock.width).toBeLessThan(side.x + side.width)
   // A wheel over the page ends a jump that is on its way.
-  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onLayout={relayout} onWheel={cancelReach}')
+  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onWheel={() => { place.free(); cancelReach() }}')
   // Those of the capsule stand side by side with no gap, and find is not among them.
   expect(boxes.slice(4).map((b, i) => b.x - boxes[i + 3].x)).toEqual([28, 28, 28])
   expect(app.shows('id:do-find')).toBe(false)
@@ -422,6 +425,52 @@ test('folded away, the files leave the menu and their switch at the page’s top
   await app.waitFor('id:preferences')
   await app.keyboard.press('escape')
   await app.waitFor('id:preferences', { state: 'gone' })
+}, 30000)
+
+test('the text is half as wide as the window within bounds, the same in its source and whatever stands beside it', async () => {
+  const app = await launch({ width: 1920, height: 1000 })
+  await app.type('id:rich', '# 雪')
+  await app.keyboard.press('enter')
+  await app.paste('id:rich', { text: '雪'.repeat(400) })
+  // The edges of the text in the window, on the page and in its source.
+  const edges = async () => { const pane = box(app, 'rich'), text = app.layout('text:' + '雪'.repeat(400))!
+    const page = [text.x - pane.x, text.width]; await app.keyboard.press('mod+/'); await app.waitFor('id:source')
+    const own = box(app, 'source'); await app.keyboard.press('mod+/'); await app.waitFor('id:rich')
+    return [...page, own.x === pane.x && own.width === pane.width] }
+  const at = async (width: number, columns: string) => { await app.setViewport(width, 1000)
+    for (const [id, letter] of [['side', 'f'], ['outline-rail', 'o']]) if (app.shows('id:' + id) !== columns.includes(letter)) {
+      await app.press(id === 'side' ? 'id:do-sidebar' : 'id:do-outline')
+      await app.waitFor('id:' + id, { state: columns.includes(letter) ? 'shown' : 'gone' }) }
+    await app.waitUntil(() => Math.abs(box(app, 'rich').width - width + (columns.includes('f') ? 244 : 0) +
+      (columns.includes('o') ? 232 : 0)) < 2)
+    return edges() }
+  const widths: Record<number, number[]> = { 1920: [960, 960, 960, 960], 1540: [770, 770, 770, 770],
+    1300: [668, 668, 668, 668], 1090: [518, 668, 668, 668] }
+  for (const width in widths) for (const [i, columns] of ['fo', 'f', 'o', ''].entries()) {
+    const [left, text, same] = await at(+width, columns) as [number, number, boolean], pane = box(app, 'rich').width
+    expect([width, columns, Math.abs(text - widths[width][i]) < 2, Math.abs(pane - 2 * left - text) < 2, same])
+      .toEqual([width, columns, true, true, true])
+  }
+}, 60000)
+
+test('the line being read stays where it is while the window, the files or the outline give the text another width', () => {
+  const line = (i: number) => `段${i}号：` + '雪落在松枝上，声音很轻，山路在雾里慢慢变窄。'.repeat(6)
+  return inFolder({ 'a.md': Array.from({ length: 90 }, (_, i) => line(i)).join('\n\n') + '\n' }, async root => {
+    const app = await launch()
+    await openPath(app, join(root, 'a.md'))
+    await app.waitFor('text:' + line(0))
+    for (let i = 0; i < 4; i++) await app.scroll('id:rich', 430)
+    const top = (i: number) => (app.layout('text:' + line(i))?.y ?? -1e4) - box(app, 'rich').y
+    await app.waitUntil(() => Array.from({ length: 90 }, (_, i) => top(i)).some(y => y > 40 && y < 160))
+    const read = Array.from({ length: 90 }, (_, i) => i).find(i => top(i) > 40)!, was = top(read)
+    // Its text wraps anew each time, and it moves by no more than the part of its own lines before the one kept.
+    const steps: (() => Promise<void>)[] = [() => app.press('id:do-outline'), () => app.press('id:do-outline'),
+      () => app.press('id:do-sidebar'), () => app.press('id:do-sidebar'), () => app.setViewport(1700, 750),
+      () => app.setViewport(1090, 750)]
+    for (const [i, step] of steps.entries()) { const height = app.layout('text:' + line(read))!.height; await step()
+      await app.waitUntil(() => (app.layout('text:' + line(read))?.height ?? height) !== height)
+      await app.waitUntil(() => i % 2 ? Math.abs(top(read) - was) < 1.5 : Math.abs(top(read) - was) < 90) }
+  })
 }, 30000)
 
 test('the count keeps to the margin beside the text: without its minutes in a narrow one, and away where it has no room', async () => {

@@ -1,12 +1,13 @@
 import process from 'process'
-import { Storage, colorScheme, computed, effect, keymap, locale, platform, setColorScheme, setTheme, signal } from 'nsh'
+import { Storage, colorScheme, computed, effect, keymap, locale, platform, setColorScheme, setTheme, signal,
+  windowSize } from 'nsh'
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, command, deleteColumn, deleteRange,
   deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setNodeSelection, setTextSelection,
   unsetAllMarks,
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { nameOf, parentPath, type ImageStore } from './disk'
 import type { IconName } from './icons'
-import { blockPlace, resolve } from './markdown'; import { PICTURE_WIDTH, textWidth } from './picture'
+import { blockPlace, resolve } from './markdown'; import { textWidth } from './picture'
 import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
 import { MONO, cleanFont, fontFor, presetOf } from './fonts'; import { log, setLogging } from './log'
@@ -28,7 +29,10 @@ export const NSH_VERSION = '0.11.0'
 // The files sidebar at the left and the outline rail at the right open and close on their own. Remote pictures
 // and opening links in the browser are on until Preferences turn them off; build and hidden folders stay out of
 // the tree until asked for. The last session always comes back, and the Export sheet always asks.
-const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668, sideWidth: 244, railWidth: 232,
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
+const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 244, railWidth: 232,
+  // The text is as wide as the window makes it, or as `width` says.
+  followWindow: true, width: 668,
   language: 'system' as 'system' | 'zh' | 'en', showFiles: true, showOutline: true, autoSave: false,
   lineHeight: 1.72, remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
   // The light paper System pairs with Charcoal Ink, and the template exports start from: the last one chosen.
@@ -49,10 +53,16 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668,
   log: false }
 export type Preferences = typeof defaults
 export const prefs = signal(defaults)
-// The room a picture has: the width of the text, never past what Preferences or PICTURE_WIDTH allow. A sidebar that
-// opens or closes in a wide window moves the pane but not this number, so a computed that is equal as it was notifies
-// no picture. It is made here, where `prefs` exists, and picture.tsx hands it on.
-export const pictureRoom = computed(() => Math.min(prefs().width, textWidth(), PICTURE_WIDTH))
+// How wide the text is where the page has room for it: half the window, no less than TEXT.standard and no more than
+// TEXT.wide, or the width chosen in Preferences. It is the window that counts and not the page, so the files and the
+// outline come and go without a line wrapping anew.
+export const TEXT = { narrow: 560, standard: 668, wide: 960 }
+export const measured = computed(() => prefs().followWindow ?
+  clamp(Math.round(windowSize().width / 2), TEXT.standard, TEXT.wide) : prefs().width)
+// The room a picture has: the width of the text. A sidebar that opens or closes in a wide window moves the pane but
+// not this number, so a computed that is equal as it was notifies no picture. It is made here, where `prefs` exists,
+// and picture.tsx hands it on.
+export const pictureRoom = computed(() => Math.min(measured(), textWidth()))
 const chinese = computed(() => /^zh\b/i.test(prefs().language === 'system' ? locale() : prefs().language))
 export const t = (zh: string, en: string) => chinese() ? zh : en
 // The paper the editor wears now. It decides what diagrams, formulas and code are drawn in, and what the editor's
@@ -69,7 +79,6 @@ function dress(p: Preferences) { const next = paperOf(p.appearance, p.systemLigh
   const fonts = { sans: fontFor('body', p), mono: fontFor('mono', p) }, key = [next, fonts.sans, fonts.mono].join('|')
   if (key === dressed) return; dressed = key; setTheme(themeOf(next, fonts))
 }
-const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 let timer: ReturnType<typeof setTimeout> | undefined
 export function persistPreferences() {
   clearTimeout(timer); return Storage.setItem('preferences', JSON.stringify(prefs()))
@@ -97,6 +106,9 @@ export function persistPreferences() {
   try { saved = JSON.parse(raw || '{}') ?? {} } catch { /* Damaged settings fall back to the defaults. */ }
   // Before 0.1.8 one sidebar held both the files and the outline.
   if (typeof saved.showSide === 'boolean' && saved.showFiles == null) saved.showFiles = saved.showSide
+  // Before 0.1.27 the text had one width whatever the window's, and 668 was the one nobody had chosen.
+  if (typeof saved.followWindow !== 'boolean' && typeof saved.width === 'number')
+    saved.followWindow = saved.width === defaults.width
   for (const key in p) if (typeof saved[key] === typeof p[key]) p[key] = saved[key]
   configure(p as typeof defaults, false)
 } // System errors arrive in English with a number in them. What is shown says the same in the reader's words.
