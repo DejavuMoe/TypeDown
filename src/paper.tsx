@@ -1,7 +1,8 @@
-import { Image, Overlay, Scroll, Text, View, computed, keymap, signal, windowSize, type ViewRef } from 'nsh'
+import { Image, Overlay, Scroll, Text, View, computed, effect, keymap, signal, windowSize, type ViewRef } from 'nsh'
 import { Dialog, Input, Tab, Tabs } from 'nsh/base'
 import { fileMenu, menuGroups, mono, openMenu, paperMenu, t, tableMenu, type Item } from './commands'
-import { icons } from './icons'; import { Action, Rise, card, glide, outlineMenu, tip } from './panels'
+import { Grow, through } from './grow'; import { icons } from './icons'
+import { Action, card, glide, outlineMenu, tip } from './panels'
 import { TemplatePicker, chooseTemplate } from './templates'
 import { isTemplate, templates, type TemplateId } from './themes'
 import { w } from './workspace'
@@ -58,15 +59,16 @@ export function Confirm() {
   </Dialog>
 } // The menu behind the ≡ button, a table's handle and a row of the files. The main one keeps the group it
 // was last on. The arrows walk its rows, Return chooses, Escape and a press beside it close it. A table's
-// handle starts with how its column lines up, three icons side by side.
+// handle starts with how its column lines up, three icons side by side. The menu grows out of the corner that lies at
+// what opened it. From the moment it closes it is only drawn, as it was, for as long as it takes to go back there.
 let lastGroup = 'file'
 export function PaperMenu() {
-  const state = w.menuState()!, main = state.kind === 'main', groups = menuGroups()
+  const state = w.menuState()!, main = state.kind === 'main', groups = menuGroups(), leaving = () => w.menuState() !== state
   const group = signal(main ? lastGroup : state.kind), at = signal(-1), refs: (ViewRef | undefined)[] = []
   let box: ViewRef | undefined, chosen = false
-  const rows = computed(() => state.kind === 'file' ? fileMenu(w, state.target!) : state.kind === 'table' ?
-    tableMenu(w) : state.kind === 'outline' ? outlineMenu() : state.kind === 'open' ? openMenu(w) :
-    paperMenu(w, group()))
+  const list = () => state.kind === 'file' ? fileMenu(w, state.target!) : state.kind === 'table' ?
+    tableMenu(w) : state.kind === 'outline' ? outlineMenu() : state.kind === 'open' ? openMenu(w) : paperMenu(w, group())
+  let last: ReturnType<typeof list> = []; const rows = computed(() => leaving() ? last : last = list())
   const live = () => rows().flatMap((row, i) => row && !row.disabled ? [i] : [])
   const sides = () => rows().flatMap((row, i) => row?.segment ? [{ row, i }] : [])
   const lead = () => rows().some(row => row && !row.segment && (row.icon || row.checked != null))
@@ -75,7 +77,10 @@ export function PaperMenu() {
   const tops = computed(() => { let y = 0
     return rows().map(row => { const top = y; y += row?.segment ? 0 : row ? 28 : 9; return top }) })
   const tiled = () => { const row = rows()[at()]; return !!row && !row.segment }
-  const room = () => Math.max(96, windowSize().height - (main ? 104 : 24)), close = () => w.showMenu()
+  const room = () => Math.max(96, windowSize().height - (main ? 104 : 24)), close = () => { if (!leaving()) w.showMenu() }
+  // The groups of the main menu, or the icons of a table's, stand over the rows, with a line under them.
+  const wide = main ? 324 : 232, full = () => Math.min(tall(), room()) + (main ? 41 : 0) + (sides().length ? 45 : 0) + 2
+  const up = signal(false), right = signal(false)
   function show(i: number) { at.set(i)
     refs[i]?.reveal({ vertical: 'nearest', horizontal: 'nearest', animated: false })
   } function move(by: number) { const all = live(), now = all.indexOf(at())
@@ -86,7 +91,7 @@ export function PaperMenu() {
     turn(groups[(i + by + groups.length) % groups.length].id, true)
   }; const pick = (row?: Item) => { if (!row || row.disabled || chosen) return
     chosen = true; close(); w.invoke(() => row.run()) }
-  keymap.bind({ up: () => move(-1), down: () => move(1), tab: () => move(1), 'shift+tab': () => move(-1),
+  const bind = () => { keymap.bind({ up: () => move(-1), down: () => move(1), tab: () => move(1), 'shift+tab': () => move(-1),
     home: () => show(live()[0] ?? -1), end: () => show(live().at(-1) ?? -1),
     ...(main ? { left: () => beside(-1), right: () => beside(1) } : state.kind === 'table' ?
       { left: () => move(-1), right: () => move(1) } : {}) }, { ...keys, repeat: true })
@@ -94,7 +99,8 @@ export function PaperMenu() {
   // list that had it before, or on the button a press opened the menu with.
   const choose = { enter: () => pick(rows()[at()]), space: () => pick(rows()[at()]) }
   keymap.bind(choose, keys); keymap.bind(choose, { ...keys, overFocused: 'pointer' })
-  keymap.bind('escape', close, keys)
+  keymap.bind('escape', close, keys) }
+  effect(() => { if (!leaving()) bind() })
   const line = (row: NonNullable<Item>, i: () => number) => <View testID={'menu-' + row.id}
     ref={node => { refs[i()] = node }} role={row.checked == null ? 'menuitem' : 'menuitemcheckbox'}
     accessibilityLabel={row.label} accessibilityState={{ checked: !!row.checked, disabled: !!row.disabled }}
@@ -121,12 +127,14 @@ export function PaperMenu() {
     <Image src={icons[row.icon ?? 'check']} class={`size-4 ${row.checked ? 'tint-foreground' :
       'tint-muted-foreground'}`} />
   </View>
-  return [<View testID="menu-backdrop" class="absolute inset-0 z-40" focusable={false}
-    accessibilityElementsHidden onPress={close} onContextMenu={close} />,
-  <Overlay anchor={state.at} placement="bottom" align="start" offset={main ? 6 : 4} margin={8}
-    onCancel={close} onPressOutside={close}>
-    <Rise id="paper-menu" class={card + ' overflow-hidden ' + (main ? 'w-[324px]' : 'w-[232px]')}>
-      <View focusable ref={node => { box = node }} onLayout={() => box?.focus()} />
+  return [<If when={!leaving()}><View testID="menu-backdrop" class="absolute inset-0 z-40" focusable={false}
+    accessibilityElementsHidden onPress={close} onContextMenu={close} /></If>,
+  <Overlay anchor={state.at} placement="bottom" align="start" offset={main ? 6 : 4} margin={8} closing={leaving()}
+    style={through(leaving)} onCancel={close} onPressOutside={close} onPosition={({ placement, bounds }) => {
+      up.set(placement === 'top'); if ('x' in state.at) right.set(state.at.x > bounds.origin.x + wide / 2) }}>
+    <Grow id="paper-menu" class={card} back wide={wide} tall={full} rows={rows} from={{ width: 28, height: 28 }}
+      up={up} right={right} leaving={leaving}>
+      <View focusable ref={node => { box = node }} onLayout={() => { if (!leaving()) box?.focus() }} />
       <If when={sides().length}>
         <View class="border-b border-border p-1.5">
           <View testID="menu-align" role="radiogroup" accessibilityLabel={t('对齐方式', 'Alignment')}
@@ -152,6 +160,6 @@ export function PaperMenu() {
         <Each of={rows()}>{(row, i) => row()?.segment ? null : row() ? line(row()!, i) :
           <View class="mx-2 my-1 h-px bg-border" />}</Each>
       </Scroll>
-    </Rise>
+    </Grow>
   </Overlay>]
 }

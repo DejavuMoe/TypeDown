@@ -15,7 +15,7 @@ import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, bar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
-import { Grow, through } from './grow'; import { LEAVES, lingers, pageTurn } from './motion'
+import { Grow, through } from './grow'; import { LEAVES, SHUTS, lingers, pageTurn } from './motion'
 import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
@@ -793,7 +793,7 @@ function Status(p: { pane: () => number }) {
   const linking = lingers(() => w.panel() === 'link' || undefined, LEAVES)
   const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
-  const menu = computed(() => [w.menuState()].filter(Boolean))
+  const shutting = lingers(w.menuState, SHUTS), menu = computed(() => [shutting()].filter(Boolean))
   effect(() => { const state = windowState(); if (state) chrome.mode.set(state.mode) })
   // A frame the app draws has a soft border all round and rounded corners, until the window fills the screen.
   const frame = () => framed() ? 'rounded-[10px] border border-border/90 overflow-hidden' : ''

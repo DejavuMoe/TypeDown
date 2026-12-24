@@ -253,6 +253,51 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
   expect([app.dialogs().length, app.menu()]).toEqual([0, null])
 }, 30000)
 
+test('a menu that closes is only drawn: what it hid takes the next press, the page has the keys, and its command has run',
+  async () => {
+  const app = await framedApp('macos', 'native', { clock: {} }), clock = app.clock!
+  await app.type('id:rich', 'Lake')
+  await clock.runFor(1000)
+  // The clock is held only while the menu closes: in a window of the system what is drawn stands still with it, and a
+  // press goes to what is drawn.
+  const open = async () => { clock.resume(); await app.press('id:menu'); await clock.runFor(1000) }, menu = () => box(app, 'paper-menu')
+  await open()
+  const file = menu()
+  // Its groups are as tall as their rows, and its upper edge stays where it is.
+  await app.press('id:menu-tab-table')
+  await clock.runFor(1000)
+  expect([menu().x, menu().y, menu().width, menu().height !== file.height]).toEqual([file.x, file.y, file.width, true])
+  await app.press('id:menu-tab-file')
+  await clock.runFor(1000)
+  expect(menu()).toEqual(file)
+  clock.pause()
+  await app.keyboard.press('escape')
+  await clock.runFor(32)
+  expect([app.shows('id:paper-menu'), app.shows('id:menu-backdrop'), app.accessibility('id:menu-new')]).toEqual([true, false, null])
+  await app.type('id:rich', 's')
+  await clock.runFor(1000)
+  expect([app.shows('id:paper-menu'), app.value('id:rich')]).toEqual([false, 'Lakes'])
+  // The row chosen has done its work before the menu is away, and a menu asked for meanwhile is there.
+  await open()
+  clock.pause()
+  await app.press('id:menu-new')
+  await clock.runFor(32)
+  expect([app.count('id:doc-1'), app.shows('id:paper-menu')]).toEqual([1, true])
+  await app.press('id:menu')
+  await clock.runFor(1000)
+  expect([app.count('id:paper-menu'), app.accessibility('id:menu-new')?.role, menu()]).toEqual([1, 'menuitem', file])
+})
+
+test('a menu is there in full and gone at once where motion is reduced', async () => {
+  const app = await framedApp('macos', 'native', { clock: {}, reducedMotion: true }); await app.clock!.runFor(500); app.clock!.pause()
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  const { width, height } = box(app, 'paper-menu')
+  expect([width, height > 200]).toEqual([324, true])
+  await app.keyboard.press('escape')
+  expect(app.shows('id:paper-menu')).toBe(false)
+})
+
 test('the window is quiet: the menu above, the title, five tools in a capsule below, the count at the bottom right',
   async () => {
   // The system's frame, as a native Linux host would otherwise draw its own.

@@ -22,7 +22,7 @@ export function lingers<T>(now: () => T | undefined, time: number) {
 }
 // A bar that comes down from the upper edge of the page and goes back up to it, turning round where it is when it is
 // asked for again on its way.
-export const LEAVES = 120
+export const LEAVES = 120, SHUTS = 130
 export function hangs(leaving: () => boolean) {
   const calm = untracked(reduceMotion), ink = new AnimatedValue(calm ? 1 : 0), way = new AnimatedValue(calm ? 0 : -12)
   effect(() => { const goes = leaving(); if (untracked(reduceMotion)) return
