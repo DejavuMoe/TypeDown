@@ -89,7 +89,7 @@ AppImage 与归档装的是同一批文件，另有 `scripts/AppRun` 和一份 G
 
 系统的 GTK 有 4.14 就用系统的，输入法、显卡驱动和设置本来就是配好的。没有或太旧时用 AppImage 里的那一份（[#23](https://github.com/DejavuMoe/TypeDown/issues/23)）：`scripts/appimage-gtk.sh` 在打包时从本机的 Debian 或 Ubuntu 收集，分成三部分，系统缺多少拿多少。`usr/lib/gtk` 是 GTK 和只有它要用的库；`usr/lib/base` 是显卡驱动和字体设置也会用到的库，每个单独一个目录，系统有的用系统的，否则新驱动会碰上旧库；`usr/lib/glibc` 是 C 库和它的加载器，只在系统的 C 库比打包时的旧时才整套使用。加载器用 `--library-path` 得到这些目录，不设 `LD_LIBRARY_PATH`，TypeDown 打开的浏览器因此仍用系统自己的库。经加载器启动后，`/proc/self/exe` 指向加载器，NSH 会找不到自己的文件，所以 `scripts/linux-start.c` 包住 `readlink`，把程序的真实路径告诉它；GTK 读完输入法、设置和图片模块后，同一个文件把指向 AppImage 内部的环境变量清掉。Fcitx 5 和 IBus 的 GTK 4 模块、GTK 自己对话框的设置和各软件包的许可也在里面。
 
-在容器里核对过：Ubuntu 22.04（没有 GTK 4）、Debian 12（4.8）、Debian 13（用系统的 4.18）、Fedora（自带的 GTK 配系统的 C 库和驱动）和 Alpine（musl）都能打开，画面一致；Ubuntu 22.04 上 Fcitx 5 和 IBus 都能输入中文；没有 portal 时 GTK 自己的打开对话框、点链接打开浏览器，以及 Ubuntu 22.04 和 Fedora 上的 Wayland（weston）都正常。真实的桌面和独立显卡没有验证。从启动到文字出现，Debian 13 约 0.35 秒，和以前一样；用自带的 GTK 时 Fedora 约 0.49 秒，Ubuntu 22.04 约 0.64 秒。文件从 20.9 MB 变成约 32 MB。
+在容器里核对过：Ubuntu 22.04（没有 GTK 4）、Debian 12（4.8）、Debian 13（用系统的 4.18）、Fedora（自带的 GTK 配系统的 C 库和驱动）和 Alpine（musl）都能打开，画面一致；Ubuntu 22.04 上 Fcitx 5 和 IBus 都能输入中文；没有 portal 时 GTK 自己的打开对话框、点链接打开浏览器，以及 Ubuntu 22.04 和 Fedora 上的 Wayland（weston）都正常。真实的桌面和独立显卡没有验证。从启动到文字出现，Debian 13 约 0.35 秒，和以前一样；用自带的 GTK 时 Fedora 约 0.49 秒，Ubuntu 22.04 约 0.64 秒。文件从 20.9 MB 变成约 33 MB。
 
 运行器原来要 glibc 2.39，只因为 Rust 标准库弱引用了那一版才有的 `pidfd_getpid` 和 `pidfd_spawnp`，而链接器把弱引用也写成必需的版本。标准库本来就在找不到它们时改用别的办法，所以 `scripts/nsh.mjs` 链接时把两者定义为 0，运行器只要 glibc 2.35（[#47](https://github.com/DejavuMoe/TypeDown/issues/47)，上游 [#7726](https://github.com/longbridge/nsh/issues/7726)），并在打包后读出成品实际要求的版本来核对。打开链接、应用内更新后的重启都在容器里走过。
 
