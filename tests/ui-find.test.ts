@@ -201,6 +201,36 @@ test('finding in the folder lists each line with the words found marked, and a p
     expect((await source(app))?.includes('湖面上有雾 x on the lake')).toBe(true)
   }), 30000)
 
+test('the field of a card to choose from stays where it is, however many rows its text leaves', () => inFolder(async root => {
+  await writeFile(join(root, '湖.md'), '# 湖\n\n' + Array.from({ length: 30 }, (_, i) => `Mist ${i}.`).join('\n\n'))
+  const app = await launch()
+  await openPath(app, root)
+  await app.waitFor('id:file-湖.md')
+  const at = () => app.layout('id:chooser')!, bottom = () => { const b = app.layout('id:panel-card')!; return b.y + b.height }
+  await app.keyboard.press('mod+shift+p')
+  await app.waitFor('id:chooser')
+  await app.wait(300)
+  const top = at().y, full = bottom()
+  await app.type('id:chooser', '大纲')
+  await app.wait(400)
+  expect(at().y).toBe(top)
+  expect(bottom()).toBeLessThan(full - 100)
+  await app.keyboard.press('escape')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:panel', { state: 'gone' })
+  // The one that opens with nothing to list stands as high, and grows down from there.
+  await app.keyboard.press('mod+shift+f')
+  await app.waitFor('id:chooser')
+  await app.wait(300)
+  const bare = bottom()
+  expect(at().y).toBe(top)
+  await app.type('id:chooser', 'mist')
+  await app.waitFor('id:hit-9')
+  await app.wait(400)
+  expect(at().y).toBe(top)
+  expect(bottom()).toBeGreaterThan(bare + 100)
+}), 30000)
+
 test('Quick Open finds a note by its name anywhere in the folder, and by its words, and goes to them', () =>
   inFolder(async root => {
     await mkdir(join(root, '旧', '笔记'), { recursive: true })
