@@ -1,5 +1,5 @@
 import { basename, extname } from 'path'
-import { Image, Scroll, Text, View, batch, cleanup, computed, createMotion, effect, reduceMotion,
+import { Image, Scroll, Text, View, batch, cleanup, computed, effect,
   signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
 import { Editor, Input, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
@@ -7,12 +7,12 @@ import { Editor, Input, RichEditor, setNodeAttribute, setSuggestionOpen, setText
 import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
-import { alive, decorate, holdKeys, typedIn } from './live'
+import { moveColumns, shifts, there } from './columns'; import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, follows, headingFont, insertBlock, look, measured, mono, monoFont, prefs, run,
   slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
-import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
+import { Action, CONTROLS, ChromeBar, bar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
 import { pagePlace, sourcePlace, type Place } from './place'; import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
@@ -539,7 +539,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // blocks' buttons and the table bar are measured again once the text has settled into its new width.
   let settle: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settle))
   const relayout = () => { code.measure(); placeOver(); clearTimeout(settle)
-    settle = setTimeout(() => { if (!gone) { code.measure(); placeOver() } }, 220) }
+    settle = setTimeout(() => { if (!gone) { code.measure(); placeOver() } }, 420) }
   // The page takes the keys once it is laid out, a turn later: NSH 0.11.0 on macOS still drops a focus given while a
   // page with a field of its own (front matter) is being put in the window, and what is typed then goes nowhere.
   function takeKeys() {
@@ -631,32 +631,14 @@ function Dock() {
     <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
       mark={updates.pending()} />
   </View>
-} // A press that opens or closes a column slides what it moves to its new place, while the text keeps its width. Text
-// that has to wrap anew is there at once, and so is everything where motion is reduced. `page` moves the name and the
-// text, `side` the files, `knob` their switch.
-const SLIDE = { duration: 180, easing: 'easeOut' } as const
-const page = createMotion(), side = createMotion(), knob = createMotion()
-const FilesSwitch = () => <View style={{ transform: knob.transform }}>
+}
+// The switch of the files travels with their edge.
+const FilesSwitch = () => <View style={shifts.knob()}>
   <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} /></View>
 // The outline's switch is at the top right of the window, left of its buttons, as the outline opens on that side: in the
 // page's bar, or in the outline's own while it is open, at the same place in either.
 const OutlineSwitch = () => <Do plain id="outline" icon="indent" on={w.outlineShown()} />
-function slides(pane: () => number) {
-  const now = () => ({ files: w.filesShown(), wide: prefs().sideWidth, rail: w.outlineShown(), other: railWidth() })
-  let was = untracked(now)
-  effect(() => { const next = now(), old = was; was = next
-    const files = Number(next.files) - Number(old.files), rail = Number(next.rail) - Number(old.rail)
-    if (!files && !rail || untracked(reduceMotion)) return
-    const width = untracked(pane), before = width + files * next.wide + rail * next.other
-    if (Math.abs(textIn(width) - textIn(before)) > 1) return
-    // Set first: the new layout is drawn once before an animation starts, and would show for that frame.
-    const from = (motion: typeof page, x: number) => { motion.translateX.set(x)
-      motion.play({ keyframes: { translateX: [x, 0] } }, SLIDE) }
-    from(page, (rail * next.other - files * next.wide) / 2)
-    if (files > 0) from(side, -next.wide)
-    // From beside ≡ to the end of the files' bar, and back.
-    if (files) from(knob, files * (76 + (chrome.custom() ? 0 : titleBar().left) - next.wide)) })
-} // The bar over the page. At the left the menu and the files' switch while the files are away; in the middle the
+// The bar over the page. At the left the menu and the files' switch while the files are away; in the middle the
 // document's name, which a press lets be typed over; at the right the outline's switch while it is away, and the
 // window's buttons, the system's or, in a frame the app draws, its own. The name is centered on the page, not on what
 // the buttons leave of the bar: the space beside the name on their side is that much narrower, and gives way first
@@ -680,7 +662,7 @@ function Header() { const doc = () => w.active()
         accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
         onPress={() => w.renaming.set(true)} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
           at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
-        style={{ transform: page.transform }} class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row
+        style={shifts.page(railWidth)} class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row
           items-center justify-center gap-2 rounded-lg px-3 ${settle} hover:bg-accent/70 ${ring}`}>
         <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
           {doc().title()}</Text>
@@ -719,12 +701,15 @@ function Status(p: { pane: () => number }) {
 }; export function Shell() {
   const pane = signal<Size>({ width: 850, height: 550 }), shown = computed(() => w.active().view())
   effect(() => textWidth.set(Math.max(80, textIn(pane().width))))
+  // The width of the page once the columns stand as `at` says.
+  const stand = () => ({ files: w.filesShown(), outline: w.outlineShown(), wide: railWidth(), window: windowSize().width })
+  const wideWith = (at: ReturnType<typeof stand>) => Math.round(at.window) - (at.files ? prefs().sideWidth : 0) -
+    (at.outline ? at.wide : 0) - (framed() ? 2 : 0)
   // What a column takes is known before it is there, so the page is laid out once for where all ends, and not first in
   // the new pane with the margins of the old one. Its layout then tells the size it really has.
-  effect(() => { const width = Math.round(windowSize().width) - (w.filesShown() ? prefs().sideWidth : 0) -
-      (w.outlineShown() ? railWidth() : 0) - (framed() ? 2 : 0), now = untracked(pane)
+  effect(() => { const now = untracked(pane), width = wideWith(stand())
     if (width > 0 && width !== now.width) pane.set({ width, height: now.height }) })
-  slides(() => pane().width)
+  moveColumns(stand, (was, next) => untracked(() => textIn(wideWith(was)) !== textIn(wideWith(next))))
   const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
@@ -733,20 +718,25 @@ function Status(p: { pane: () => number }) {
   const frame = () => framed() ? 'rounded-[10px] border border-border/90 overflow-hidden' : ''
   // The edges to resize by lie over the border, so they stand outside the bordered shell, in a view of its size.
   return <View class="flex-1"><View testID="shell" class={`flex-1 flex-row bg-background ${frame()}`}>
-    <If when={w.filesShown()}>
-      {/* The files lie on the page's own paper, held off it by a hairline as the outline is. */}
-      <View testID="side" style={{ width: prefs().sideWidth }}>
-        <ChromeBar>
+    <If when={there.files()}>
+      {/* The files lie on the page's own paper, held off it by a hairline as the outline is. On their way out they take
+          no room, and lie over the page until they are gone. Their bar has its place at once: ≡ never moves. */}
+      <View testID={w.filesShown() ? 'side' : 'side-leaving'} style={{ width: prefs().sideWidth,
+        ...w.filesShown() ? {} : { marginRight: -prefs().sideWidth, pointerEvents: 'none' } }}
+        accessibilityElementsHidden={!w.filesShown()}>
+        <If when={w.filesShown()} else={<View class={bar} />}><ChromeBar>
           <View class="flex-1 flex-row items-center justify-between px-2"><MenuButton /><FilesSwitch /></View>
-        </ChromeBar>
-        <View class="flex-1" style={{ transform: side.transform }}><Sidebar /></View>
-        <View testID="side-edge" class="absolute inset-y-0 right-0 w-px bg-border/45"
-          style={{ transform: side.transform }} />
+        </ChromeBar></If>
+        <View class="flex-1 bg-background" style={shifts.files()}><Sidebar /></View>
+        <View testID="side-edge" class="absolute inset-y-0 right-0 w-px bg-border/45" style={shifts.files()} />
       </View>
+    </If>
+    <If when={w.filesShown()}>
       <Splitter id="splitter" label={t('调整侧栏宽度', 'Resize sidebar')} grows={1} class="-ml-[3px] -mr-[2px] items-center"
         at={x => configure({ sideWidth: x })} by={d => configure({ sideWidth: prefs().sideWidth + d })} />
     </If>
-    <View class="flex-1">
+    {/* The page lies below the columns, which pass over it on their way. */}
+    <View class="flex-1" style={{ zIndex: -1 }}>
       <Header />
       <If when={w.active().conflict()}>
         <View testID="conflict"
@@ -766,10 +756,11 @@ function Status(p: { pane: () => number }) {
         height = Math.round(e.bounds.size.height), now = untracked(pane)
         if (width !== now.width || height !== now.height) pane.set({ width, height }) }}
         onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
-        <View class="flex-1" style={{ transform: page.transform }}>
+        <View class="flex-1" style={{ ...shifts.page(railWidth), ...shifts.ink() }}>
           <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
         </View>
-        <If when={w.finder.visible()}><FindBar /></If>
+        <If when={w.finder.visible()}><View class="absolute inset-0"
+          style={{ ...shifts.corner(railWidth), pointerEvents: 'box-none' }}><FindBar /></View></If>
         <If when={w.panel() === 'link'}><LinkCard /></If>
       </View>
     </View>
@@ -780,11 +771,16 @@ function Status(p: { pane: () => number }) {
       <Splitter id="rail-splitter" label={t('调整大纲宽度', 'Resize outline')} grows={-1} class="-mr-[5px] items-start"
         at={x => configure({ railWidth: windowSize().width - x })} by={d => configure({ railWidth: railWidth() - d })}
         fit={() => { const wide = fitRail(); if (wide) configure({ railWidth: wide }) }} />
-      <View testID="outline-rail" class="border-l border-border/45 bg-background pb-12"
-        style={{ width: railWidth() }}>
-        <ChromeBar><View class="flex-1 flex-row justify-end px-2"><OutlineSwitch /></View>
-          <If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar>
-        <Outline />
+    </If>
+    <If when={there.outline()}>
+      <View testID={w.outlineShown() ? 'outline-rail' : 'rail-leaving'} style={{ width: railWidth(),
+        ...w.outlineShown() ? {} : { marginLeft: -railWidth(), pointerEvents: 'none' } }}
+        accessibilityElementsHidden={!w.outlineShown()}>
+        <If when={w.outlineShown()} else={<View class={bar} />}>
+          <ChromeBar><View class="flex-1 flex-row justify-end px-2"><OutlineSwitch /></View>
+            <If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar></If>
+        <View class="flex-1 bg-background pb-12 pl-px" style={shifts.outline(railWidth)}><Outline /></View>
+        <View testID="rail-edge" class="absolute inset-y-0 left-0 w-px bg-border/45" style={shifts.outline(railWidth)} />
       </View>
     </If>
     <Dock /><Status pane={() => pane().width} /><Faces />
