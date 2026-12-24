@@ -6,7 +6,7 @@ import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteR
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
   openNext } from './diagram'; import { FrontMatter, NoteDef, NoteRef, sizeOf } from './notes'
 import { HtmlCard } from './htmlview'; import { retire } from './live'; import { PictureView } from './picture'
-import { TocCard } from './toc'
+import { TocCard } from './toc'; import { breaksLines, createBreaks } from './breaks'
 import { HTML, createSyntax, htmlMarks, settled, syntaxMarks } from './syntax'
 export { sizeOf }; export { alive, contentSize, decorate } from './live'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
@@ -88,8 +88,8 @@ const typing = defineExtension({ name: 'markdownLiterals', priority: 2000,
 // A `/` that starts a line offers blocks to put there. Its keys come before the editor's own, so Return picks
 // a block instead of breaking the line while the list shows.
 const slash = defineExtension({ name: 'slashCommand', priority: 1000, addProseMirrorPlugins: () =>
-  [suggestion({ key: 'slash', char: '/', startOfLine: true, captureKeys: ['ArrowUp', 'ArrowDown', 'Enter', 'Escape'],
-    decorationClass: 'text-muted-foreground' })] })
+  [suggestion({ key: 'slash', char: '/', startOfLine: true, allowedPrefixes: ['\n'],
+    captureKeys: ['ArrowUp', 'ArrowDown', 'Enter', 'Escape'], decorationClass: 'text-muted-foreground' })] })
 const fence = /^ {0,3}(\x60{3,}|~{3,})/, heading = /^ {0,3}#{1,6}(?:[ \t]|$)/, toc = /^ {0,3}\[toc\][ \t]*$/i
 const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/, noteStart = /^ {0,3}\[\^([^\]\r\n]+)\]:[ \t]*/
 const indented = /^(?: {4}|\t)/, rule = /^ {0,3}([-_*])(?: *\1){2,}\s*$/
@@ -245,6 +245,11 @@ function spans(nodes: Node[], saved: string[]) { let found = false
       } put(c.text.slice(last)) }
     if (paired) { n.content = out; found = true } }); return found
 } // Written again, the tags stand around their text as they were, set aside so nothing in them is escaped.
+// A line break at the edge of styled text, or an empty line inside it, is written without the style: Markdown closes
+// a style only right after a word, and none goes on past an empty line.
+const bare = (n: Node): Node[] => !n.marks?.length || !/^\s*\n|\n\s*$|\n[ \t]*\n/.test(n.text ?? '') ? [n] :
+  n.text!.split(/(^\s*\n\s*|\s*\n\s*$|[ \t]*\n(?:[ \t]*\n)+[ \t]*)/).filter(Boolean).map(text => text.trim() ?
+    { ...n, text } : { type: 'text', text })
 function tags(content: Node[], mask: (s: string) => string): Node[] { const out: Node[] = []
   const own = (n?: Node) => n?.marks?.find(m => m.type === HTML)
   for (let i = 0; i < content.length; i++) { const mark = own(content[i]); if (!mark) { out.push(content[i]); continue }
@@ -464,7 +469,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
         content: row.content!.map(cell => ({ ...cell, type: i ? 'tableCell' : 'tableHeader' })) })) }
       // A formula with no TeX yet is still being written, and is nothing to write.
       if (n.type !== 'image') return { ...n, content: spell(tags(n.content!.filter(c => c.type !== 'mathInline' ||
-        String(c.attrs?.tex ?? '').trim()).map(c => encode(c, table || n.type === 'table')), mask)) }
+        String(c.attrs?.tex ?? '').trim()).flatMap(bare).map(c => encode(c, table || n.type === 'table')), mask)) }
       const image = { ...n, attrs: { ...n.attrs, src: n.attrs?.markdownSrc ?? n.attrs?.src } }
       return !table ? image : { type: 'text',
         text: mask(encodeMarkdown([{ type: 'paragraph', content: [image] }]).replace(/(?<!\\)\|/g, '\\|')) }
@@ -485,10 +490,12 @@ export function createDocument(source: string, path = '', readOnly = false) {
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
   const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front, contents,
     htmlBlock(raw => imageAttrs(raw).src)].map(card => card.configure({ doc: key }))
+  let breaks: ReturnType<typeof createBreaks> | undefined
   const editor: Editor = createRichEditor({ doc: tree, editable: !readOnly,
     extensions: [typing, slash, kit, localImage, tables, origin, syntaxMarks, htmlMarks, ...cards],
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
-      new RichEditorPlugin('typedown-find').filterTransaction(tr => observe(editor, tr)),
+      new RichEditorPlugin('typedown-find').filterTransaction(tr => {
+        if (tr.steps.length) breaks?.ours(tr.origin); return observe(editor, tr) }),
       new RichEditorPlugin('code-highlight'), new RichEditorPlugin('typedown-reveal')] })
   bindDocument(editor, key); cacheTree(editor, tree)
   // A note that begins with a card opens with its caret on the first line after it. The editor would select the card,
@@ -516,9 +523,11 @@ export function createDocument(source: string, path = '', readOnly = false) {
   function later(run: () => void) { clearTimeout(pendingTask?.timer)
     const task: { run: () => void; timer?: ReturnType<typeof setTimeout> } = pendingTask = { run }
     task.timer = setTimeout(flushTask, 16) }
+  if (!readOnly) breaks = createBreaks(editor, syntax, () => live)
   // Typing counts, and so do the keys and rules that make blocks: Return after `$$`, a fence the Markdown rules
   // turn into a code block. Undo, paste and drop never do, so an undone card stays the text it was.
-  editor.on('transaction', event => { const origin = (event as { origin?: string }).origin ?? ''
+  editor.on('transaction', event => { const { origin = '', docChanged = false } = event as RichTransactionJSON
+    breaks?.heard(origin, docChanged)
     if (applyingTask || !live || !/^(?:input|user|api)$/.test(origin)) return
     const { head, anchor } = editor.selection; if (head == null || head !== anchor || editor.composing) return
     const at = resolve(editor, head); if (at.parent === 'codeBlock') return figureAt(at)
@@ -559,6 +568,9 @@ export function createDocument(source: string, path = '', readOnly = false) {
     const { parent, index } = resolve(editor, at.start - 1)
     return parent === 'blockquote' || /^(?:listItem|taskItem)$/.test(parent) && index > 0 }
   function noteAt(at: Position, head: number) {
+    // Below a line break it is made a paragraph of its own first.
+    if (breaksLines() && /\n\[\^[^\[\]\s]+\]: $/.test(editor.textBetween(at.start, head))) {
+      head += breaks!.isolate({ from: head, to: head }, false); at = resolve(editor, head) }
     const marker = editor.textBetween(at.start, head), label = /^\[\^([^\[\]\s]+)\]: $/.exec(marker)?.[1]
     if (!label || at.end !== head) return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
       if (!live || now.start !== at.start || editor.textBetween(at.start, now.end) !== marker) return
@@ -571,7 +583,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
   function referenceAt(at: Position, head: number) { if (editor.isActive('code') || pendingTask) return
     const found = /\[\^([^\[\]\s]+)\]$/.exec(editor.textBetween(Math.max(at.start, head - 64), head))
     const from = head - (found?.[0].length ?? 0)
-    if (!found || from === at.start && at.parent === 'paragraph' && takesNote(at)) return
+    const opens = from === at.start || breaksLines() && editor.textBetween(from - 1, from) === '\n'
+    if (!found || opens && at.parent === 'paragraph' && takesNote(at)) return
     const span = found[0]; later(() => { try {
       if (!live || editor.composing || editor.textBetween(from, head) !== span) return
       editor.run(insertContentAt({ from, to: head }, { type: 'footnoteRef', attrs: { label: found[1] } }))
@@ -637,7 +650,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
   function dispose() { if (!live) return; live = false; retire(editor); clearTimeout(pendingTask?.timer)
     pendingTask = undefined; cacheTree(editor); try { editor.dispose() } catch { /* Already gone. */ } }
   return { editor, snapshot, slice, syntax, setPath: (next: string) => location.set(next), dispose, alive: () => live,
-    picture: imageAttrs }
+    picture: imageAttrs, isolate: breaks?.isolate ?? (() => 0) }
 } // Where a block goes in at the top level of the document: after the block around `pos`, or in place of it
 // when that is an empty paragraph.
 export function blockPlace(editor: Editor, pos: number) {

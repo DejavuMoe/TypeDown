@@ -6,7 +6,7 @@ import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
 import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, followCaret, gliding, restoreScroll, type Run } from './analysis'
-import { chrome, framed } from './chrome'
+import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono, monoFont, prefs, rowOf, run,
   slashMatches, t } from './commands'
@@ -275,7 +275,7 @@ function useSlash(tab: Doc, view: Mode & { kind: 'rich' }) {
   function show(i: number) { at.set(i); refs[i]?.reveal({ vertical: 'nearest', horizontal: 'nearest', animated: false })
   } function follow() { if (tab.closed || view !== tab.view() || w.active() !== tab) return
     const s = editor.suggestion('slash'), usable = !!s?.active && !editor.composing && !tab.composing &&
-      !editor.isActive('codeBlock') && !editor.isActive('table')
+      !editor.isActive('codeBlock') && !editor.isActive('table') && ownLine(editor, s!.range.from)
     const found = usable ? slashMatches(s!.query ?? '') : [], open = found.length > 0
     if (s?.active && s.open !== open) try { editor.run(setSuggestionOpen(open, 'slash')) } catch { /* Gone. */ }
     if (!open) { seen = -1; if (w.slash()) w.slash.set(undefined); return }

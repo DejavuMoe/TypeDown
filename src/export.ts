@@ -6,7 +6,8 @@ import { count } from './analysis'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { htmlNodes, parseHtml } from './html'
 import { HTML } from './syntax'; import { createDocument } from './markdown'; import { renderMathSvg } from './math'
-import { noteContent } from './notes'; import { depths, hasToc, titlesOf } from './toc'
+import { breaksLines } from './breaks'; import { noteContent } from './notes'
+import { depths, hasToc, titlesOf } from './toc'
 import { buildPdf } from './pdf'
 import { Cancelled, colophonOf, drawLong, drawPages, localPictures, prepareAssets, printOf, releaseAssets, skinOf,
   type Assets } from './pages'; import type { Look, TemplateId } from './themes'
@@ -227,10 +228,14 @@ export function snapshotNodes(source: string, path = ''): Node[] {
   const copy = createDocument(source, path, true)
   try { return statics(copy.editor.doc.content ?? [], raw => copy.picture(raw)) } finally { copy.dispose() }
 }
+// Where Return writes a line break, a single one in the file is a line of the page, and so it is of what is exported.
+const broken = (content: Node[]) => content.flatMap(n => !n.text?.includes('\n') ? [n] : n.text.split('\n').flatMap(
+  (text, i): Node[] => [...i ? [{ type: 'hardBreak' }] : [], ...text ? [{ ...n, text }] : []]))
 // A block of HTML becomes the blocks it draws, so every format writes it as it shows, and nothing of it runs.
 function statics(nodes: Node[], picture: (src: string) => Record<string, unknown>): Node[] {
   return nodes.flatMap(n => n.type === 'htmlBlock' ? htmlNodes(parseHtml(String(n.attrs?.source ?? '')), picture) :
-    n.content ? [{ ...n, content: statics(n.content, picture) }] : [n])
+    !n.content ? [n] : [{ ...n, content: n.type === 'paragraph' && breaksLines() ? broken(n.content) :
+      statics(n.content, picture) }])
 }
 const labels: Record<Format, [string, string]> = { pdf: ['PDF', 'PDF'], png: ['长图', 'long image'],
   html: ['HTML', 'HTML'], txt: ['纯文本', 'plain text'] }
