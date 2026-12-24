@@ -494,8 +494,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   } async function checkDisk(tab = active()) {
     const path = tab.path(), stamp = tab.stamp, busy = () => !path || tab.saving() || tab.closed
     if (busy()) return; const actual = await documentStamp(path, tab.dirty() || tab.conflict() ? undefined : stamp)
-    if (!busy() && path === tab.path() && stamp === tab.stamp)
-      batch(() => { tab.gone.set(!actual); tab.conflict.set(!sameStamp(stamp, actual)) })
+    if (busy() || path !== tab.path() || stamp !== tab.stamp) return; const same = sameStamp(stamp, actual)
+    // Written anew with the same words: its new time is known from now on, and the file is not read again for it.
+    if (same && stamp) stamp.mtimeMs = actual!.mtimeMs
+    batch(() => { tab.gone.set(!actual); tab.conflict.set(!same) })
   } async function reload(tab = active()) {
     const current = tab.guard(), path = tab.path(), title = t('放弃编辑并重新载入？', 'Discard edits and reload?')
     if (!path || tab.saving() || tab.composing) return

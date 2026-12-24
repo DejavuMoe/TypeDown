@@ -756,6 +756,39 @@ test('questions are asked on a card of TypeDown’s own, one at a time, and each
   expect([w.confirmDialog(), (await readdir(root)).sort()]).toEqual([undefined, ['山湖.md']])
 })
 
+test('a file written anew with the same words has not changed, for a clean document and an edited one', async () => {
+  await writeFile(file, 'Disk')
+  await w.open(file)
+  const tab = w.active(), touch = async () => { const { mtimeMs } = await lstat(file)
+    // A disk may keep times coarsely: written until the time is another one.
+    for (let i = 0; i < 100 && (await lstat(file)).mtimeMs === mtimeMs; i++) { await pause(20)
+      await writeFile(file, 'Disk') } }
+  await touch()
+  await w.checkDisk()
+  expect([tab.conflict(), tab.gone(), tab.stamp!.mtimeMs]).toEqual([false, false, (await lstat(file)).mtimeMs])
+  tab.editor()!.insertContent('My ')
+  w.changed(tab)
+  await touch()
+  await w.checkDisk()
+  expect([tab.conflict(), tab.dirty()]).toEqual([false, true])
+  // Saving asks nothing either, also when nobody has looked since the file was written.
+  await touch()
+  expect(await w.save()).toBe(true)
+  expect([await readFile(file, 'utf8'), tab.conflict(), tab.dirty()]).toEqual(['My Disk', false, false])
+  // Other words of the same length are a change.
+  await writeFile(file, 'My Desk')
+  await w.checkDisk()
+  expect(tab.conflict()).toBe(true)
+  tab.editor()!.insertContent('Not ')
+  w.changed(tab)
+  expect(await w.save()).toBe(false)
+  expect(await readFile(file, 'utf8')).toBe('My Desk')
+  // Back to the words it was read with, it is in step again.
+  await writeFile(file, 'My Disk')
+  await w.checkDisk()
+  expect(tab.conflict()).toBe(false)
+})
+
 test('a file that changes on disk is told apart from one that is gone, and its text stays either way', async () => {
   await writeFile(file, 'Disk')
   await w.open(file)

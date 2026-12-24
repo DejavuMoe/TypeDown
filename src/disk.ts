@@ -80,7 +80,9 @@ export async function pickSave(fileName: string, directory?: string, extensions 
   return file && !extensionOf(file) ? `${file}.${extensions[0]}` : file
 }
 const sameMeta = (a: Pick<Stamp, 'size' | 'mtimeMs'>, b: typeof a) => a.size === b.size && a.mtimeMs === b.mtimeMs
-export const sameStamp = (a?: Stamp, b?: Stamp) => a === b || !!a && !!b && sameMeta(a, b) && a.digest === b.digest
+// Two readings of a document hold the same words. When they were written says nothing: a program that syncs files, or
+// switches a branch and back, writes what was there.
+export const sameStamp = (a?: Stamp, b?: Stamp) => a === b || !!a && !!b && a.size === b.size && a.digest === b.digest
 async function stable(path: string) { const a = await lstat(check(path))
   if (!a.isFile() || a.size > max) fail(a.isFile() ? 'ERR_OUT_OF_RANGE' : 'EINVAL', 'Expected a file up to 8 MiB.')
   const bytes = await readFile(path), b = await lstat(path)
@@ -109,15 +111,16 @@ const pending = new Map<string, Promise<void>>(); function serial<T>(path: strin
 export async function exportStamp(path: string): Promise<Stamp | undefined> {
   const info = await lstat(check(path)).catch(missing); if (info && !info.isFile()) fail('EINVAL', 'Expected a file.')
   return info && { size: info.size, mtimeMs: info.mtimeMs, digest: '' }
-} // Text is a document and is checked as one. Bytes are an export: up to 64 MiB, its target checked by size
-// and time when its stamp has no digest.
+} // Text is a document, and goes over the words it was read from and no others. Bytes are an export: up to 64 MiB,
+// its target checked by size and time, as its stamp has no digest.
 export async function saveFile(path: string, data: string | Uint8Array, expected?: Stamp, current = () => true) {
   const binary = typeof data !== 'string', bytes = binary ? data : utf8.encode(valid(data))
   return serial(check(path), async () => {
     await atomic(path, bytes, async () => { const info = await lstat(path).catch(missing)
-      if (info ? !expected || !info.isFile() || !sameMeta(info, expected) : expected) conflict()
+      if (info ? !expected || !info.isFile() || info.size !== expected.size : expected) conflict()
       if (info && process.platform !== 'windows' && !(info.mode & 0o222)) fail('EACCES')
-      if (info && expected?.digest && !sameStamp(expected, await documentStamp(path))) conflict()
+      if (info && !(expected!.digest ? sameStamp(expected, await documentStamp(path)) : sameMeta(info, expected!)))
+        conflict()
       if (!current()) fail('ESTALE', 'The document changed meanwhile.')
     }, binary ? EXPORT_LIMIT : max); const info = await lstat(path)
     if (!info.isFile() || info.size !== bytes.length) conflict()
