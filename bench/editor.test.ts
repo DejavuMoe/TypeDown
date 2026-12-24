@@ -168,7 +168,7 @@ test('code in 300 blocks among 100k words is colored around the view, and typing
 }, 30000)
 
 // What the page could show only after seconds, or not at all. Each is told by its text alone and opens in its source.
-test('documents too heavy for the page are told by their text, and open in their source at once', () => {
+test('documents too heavy for the page are told by their text, and open in their source at once', async () => {
   const line = 'The quick brown fox jumps over the lazy dog while plain prose fills it.\n'
   const row = '| one | two words | three | 4 |\n', head = '| a | b | c | d |\n| --- | --- | --- | --- |\n'
   const docs: [string, string, string][] = [
@@ -177,6 +177,8 @@ test('documents too heavy for the page are told by their text, and open in their
     ['table8MiB', head + row.repeat(250_000), 'beyond'], ['short8MiB', 'a\n\n'.repeat(2_700_000), 'beyond']]
   const timings: Record<string, string> = {}
   for (const [name, text, weight] of docs) {
+    // Each document has a turn of its own: the host stops one that takes two seconds, and a slow machine needs them all.
+    await new Promise(resolve => setTimeout(resolve, 0))
     let start = performance.now()
     expect(weigh(text, false)).toBe(weight)
     const told = performance.now() - start
