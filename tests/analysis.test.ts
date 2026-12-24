@@ -6,7 +6,8 @@ import { activeHeading, buildIndex, cancelReach, count, findMatches, followCaret
 import { createDocument } from '../src/markdown'
 
 const editorFor = (doc: RichNodeJSON) => createRichEditor({ doc,
-  extensions: [StarterKit.configure({ trailingNode: false }), TableKit], plugins: [new RichEditorPlugin('typedown-find')] })
+  extensions: [StarterKit.configure({ image: { inline: true }, trailingNode: false }), TableKit],
+  plugins: [new RichEditorPlugin('typedown-find')] })
 const found = (doc: ReturnType<typeof createDocument>, query: string) =>
   findMatches(buildIndex(doc.editor), query).map(hit => doc.editor.textBetween(hit.from, hit.to))
 

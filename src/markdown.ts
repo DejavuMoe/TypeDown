@@ -320,8 +320,10 @@ function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) 
     const at = source.indexOf(old, pos); if (at < 0) return; result += source.slice(pos, at) + after[i]
     pos = at + old.length
   }; result += source.slice(pos); if (result !== source && sameTree(parse(result), nodes)) return result
-}; const settings = { typography: false, trailingNode: false, codeBlockHighlight: false, subscript: false,
-  superscript: false, textStyle: false, codeBlock: { enableTabIndentation: true } }
+}; // A picture is a part of its line of text, as Markdown has it. NSH 0.11.0 knows no other way; the release after it
+// makes a picture a block of its own unless it is told, and `Text ![](a.png) more` would lose its picture.
+const settings = { image: { inline: true }, typography: false, trailingNode: false, codeBlockHighlight: false,
+  subscript: false, superscript: false, textStyle: false, codeBlock: { enableTabIndentation: true } }
 // A table spans the text's width, its columns sharing the room. Markdown keeps no column widths, so none are dragged.
 const tables = TableKit.configure({ table: { fullWidth: true, resizable: false } })
 // One editor without a view reads and writes Markdown for every document. Left idle for half a minute, it is let
@@ -384,7 +386,8 @@ export function createDocument(source: string, path = '', readOnly = false) {
     if (!base || !src || /^(?:[a-z][\w+.-]*:|[\\/#?])/i.test(src)) return { src }
     const local = join(dirname(base), decode(src).replace(/\\/g, '/')).replace(/\\/g, '/')
     return { src: /^[a-z]:\//i.test(base) ? local.replace(/\//g, '\\') : local, markdownSrc: src }
-  }; const localImage = RichImage.extend({ addNodeView: () => props => PictureView(props, raw => imageAttrs(raw).src) })
+  }; const localImage = RichImage.configure({ inline: true })
+    .extend({ addNodeView: () => props => PictureView(props, raw => imageAttrs(raw).src) })
   function parse(raw: string): Node[] {
     const code = fence.test(raw) || indented.test(raw), { mask, restore, saved } = tokens()
     codec().setContent(code ? raw : shield(raw, mask), 'markdown'); let nodes = codec().doc.content!
