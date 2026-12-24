@@ -21,7 +21,8 @@ import { contextBundle, exportDocument, type Format } from './export'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alike, alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { log, named } from './log'; import { findReference } from './notes'
-import { isTemplate, type TemplateId } from './themes'; import { footprint, weigh } from './weight'
+import { isTemplate, type TemplateId } from './themes'; import { headingOf } from './toc'
+import { footprint, weigh } from './weight'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 // `middle` is where the text in the middle of the source view starts, once it was scrolled.
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
@@ -1026,9 +1027,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const file = unescape(url.split(/[?#]/)[0]), local = !/^[a-z][\w+.-]*:/i.test(url) && !!tab.path() && !!file
     return local && !isAbsolute(file) ? join(parentPath(tab.path()), file) : '' }
   // The heading of a document an anchor names, glided to; whether there was one.
-  function toHeading(tab: Tab, anchor: string) { const slug = (s: string) => s.trim().toLowerCase()
-    .replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, ''), want = slug(unescape(anchor))
-    const found = tab.refresh().headings.find(h => slug(h.title) === want || h.title === unescape(anchor))
+  function toHeading(tab: Tab, anchor: string) { const list = tab.refresh().headings
+    const found = list[headingOf(list, anchor)]
     if (found) tab.jump(found.pos, found.pos, true, 'start'); return !!found }
   async function openLink(href: string, at?: Point) { const url = href.trim(), tab = active(); if (!url) return
     const from = here()

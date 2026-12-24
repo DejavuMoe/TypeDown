@@ -4,7 +4,8 @@ import { OffscreenCanvas, platform, type CanvasRenderingContext2D as Context } f
 import type { RichNodeJSON as Node } from 'nsh/base'; import { bodyFont, headingFont, monoFont, t } from './commands'
 import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
-import { drawMath, layoutMath, type MathBox } from './math'; import { plainNotes } from './notes'; import { plainToc } from './toc'
+import { drawMath, layoutMath, type MathBox } from './math'; import { plainNotes } from './notes'
+import { headingOf, plainToc, titlesOf } from './toc'
 import { type Look, type TemplateId } from './themes'
 // A document laid out on paper and drawn on a canvas: the pages of a PDF, or one long picture. Text wraps by
 // the platform's own measures, CJK at any character and other scripts at spaces, with punctuation kept off the
@@ -87,9 +88,10 @@ export function measure(text: string, f: Face) {
   if (!(w > 0) && text) w = guess(text, f); if (widths.size > 40000) widths.clear(); widths.set(key, w); return w
 }
 type Style = { face: Face; color: string; back?: string; under?: boolean; strike?: boolean }
+// `to` is where it leads and `at` the name it is led to by.
 type Atom = { w: number; text?: string; style?: Style; math?: MathBox; ink?: string; space?: boolean; wide?: boolean
-  brk?: boolean; hard?: boolean; lead?: number; back?: number }
-type Line = { atoms: Atom[]; w: number; above: number; below: number }
+  to?: string; at?: string; brk?: boolean; hard?: boolean; lead?: number; back?: number }
+type Line = { atoms: Atom[]; w: number; above: number; below: number; more?: boolean }
 export type Frame = { id: number; kind: 'quote' | 'code'; left: number; width: number; label?: string }
 export type Slab = { h: number; gap: number; frames: Frame[]; keep?: boolean; starts?: number[]; ends?: number[]
   header?: Slab; paint: (ctx: Context, x: number, y: number) => void }
@@ -106,6 +108,19 @@ const cjk = '\\u1100-\\u115f\\u2e80-\\ua4cf\\uac00-\\ud7a3\\uf900-\\ufaff\\ufe30
 const pict = '\\u{1F000}-\\u{1FAFF}\\u2600-\\u27bf\\u2b00-\\u2bff', tone = '(?:\\ufe0f|[\\u{1F3FB}-\\u{1F3FF}])?'
 const glyph = new RegExp(`(\\s+)|([${cjk}\\u{20000}-\\u{3FFFD}]|[\\u{1F1E6}-\\u{1F1FF}]{2}|[${pict}]${tone}` +
   `(?:\\u200d[${pict}]${tone})*)|([^\\s${cjk}${pict}\\u{1F1E6}-\\u{1F1FF}\\u{20000}-\\u{3FFFD}]+)|([\\s\\S])`, 'gu')
+// What a page says and where it leads, noted while it is painted: a PDF carries it over the picture, unseen, so its
+// text can be chosen and its links followed. A run is the text of one face on one line, in the pieces a reader takes
+// it in, each with its width as a share of the size; `w` is the room the line gives it, where that is not their sum.
+export type Run = { x: number; y: number; size: number; w: number; parts: [string, number][] }
+export type Area = { x: number; y: number; w: number; h: number; to: string }
+export type Layer = { runs: Run[]; areas: Area[]; spots: Map<string, number> }
+let layer: Layer | undefined
+const pieces = new RegExp(`[\\u{1F1E6}-\\u{1F1FF}]{2}|[${pict}]${tone}(?:\\u200d[${pict}]${tone})*|` +
+  '[\\s\\S]\\p{M}{0,16}', 'gu')
+function say(text: string, x: number, y: number, face: Face, w = 0) { if (!layer || !text) return
+  const parts = (text.match(pieces) ?? []).map((c): [string, number] => [c, measure(c, face) / face.size])
+  layer.runs.push({ x, y, size: face.size, w, parts }) }
+const spot = (name: string, y: number) => { if (!layer?.spots.has(name)) layer?.spots.set(name, y) }
 const sum = (list: number[]) => list.reduce((a, b) => a + b, 0)
 const kinds = Object.keys(codeColors) as Kind[]
 // Where a local picture is: a path, or a file URL. Network and shared-drive places are none.
@@ -179,7 +194,8 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
   return assets
 }
 export const releaseAssets = (assets: Assets) => Promise.all(assets.files.map(path => unlink(path).catch(() => {})))
-export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = plainNotes(plainToc(nodes))
+export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titles = titlesOf(nodes)
+  nodes = plainNotes(plainToc(nodes)); let headings = 0
   const S = sheet.size, room = sheet.height - sheet.top - sheet.bottom, slabs: Slab[] = []
   const air = skin.air, LH = S * skin.lh
   let pending = 0, frames = 0, omitted = 0; const styles = new Map<string, Style>()
@@ -196,25 +212,32 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
       back: code ? chip : on('highlight') ? marker : undefined, under: on('underline') || on('link'),
       strike: on('strike') }; styles.set(key, style); return style
   }
+  // Where a piece of the line leads: an address for the system's browser, or a place of these pages.
+  function leads(marks: Node['marks']) { const go = marks?.find(m => m.type === 'goto')?.attrs
+    const href = String(marks?.find(m => m.type === 'link')?.attrs?.href ?? '').trim()
+    const found = href[0] === '#' ? headingOf(titles, href.slice(1)) : -1
+    return { at: go?.at as string | undefined, to: (go?.to as string | undefined) ??
+      (found >= 0 ? 'h-' + found : /^(?:https?|mailto):/i.test(href) ? href : undefined) } }
   // Inline content as atoms, each a run of text that may not be broken, with the places a line may end.
   function atoms(content: Node[], face: Face, color: string): Atom[] {
     const out: Atom[] = []
     for (let n of content) { if (n.type === 'hardBreak') { out.push({ w: 0, hard: true }); continue }
       if (n.type === 'mathInline') { const tex = String(n.attrs?.tex ?? ''), set = layoutMath(tex, false, face.size)
-        if (set.ok) { out.push({ w: set.box.w + 2, math: set.box, ink: color, lead: 1 }); continue }
+        if (set.ok) { out.push({ w: set.box.w + 2, math: set.box, ink: color, lead: 1, text: `$${tex}$`,
+          ...leads(n.marks) }); continue }
         n = { type: 'text', text: `$${tex}$`, marks: [...n.marks ?? [], { type: 'code' }] } }
       // The way back from a note: an arrow drawn as lines, which no face has to hold.
       if (n.type === 'noteBack') { out.push({ w: face.size * 1.25, back: face.size, ink: muted, lead: face.size * 0.3,
-        wide: true }); continue }
+        wide: true, to: String(n.attrs?.to ?? '') }); continue }
       if (n.type === 'image') { const alt = String(n.attrs?.alt ?? '') || t('图片', 'Image')
         const style = styleOf([], { ...face, italic: true }, muted)
-        out.push({ w: measure(`▧ ${alt}`, style.face), text: `▧ ${alt}`, style }); continue }
+        out.push({ w: measure(`▧ ${alt}`, style.face), text: `▧ ${alt}`, style, ...leads(n.marks) }); continue }
       if (n.text == null) continue; const style = styleOf(n.marks, face, color), pad = style.face.mono ? 2.2 : 0
-      const first = out.length
+      const first = out.length, way = n.marks?.length ? leads(n.marks) : undefined
       for (const [all, space, broad, word] of n.text.matchAll(glyph)) {
         if (space) { const text = space.replace(/[\t\r\n]/g, ' '); out.push({ w: measure(text, style.face), text,
-          style, space: true }); continue }
-        out.push({ w: measure(all, style.face), text: all, style, wide: !!broad || !word && !space }) }
+          style, space: true, to: way?.to }); continue }
+        out.push({ w: measure(all, style.face), text: all, style, wide: !!broad || !word && !space, ...way }) }
       if (pad && out.length > first) { out[first].lead = pad; out[first].w += pad; out[out.length - 1].w += pad }
     }
     for (let i = 1; i < out.length; i++) { const a = out[i], p = out[i - 1]
@@ -224,7 +247,7 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
   }
   // A run too wide for any line is cut where it reaches the edge.
   function fit(list: Atom[], avail: number) { return list.flatMap(a => {
-    if (a.w <= avail || !a.text || a.space) return [a]; const parts: Atom[] = []; let text = '', w = 0
+    if (a.w <= avail || !a.text || a.space || a.math) return [a]; const parts: Atom[] = []; let text = '', w = 0
     for (const ch of a.text) { const step = measure(ch, a.style!.face)
       if (text && w + step > avail) {
         parts.push({ ...a, text, w, brk: parts.length ? true : a.brk }); text = ''; w = 0 }
@@ -232,22 +255,34 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
     return parts }) }
   function lines(list: Atom[], avail: number, face: Face, lh: number): Line[] {
     const out: Line[] = []; let cur: Atom[] = [], x = 0
-    const close = (row: Atom[]) => { while (row.length && row.at(-1)!.space) row.pop()
+    const close = (row: Atom[], more = false) => { while (row.length && row.at(-1)!.space) row.pop()
       const above0 = lh / 2 + face.size * 0.34, below0 = lh - above0
       let above = above0, below = below0; for (const a of row) if (a.math) {
         above = Math.max(above, a.math.h + 2); below = Math.max(below, a.math.d + 2) }
-      out.push({ atoms: row, w: sum(row.map(a => a.w)), above, below }) }
+      out.push({ atoms: row, w: sum(row.map(a => a.w)), above, below, more }) }
     for (const atom of fit(list, avail)) {
       if (atom.hard) { close(cur); cur = []; x = 0; continue }; if (atom.space && !cur.length) continue
       if (!atom.space && cur.length && x + atom.w > avail + 0.01) {
         let k = cur.length
         if (!atom.brk) { k = cur.length - 1; while (k > 0 && !cur[k].brk) k--; if (k <= 0) k = cur.length }
-        const rest = cur.slice(k); close(cur.slice(0, k)); cur = rest; while (cur[0]?.space) cur.shift()
+        const rest = cur.slice(k); close(cur.slice(0, k), !!cur[k - 1].space || !!rest[0]?.space); cur = rest
+        while (cur[0]?.space) cur.shift()
         x = sum(cur.map(a => a.w))
       }; cur.push(atom); x += atom.w
     }; if (cur.length || !out.length) close(cur); return out
   }
-  function drawLine(ctx: Context, line: Line, x: number, base: number) {
+  // Notes what a line says, with the space it was broken at, and the ways it leads.
+  function tell(line: Line, x: number, base: number) { let at = x, area: Area | undefined, end = 0
+    const all = line.atoms; for (let i = 0; i < all.length;) { const a = all[i], from = at; let j = i
+      let text = '', size = S; do { const b = all[j]; text += b.text ?? ''; at += b.w
+        size = b.style?.face.size ?? b.math?.h ?? S; if (b.at) spot(b.at, base - S * 1.4)
+        if (!b.to) area = undefined; else if (area?.to === b.to) area.w = at - area.x
+        else layer!.areas.push(area = { x: at - b.w, y: base - size * 0.95, w: b.w, h: size * 1.25, to: b.to })
+      } while (++j < all.length && a.style && all[j].style === a.style && !all[j].lead)
+      const face = a.style?.face ?? { size: S }; end = j === all.length && line.more ? measure(' ', face) : 0
+      if (text) say(end ? text + ' ' : text, from, base, face, at - from + end); i = j }
+  }
+  function drawLine(ctx: Context, line: Line, x: number, base: number) { if (layer) tell(line, x, base)
     let at = x; for (let i = 0; i < line.atoms.length;) { const a = line.atoms[i]
       if (a.math) { drawMath(ctx, a.math, at + (a.lead ?? 0), base, a.ink ?? ink); at += a.w; i++; continue }
       if (a.back) { returnArrow(ctx, at + (a.lead ?? 0), base, a.back, a.ink ?? ink); at += a.w; i++; continue }
@@ -263,7 +298,7 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
   }
   const take = (env: Env) => { const m = env.marker; env.marker = undefined; return m }
   type TextOptions = { face: Face; color: string; lh: number; align?: unknown; top: number; bottom: number
-    heading?: number }
+    heading?: number; title?: string }
   function text(content: Node[] | undefined, env: Env, o: TextOptions) {
     const segments: Node[][] = [[]]
     for (const n of content ?? []) if (n.type === 'image' && assets.images.has(String(n.attrs?.src ?? '')))
@@ -275,11 +310,13 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
       const list = atoms(part, o.face, o.color), bare = !content?.length && !env.tight
       if (!list.length && (!first || !env.marker && !bare)) continue
       const rows = lines(list, env.width, o.face, o.lh), made: Slab[] = [], mark = take(env)
+      const title = first ? o.title : undefined
       rows.forEach((row, i) => { const ruled = o.heading && o.heading <= 2 && i === rows.length - 1
         const offset = o.align === 'center' ? (env.width - row.w) / 2 : o.align === 'right' ? env.width - row.w : 0
         made.push(add({ h: row.above + row.below + (ruled ? S * 0.55 : 0), frames: env.frames,
           keep: !!o.heading, paint(ctx, x, y) { const base = y + row.above
-            if (i === 0 && mark) mark(ctx, x, base); drawLine(ctx, row, x + env.left + offset, base)
+            if (i === 0) { if (title) spot(title, y); mark?.(ctx, x, base) }
+            drawLine(ctx, row, x + env.left + offset, base)
             if (ruled) { const at = y + row.above + row.below + S * 0.5, heavy = skin.h1 === 'accent' && o.heading === 1
               ctx.fillStyle = heavy ? skin.accent : border
               ctx.fillRect(x + env.left, at - (heavy ? 0.8 : 0.4), env.width, heavy ? 1.6 : 0.8)
@@ -291,10 +328,11 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
     after(o.bottom)
   }
   function picture(n: Node, env: Env, top: number) {
-    const pic = assets.images.get(String(n.attrs?.src ?? ''))!, mark = take(env)
+    const pic = assets.images.get(String(n.attrs?.src ?? ''))!, mark = take(env), { to } = leads(n.marks)
     const k = Math.min(1, env.width / pic.width, room * 0.72 / pic.height), w = pic.width * k, h = pic.height * k
     add({ h: h + 4, frames: env.frames, paint(ctx, x, y) { if (mark) mark(ctx, x, y + S)
-      ctx.drawImage(pic.path, x + env.left + (env.width - w) / 2, y + 2, w, h) } }, top); after(S * 0.6)
+      const left = x + env.left + (env.width - w) / 2; ctx.drawImage(pic.path, left, y + 2, w, h)
+      if (to) layer?.areas.push({ x: left, y: y + 2, w, h, to }) } }, top); after(S * 0.6)
   }
   function code(value: string, language: unknown, env: Env, label = '', note = '') {
     const face: Face = { size: S * 0.86, mono: true }, lh = face.size * 1.55, padX = S * 1.05, padY = S * 0.8
@@ -315,10 +353,11 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
       const slab = add({ h: lh + (head ? top : 0) + (foot ? padY : 0), frames: [...env.frames, frame],
         starts: head ? [frame.id] : [], ends: foot ? [frame.id] : [], paint(ctx, x, y) {
           const base = y + (head ? top : 0) + lh / 2 + face.size * 0.34; if (head && mark) mark(ctx, x, base)
-          for (const seg of row) { const kind = kinds[seg.tone - 1]
+          if (!row.length) say(' ', x + env.left + padX, base, face)
+          for (const seg of row) { const kind = kinds[seg.tone - 1], left = x + env.left + padX + seg.x
             ctx.font = kind === 'comment' ? slant : plain
             ctx.fillStyle = kind ? codeInk(kind, skin.look) : inkset().text
-            ctx.fillText(seg.text, x + env.left + padX + seg.x, base) } } }, head ? S * 0.45 : 0)
+            ctx.fillText(seg.text, left, base); say(seg.text, left, base, face) } } }, head ? S * 0.45 : 0)
       if (rows.length >= 2 && (head || i === rows.length - 2)) slab.keep = true })
     if (note) { const style = styleOf([], { size: S * 0.82 }, warning), row = lines(atoms([{ type: 'text',
       text: note }], style.face, warning), env.width, style.face, S * 1.3)
@@ -333,9 +372,13 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
       S * 0.7) : S * 1.5, depth = env.depth
     items.forEach((item, i) => { const outer = take(env)
       const mark: Marker = (ctx, x, base) => { outer?.(ctx, x, base); const left = x + env.left
-        if (task) return checkbox(ctx, left + S * 0.1, base, !!item.attrs?.checked)
+        if (task) { say(item.attrs?.checked ? '☑ ' : '☐ ', left + S * 0.1, base, number, S * 1.4)
+          return checkbox(ctx, left + S * 0.1, base, !!item.attrs?.checked) }
+        const sign = ordered ? `${start + i}.` : '•', wide = ordered ? measure(sign, number) : S * 0.34
+        const from = left + (ordered ? indent - S * 0.5 - wide : indent * 0.42 - wide / 2)
+        say(sign + ' ', from, base, number, wide + S * 0.25)
         if (ordered) { ctx.font = fontOf(number); ctx.fillStyle = muted; ctx.textAlign = 'right'
-          ctx.fillText(`${start + i}.`, left + indent - S * 0.5, base); ctx.textAlign = 'left'; return }
+          ctx.fillText(sign, left + indent - S * 0.5, base); ctx.textAlign = 'left'; return }
         const cx = left + indent * 0.42, cy = base - S * 0.32, r = S * 0.17; ctx.beginPath()
         if (depth % 3 === 2) { ctx.fillStyle = muted; ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r); return }
         ctx.arc(cx, cy, r, 0, Math.PI * 2); if (depth % 3 === 1) { ctx.strokeStyle = muted; ctx.lineWidth = 0.8
@@ -405,7 +448,8 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
     if (!set.ok) return code(`$$\n${tex}\n$$`, '', env, 'TeX', set.error)
     const { box: b } = set, k = Math.min(1, env.width / b.w), color = env.color, mark = take(env)
     add({ h: (b.h + b.d) * k + S * 0.7, frames: env.frames, paint(ctx, x, y) { if (mark) mark(ctx, x, y + S)
-      ctx.save(); ctx.translate(x + env.left + (env.width - b.w * k) / 2, y + S * 0.35 + b.h * k); ctx.scale(k, k)
+      const left = x + env.left + (env.width - b.w * k) / 2, base = y + S * 0.35 + b.h * k
+      say(`$$${tex}$$`, left, base, { size: S }, b.w * k); ctx.save(); ctx.translate(left, base); ctx.scale(k, k)
       drawMath(ctx, b, 0, 0, color); ctx.restore() } }, S * 0.5); after(S * 0.8)
   }
   function block(n: Node, env: Env) {
@@ -416,6 +460,7 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
       case 'heading': { const z = S * [1.85, 1.5, 1.25, 1.1, 1, 0.95][level - 1]
         return text(n.content, env, { face: { size: z, weight: 700, serif: true },
           color: level === 6 ? muted : skin.head, lh: z * 1.34,
+          title: titlesOf([n]).length ? 'h-' + headings++ : undefined,
           align: n.attrs?.textAlign, top: S * (level <= 2 ? 1.55 : 1.2), bottom: S * (level <= 2 ? 0.8 : 0.5),
           heading: level }) }
       case 'blockquote': { const frame: Frame = { id: ++frames, kind: 'quote', left: env.left, width: env.width }
@@ -528,12 +573,14 @@ function backdrop(ctx: Context, width: number, height: number, card: Card, paper
 export type Footer = { text: string; warn?: boolean }
 // What a page or the long picture paints: paper (or a card on its frame), the frames under the text, the text, the
 // running header, and the foot: the page's number, or a card's colophon.
-export function paint(ctx: Context, placed: Placed[], sheet: Sheet, footer?: Footer, header?: string) {
+export function paint(ctx: Context, placed: Placed[], sheet: Sheet, footer?: Footer, header?: string,
+  notes?: Layer) {
   const { width, height } = ctx.canvas, card = sheet.card
   if (card) backdrop(ctx, width, height, card, sheet.paper); else { ctx.fillStyle = sheet.paper
     ctx.fillRect(0, 0, width, height) }
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; frame(ctx, placed, sheet)
-  for (const { slab, y } of placed) slab.paint(ctx, sheet.left, y)
+  // The running header and the page's number are not of the text, so what is chosen across pages reads on.
+  try { layer = notes; for (const { slab, y } of placed) slab.paint(ctx, sheet.left, y) } finally { layer = undefined }
   const span = width - sheet.left - sheet.right
   if (header) { const face: Face = { size: sheet.size * 0.78, serif: skin.serif }, base = sheet.top * 0.52
     ctx.font = fontOf(face); ctx.fillStyle = muted; ctx.textAlign = 'center'
@@ -621,6 +668,7 @@ export async function drawPages(nodes: Node[], assets: Assets, alive = () => tru
   print?: Print) {
   const style = print?.skin ?? day, { slabs, omitted } = inInks(style, () => layout(nodes, sheet, assets))
   const { pages, truncated } = paginate(slabs, sheet, limit), total = pages.length, pictures: Uint8Array[] = []
+  const layers: Layer[] = []
   for (let i = 0; i < total; i += 4) { if (!alive()) throw new Cancelled()
     // Each page is painted before anything is awaited, in the skin of its template.
     const batch = inInks(style, () => pages.slice(i, i + 4).map((placed, k) => { const n = i + k
@@ -628,9 +676,10 @@ export async function drawPages(nodes: Node[], assets: Assets, alive = () => tru
       const last = truncated && n === total - 1
       return render(ctx => paint(ctx, placed, sheet, last ? { text: t(`${number} · 仅导出前 ${limit} 页`,
         `${number} · first ${limit} pages only`), warn: true } : { text: foot },
-        style.running && n > 0 ? print?.title : undefined), sheet.width, sheet.height, 2) }))
+        style.running && n > 0 ? print?.title : undefined, layers[n] = { runs: [], areas: [], spots: new Map() }),
+        sheet.width, sheet.height, 2) }))
     pictures.push(...await Promise.all(batch)) }
-  return { pictures, truncated, omitted, pages: total }
+  return { pictures, layers, truncated, omitted, pages: total }
 }
 // The document as one picture on warm paper, or on the night page with `dim`, or on a template's sheet, cut with a
 // note when it is longer than a picture may be. It is laid out and painted before anything is awaited, in the inks

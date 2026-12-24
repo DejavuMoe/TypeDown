@@ -7,8 +7,8 @@ import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } 
 import { configure } from '../src/commands'
 import { codeColors, codeInk } from '../src/highlight'; import { noteContent } from '../src/notes'
 import { A4, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
-  releaseAssets, type Assets } from '../src/pages'
-import { buildPdf, readPng } from '../src/pdf'
+  releaseAssets, type Assets, type Layer } from '../src/pages'
+import { boxFont, buildPdf, readPng } from '../src/pdf'
 import { plainToc } from '../src/toc'
 import { createTab } from '../src/workspace'
 import { inFolder } from './kit'
@@ -213,6 +213,81 @@ test('a PDF holds one page a picture, as plain gray or RGB with no alpha left, a
     m.index! + m[0].length + Number(m[1]))).toBe(true)
   expect(latin(buildPdf([png(1, 1, 6)], { title: 'Plain (1)', width: 10, height: 20 })))
     .toContain('/Title (Plain \\(1\\))')
+})
+
+// A document as a PDF, read as a reader does: the text of each page with where and how wide its runs are, and the links.
+function read(markdown: string) {
+  const { slabs } = layout(snapshotNodes(markdown), A4, none()), { pages } = paginate(slabs, A4), layers: Layer[] = []
+  pages.forEach((placed, i) => paint(recorder(A4.width, A4.height).ctx, placed, A4, { text: `${i + 1} / 9` }, 'Header',
+    layers[i] = { runs: [], areas: [], spots: new Map() }))
+  const bytes = buildPdf(pages.map(() => png(1, 1, 2)), { title: 'T', width: A4.width, height: A4.height }, layers)
+  const all = latin(bytes), xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(all)![1])
+  const offsets = [...all.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map(m => Number(m[1]))
+  offsets.forEach((at, i) => expect(all.startsWith(`${i + 1} 0 obj\n`, at)).toBe(true))
+  const body = (id: number) => all.slice(offsets[id - 1], all.indexOf('\nendobj', offsets[id - 1]))
+  const stream = (id: number) => { const from = all.indexOf('stream\n', offsets[id - 1]) + 7
+    const length = Number(/\/Length (\d+) >>/.exec(body(id))![1]); return inflateSync(bytes.subarray(from, from + length)) }
+  const face = 4 + 3 * pages.length, said = new Map([...latin(stream(face + 5)).matchAll(/^<(\w{4})> <(\w+)>$/gm)]
+    .map(m => [m[1], m[2].match(/.{4}/g)!.map(h => String.fromCharCode(parseInt(h, 16))).join('')]))
+  const wide = [0, .../\/W \[1 \[([\d ]+)\]\]/.exec(body(face + 1))![1].split(' ').map(Number)]
+  return { layers, stream, body, face, wide, pages: pages.map((_, i) => { let size = 0, scale = 100
+    const shown = latin(stream(5 + 3 * i)); expect(shown.startsWith('q 595 0 0 842 0 0 cm /P Do Q\nBT 3 Tr\n')).toBe(true)
+    const runs = [...shown.matchAll(/([\d.]+) Tf|([\d.]+) Tz|1 0 0 1 ([\d.]+) ([\d.]+) Tm <(\w+)> Tj/g)].flatMap(m => {
+      if (m[1]) size = +m[1]; if (m[2]) scale = +m[2]; if (!m[5]) return []
+      const codes = m[5].match(/.{4}/g)!; return [{ x: +m[3], y: +m[4], text: codes.map(c => said.get(c)).join(''),
+        width: codes.reduce((w, c) => w + wide[parseInt(c, 16)], 0) / 1000 * size * scale / 100 }] })
+    const links = (/\/Annots \[([^\]]*)\]/.exec(body(4 + 3 * i))?.[1].match(/\d+(?= 0 R)/g) ?? []).map(id =>
+      /\/URI \((.*)\) >>|\/Dest \[(.*)\]/.exec(body(+id))!.slice(1).find(Boolean)!)
+    return { runs, links, text: [...new Set(runs.map(r => r.y))].map(y =>
+      runs.filter(r => r.y === y).map(r => r.text).join('')) } }) }
+}
+test('a PDF says over each picture what is in it, in the order it is read, unseen and where it is drawn', () => {
+  const words = 'The quick brown fox jumps over the lazy dog and walks along the river until the evening comes. '.repeat(2)
+  const { pages: [page], layers } = read(['# 山行 Notes', '**雪**落在`松枝 pine`上，公式 $E = mc^2$，👩‍👩‍👧🇨🇳𠮷e\u0301。', words.trim(),
+    '- 一\n  - nested\n- [x] done\n- [ ] not yet', '9. nine\n10. ten', '| 名称 | Price |\n| --- | --- |\n| 梨 | 8 |',
+    '```ts\nif (a) {\n\n  b() // 注释\n}\n```', '$$\nx^2\n$$'].join('\n\n'))
+  expect(page.text.slice(0, 2)).toEqual(['山行 Notes', '雪落在松枝 pine上，公式 $E = mc^2$，👩‍👩‍👧🇨🇳𠮷e\u0301。'])
+  // A line broken at a space keeps it, so what runs on over two lines is one text.
+  const at = page.text.findIndex(l => l.startsWith('The quick')), rest = page.text.findIndex(l => l.startsWith('• 一'))
+  expect(page.text.slice(at, rest).join('')).toBe(words.trim())
+  expect(page.text.slice(rest)).toEqual(['• 一', '• nested', '☑ done', '☐ not yet', '9. nine', '10. ten',
+    '名称Price', '梨8', 'if (a) {', ' ', '  b() // 注释', '}', '$$x^2$$'])
+  // Each run is as wide as the line has it drawn, to a fraction of a point, and inside the text of the page.
+  layers[0].runs.forEach((run, i) => { const drawn = page.runs[i]
+    expect([drawn.x, drawn.y].map(Math.round)).toEqual([run.x, A4.height - run.y].map(Math.round))
+    if (run.w) expect(Math.abs(drawn.width - run.w)).toBeLessThan(0.4)
+    expect(drawn.x + drawn.width).toBeLessThan(A4.width - A4.right + 4) })
+})
+test('links of a PDF go to the web, to a heading and to a note and back, and nothing else is one', () => {
+  const { pages, body, layers } = read(['[TOC]', '[a](https://e.com/雪?q=(1)&r=%20) [b](mailto:a@e.com) [c](other.md) ' +
+    '[d](javascript:x) [e](#第二-节) [f](#none) 注[^n] 又[^n]', ...Array.from({ length: 60 }, () => '段落'), '## 第二 节',
+    '## 第二 节', '[^n]: 见 <https://n.org>'].join('\n\n'))
+  const last = 4 + 3 * (pages.length - 1), tops = [...layers.at(-1)!.spots.values()].map(y => +(A4.height - y).toFixed(2))
+  const to = (page: number, y: number) => `${page} 0 R /XYZ null ${y} null`
+  expect(pages.length).toBeGreaterThan(1)
+  expect(layers.at(-1)!.spots.size).toBe(3)
+  expect(pages[0].links).toEqual([to(last, tops[0]), to(last, tops[1]),
+    'https://e.com/%E9%9B%AA?q=\\(1\\)&r=%20', 'mailto:a@e.com', to(last, tops[0]), to(last, tops[2]), to(last, tops[2])])
+  // The note leads to its page and back to the first place that names it.
+  expect(pages.at(-1)!.links).toEqual(['https://n.org', to(4, +(A4.height - layers[0].spots.get('fnref-n')!).toFixed(2))])
+  // What a link covers is the line it stands on, in the points of the page.
+  const [left, bottom, right, top] = /\/Rect \[([^\]]*)\]/.exec(body(Number(/\/Annots \[(\d+)/.exec(body(last))![1])))![1]
+    .split(' ').map(Number), note = pages.at(-1)!.runs.find(r => r.text === 'https://n.org')!
+  expect([Math.abs(left - note.x) < 0.1, Math.abs(right - note.x - note.width) < 0.5, bottom < note.y, top > note.y + 8])
+    .toEqual([true, true, true, true])
+})
+test('the face of the unseen text is a font whose tables are where they say and add up', () => {
+  const font = boxFont(), view = new DataView(font.buffer), count = view.getUint16(4), tables = new Map<string, number[]>()
+  const total = (from: number, size: number) => { let sum = 0
+    for (let i = from; i < from + size; i += 4) sum = (sum + view.getUint32(i)) >>> 0; return sum }
+  expect([view.getUint32(0), font.length % 4, total(0, font.length)]).toEqual([0x10000, 0, 0xb1b0afba])
+  for (let i = 0; i < count; i++) { const at = 12 + 16 * i, tag = latin(font.subarray(at, at + 4))
+    const [sum, from, size] = [4, 8, 12].map(d => view.getUint32(at + d)); tables.set(tag, [from, size])
+    if (tag !== 'head') expect(total(from, size + 3 & ~3)).toBe(sum) }
+  expect([...tables.keys()]).toEqual(['OS/2', 'cmap', 'glyf', 'head', 'hhea', 'hmtx', 'loca', 'maxp', 'name', 'post'])
+  const glyphs = view.getUint16(tables.get('maxp')![0] + 4), [loca, places] = tables.get('loca')!
+  expect([places, tables.get('hmtx')![1]]).toEqual([2 * glyphs + 2, 4 * glyphs])
+  expect(2 * view.getUint16(loca + 2 * glyphs)).toBe(tables.get('glyf')![1])
 })
 
 test('a page is only taken from an 8-bit, non-interlaced PNG with pixels', () => {
