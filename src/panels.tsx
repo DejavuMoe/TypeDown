@@ -6,7 +6,7 @@ import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip,
 import { createCarry, homeOf } from './carry'; import { chrome, framed } from './chrome'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
 import { isMarkdownFile, listFolders, nameOf, parentPath, searchFolder, type Hits, type Place } from './disk'
-import { icons, type IconName } from './icons'; import { glideTo, quick, steady } from './motion'; import { measure } from './pages'
+import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, quick, steady } from './motion'; import { measure } from './pages'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
@@ -69,6 +69,12 @@ export function ResizeEdges() {
   </If>
 }
 const float = card + ' absolute top-2 right-4 max-w-[94%] p-1.5'
+// A bar over the page, which is gone for the keys and for who is read to from the moment it goes.
+function Hang(p: { id: string; class: string; leaving: () => boolean; view?: (node: ViewRef) => void; height?: () => number
+  children: JSX.Element }) { const style = hangs(p.leaving)
+  return <View testID={p.id} ref={p.view} class={p.class} accessibilityElementsHidden={p.leaving()} style={{ ...style,
+    ...p.height ? { height: p.height() } : {}, pointerEvents: p.leaving() ? 'none' : 'auto' }}>{p.children}</View>
+}
 // Rows of the sidebar: the one open in the window is filled, its name in the text's ink; the others are only
 // tinted under the pointer. No bar stands at a row's edge, which a row deep in a folder would leave far behind.
 // A row of the tree is 30 points of room around 28 of fill, so the row that is open and the one under the pointer
@@ -467,9 +473,13 @@ export function Sidebar() {
   cleanup(() => { f.field = undefined; f.typing = '' })
   const option = (id: string, icon: IconName, label: string, on: typeof f.regex) =>
     <Tool icon={icon} id={id} label={label} on={on()} onPress={() => { on.update(v => !v); f.schedule(0) }} />
+  // The second row stands where it will be from the start, and the lower edge of the bar uncovers it or goes over it.
+  let bar: ViewRef | undefined, tall = untracked(f.replacing); const second = lingers(() => f.replacing() || undefined, 300)
+  effect(() => { const now = f.replacing(); if (now === tall) return; tall = now; bar?.animateLayout(steady) })
   // Two columns on one grid: the chevron stands beside the query and stays there as the second row opens, and the
   // fields of both rows begin at the same edge in the column beside it.
-  return <Rise id="find-bar" class={float + ' w-[460px] flex-row items-start gap-1'}>
+  return <Hang id="find-bar" view={node => { bar = node }} leaving={() => !f.visible()} height={() => f.replacing() ? 76 : 42}
+    class={float + ' w-[460px] flex-row items-start gap-1 overflow-hidden'}>
     <View testID="toggle-replace" role="button" accessibilityLabel={t('替换', 'Replace')}
       disabled={w.reading()} accessibilityState={{ expanded: f.replacing() }} tooltip={tip(t('替换', 'Replace'))}
       onPress={() => f.replacing.update(on => !on)}
@@ -496,8 +506,9 @@ export function Sidebar() {
         <Tool icon="chevronRight" class="rotate-90" id="next" label={t('下一处', 'Next')} onPress={() => f.move(1)} />
         <Tool icon="x" id="find-close" label={t('关闭', 'Close')} onPress={() => f.close()} />
       </View>
-      <If when={f.replacing()}>
-        <Rise class="flex-row items-center gap-1">
+      <If when={second()}>
+        <View class="flex-row items-center gap-1" accessibilityElementsHidden={!f.replacing()}
+          style={{ pointerEvents: f.replacing() ? 'auto' : 'none' }}>
           <Input testID="replacement" class={field} autoCorrect={false} autoCapitalize="none" submitBehavior="submit"
             value={f.replacement()} placeholder={t('替换为', 'Replace with')}
             onChange={e => f.replacement.set(e.value)} onSubmit={() => f.replace(false)}
@@ -505,17 +516,17 @@ export function Sidebar() {
           <Action compact id="replace" label={t('替换', 'Replace')} onPress={() => f.replace(false)} />
           <Action compact id="replace-all" label={t('全部', 'All')} name={t('全部替换', 'Replace All')}
             onPress={() => f.replace(true)} />
-        </Rise>
+        </View>
       </If>
     </View>
-  </Rise> }
+  </Hang> }
 const web = (url: string) => /^(?:https?|mailto):/i.test(url.trim())
 const copyLink = (url: string) => w.invoke(async () => {
   await w.copy(url.trim()); w.notify(t('已复制链接地址', 'Link address copied')) })
 export function LinkCard() {
   const url = signal((w.active().editor()!.getAttributes('link') as { href?: string }).href ?? '')
   const apply = () => w.invoke(() => w.link(url()))
-  return <Rise id="link-card" class={float + ' w-[440px] flex-row items-center gap-1'}>
+  return <Hang id="link-card" leaving={() => w.panel() !== 'link'} class={float + ' w-[440px] flex-row items-center gap-1'}>
     <Image src={icons.link} class="mx-1 size-4 tint-muted-foreground" />
     <Input testID="url" class={field} autoFocus autoCorrect={false} autoCapitalize="none" placeholder="https://"
       value={url()} onChange={e => url.set(e.value)} onSubmit={apply} />
@@ -528,7 +539,7 @@ export function LinkCard() {
     </If>
     <Action id="link-apply" primary label={url() ? t('应用', 'Apply') : t('移除链接', 'Remove')} onPress={apply} />
     <Tool icon="x" label={t('关闭', 'Close')} onPress={() => w.showPanel(null)} />
-  </Rise>
+  </Hang>
 } // A link followed with ⌘ or Ctrl that is not opened at once: its address, to copy, and the browser when
 // Preferences allow it. Escape or a press beside it puts it away.
 export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPeek.set(undefined)
