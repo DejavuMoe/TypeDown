@@ -16,13 +16,19 @@ export function titlesOf(nodes: Node[]): Title[] {
   return nodes.flatMap(n => { if (n.type !== 'heading') return titlesOf(n.content ?? [])
     const title = (n.content ?? []).map(c => c.text ?? ' ').join('').trim().replace(/\s+/g, ' ')
     return title ? [{ level: Number(n.attrs?.level ?? 1), title }] : [] }) }
+// The heading an address within the page (`#a-title`) names, by its place in the list: as its title is written in one.
+const slug = (s: string) => s.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '')
+export function headingOf(list: { title: string }[], anchor: string) { let name = anchor
+  try { name = decodeURIComponent(anchor) } catch { /* It is taken as it stands. */ }
+  const want = slug(name); return list.findIndex(h => slug(h.title) === want || h.title === name) }
 export const hasToc = (nodes: Node[]): boolean => nodes.some(n => n.type === 'toc' || !!n.content && hasToc(n.content))
 // For paper and pictures, where nothing is pressed, the list is one of the document's own.
 export function plainToc(nodes: Node[]): Node[] { if (!hasToc(nodes)) return nodes
   const list = titlesOf(nodes), deep = depths(list)
   const under = (from: number, to: number): Node => { const content: Node[] = []
     for (let i = from; i < to;) { let next = i + 1; while (next < to && deep[next] > deep[i]) next++
-      content.push({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: list[i].title }] },
+      content.push({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: list[i].title,
+        marks: [{ type: 'goto', attrs: { to: 'h-' + i } }] }] },
         ...next > i + 1 ? [under(i + 1, next)] : []] }); i = next }
     return { type: 'bulletList', content } }
   const swap = (n: Node): Node[] => n.type === 'toc' ? list.length ? [under(0, list.length)] : [] :

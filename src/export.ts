@@ -267,7 +267,7 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
         if (drawn.truncated) { warn = true; notes.push(t('内容过长，长图已截断', 'too long: the picture is cut')) }
         if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`))
       } else { const drawn = await drawPages(nodes, assets, alive, print!.sheet, undefined, print)
-        data = buildPdf(drawn.pictures, { title, width: print!.sheet.width, height: print!.sheet.height })
+        data = buildPdf(drawn.pictures, { title, width: print!.sheet.width, height: print!.sheet.height }, drawn.layers)
         notes.unshift(t(`${drawn.pages} 页`, `${drawn.pages} ${drawn.pages === 1 ? 'page' : 'pages'}`))
         if (drawn.truncated) { warn = true; notes.push(t(`仅导出前 ${drawn.pages} 页`, `first ${drawn.pages} pages only`)) }
         if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`)) }

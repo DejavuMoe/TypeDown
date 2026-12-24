@@ -19,7 +19,7 @@ async function draw(name: string, kind: 'pdf' | 'png', id: TemplateId, file: str
     if (kind === 'pdf') {
       const drawn = await drawPages(nodes, assets, undefined, print.sheet, undefined, print)
       await writeFile(join(folder(), file + '.pdf'), buildPdf(drawn.pictures, { title: name, width: print.sheet.width,
-        height: print.sheet.height }))
+        height: print.sheet.height }, drawn.layers))
       return { pages: drawn.pages, truncated: drawn.truncated, omitted: drawn.omitted }
     }
     const drawn = await drawLong(nodes, assets, print.sheet, false, print)

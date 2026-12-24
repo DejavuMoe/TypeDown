@@ -54,10 +54,11 @@ export const noteContent = (text: string): Node[] => text.replace(/\r\n?/g, '\n'
 export function plainNotes(nodes: Node[]): Node[] {
   return nodes.map(function plain(n: Node): Node {
     const label = String(n.attrs?.label ?? '')
-    if (n.type === 'footnoteRef') return { type: 'text', text: `[${label}]`, ...n.marks ? { marks: n.marks } : {} }
+    if (n.type === 'footnoteRef') return { type: 'text', text: `[${label}]`, marks: [...n.marks ?? [],
+      { type: 'goto', attrs: { to: 'fn-' + label, at: 'fnref-' + label } }] }
     if (n.type === 'footnoteDef') return { type: 'paragraph', content: [
-      { type: 'text', text: `${label}. `, marks: [{ type: 'bold' }] }, ...noteContent(String(n.attrs?.text ?? '')),
-      { type: 'noteBack' }] }
+      { type: 'text', text: `${label}. `, marks: [{ type: 'bold' }, { type: 'goto', attrs: { at: 'fn-' + label } }] },
+      ...noteContent(String(n.attrs?.text ?? '')), { type: 'noteBack', attrs: { to: 'fnref-' + label } }] }
     if (n.type === 'frontmatter') { const source = String(n.attrs?.source ?? '')
       const format = n.attrs?.format || (source.startsWith('+++') ? 'toml' : 'yaml')
       return { type: 'codeBlock', attrs: { language: String(format) },

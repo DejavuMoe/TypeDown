@@ -165,14 +165,18 @@ test('a PDF is drawn page by page and a long picture up to its limit, by the pla
     const pdf = new Uint8Array(await readFile(join(root, 'doc.pdf'))), text = latin(pdf)
     expect(text.startsWith('%PDF-1.4\n')).toBe(true)
     expect(text.endsWith('%%EOF\n')).toBe(true)
-    const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)?.[1]), count = 4 + 3 * result.pdf.pages
-    expect(text.startsWith(`xref\n0 ${count}\n`, xref)).toBe(true)
+    const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)?.[1])
+    const count = Number(/^xref\n0 (\d+)\n/.exec(text.slice(xref))?.[1])
+    expect(count).toBe(4 + 3 * result.pdf.pages + 6 + text.split('/Subtype /Link').length - 1)
     const offsets = text.slice(xref).split('\n').slice(3, 2 + count).map(line => Number(line.slice(0, 10)))
     expect(offsets.every((at, i) => text.startsWith(`${i + 1} 0 obj\n`, at))).toBe(true)
     expect(text).toContain(`/Type /Pages /Kids [`)
     expect(text).toContain(`/Count ${result.pdf.pages} >>`)
     expect(text.match(/\/Subtype \/Image \/Width 1190 \/Height 1684 /g)?.length).toBe(result.pdf.pages)
     expect(text).toContain('/Title (doc) /Creator (TypeDown)')
+    // What the pages say goes with them, in a face that is never drawn.
+    expect(text).toContain('/Subtype /Type0 /BaseFont /TypeDownText')
+    expect(text.split('/Font << /F ').length - 1).toBe(result.pdf.pages)
     // The long picture is 780 points wide at twice the scale, as tall as the note; a longer one stops at 16384 pixels.
     const png = readPng(new Uint8Array(await readFile(join(root, 'doc.png'))))
     expect([png.width, result.png.width, result.png.truncated, result.png.omitted]).toEqual([1560, 1560, false, 0])
