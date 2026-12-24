@@ -1,7 +1,7 @@
 import { command, insertContentAt, insertText, setNodeAttribute, setTextSelection, undo } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { buildIndex, findMatches } from "../src/analysis";
-import { createDocument } from "../src/markdown";
+import { blocksOf, createDocument } from "../src/markdown";
 import { findNote } from "../src/notes";
 import { launch } from "./kit";
 
@@ -44,6 +44,59 @@ for (const [name, source] of examples) {
     expect(doc.snapshot()).toBe("Draft\n\n" + source);
   });
 }
+
+// Blocks are read many at a time. What stands beside a block, open or ended, changes nothing in what it is read as.
+test("a block reads the same among others as alone", () => {
+  const kinds = [
+    "# *A* title", "Setext **title**\n===", "#", "a `code` b", "==marked **bold**== and <u>under</u>", "==open", "- a\n- b\n\n  c",
+    "1. *one*\n2. two", "* star", "- [ ] open\n- [x] done\n- plain", "> quoted *text*\nlazy", "> - in\n>\n> - quote",
+    "> ```\n> open", "```js\nlet a\n```", "~~~\n```\n~~~", "    indented", "| a | b |\n|---|---|\n| 1 | *2* |",
+    "| a |\n| - |\n| 1 | 2 |", "costs $5, then $x_1$", "$$\ny\n$$", "a claim[^n]", "[^n]: a note\n    of two lines", "> [^q]: in a quote",
+    "- item\n\n  [^l]: in a list", "see [name] and [text][name]", "[name]: https://example.com", "> [name]: /quoted", "![p](a.png) *x*",
+    "![name]", "<div>\nhtml\n</div>", "<pre>\nopen", "- <!-- open", "- <div>\n  x", "a <kbd>k</kbd> <b>", "***", "a\\\n*b*",
+    "\\* \\[", "[toc]", "-", "+ \n  a", "*open", "open*", "`open", "```\nopen",
+  ];
+  const nodes = (source: string, index: number) => {
+    const doc = createDocument(source), found = doc.editor.doc.content!.filter(n => n.attrs?.sourceIndex === index);
+    doc.dispose();
+    return JSON.stringify(found, (key, value) => key === "sourceIndex" ? undefined : value);
+  };
+  // Every kind stands once after each of a few that could reach over to it, and once in one long document.
+  const open = ["==open", "> ```\n> open", "- <!-- open", "[name]: https://example.com", "***", "*open"];
+  const sources = [kinds.join("\n\n"), ...open.map(first => kinds.slice(0, -1).flatMap(kind => [first, kind]).join("\n\n"))];
+  for (const source of sources) {
+    const doc = createDocument(source), blocks = blocksOf(source);
+    expect(doc.snapshot()).toBe(source);
+    const read = doc.editor.doc.content!;
+    for (const [i, block] of blocks.entries()) {
+      const here = JSON.stringify(read.filter(n => n.attrs?.sourceIndex === i), (key, value) =>
+        key === "sourceIndex" ? undefined : value);
+      if (here !== nodes(block, 0)) throw Error(`Read as something else after ${JSON.stringify(blocks[i - 1])}: ${JSON.stringify(block)}\n${here}`);
+    }
+    doc.dispose();
+  }
+});
+
+// The parser NSH uses gives up on a comment left open in a list before a list of another kind.
+test("a block the parser gives up on opens as its source, and what follows it as it is", () => {
+  const raw = "# A title\n\n- <!-- open\n\n1. *one*\n\nand *more*\n";
+  const doc = createDocument(raw), content = doc.editor.doc.content!;
+  expect(content.map(n => n.type)).toEqual(["heading", "codeBlock", "paragraph"]);
+  expect(content[1].content![0].text).toBe("- <!-- open\n\n1. *one*");
+  expect(doc.snapshot()).toBe(raw);
+  doc.editor.run(setTextSelection(3));
+  doc.editor.run(insertText("x"));
+  expect(doc.snapshot()).toBe(raw.replace("# A title", "# A xtitle"));
+});
+
+// NSH 0.11.0 makes an empty paragraph of an empty heading that takes the place of a rule.
+test("an empty heading after a rule is a heading, read and written", () => {
+  createDocument("***").dispose();
+  expect(createDocument("#").editor.doc.content![0].type).toBe("heading");
+  const doc = createDocument("one\n\ntwo\n");
+  doc.editor.run(insertContentAt({ from: 0, to: 10 }, [{ type: "horizontalRule" }, { type: "heading", attrs: { level: 2 } }]));
+  expect(doc.snapshot()).toBe("---\n\n## \n");
+});
 
 test("a space at the edge of a block is written as a space, and as an entity only where it would mean something else", () => {
   const after = (source: string, at: number, typed: string) => {
