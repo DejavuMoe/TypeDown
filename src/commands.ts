@@ -40,7 +40,7 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, width: 668,
   // Where the pictures of a note in the open folder go: `assets/` beside it, a folder of its name, or where they lie.
   imageStore: 'assets' as ImageStore,
   // What Return writes in a paragraph: a new one, as Markdown has it, or a line break, and a paragraph the next time.
-  returnKey: 'paragraph' as 'paragraph' | 'line',
+  returnKey: 'paragraph' as 'paragraph' | 'line', whenClosed: 'quit' as 'quit' | 'tray',
   // Whether a newer version is looked for on its own, which is off until asked for, and how often; when that was
   // last done; which of the two places is asked first; and the version a person chose to pass over.
   checkUpdates: false, updateEvery: 'week' as 'start' | 'day' | 'week' | 'month', updateChecked: 0,
@@ -80,6 +80,7 @@ export function persistPreferences() {
   if (!isTemplate(p.exportTemplate)) p.exportTemplate = 'editorial'
   if (!['assets', 'sibling', 'original', 'temp'].includes(p.imageStore)) p.imageStore = 'assets'
   if (!['paragraph', 'line'].includes(p.returnKey)) p.returnKey = 'paragraph'
+  if (!['quit', 'tray'].includes(p.whenClosed)) p.whenClosed = 'quit'
   if (!['start', 'day', 'week', 'month'].includes(p.updateEvery)) p.updateEvery = 'week'
   if (!['mirror', 'github'].includes(p.updateSource)) p.updateSource = 'mirror'
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.

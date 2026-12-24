@@ -218,6 +218,35 @@ async function exportHtml(app: Awaited<ReturnType<typeof open>>) {
   await app.press('id:menu-exportHtml')
 }
 
+test('the window closes to the tray only where Preferences say so, its unsaved words kept, and comes back as it was',
+  async () => {
+  const icons: unknown[] = [], modules = { 'nsh/desktop': { 'Tray.set': (icon: unknown) => { icons.push(icon) } } }
+  const options = { platform: 'windows' as const, width: 850, height: 600, locale: 'en-US', modules }
+  const app = await launch(options), shown = () => app.window('main').state()?.visible
+  expect(icons.at(-1)).toBeNull()
+  await app.press('id:do-settings')
+  await app.press('id:when-closed-tray')
+  await app.waitUntil(() => icons.at(-1) != null)
+  expect((icons.at(-1) as { menu: { label?: string }[] }).menu.map(row => row.label ?? null))
+    .toEqual(['Open TypeDown', 'New Note', null, 'Quit'])
+  await app.press('id:prefs-back')
+  await app.type('id:rich', 'unsaved words')
+  await app.window('main').pressClose()
+  await app.waitUntil(() => shown() === false)
+  // Nothing was asked and nothing is lost: what a stopped machine would leave is on the disk already.
+  expect([app.quit(), app.shows('id:confirm')]).toEqual([false, false])
+  const storage = app.storage()
+  expect(Object.keys(storage).some(key => key.endsWith('.draft'))).toBe(true)
+  const next = await launch({ ...options, storage })
+  await next.waitFor('text:unsaved words')
+  // Quitting quits, and with the setting back where it starts the window's button does too.
+  await next.quitRequest()
+  expect(next.quit()).toBe(true)
+  const last = await launch({ ...options, storage: {} })
+  await last.window('main').pressClose()
+  await last.waitUntil(() => last.quit())
+})
+
 test('a file named at launch opens, saves in place, exports, and a change on disk is shown before anything is lost', () =>
   inFolder(async root => {
     const file = join(root, 'note.md'); let out = join(root, 'note.html')
