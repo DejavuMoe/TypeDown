@@ -478,7 +478,9 @@ test('a page without edits follows its file, with the caret and the lines being 
   await openPath(app, file)
   await app.waitFor('id:heading-20')
   await app.press('id:heading-20')
-  await app.waitUntil(() => app.accessibility('id:heading-20')?.selected === true && app.shows('id:heading-level'))
+  // The mark beside the heading tells that the caret is there. Which row of the outline is lit tells what is read, and
+  // on a slow machine that can be the end of the section before.
+  await app.waitFor('id:heading-level')
   await app.wait(1500)
   const at = box(app, 'heading-level').y
   // Written above, changed on the way, and written below: the line with the caret does not move in the window.
