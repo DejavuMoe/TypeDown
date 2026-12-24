@@ -9,7 +9,7 @@
 | 跟随文件（[#58](https://github.com/DejavuMoe/TypeDown/issues/58)） | 没有未保存编辑的文稿在文件被别的程序改动后自己更新，只换改过的块，光标、阅读位置和撤销记录都留着，原来的内容进本地版本，不设开关。用随机改动核对过 7,083 次：169 次放弃后重建，其余的结果逐字节一致 |
 | 按大小保留编辑会话（[#60](https://github.com/DejavuMoe/TypeDown/issues/60)） | 不在眼前的文稿合计保留约 48 MB，不再只留一篇。Windows 11 打包应用里依次打开 30 篇：每篇 9 KB 时 166 MB（之前 136 MB），每篇 100 KB 时 365 MB（之前 355 MB） |
 | 成批解析（[#59](https://github.com/DejavuMoe/TypeDown/issues/59)） | 1,620 块的文稿打开从 162 毫秒降到 128 毫秒，另一份从 190 毫秒降到 157 毫秒；试验里测到的减半没有重现。解析器出错的块显示成原文，分隔线后面的空标题仍是标题 |
-| AppImage 自带 GTK（[#23](https://github.com/DejavuMoe/TypeDown/issues/23)） | 在 Ubuntu 22.04、Debian 12、Debian 13、Fedora 和 Alpine 的容器里打开过，Ubuntu 22.04 上用 Fcitx 5 和 IBus 输入过中文，X11 和 Wayland（weston）都试过；真实桌面和独立显卡没有验证。文件从 20.9 MB 变成约 32 MB，不再带 `linux` 字样，旧版本用 zsync 更新到新文件核对过 |
+| AppImage 自带 GTK（[#23](https://github.com/DejavuMoe/TypeDown/issues/23)） | 在 Ubuntu 22.04、Debian 12、Debian 13、Fedora 和 Alpine 的容器里打开过，Ubuntu 22.04 上用 Fcitx 5 和 IBus 输入过中文，X11 和 Wayland（weston）都试过；真实桌面和独立显卡没有验证。文件从 20.9 MB 变成约 33 MB，不再带 `linux` 字样，旧版本用 zsync 更新到新文件核对过 |
 | glibc 2.35（[#47](https://github.com/DejavuMoe/TypeDown/issues/47)） | Linux 的程序不再要求 2.39（上游 [#7726](https://github.com/longbridge/nsh/issues/7726)）。点开链接、更新后自动重启都在容器里走过 |
 
 ## 0.1.25 新增
