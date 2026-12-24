@@ -514,7 +514,17 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (errors.length) fail(errors[0], errors.length - 1)
   } async function reopen() { const path = closed()[0]; if (!path) return; await open(path)
     closed.update(list => list.filter(p => p !== path)) } async function receive(list: string[], cwd = '') {
-    await openAll(list.filter(isMarkdownFile).map(p => cwd && !isAbsolute(p) ? join(cwd, p) : p))
+    await openIncoming(list.filter(Boolean).map(p => cwd && !isAbsolute(p) ? join(cwd, p) : p))
+  }
+  // A folder can have any extension. Only what is left after opening folders and notes can be dropped as a picture.
+  async function openIncoming(list: string[]) {
+    const paths: string[] = [], rest: string[] = []
+    for (const path of list) {
+      if (isMarkdownFile(path) || await isFolder(path).catch(() => false)) paths.push(path)
+      else rest.push(path)
+    }
+    await openAll(paths)
+    return rest
   } // The rows of a folder are made once and kept while what it lists, and what lies under it, stay as they were:
   // the tree is handed the same rows again and draws none of them anew. A folder that opens with what was read
   // ahead, or is listed again and found unchanged, moves nothing on the screen.
@@ -922,8 +932,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (inside && store === 'sibling') return importImage(doc, data, name, own)
     return typeof data === 'string' ? linkExisting(doc, data) : linkOf(await stash(data, name))
   } async function drop(uris: string[], files: Picture[] = []) {
-    const paths = uris.map(uri => fileURLToPath(uri)), pictures = paths.filter(p =>
-      pictureKinds.includes(extname(p).toLowerCase().slice(1))); await receive(paths)
+    const rest = await openIncoming(uris.map(uri => fileURLToPath(uri))), pictures = rest.filter(p =>
+      pictureKinds.includes(extname(p).toLowerCase().slice(1)))
     if (reading()) return pictures.length || files.length ? tell() : undefined
     await image([...files, ...pictures.map(data => ({ name: '', data }))])
   } // A footnote takes the first free number: its reference goes in at the caret and its note at the end of the

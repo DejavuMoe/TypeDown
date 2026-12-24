@@ -411,6 +411,14 @@ test('a search hit opens its file once and selects the match, in a tab with unsa
   expect(w.active().path()).toBe(other)
 })
 
+test('a dropped folder with a picture extension opens once and is not inserted as a picture', async () => {
+  const folder = join(root, 'album.png'), url = pathToFileURL(folder).href
+  await mkdir(folder)
+  await w.drop([url + '/'])
+  await w.drop([url])
+  expect([w.folder(), w.recentFolders(), w.active().snapshot()]).toEqual([folder, [folder], ''])
+})
+
 test('pictures are imported beside a note of the open folder and linked from assets, once each', async () => {
   await writeFile(file, '图：')
   w.showFolder(root)
