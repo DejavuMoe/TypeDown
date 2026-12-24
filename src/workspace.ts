@@ -20,7 +20,7 @@ import { contextBundle, exportDocument, type Format } from './export'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { log, named } from './log'; import { findReference } from './notes'
-import { isTemplate, type TemplateId } from './themes'
+import { isTemplate, type TemplateId } from './themes'; import { weigh } from './weight'
 type Rich = { kind: 'rich'; doc: MarkdownDocument; ref?: RichEditorRef; extent?: Extent }
 // `middle` is where the text in the middle of the source view starts, once it was scrolled.
 type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[]; previous?: Rich; original: string
@@ -42,8 +42,9 @@ export type MenuState = { kind: 'main' | 'table' | 'file' | 'outline' | 'open'; 
   target?: Target }
 // A note or a folder being named in its row of the tree, before it exists, with the name it is offered.
 export type Naming = { dir: string; directory: boolean; name: string }
-// What is said for a moment at the foot of the page, and the one thing that can still be done about it.
-export type Toast = { text: string; warning: boolean; action?: { label: string; run: () => unknown } }
+// What is said for a moment at the foot of the page, and the one thing that can still be done about it. What must not
+// be missed stays until it is closed.
+export type Toast = { text: string; warning: boolean; action?: { label: string; run: () => unknown }; stay?: boolean }
 // A link shown under the pointer, to be copied or opened, when it is not followed at once.
 export type Peek = { href: string; at?: Point }
 // Where the reader was before a jump: the caret, the text in the middle of the page and how long the document was.
@@ -54,6 +55,10 @@ type Picture = { name: string; data: Uint8Array | string }; export type Mode = R
 export type Tab = ReturnType<typeof createTab>; export type Workspace = ReturnType<typeof createWorkspace>
 const owner = (view?: Mode) => view?.kind === 'rich' ? view : view?.previous
 const rich = (text: string, path: string): Rich => ({ kind: 'rich', doc: createDocument(text, path) })
+// An error of opening a file carries the file, which is named when the error is told.
+const unopened = (error: unknown, path: string) => Object.assign(error instanceof Error ? error :
+  Error(String(error)), { unopened: path })
+const tooMuch = () => Object.assign(Error('More than the page can hold.'), { code: 'ERR_TOO_MUCH' })
 // An editor is given back only once no view shows it: a view still on screen lets go of it as it unmounts, and the
 // document is disposed after that, never under a native view that may still lay it out or draw it.
 function release(view?: Mode) {
@@ -76,11 +81,14 @@ function release(view?: Mode) {
   // `anchor` is the place a view that was just switched to opens on, in the middle of the page.
   const state = { id, serial: 0, offset: 0, position: 0, composing: false, closed: false, stamp, jumped: 0,
     reveal: undefined as number[] | undefined, anchor: undefined as number | undefined, saved: pending ?? null,
+    // Why the document opened in its source and not as a page, until the reader is told.
+    unfit: undefined as unknown,
     saveTask: undefined as Promise<boolean> | undefined,
     autoTimer: undefined as Timer | undefined, recoveryTimer: undefined as Timer | undefined }
-  let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true, asleep = false
+  let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true, asleep = false, insisted = false
   const deferred = () => pending === null
-  async function load() { const current = guard(), data = await readDocument(path())
+  async function load() { const current = guard(), at = path()
+    const data = await readDocument(at).catch(e => { throw unopened(e, at) })
     if (current() && deferred()) [pending, state.saved, state.stamp] = [data.source, data.source, data.stamp]
   }; function guard() {
     const at = path(), { serial, stamp } = state, same = () => serial === state.serial && stamp === state.stamp
@@ -91,13 +99,20 @@ function release(view?: Mode) {
   function sourceOf(original: string): Source { const bom = original.startsWith('\uFEFF') ? '\uFEFF' : ''
     const text = original.slice(bom.length).replace(/\r\n?/g, '\n'), eol = /\r\n?|\n/.exec(original)?.[0] ?? '\n'
     return { kind: 'source', original, bom, text, eol, initial: text, start: 0, previousOffset: 0 } }
-  function view() {
+  // A document is shown as a page. One that would hold the window for seconds opens in its source, unless the reader
+  // asked for its page before, and so does one the page refuses: it is never an empty page in its place.
+  function show(source: string): Mode { if (plain()) return sourceOf(source)
+    const weight = weigh(source); state.unfit = undefined
+    if (weight === 'light' || insisted && weight === 'heavy') try { return rich(source, path())
+    } catch (e) { log('no page', named(path()), e); state.unfit = e } else state.unfit = weight
+    return sourceOf(source)
+  } function view() {
     if (pending === null) throw Error('Document has not loaded.')
     // A document opens with its caret in the first block, so the outline marks that section from the start. One
     // woken from its rest gets back the caret it had.
-    if (!mode() && plain()) { mode.set(sourceOf(pending ?? '')); asleep = false } else
-    if (!mode()) { const first = rich(pending ?? '', path())
-      if (asleep) jumpTo(first.doc.editor, state.position); else state.position = first.doc.editor.selection.head ?? 0
+    if (!mode()) { const first = show(pending ?? ''); if (first.kind === 'rich') {
+        if (asleep) jumpTo(first.doc.editor, state.position)
+        else state.position = first.doc.editor.selection.head ?? 0 }
       asleep = false; mode.set(first) } pending = undefined; return mode()!
   }; const editor = (v = view()) => v.kind === 'rich' ? v.doc.editor : null; function snapshot(): string {
     if (pending != null) return pending; const v = view(); if (v.kind === 'rich') return v.doc.snapshot()
@@ -118,7 +133,9 @@ function release(view?: Mode) {
       return switchView({ kind: 'source', original, bom, text, eol, initial: text, start, previous: v,
         tally: { text, words, characters },
         previousOffset: state.offset }, 0, middle == null ? undefined : mapCaret(index, text, middle, true))
-    }; const previous = v.text === v.initial ? v.previous : undefined, next = previous ?? rich(snapshot(), path())
+    }; const previous = v.text === v.initial ? v.previous : undefined, source = previous ? '' : snapshot()
+    if (weigh(source) === 'beyond') throw tooMuch()
+    const next = previous ?? rich(source, path()); insisted = true
     const head = v.selections?.at(-1)?.head
     const pos = head ? (refresh().lineStarts?.[head.line] ?? 0) + head.column : state.position
     const same = previous && pos === v.start, index = same && v.middle == null ? undefined : buildIndex(next.doc.editor)
@@ -128,7 +145,7 @@ function release(view?: Mode) {
   }; function reload(source: string, next: Stamp) {
     const old = mode(); Object.assign(state, { serial: state.serial + 1, saved: source, stamp: next })
     pending = undefined; asleep = false; batch(() => { dirty.set(false); conflict.set(false); gone.set(false) })
-    switchView(plain() ? sourceOf(source) : rich(source, path())); release(old)
+    switchView(show(source)); release(old)
   }; function changed() { const v = mode(); if (v?.kind === 'source' && v.previous && v.text !== v.initial) {
        release(v); v.previous = undefined
     }; state.serial++; dirty.set(true); stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
@@ -175,9 +192,12 @@ function release(view?: Mode) {
     const index = refresh(), size = v.kind === 'rich' ? contentSize(v.doc.editor) : v.text.length
     let map = (pos: number) => pos
     if (p.kind !== v.kind) { const text = v.kind === 'source' ? v.text : snapshot().replace(/^\ufeff/, '')
-        .replace(/\r\n?/g, '\n'), other = v.kind === 'source' ? rich(text, path()) : undefined
-      const runs = other ? buildIndex(other.doc.editor) : index; other?.doc.dispose()
-      map = pos => mapCaret(runs, text, pos, v.kind === 'source') }
+        .replace(/\r\n?/g, '\n')
+      // No page is made only to find a place in one that takes seconds: it is as far down the source as it was there.
+      if (v.kind === 'source' && weigh(text) !== 'light') map = pos => Math.round(pos * size / Math.max(1, p.size))
+      else { const other = v.kind === 'source' ? rich(text, path()) : undefined
+        const runs = other ? buildIndex(other.doc.editor) : index; other?.doc.dispose()
+        map = pos => mapCaret(runs, text, pos, v.kind === 'source') } }
     const [from, to, seen] = [p.from, p.to, p.seen].map(pos => Math.max(0, Math.min(size, map(pos))))
     if (shown) v.ref?.focus()
     jumpTo(editor() ?? index, from, to, shown ? v.ref : undefined, () => v.kind === 'rich' ? v.extent : undefined,
@@ -261,11 +281,18 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
   let rootRequest = 0, switchRequest = 0, compareRequest = 0, quitting = false, confirming = false
   let settle: ((choice: Choice, value: string) => void) | undefined, answering = false, used: Tab[] = []
-  function notify(text: string, warning = false, action?: Toast['action']) { clearTimeout(toastTimer)
-    toast.set({ text, warning, ...action ? { action } : {} })
-    toastTimer = setTimeout(() => toast.set(undefined), action ? 7000 : warning ? 6000 : 2400)
-  }; const fail = (error: unknown) => { log('failed', error); notify(friendlyError(error), true) }
-  function invoke(fn: () => unknown) { try { Promise.resolve(fn()).catch(fail) } catch (e) { fail(e) }
+  function linger(ms: number) { clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.set(undefined), ms) }
+  function notify(text: string, warning = false, action?: Toast['action'], ms = action ? 7000 : warning ? 6000 : 2400) {
+    toast.set({ text, warning, ...action ? { action } : {} }); linger(ms)
+  } // A file that was not opened leaves nothing else on the screen that tells of it: that message stays until it is
+  // closed, or for a moment more once another document is shown. `more` were not opened along with it.
+  function fail(error: unknown, more = 0) { log('failed', error); const why = friendlyError(error)
+    const path = (error as { unopened?: string } | null)?.unopened; if (!path) return notify(why, true)
+    const name = nameOf(path); clearTimeout(toastTimer); toast.set({ warning: true, stay: true, text: more ?
+      t(`「${name}」等 ${more + 1} 个文件没有打开：${why}`, `“${name}” and ${more} more were not opened. ${why}`) :
+      t(`「${name}」没有打开：${why}`, `“${name}” was not opened. ${why}`) })
+  }
+  function invoke(fn: () => unknown) { try { Promise.resolve(fn()).catch(e => fail(e)) } catch (e) { fail(e) }
   }; const byPath = (path: string) => path ? tabs().find(tab => tab.path() === path) : undefined
   // One question at a time: a new one cancels the one before it. An answered one gives the keyboard back to
   // the document, also where a press had given it to the button that asked.
@@ -334,7 +361,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (active() !== first) first.dispose()
       if (orphans) notify(t('原文件已移动或删除，已为你保留未保存草稿',
         'Original file moved or deleted; kept your unsaved draft'))
-      else if (drafts.length) notify(t('已恢复上次未保存的编辑', 'Recovered unsaved edits'))
+      else if (drafts.length && !toast()?.stay) notify(t('已恢复上次未保存的编辑', 'Recovered unsaved edits'))
     } catch (e) { fail(e) } finally { active().refresh(); ready.set(true); remember()
     } }; function remember(now = false): Promise<void> { clearTimeout(rememberTimer); if (!ready() || !now) {
       if (ready()) rememberTimer = setTimeout(() => invoke(() => remember(true)), 300); return Promise.resolve()
@@ -361,9 +388,14 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     batch(() => { panel.set(null); menuState.set(undefined); comparison.set(undefined); linkPeek.set(undefined)
       renaming.set(false); active.set(tab) })
     // The outline marks the section of the document switched to at once, before its page reports where it is.
-    tab.refresh(); tab.select(tab.position)
+    tab.refresh(); tab.select(tab.position); if (tab !== current && toast()?.stay) linger(6000); explain(tab)
     tab.view().ref?.focus(); remember(); if (tab !== current && ready()) invoke(() => checkDisk(tab))
     used = [tab, ...used.filter(other => other !== tab)]; setTimeout(rest, 0)
+  } // Says once why a document stands in its source, where a page was to be expected.
+  function explain(tab: Tab) { const why = tab.unfit; if (!why || tab !== active()) return; tab.unfit = undefined
+    notify(typeof why === 'string' ? t('内容太多，已用源码模式打开', 'Too much for a page: opened in Source Code Mode') :
+      t('页面放不下这篇文稿，已用源码模式打开', 'The page cannot hold this document: opened in Source Code Mode'),
+      false, undefined, 6000)
   } // The documents shown longest ago rest once their editors are out of sight.
   function rest() { used = used.filter(tab => !tab.closed && tabs().includes(tab))
     for (const tab of used.slice(LIVE_TABS)) if (tab !== active()) tab.hibernate()
@@ -375,10 +407,14 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (!isOpenable(path)) throw Error(t('请选择 Markdown 或纯文本文件', 'Choose a Markdown or plain text file'))
       const { source, stamp } = await readDocument(path), existing = byPath(path)
       if (existing) return activate(existing); add(createTab(source, path, stamp)); record(path)
-    } catch (e) { if (isMissing(e)) forget(path); throw e }
+    } catch (e) { if (isMissing(e)) forget(path); throw unopened(e, path) }
+  } // Files are opened one after another, and those that were not are told of once, after the last.
+  async function openAll(list: string[]) { const errors: unknown[] = []
+    for (const path of list) await open(path).catch(e => errors.push(e))
+    if (errors.length) fail(errors[0], errors.length - 1)
   } async function reopen() { const path = closed()[0]; if (!path) return; await open(path)
     closed.update(list => list.filter(p => p !== path)) } async function receive(list: string[], cwd = '') {
-    for (const p of list) if (isMarkdownFile(p)) await open(cwd && !isAbsolute(p) ? join(cwd, p) : p).catch(fail)
+    await openAll(list.filter(isMarkdownFile).map(p => cwd && !isAbsolute(p) ? join(cwd, p) : p))
   } // The rows of a folder are made once and kept while what it lists, and what lies under it, stay as they were:
   // the tree is handed the same rows again and draws none of them anew. A folder that opens with what was read
   // ahead, or is listed again and found unchanged, moves nothing on the screen.
@@ -468,7 +504,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const texts = { name: t('Markdown 与纯文本', 'Markdown and Plain Text'), extensions: openKinds.texts }
     const files = await pick(() => system.pickFiles({ title: t('打开文稿', 'Open File'), directory: near(active()),
       filters: prefs().showAllFiles ? [texts, notes] : [notes, texts] }))
-    for (const path of files ?? []) await open(path).catch(fail)
+    await openAll(files ?? [])
   } async function openFolder(title = t('打开文件夹', 'Open Folder')) { const own = active().path()
     const at = folder() || own && parentPath(own), directory = at ? parentPath(at) : undefined
     const path = await pick(() => system.pickFolder({ title, directory }))
@@ -503,7 +539,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (!path || tab.saving() || tab.composing) return
     if (tab.dirty() && !await confirm(title, path, t('重新载入', 'Reload'))) return
     const data = await readDocument(path); if (!current() || tab.saving()) return
-    if (tab === active()) finder.close(false); tab.reload(data.source, data.stamp); await tab.checkpoint(true)
+    if (tab === active()) finder.close(false); tab.reload(data.source, data.stamp); explain(tab)
+    await tab.checkpoint(true)
   }; function save(tab = active(), as = false): Promise<boolean> {
     if (tab.closed || tab.deferred() || tab.composing) return Promise.resolve(false)
     if (tab.saveTask) return tab.saveTask.then(saved => saved && (as || tab.dirty()) ? save(tab, as) : saved)

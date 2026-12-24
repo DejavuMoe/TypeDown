@@ -109,6 +109,8 @@ const said: [RegExp, string, string][] = [
     'That name cannot be used: no \\ / : * ? " < > | and no leading dot'],
   [/ERR_CONFLICT/, '磁盘上的文件已更改，未覆盖', 'The file changed on disk. Nothing was overwritten'],
   [/ERR_OUT_OF_RANGE/, '文件超过 8 MiB，无法处理', 'The file is larger than 8 MiB'],
+  [/ERR_TOO_MUCH|more than \d+ entries/, '内容太多或嵌套太深，页面放不下',
+    'There is more here, or nested deeper, than the page can hold'],
   [/ERR_BINARY|EILSEQ/, '这不是 UTF-8 纯文本文件', 'This is not a UTF-8 text file'],
   [/ERR_UNSAVED/, '请先保存文稿', 'Save the document first'],
   [/ESTALE/, '文稿在操作期间发生了变化，请重试', 'The document changed meanwhile. Try again'],

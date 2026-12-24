@@ -8,6 +8,8 @@ import { collectMarkdown, searchFolder } from '../src/disk'
 import { contextBundle } from '../src/export'
 import { DOCUMENT_LIMIT, TOKEN_LIMIT, createHighlighter } from '../src/highlight'
 import { createDocument } from '../src/markdown'
+import { weigh } from '../src/weight'
+import { createTab } from '../src/workspace'
 
 test('100k words, 10k paragraphs, 250 headings, table and code', () => {
   const lines: string[] = []
@@ -164,6 +166,32 @@ test('code in 300 blocks among 100k words is colored around the view, and typing
   expect(again.length).toBe(TOKEN_LIMIT)
   console.log(`Code highlighting, ${code.length} blocks, ${text.length} UTF-16 units, milliseconds`, timings)
 }, 30000)
+
+// What the page could show only after seconds, or not at all. Each is told by its text alone and opens in its source.
+test('documents too heavy for the page are told by their text, and open in their source at once', () => {
+  const line = 'The quick brown fox jumps over the lazy dog while plain prose fills it.\n'
+  const row = '| one | two words | three | 4 |\n', head = '| a | b | c | d |\n| --- | --- | --- | --- |\n'
+  const docs: [string, string, string][] = [
+    ['table4k', head + row.repeat(4000), 'heavy'], ['list20k', ('- ' + line).repeat(20_000), 'heavy'],
+    ['paragraphs60k', (line + '\n').repeat(60_000), 'heavy'], ['code30k', '```\n' + line.repeat(30_000) + '```\n', 'heavy'],
+    ['table8MiB', head + row.repeat(250_000), 'beyond'], ['short8MiB', 'a\n\n'.repeat(2_700_000), 'beyond']]
+  const timings: Record<string, string> = {}
+  for (const [name, text, weight] of docs) {
+    let start = performance.now()
+    expect(weigh(text, false)).toBe(weight)
+    const told = performance.now() - start
+    start = performance.now()
+    const tab = createTab(text)
+    expect(tab.view().kind).toBe('source')
+    timings[name] = `${told.toFixed(1)} told, ${(performance.now() - start).toFixed(1)} opened`
+    tab.dispose()
+  }
+  // The usual long document is shown as a page, and is told apart in a fraction of the time that takes.
+  const prose = (line + '\n').repeat(10_000), start = performance.now()
+  expect(weigh(prose, false)).toBe('light')
+  timings.paragraphs10k = `${(performance.now() - start).toFixed(1)} told`
+  console.log('Heavy documents, milliseconds', timings)
+}, 60000)
 
 test('the Markdown at the caret shows and goes among 3k styled paragraphs, and typing in it stays quick', () => {
   const lines: string[] = []

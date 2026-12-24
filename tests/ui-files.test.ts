@@ -453,6 +453,21 @@ test('the title in the bar renames a saved note on disk, and the tree and the li
     expect(app.accessibility('id:doc-title')?.label).toBe('新名.md')
   }), 30000)
 
+test('a file that is not opened is named until its message is closed, and one too heavy for the page shows its source', () =>
+  inFolder({ '坏.md': 'a\0b', '表.md': '| 甲 | 乙 | 丙 | 丁 |\n| - | - | - | - |\n' + '| 1 | 2 | 3 | 4 |\n'.repeat(1600) },
+    async root => {
+      const app = await launch()
+      await openPath(app, join(root, '坏.md'))
+      await app.waitFor('id:toast-close')
+      expect(app.texts()).toContain('「坏.md」没有打开：这不是 UTF-8 纯文本文件')
+      await app.press('id:toast-close')
+      await app.waitFor('id:toast', { state: 'gone' })
+      await openPath(app, join(root, '表.md'))
+      await app.waitFor('id:source')
+      expect(app.texts()).toContain('内容太多，已用源码模式打开')
+      expect([app.shows('id:toast-close'), app.shows('id:dirty')]).toEqual([false, false])
+    }), 30000)
+
 test('a row of the tree is dragged onto a folder, which lights up and opens, and the message puts it back', () =>
   inFolder({ '渡口.md': '# 渡口', '草稿/夏至.md': '# 夏至', '草稿/深处/底.md': '# 底', '笔记/水位.md': '# 水位' }, async root => {
     const app = await launch(), at = (path: string) => readFile(join(root, path), 'utf8').catch(() => undefined)

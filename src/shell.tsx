@@ -784,6 +784,9 @@ function Status() {
             <Text class="text-xs font-semibold text-primary">{toast().action?.label}</Text>
           </View>
         </If>
+        <If when={toast().stay}><View class="-my-1 -mr-2">
+          <Tool icon="x" id="toast-close" small label={t('关闭', 'Close')} onPress={() => w.toast.set(undefined)} />
+        </View></If>
       </Rise>
     </View>}</If>
     <If when={w.linkPeek()}><LinkPeek /></If>
