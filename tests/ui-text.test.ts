@@ -434,6 +434,23 @@ test('the pointer over a link is told where it goes and how to follow it', async
   expect(app.shows('id:link-tip')).toBe(false)
 }, 25000)
 
+test('a press on a link in the text follows it with ⌘ or Ctrl held, and with nothing else', async () => {
+  const app = await launch(), url = 'https://example.org/lake'
+  // Only the desktop of a Linux has a mouse to press the text with and a key to hold; `follows` is tested on its own.
+  if (await taken(app.wheel('id:rich', { y: 1 })) || !await taken(app.keyboard.down('control'))) return
+  await app.keyboard.up('control')
+  // Every line is link text, so a press on the middle of the page lands on one.
+  await app.paste('id:rich', { text: Array.from({ length: 12 }, () =>
+    `[${'很长的链接文字'.repeat(20)}](${url})`).join('\n\n') })
+  const press = async (keys = '') => { if (keys) await app.keyboard.down(keys)
+    await app.drag('id:rich', { x: 1, y: 0 }); if (keys) await app.keyboard.up(keys) }
+  for (const keys of ['', 'shift', 'alt', 'ctrl+shift', 'ctrl+alt']) await press(keys)
+  expect(app.openedUrls()).toEqual([])
+  await press('ctrl')
+  await app.waitUntil(() => app.openedUrls().length > 0)
+  expect(app.openedUrls()).toEqual([url])
+}, 25000)
+
 test('a link opens in the browser from its card while Preferences allow it, and offers its address to copy when not',
   async () => {
   const app = await launch(), url = 'https://example.org/lake'
