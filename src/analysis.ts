@@ -172,7 +172,7 @@ async function step(s: Seek) { const { editor, ref, pos, total } = s; watch = un
     else if (y != null) ref.setScrollOffset({ x: 0, y: Math.max(0, guess - size.height / 2) })
     if (--s.tries > 0) watch = setTimeout(() => step(s), s.wait) } catch { /* The view is gone. */ }
 }; function reach(editor: Editor, ref: RichEditorRef, pos: number, extent?: () => Extent | undefined,
-  block: 'start' | 'center' = 'center', smooth = false, caret = pos) {
+  block: 'start' | 'center' = 'center', smooth = false, caret = pos, stays = !smooth) {
   const known = editor.coordsAtPos(pos) as { y: number } | null, now = extent?.()
   const total = (editor.resolve(0) as { end: number }).end
   // A place the view has laid out is glided to in one motion, and the glide is left the time to land before
@@ -180,9 +180,9 @@ async function step(s: Seek) { const { editor, ref, pos, total } = s; watch = un
   // the view guesses on the way change under a glide, and it would overshoot.
   const s: Seek = { id: ++seeking, editor, ref, pos, caret, extent, block, smooth: smooth && !!known, total,
     low: [0, 0], high: [total, 0], left: Infinity, tries: 12, wait: 50 }
-  // Nothing moves, and nothing is watched, when there is nowhere to go. A match that is found is in view
+  // Nothing moves, and nothing is watched, when there is nowhere to go. A match that is found `stays` in view
   // where it rests, while a heading of the outline is brought to its place whenever it can be.
-  if (known && now && (held(s, known.y, now.top, now) || !smooth && rests(s, known.y, now.top, now.height))) return
+  if (known && now && (held(s, known.y, now.top, now) || stays && rests(s, known.y, now.top, now.height))) return
   if (s.smooth) s.sent = known!.y, land(s); watch = setTimeout(() => step(s), s.wait)
 } // The paragraph in the middle of the source view may not have been laid out yet. Reach it without
 // changing the selection, which can be elsewhere in the document.
@@ -205,15 +205,20 @@ export function followCaret(editor: Editor, ref: RichEditorRef | undefined, exte
     if (over || under)
       ref.setScrollOffset({ x: 0, y: Math.max(0, over ? at.y - 98 : at.y + at.height + 56 - now.height) })
     if (left) look(left - 1) }, 60) }; look(2)
-} // Puts the caret at a place and brings it into view, or, with `seen`, the place the reader was looking at.
+} // Where a jump that glides rests: with the place at the top of the page or in its middle, or, for a match that was
+// `found`, where the page is while that is near the middle already.
+export type Rest = 'start' | 'center' | 'found'
+// Puts the caret at a place and brings it into view, or, with `seen`, the place the reader was looking at.
 export function jumpTo(input: Editor | DocumentIndex, from: number, to = from, ref?: RichEditorRef | EditorRef,
-  extent?: () => Extent | undefined, block?: 'start' | 'center', seen = from) {
+  extent?: () => Extent | undefined, rest?: Rest, seen = from) {
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < 0) return
   cancelReach()
   try { if ('dispatch' in input) { if (Math.max(from, to) > contentSize(input)) return
       input.dispatch({ steps: [], selection: { type: 'text', anchor: from, head: to },
         meta: { addToHistory: false } })
-      if (ref && 'scrollToPosition' in ref) reach(input, ref, seen, extent, block, !!block && !reduceMotion(), from)
+      const smooth = !!rest && !reduceMotion(), block = rest === 'found' ? 'center' : rest
+      if (ref && 'scrollToPosition' in ref)
+        reach(input, ref, seen, extent, block, smooth, from, !smooth || rest === 'found')
     } else if (ref && 'setSelections' in ref && Math.max(from, to) <= input.flat.length) {
       const starts = input.lineStarts!, line = (pos: number) => bound(starts.length, i => starts[i] <= pos) - 1
       const at = (pos: number) => ({ line: line(pos), column: pos - starts[line(pos)] })
@@ -266,14 +271,15 @@ export function spaceCjk(editor: Editor, scope?: Range) {
     if (selection[end] != null) selection[end]! += seams.filter(s => s[0] < selection[end]!).length
   editor.dispatch({ steps: [{ stepType: 'replace', from, to, slice: { content: content.slice(first, last + 1) } }],
     selection, meta: { 'closeHistory$': true } }); return seams.length
-}; export function createFinder(tab: () => Tab, changed: (tab: Tab) => void,
+}; const HELD = 120
+export function createFinder(tab: () => Tab, changed: (tab: Tab) => void,
   leaving = () => () => {}) {
   const visible = signal(false), replacing = signal(false), query = signal(''), replacement = signal('')
   const caseSensitive = signal(false), wholeWord = signal(false), regex = signal(false)
   const inSelection = signal(false)
   const selectionAvailable = signal(false); const total = signal(0), current = signal(-1)
   let hits: Matches = [], timer: ReturnType<typeof setTimeout> | undefined, serial = -1
-  let scope: Range | undefined, leave: (() => void) | undefined
+  let scope: Range | undefined, leave: (() => void) | undefined, shown = 0
   const source = () => { const view = tab().view(); return view.kind === 'source' ? view.ref : undefined }
   const selection = () => { const view = tab().view(); if (view.kind === 'rich') {
       const { anchor = 0, head = 0 } = view.doc.editor.selection
@@ -288,8 +294,11 @@ export function spaceCjk(editor: Editor, scope?: Range) {
     inSelection: inSelection() }); function show(index: number) {
     const editor = tab().editor(); current.set(index); if (editor) highlightMatches(editor, hits, index)
     // The place the bar was opened at is left once, with the first match, not again with each.
-    if (hits[index]) { leave?.(); leave = undefined }
-    if (hits[index]) tab().jump(hits[index].from, hits[index].to, false) }; function run(pos?: number) {
+    if (!hits[index]) return; leave?.(); leave = undefined
+    // The page glides to a match. While a key is held down one match follows another faster than that, and each is
+    // shown at once.
+    const held = Date.now() - shown < HELD; shown = Date.now()
+    tab().jump(hits[index].from, hits[index].to, false, held ? undefined : 'found') }; function run(pos?: number) {
     const editor = visible() ? tab().editor() : null, { anchor = 0, head = 0 } = editor?.selection ?? {}
     clearTimeout(timer); timer = undefined; if (!editor) return
     hits = findMatches(tab().refresh(), query(), { ...search(), scope: inSelection() ? scope : undefined })

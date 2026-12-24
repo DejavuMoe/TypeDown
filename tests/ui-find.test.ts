@@ -36,6 +36,25 @@ test('outline, find and replace in the focused native document', async () => {
   expect(app.texts().includes('Some snow, some rain.')).toBe(true)
 })
 
+test('Return goes from match to match and keeps the keyboard in the field, and each match is brought near the middle', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: Array.from({ length: 90 }, (_, i) => i % 30 ? `Line ${i}.` : `Lake ${i}.`).join('\n\n') })
+  await app.keyboard.press('mod+home')
+  await app.keyboard.press('mod+f')
+  await app.type('id:query', 'lake')
+  await app.waitFor('text:1/3')
+  for (const at of ['2/3', '3/3', '1/3', '2/3']) {
+    await app.keyboard.press('enter')
+    await app.waitFor('text:' + at)
+    await app.wait(400)
+  }
+  const rich = app.layout('id:rich')!, line = app.layout('text:Lake 30.')!
+  expect(Math.abs(line.y + line.height / 2 - rich.y - rich.height / 2)).toBeLessThan(rich.height / 4)
+  // A field that is still typed in after Return.
+  await app.keyboard.press('s')
+  await app.waitUntil(() => app.value('id:query') === 'lakes')
+}, 20000)
+
 test('find options are visible, and an empty document has no reading-time claim', async () => {
   const app = await launch()
   expect(app.texts().includes('0 字')).toBe(true)
