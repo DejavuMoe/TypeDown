@@ -4,14 +4,16 @@ import type { Extent } from './analysis'; import { alive } from './live'
 // is: the line of the caret while the caret is in sight, or one in the upper part of the page. It is found while the
 // text is still laid out as it was, and put back once the new layout is there. Until the reader scrolls or writes it
 // stays the same line, so a column that comes and goes leaves the page as it was.
-// `hold` is told that the width changes, `settle` that something was laid out, and `free` that the reader scrolls.
-export type Place = { hold: () => void; settle: () => void; free: () => void; rest?: () => void }
+// `hold` is told that the width changes, or with `ends` the room above the text, `settle` that something was laid out,
+// and `free` that the reader scrolls.
+export type Place = { hold: (ends?: boolean) => void; settle: () => void; free: () => void
+  rest?: () => void }
 const SETTLED = 300
 export function pagePlace(editor: RichEditorSession, view: { ref?: RichEditorRef; extent?: Extent }): Place {
   let kept: { pos: number; gap: number; top: number; revision: number } | undefined, until = 0
   const lineOf = (pos: number) => (editor.coordsAtPos(pos) as { y: number } | null)?.y
-  return { free: () => { until = 0 }, hold() { until = Date.now() + SETTLED
-    const seen = view.extent; if (!alive(editor) || !seen || seen.top < 1) { kept = undefined; return }
+  return { free: () => { until = 0 }, hold(ends) { until = Date.now() + SETTLED
+    const seen = view.extent; if (!alive(editor) || !seen || !ends && seen.top < 1) { kept = undefined; return }
     const { revision, selection: { head } } = editor
     if (kept && kept.revision === revision && Math.abs(kept.top - seen.top) < 1.5) return
     const caret = head == null ? undefined : lineOf(head)

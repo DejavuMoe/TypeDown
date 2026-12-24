@@ -332,7 +332,7 @@ test('settings are validated the same way from storage and from the panel', () =
     '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"},"headingFont":"SimSun","monoFont":"Fira;}Code",' +
     '"bodyFont":7,"showAllFiles":"yes","imageStore":"cloud","returnKey":"tab","whenClosed":"nap","updateEvery":"hour","updateSource":"cdn"}')
   expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, followWindow: false, width: 520, sideWidth: 244,
-    railWidth: 232, showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true,
+    railWidth: 232, showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true, reading: false,
     showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
     bodyFont: '', monoFont: 'Fira Code', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
@@ -459,7 +459,7 @@ test('the menu TypeDown draws shows every command with its key, and dims what ca
   expect(off('table')).toEqual(drawn('table'))
   // Only what is on or off carries a mark.
   expect(menuGroups().flatMap(g => rows(g.id)).filter(item => item.checked != null).map(item => [item.id,
-    item.checked])).toEqual([['sidebar', true], ['outline', false], ['source', false], ['focus', false],
+    item.checked])).toEqual([['sidebar', true], ['outline', false], ['reading', false], ['source', false], ['focus', false],
     ['typewriter', false]])
   row('view', 'typewriter').run()
   expect(row('view', 'typewriter').checked).toBe(true)
@@ -720,4 +720,23 @@ test('every transition and motion of the interface stands down under reduced mot
   expect([!/rotate-\[30deg\]|animate-pulse/.test(panels + shell), panels.includes('group-aria-expanded:rotate-90'),
     shell.includes("'scale-50 opacity-0'"), panels.includes('active:scale-[0.95]')]).toEqual([true, true, true, true])
   expect(panels).toContain("settle = 'transition duration-150 motion-reduce:transition-none'")
+})
+
+test('no command writes into a document that is only read, run from anywhere or on its own, and a new draft takes them all', () => {
+  const source = '# 雪山\n\n有 **粗体** 的话\n\n- 看山\n- 看湖\n\n' + table + '\n'
+  const { w, tab, editor } = editing(source, 3)
+  tab.fresh.set(false); w.toggleReading()
+  const rests = commands.filter(row => ['paragraph', 'format', 'table'].includes(row[0]) || ['pastePlain', 'replace'].includes(row[1]))
+  expect(rests.length).toBeGreaterThan(40)
+  const same = (id: string) => expect([id, tab.snapshot()]).toEqual([id, source])
+  // At a heading, over bold words, in a list and in a table, through `run` and then past it.
+  for (const at of [3, 9, 18, 30]) { editor.run(setTextSelection(at, at + 1))
+    for (const row of rests) { run(w, row[1]); same(row[1]); try { row[5](w) } catch { /* It has nothing to work on. */ } same(row[1]) } }
+  for (const group of ['paragraph', 'format', 'table'])
+    expect((menu(w, group) as { disabled?: boolean }[]).filter(item => !item.disabled)).toEqual([])
+  w.toggleReading(); editor.run(setTextSelection(3)); run(w, 'heading2')
+  expect(tab.snapshot()).toMatch(/^## 雪山/)
+  // A draft made while the mode is on is there to be written.
+  w.toggleReading(); w.newTab(); expect(w.reading()).toBe(false)
+  run(w, 'heading2'); expect(w.active().snapshot()).toMatch(/^##/)
 })

@@ -34,6 +34,8 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   // The text is as wide as the window makes it, or as `width` says.
   followWindow: true, width: 668,
   language: 'system' as 'system' | 'zh' | 'en', showFiles: true, showOutline: true, autoSave: false,
+  // Whether the window is only read in, which lasts until it is turned off.
+  reading: false,
   lineHeight: 1.72, remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
   // The light paper System pairs with Charcoal Ink, and the template exports start from: the last one chosen.
   systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId,
@@ -261,6 +263,7 @@ export const commands: Row[] = [
   ['view', 'palette', '命令面板…', 'Command Palette…', 'mod+shift+p', w => w.showPanel('commands')],
   ['view', 'sidebar', '文件侧栏', 'Files Sidebar', 'mod+shift+l', w => w.toggleFiles(), w => w.filesShown()],
   ['view', 'outline', '大纲', 'Outline', 'mod+shift+o', w => w.toggleOutline(), w => w.outlineShown()],
+  ['view', 'reading', '阅读模式', 'Reading Mode', 'f7', w => w.toggleReading(), w => w.reading()],
   ['view', 'source', '源码模式', 'Source Code Mode', 'mod+/', w => w.toggleSource(), w => !w.active().editor()],
   ['view', 'focus', '专注模式', 'Focus Mode', 'f8', flip('focus'), w => w.focus()],
   ['view', 'typewriter', '打字机模式', 'Typewriter Mode', 'f9', flip('typewriter'), w => w.typewriter()],
@@ -275,7 +278,11 @@ const groups: Record<string, [string, string]> = { file: ['文件', 'File'], edi
   paragraph: ['段落', 'Paragraph'], format: ['格式', 'Format'], table: ['表格', 'Table'], view: ['视图', 'View'] }
 export const menuGroups = () => Object.keys(groups).map(id => ({ id, label: t(...groups[id]) }))
 const editing = ['paragraph', 'format', 'table', 'pastePlain'], divider: MenuItem = { type: 'separator' }
-const held = (w: Workspace, row: Row) => w.editing() || !editing.includes(row[0]) && !editing.includes(row[1])
+// What changes the document, and Typewriter Mode, which follows the caret, rest while the document is only read.
+const resting = (w: Workspace, [group, id]: Row) => w.reading() &&
+  [...editing, 'replace', 'typewriter'].some(name => name === group || name === id)
+const held = (w: Workspace, row: Row) => !resting(w, row) &&
+  (w.editing() || !editing.includes(row[0]) && !editing.includes(row[1]))
 const roles = (...names: string[]) => names.map(role => (role ? { role } : divider) as MenuItem)
 // The system's own edits, for the menu TypeDown draws. They act on the document, which takes the focus back.
 const edits: [role: EditRole, zh: string, en: string, keys: string][] = [['undo', '撤销', 'Undo', 'mod+z'],
@@ -339,14 +346,15 @@ export const resetShortcut = (id?: string) => id ? assign({ ...prefs().keymap },
   configure({ keymap: {} })
 // The keystroke being recorded in Preferences, if any: meanwhile no command takes a key.
 export const recording = signal('')
-export function run(w: Workspace, id: string) { const row = rowOf(id); log('command', id)
+export function run(w: Workspace, id: string) { const row = rowOf(id); if (resting(w, row)) return; log('command', id)
   if (w.settings() && id !== 'settings') w.showSettings(null)
   // A command works on the text as it is written, not on the Markdown shown around the caret.
   const shown = w.active().mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
   if (row[0] !== 'paragraph' || !w.active().editor()?.isActive('table')) w.invoke(() => row[5](w))
 }; export function menu(w: Workspace, group: string): MenuItem[] {
   return commands.filter(row => row[0] === group).map(row => ({ label: t(row[2], row[3]), when: 'always',
-    shortcut: held(w, row) ? keysOf(row)[0] : undefined, checked: row[6]?.(w), onSelect: () => run(w, row[1]) }))
+    shortcut: held(w, row) ? keysOf(row)[0] : undefined, checked: row[6]?.(w), disabled: resting(w, row),
+    onSelect: () => run(w, row[1]) }))
 }; export function menus(w: Workspace, application = false): MenuItem[] {
   const edit = roles('undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', '')
   const app = { label: 'TypeDown', submenu: roles('about', '', 'hide', 'hideOthers', 'showAll', 'quit') }
@@ -358,12 +366,12 @@ export function run(w: Workspace, id: string) { const row = rowOf(id); log('comm
 export function paperMenu(w: Workspace, group: string): Item[] {
   const editor = w.active().editor(), inTable = !!editor?.isActive('table')
   // Plain paste and a picture work in the source too, where the picture goes in as its Markdown.
-  const off = (row: Row) => row[1] !== 'pastePlain' && (editing.includes(row[0]) && !editor && row[1] !== 'image' ||
+  const off = (row: Row) => resting(w, row) || row[1] !== 'pastePlain' && (editing.includes(row[0]) && !editor && row[1] !== 'image' ||
     row[0] === (inTable ? 'paragraph' : 'table') || row[1] === 'closeFolder' && !w.folder() ||
     row[1] === 'back' && !w.canGo(-1) || row[1] === 'forward' && !w.canGo(1) ||
     ['versions', 'compare', 'reload'].includes(row[1]) && !w.active().path())
   const own = edits.map(([role, zh, en, keys]): Item => ({ id: role, label: t(zh, en), keys,
-    run: () => w.perform(role) }))
+    disabled: w.reading() && role !== 'copy' && role !== 'selectAll', run: () => w.perform(role) }))
   const rows = commands.filter(row => row[0] === group).map((row): NonNullable<Item> => ({ id: row[1],
     label: t(row[2], row[3]), keys: keysOf(row)[0], checked: row[6]?.(w), disabled: off(row),
     run: () => run(w, row[1]) })), sections = [group === 'edit' ? own : [], rows.filter(row => row.keys),
@@ -426,7 +434,7 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
 const typed = ['paragraph', 'format', 'table']
 export const palette = (w: Workspace): CommandItem[] => commands.filter(row => !typed.includes(row[0])).map(row => ({
   id: row[1], keywords: [row[3]], label: t(row[2], row[3]), group: t(...groups[row[0]]), checked: row[6]?.(w),
-  shortcut: keysOf(row)[0] }))
+  shortcut: keysOf(row)[0], disabled: resting(w, row) }))
 // The blocks a `/` at the start of a line offers, found by their names in either language.
 export const slashBlocks: { id: string; icon: IconName; zh: string; en: string; words: string }[] = [
   { id: 'heading1', icon: 'heading1', zh: '标题 1', en: 'Heading 1', words: 'h1 heading title biaoti 标题 一级' },

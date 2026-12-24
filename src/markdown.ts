@@ -7,7 +7,7 @@ import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument,
   openNext } from './diagram'; import { FrontMatter, NoteDef, NoteRef, sizeOf } from './notes'
 import { HtmlCard } from './htmlview'; import { retire } from './live'; import { PictureView } from './picture'
 import { TocCard } from './toc'; import { breaksLines, createBreaks } from './breaks'
-import { HTML, createSyntax, htmlMarks, settled, syntaxMarks } from './syntax'
+import { HTML, QUIET, createSyntax, htmlMarks, settled, syntaxMarks } from './syntax'
 export { sizeOf }; export { alive, contentSize, decorate } from './live'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
@@ -411,7 +411,9 @@ function firstLine(nodes: Node[], pos = 0): number | undefined {
   for (const n of nodes) { if (/^(?:paragraph|heading|codeBlock)$/.test(n.type)) return pos + 1
     const at = n.content && firstLine(n.content, pos + 1); if (at != null) return at; pos += sizeOf(n) }
 }
-export function createDocument(source: string, path = '', readOnly = false) {
+// `locked` tells whether the document is only read just now. Nothing changes it then, whatever asks: a key, a command, a
+// card, a drop. Only what another program wrote into its file still comes in, and marks shown at the caret go.
+export function createDocument(source: string, path = '', readOnly = false, locked = () => false) {
   const bom = source.startsWith('\ufeff') ? '\ufeff' : '', eol = /\r\n?|\n/.exec(source)?.[0] ?? '\n'
   let { blocks, tail } = splitSource(source.slice(bom.length)), lead = blocks[0].gap, figures = 0
   const location = signal(path)
@@ -558,6 +560,7 @@ export function createDocument(source: string, path = '', readOnly = false) {
     extensions: [typing, slash, kit, localImage, tables, origin, syntaxMarks, htmlMarks, ...cards],
     plugins: [paste, markdown({ ...rules, paste: true, copyAsMarkdown: true }),
       new RichEditorPlugin('typedown-find').filterTransaction(tr => {
+        if (tr.steps.length && tr.origin !== OUTSIDE && !tr.origin?.startsWith(QUIET) && locked()) return false
         if (tr.steps.length) breaks?.ours(tr.origin); return observe(editor, tr) }),
       new RichEditorPlugin('code-highlight'), new RichEditorPlugin('typedown-reveal')] })
   bindDocument(editor, key); cacheTree(editor, tree)
@@ -772,7 +775,9 @@ export function createDocument(source: string, path = '', readOnly = false) {
   // card's change), and only then gives its editor back.
   function dispose() { if (!live) return; live = false; retire(editor); clearTimeout(pendingTask?.timer)
     pendingTask = undefined; cacheTree(editor); try { editor.dispose() } catch { /* Already gone. */ } }
-  return { editor, snapshot, adopt, slice, syntax, setPath: (next: string) => location.set(next), dispose,
+  // What is still on its way into the document goes in, and the marks at the caret go: it is as its file will be.
+  const rest = () => { flushTask(); flushDrafts(editor); syntax.settle() }
+  return { editor, snapshot, adopt, slice, syntax, rest, setPath: (next: string) => location.set(next), dispose,
     alive: () => live, picture: imageAttrs, isolate: breaks?.isolate ?? (() => 0) }
 } // Where a block goes in at the top level of the document: after the block around `pos`, or in place of it
 // when that is an empty paragraph.

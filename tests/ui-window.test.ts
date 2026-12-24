@@ -215,7 +215,7 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
   await app.keyboard.press('left')
   expect(app.accessibility('id:menu-tab-view')?.selected).toBe(true)
   expect(app.accessibility('id:menu-typewriter')).toMatchObject({ role: 'menuitemcheckbox', checked: 'false' })
-  for (const id of ['palette', 'sidebar', 'outline', 'source', 'focus', 'typewriter']) {
+  for (const id of ['palette', 'sidebar', 'outline', 'reading', 'source', 'focus', 'typewriter']) {
     expect(app.shows('id:menu-' + id)).toBe(true)
   }
   // The count stands on the page, and no command opens anything more of it.
@@ -223,7 +223,7 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
   expect(app.shows('id:menu-read')).toBe(false)
   await app.keyboard.press('end')
   await app.keyboard.press('home')
-  for (let i = 0; i < 5; i++) await app.keyboard.press('down')
+  for (let i = 0; i < 6; i++) await app.keyboard.press('down')
   // The menu has the keyboard: a letter typed meanwhile goes nowhere, and the document does not take the keys
   // back when the window changes size under the menu.
   await app.keyboard.press('q')
@@ -253,7 +253,7 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
   expect([app.dialogs().length, app.menu()]).toEqual([0, null])
 }, 30000)
 
-test('the window is quiet: the menu above, the title, four tools in a capsule below, the count at the bottom right',
+test('the window is quiet: the menu above, the title, five tools in a capsule below, the count at the bottom right',
   async () => {
   // The system's frame, as a native Linux host would otherwise draw its own.
   const app = await framedApp('macos', 'native')
@@ -284,7 +284,7 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   // In the files' bar stand the menu and, at its other end, the files' switch; the outline's stands in the outline's
   // bar, at its right end. The ways to see the page and Preferences float in a capsule of glass at the window's lower
   // left, side by side. All are 28-point ink-only buttons.
-  const tools = ['menu', 'do-sidebar', 'do-outline', 'do-source', 'do-focus', 'do-typewriter', 'do-settings']
+  const tools = ['menu', 'do-sidebar', 'do-outline', 'do-reading', 'do-source', 'do-focus', 'do-typewriter', 'do-settings']
   const boxes = tools.map(id => box(app, id))
   const dock = box(app, 'dock')
   expect(app.accessibility('id:dock')?.role).toBe('toolbar')
@@ -296,7 +296,7 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect(boxes.slice(3).every(b => Math.abs(b.y - boxes[3].y) < 0.5 && b.x >= dock.x && b.y >= dock.y &&
     b.x + b.width <= dock.x + dock.width && b.y + b.height <= dock.y + dock.height)).toBe(true)
   expect(tools.map(id => app.accessibility('id:' + id)?.label))
-    .toEqual(['菜单', '文件侧栏', '大纲', '源码模式', '专注模式', '打字机模式', '设置'])
+    .toEqual(['菜单', '文件侧栏', '大纲', '阅读模式', '源码模式', '专注模式', '打字机模式', '设置'])
   // The capsule is round and blurs what lies under it, and its ink is whole, so it can be read. It is seen at rest as
   // well: an edge and a fill of its own, with nothing under the pointer.
   const glass = app.viewStyle('id:dock')!
@@ -307,7 +307,7 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   // A wheel over the page ends a jump that is on its way.
   expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onWheel={() => { place.free(); cancelReach() }}')
   // Those of the capsule stand side by side with no gap, and find is not among them.
-  expect(boxes.slice(4).map((b, i) => b.x - boxes[i + 3].x)).toEqual([28, 28, 28])
+  expect(boxes.slice(4).map((b, i) => b.x - boxes[i + 3].x)).toEqual([28, 28, 28, 28])
   expect(app.shows('id:do-find')).toBe(false)
   // They have one look, the ink alone: no tile under the pointer and none when on.
   expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain("p.plain ? '' : p.on ? 'bg-accent'")
@@ -390,8 +390,8 @@ test('folded away, the files leave the menu and their switch at the page’s top
   expect([[top.x, top.y], [dock.x, dock.y, dock.width], box(app, 'do-sidebar').y])
     .toEqual([[was.menu.x, was.menu.y], [was.dock.x, was.dock.y, was.dock.width], was.knob.y])
   expect([dock.x - page.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
-  expect(['do-source', 'do-focus', 'do-typewriter', 'do-settings'].map(id => Math.round(box(app, id).x - dock.x)))
-    .toEqual([3, 31, 59, 87])
+  expect(['do-reading', 'do-source', 'do-focus', 'do-typewriter', 'do-settings'].map(id => Math.round(box(app, id).x - dock.x)))
+    .toEqual([3, 31, 59, 87, 115])
   // The title stays centered on the page.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
   expect([menu.x - page.x < 96, menu.y < 24]).toEqual([true, true])
