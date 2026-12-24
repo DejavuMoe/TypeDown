@@ -79,9 +79,11 @@ export async function openPath(app: App, path: string) {
   await app.keyboard.press('enter')
   await app.waitFor('id:panel', { state: 'gone' })
 }
-// A step a native host does not take yet resolves false, so what needs it is left to the headless run.
-export const taken = (step: Promise<void>) => step.then(() => true, (e: { code?: string }) => {
-  if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED') return false; throw e })
+// A step a native host does not take yet resolves false, so what needs it is left to the headless run. NSH says so with
+// a code, or for some steps, `dragAndHold` on a Mac among them, in the words of the error alone.
+export const taken = (step: Promise<unknown>) => step.then(() => true, (e: { code?: string; message?: string }) => {
+  if (e?.code === 'ERR_NSH_TEST_UNSUPPORTED' || /runs headless|unsupported here/.test(String(e?.message))) return false
+  throw e })
 // A grey RGB PNG of the given size, for a picture a native host can draw.
 export function solidPng(width: number, height: number) {
   const crcs = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ n >>> 1 : n >>> 1
