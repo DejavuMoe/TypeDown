@@ -102,7 +102,9 @@ ${'```'}`, `<div class="h2">${say.docTitle}</div><p>${say.docText}</p>
 <g class="shape"><rect x="8" y="53" width="108" height="44" rx="6"/><path d="m245 27 75 48-75 48-75-48z"/><path d="M454 18c0-10 116-10 116 0v32c0 10-116 10-116 0zM454 18c0 10 116 10 116 0"/><rect x="438" y="94" width="148" height="44" rx="6"/></g>
 <g class="word"><text x="62" y="80">${say.docSample}</text><text x="245" y="80">${say.docValid}</text><text x="512" y="44">${say.docRecord}</text><text x="512" y="121">${say.docAgain}</text></g>
 <g class="word small"><text x="386" y="28">${say.docYes}</text><text x="386" y="133">${say.docNo}</text></g></svg>`]
-const icon = name => readFileSync(`resources/lucide/${name}.svg`, 'utf8').trim().replace(/^<svg[^>]*>/, '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">')
+// The icons are the application's. One it has no use for lies in site/lucide, from the same version of Lucide.
+const drawing = name => [`resources/lucide/${name}.svg`, `site/lucide/${name}.svg`].find(existsSync)
+const icon = name => readFileSync(drawing(name), 'utf8').trim().replace(/^<svg[^>]*>/, '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">')
 // The papers of the application as CSS, and round the window a page a shade off the paper, so its edge is seen.
 const shades = { light: '#F3F1EB', dark: '#101215', kami: '#F1EBDC' }
 // Colors seen through, written out for the browsers without `color-mix`.
@@ -180,7 +182,8 @@ ${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="
 </div></div>
 <div class="rail" aria-hidden="true"><ul></ul></div>
 <div class="switch">${tool('files', 'sidebar', say.toolFiles)}</div>
-<div class="dock" role="toolbar">${tool('outline', 'indent', say.toolOutline)}${tool('source', 'code', say.toolSource)}${tool('paper', 'settings', say.toolPaper)}</div>
+<div class="turn">${tool('outline', 'indent', say.toolOutline)}</div>
+<div class="dock" role="toolbar">${tool('source', 'code', say.toolSource)}${tool('paper', 'settings', say.toolPaper)}</div>
 <div class="papers" hidden>${['light', 'dark', 'kami'].map((name, i) => `<button type="button" data-paper="${name}"><i data-paper="${name}"></i>${say['paper' + [1, 3, 2][i]]}</button>`).join('')}</div>
 <div class="count" data-words="${say.words}" aria-hidden="true"></div>
 </div></div></section>
