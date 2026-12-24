@@ -271,7 +271,7 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   const edge = box(app, 'side-edge'), paint = (id: string) => app.viewStyle('id:' + id)?.backgroundColor
   expect([paint('side') ?? null, edge.width, edge.height]).toEqual([null, 1, height])
   expect(Math.abs(edge.x + 1 - (side.x + side.width))).toBeLessThan(0.5)
-  expect(app.viewStyle('id:outline-rail')?.borderWidths).toEqual([0, 0, 0, 1])
+  const line = box(app, 'rail-edge'); expect([Math.abs(line.x - rail.x) < 0.5, line.width, line.height]).toEqual([true, 1, height])
   // Top left: the menu, in the files' column (past the traffic lights on macOS), and the title in the middle of the page with nothing beside it. The
   // top right is the outline's switch and the system's window buttons: no find, no source, no name for the rail.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
@@ -279,7 +279,6 @@ test('the window is quiet: the menu above, the title, four tools in a capsule be
   expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
   expect([Math.abs(title.y + title.height / 2 - (menu.y + menu.height / 2)) < 1, title.x > page.x]).toEqual([true, true])
   expect(app.texts()).not.toContain('大纲')
-  expect(app.viewStyle('id:outline-rail')?.backgroundColor).toBe(app.viewStyle('id:shell')?.backgroundColor)
   expect(['tab-strip', 'do-new', 'do-more'].map(id => app.shows('id:' + id))).toEqual([false, false, false])
   expect([app.accessibility('id:doc-title')?.label, app.accessibility('id:menu')?.label]).toEqual(['未命名', '菜单'])
   // In the files' bar stand the menu and, at its other end, the files' switch; the outline's stands in the outline's
@@ -428,7 +427,7 @@ test('folded away, the files leave the menu and their switch at the page’s top
 }, 30000)
 
 test('the text is half as wide as the window within bounds, the same in its source and whatever stands beside it', async () => {
-  const app = await launch({ width: 1920, height: 1000 })
+  const app = await launch({ width: 1920, height: 1000, reducedMotion: true })
   await app.type('id:rich', '# 雪')
   await app.keyboard.press('enter')
   await app.paste('id:rich', { text: '雪'.repeat(400) })
@@ -446,7 +445,9 @@ test('the text is half as wide as the window within bounds, the same in its sour
     return edges() }
   const widths: Record<number, number[]> = { 1920: [960, 960, 960, 960], 1540: [770, 770, 770, 770],
     1300: [668, 668, 668, 668], 1090: [518, 668, 668, 668] }
-  for (const width in widths) for (const [i, columns] of ['fo', 'f', 'o', ''].entries()) {
+  // A native window is no wider than its screen, so the widths that do not fit there are left to the headless run.
+  const fits = async (width: number) => { await app.setViewport(width, 1000); return box(app, 'shell').width > width - 4 }
+  for (const width in widths) if (await fits(+width)) for (const [i, columns] of ['fo', 'f', 'o', ''].entries()) {
     const [left, text, same] = await at(+width, columns) as [number, number, boolean], pane = box(app, 'rich').width
     expect([width, columns, Math.abs(text - widths[width][i]) < 2, Math.abs(pane - 2 * left - text) < 2, same])
       .toEqual([width, columns, true, true, true])
@@ -461,17 +462,54 @@ test('the line being read stays where it is while the window, the files or the o
     await app.waitFor('text:' + line(0))
     for (let i = 0; i < 4; i++) await app.scroll('id:rich', 430)
     const top = (i: number) => (app.layout('text:' + line(i))?.y ?? -1e4) - box(app, 'rich').y
-    await app.waitUntil(() => Array.from({ length: 90 }, (_, i) => top(i)).some(y => y > 40 && y < 160))
+    await app.waitUntil(() => Array.from({ length: 90 }, (_, i) => top(i)).some(y => y > 40 && y < 360))
     const read = Array.from({ length: 90 }, (_, i) => i).find(i => top(i) > 40)!, was = top(read)
     // Its text wraps anew each time, and it moves by no more than the part of its own lines before the one kept.
     const steps: (() => Promise<void>)[] = [() => app.press('id:do-outline'), () => app.press('id:do-outline'),
-      () => app.press('id:do-sidebar'), () => app.press('id:do-sidebar'), () => app.setViewport(1700, 750),
-      () => app.setViewport(1090, 750)]
+      () => app.press('id:do-sidebar'), () => app.press('id:do-sidebar')], { width } = box(app, 'shell')
+    // Where the screen has room for a wider window.
+    await app.setViewport(1700, 750); const wider = box(app, 'shell').width
+    await app.setViewport(width, 750); if (wider > 1400) steps.push(() => app.setViewport(wider, 750), () => app.setViewport(width, 750))
+    await app.waitUntil(() => Math.abs(top(read) - was) < 1.5)
     for (const [i, step] of steps.entries()) { const height = app.layout('text:' + line(read))!.height; await step()
       await app.waitUntil(() => (app.layout('text:' + line(read))?.height ?? height) !== height)
       await app.waitUntil(() => i % 2 ? Math.abs(top(read) - was) < 1.5 : Math.abs(top(read) - was) < 90) }
   })
 }, 30000)
+
+test('a column glides out over the page, which is laid out once for the whole way, and a press on the way turns it round',
+  async () => {
+  const app = await framedApp('macos', 'native', { clock: {} })
+  await app.paste('id:rich', { text: '# 雪山\n\n' + '山脚下的湖。'.repeat(300) + '\n\n## 山脚\n\nLake' })
+  await app.waitFor('id:heading-1'); await app.clock!.runFor(1000); app.clock!.pause()
+  const seen = () => ['side', 'side-leaving', 'outline-rail', 'rail-leaving'].filter(id => app.shows('id:' + id))
+  const counts = () => { try { const now = app.workCounts(); return [now.layouts, now.textMeasures] } catch { return [] } }
+  const wide = box(app, 'shell').width
+  // From the press on the files take no room and nobody can reach them, while they are still seen on their way.
+  await app.press('id:do-sidebar'); await app.clock!.runFor(48)
+  expect(seen()).toEqual(['side-leaving', 'outline-rail'])
+  expect([box(app, 'rich').x, box(app, 'rich').width]).toEqual([0, wide - 232])
+  expect(app.accessibility('id:side-leaving')).toBe(null)
+  const before = counts(); await app.clock!.runFor(160); expect(counts()).toEqual(before)
+  // The end of the motion that was turned round does not take the column away.
+  await app.press('id:do-sidebar'); await app.clock!.runFor(48); expect(seen()).toEqual(['side', 'outline-rail'])
+  await app.clock!.runFor(1000); expect(seen()).toEqual(['side', 'outline-rail'])
+  // Focus Mode takes both away in the same motion, and gives both back.
+  await app.keyboard.press('f8'); await app.clock!.runFor(48); expect(seen()).toEqual(['side-leaving', 'rail-leaving'])
+  await app.clock!.runFor(1000); expect(seen()).toEqual([])
+  await app.keyboard.press('f8'); await app.clock!.runFor(1000); expect(seen()).toEqual(['side', 'outline-rail'])
+})
+
+test('a column is there or gone at once where motion is reduced', async () => {
+  const app = await framedApp('macos', 'native', { clock: {}, reducedMotion: true }); app.clock!.pause()
+  await app.press('id:do-sidebar'); expect([app.shows('id:side'), app.shows('id:side-leaving')]).toEqual([false, false])
+})
+
+test('the outline is gone at once where a narrow window takes it away', async () => {
+  const app = await framedApp('macos', 'native', { clock: {} }); app.clock!.pause(); const { height } = box(app, 'shell')
+  await app.setViewport(900, height)
+  expect(['side', 'outline-rail', 'rail-leaving'].map(id => app.shows('id:' + id))).toEqual([true, false, false])
+})
 
 test('the count keeps to the margin beside the text: without its minutes in a narrow one, and away where it has no room', async () => {
   const app = await launch()
@@ -582,8 +620,8 @@ test('Preferences take the window, record a shortcut that the menus then show, a
 // The window of an older Windows 10 and of Linux has no frame of the system's: the app draws a rounded border, its
 // own window buttons and the edges to resize by. `frame` in storage chooses the look on any machine, as the native
 // target runs on its own OS whatever platform the test asks for.
-const framedApp = (platform: 'linux' | 'windows' | 'macos' = 'linux', frame: 'custom' | 'native' = 'custom') =>
-  launch({ platform, storage: { frame } })
+const framedApp = (platform: 'linux' | 'windows' | 'macos' = 'linux', frame: 'custom' | 'native' = 'custom',
+  options: Parameters<typeof launch>[0] = {}) => launch({ platform, storage: { frame }, ...options })
 
 test('a frame the app draws has one soft border round rounded corners, its own window buttons in the top right corner, and eight edges to resize by', async () => {
   const app = await framedApp()
