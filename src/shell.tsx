@@ -409,6 +409,8 @@ function useLinkTip(editor: Session) {
 // How long a caret that only moved, and a selection, rest before the page answers: with the Markdown at the caret, and
 // with the tools of the selection. A button let go says that the selection is done; one still held, that it is not.
 const CARET_REST = 120, SELECTION_REST = 220, RELEASE_REST = 60, HELD_REST = 700
+// How long the room Typewriter Mode gives the page takes to be laid out.
+const ROOM_REST = 40
 // The side buttons of a mouse go back and forward, as they do in a browser.
 const aside = ({ button }: AuxClickEvent) => { if (button === 'back') run(w, 'back')
   else if (button === 'forward') run(w, 'forward') }
@@ -451,9 +453,11 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     seen: () => spot, before: () => { cancelReach(); place.free() }, told: w.tell })
   // Once the reader scrolls, the place the page was sent to as it opened no longer says where it is.
   const freed = (place: Place) => { const { free } = place; place.free = () => { free(); tab.sent = undefined }; return place }
-  // The line being read stays where it is when the text gets another width.
-  const keepsPlace = (place: Place) => { let wide = untracked(() => textIn(p.pane().width))
-    effect(() => { const now = textIn(p.pane().width); if (now !== wide) { wide = now; untracked(() => place.hold()) } }) }
+  // The line being read stays where it is when the text gets another width, size, leading or face.
+  const keepsPlace = (place: Place) => {
+    const set = () => [textIn(p.pane().width), prefs().fontSize, prefs().lineHeight, bodyFont(), monoFont()].join('|')
+    let was = untracked(set)
+    effect(() => { const now = set(); if (now !== was) { was = now; untracked(() => place.hold()) } }) }
   if (view.kind === 'source') { const place = freed(sourcePlace(view)); keepsPlace(place); reads(place)
     // Where the text in the middle of the source view starts, for the page to open on, or the start of all while the
     // first line shows, and the section read.
@@ -550,20 +554,31 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const quiet = () => !w.reading() && !f.visible() && !w.panel() && !w.menuState() && !w.settings()
   // A sidebar opening or closing changes the width of the page without always changing its height: the code
   // blocks' buttons and the table bar are measured again once the text has settled into its new width.
-  let settle: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settle))
-  const relayout = () => { code.measure(); placeOver(); clearTimeout(settle)
-    settle = setTimeout(() => { if (!gone) { code.measure(); placeOver() } }, 420) }
+  let settle: ReturnType<typeof setTimeout> | undefined, again = 0
+  cleanup(() => { clearTimeout(settle); cancelAnimationFrame(again) })
+  const measure = () => { if (!gone) { code.measure(); placeOver() } }
+  // Now, and in the next frame: a text set in another size tells its height before it tells where its lines are.
+  const remeasure = () => { measure(); again ||= requestAnimationFrame(() => { again = 0; measure() }) }
+  const relayout = () => { remeasure(); clearTimeout(settle); settle = setTimeout(measure, 420) }
   // The page takes the keys once it is laid out, a turn later: NSH 0.11.0 on macOS still drops a focus given while a
   // page with a field of its own (front matter) is being put in the window, and what is typed then goes nowhere.
   function takeKeys() {
     if (!gone && view === tab.view() && w.active() === tab && !w.held() && !typedIn()) view.ref?.focus()
   }
   const place = freed(pagePlace(editor, view)); keepsPlace(place); reads(place)
+  // Typewriter Mode as it is turned on: what is on the screen stays where it is while the room above and below the page
+  // comes, and the caret's line then glides to the middle.
+  let settling: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settling))
+  function roll() { parked = true; clearTimeout(settling); settling = setTimeout(() => { parked = false
+    const { head, anchor } = alive(editor) ? editor.selection : {}
+    if (gone || !w.centering() || f.visible() || head == null || head !== anchor) return
+    place.free(); tab.jump(head, head, false, 'center') }, ROOM_REST) }
   // A page that is only read takes nothing in, and Typewriter Mode's room above and below it goes while it is read. What
   // is on the screen stays where it is.
   { let rolling = untracked(w.centering), locked = untracked(w.reading)
     effect(() => { const now = w.reading(), rolls = w.centering(); if (alive(editor)) editor.setEditable(!now)
-      if (now !== locked) { if (rolls !== rolling) untracked(() => place.hold(true)); parked = rolls; inspect() }
+      if (rolls !== rolling) untracked(() => { place.hold(true); relayout() })
+      if (now !== locked) { parked = rolls; inspect() } else if (rolls && !rolling) roll()
       locked = now; rolling = rolls }) }
   // A wheel or a touchpad over the page is the reader's own scroll: a jump on its way lets go at once, and its
   // later corrections do not pull the view back. The view around the editor only observes the wheel.
@@ -574,7 +589,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() && !w.reading() ? 'shallowest' : undefined}
       pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
       onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
-      contentLayer={layer} onContentSizeChange={e => { code.measure(); placeOver()
+      contentLayer={layer} onContentSizeChange={e => { remeasure()
         // Laying out more of the page changes its height with no scroll to tell of it. This is without the margins.
         const { paddingTop, paddingBottom } = ends(p.pane()), content = e.contentSize.height
         if (view.extent) view.extent = { ...view.extent, content: content + paddingTop + paddingBottom } }}

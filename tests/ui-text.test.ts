@@ -208,6 +208,29 @@ test('the keys that would align a paragraph, which Markdown cannot say, leave th
     await app.waitFor('id:dirty')
   }), 20000)
 
+test('the line being read keeps its place as the text grows and as Typewriter Mode goes, and comes to the middle as it is turned on', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: Array.from({ length: 80 }, (_, i) => `Line ${i} of the page.`).join('\n\n') })
+  await app.keyboard.press('mod+home')
+  for (let i = 0; i < 40; i++) await app.keyboard.press('down')
+  await app.wait(400)
+  const rich = () => app.layout('id:rich')!, line = () => app.layout('text:Line 40 of the page.')!
+  const middle = () => { const at = line(); return at.y + at.height / 2 }, was = middle()
+  // Three sizes up the page is a good deal longer, and the caret's line is where it was, but for the height it gained.
+  for (let i = 0; i < 3; i++) { await app.keyboard.press('mod+shift+='); await app.wait(120) }
+  expect(line().height).toBeGreaterThan(0)
+  expect(Math.abs(middle() - was)).toBeLessThan(8)
+  for (let i = 0; i < 3; i++) { await app.keyboard.press('mod+shift+-'); await app.wait(120) }
+  expect(Math.abs(middle() - was)).toBeLessThan(4)
+  await app.keyboard.press('f9')
+  await app.wait(700)
+  const center = rich().y + rich().height / 2, still = middle()
+  expect(Math.abs(still - center)).toBeLessThan(24)
+  await app.keyboard.press('f9')
+  await app.wait(400)
+  expect(Math.abs(middle() - still)).toBeLessThan(4)
+}, 20000)
+
 test('a typed formula stands on its line, and typewriter scrolling leaves the Markdown editable', async () => {
   const app = await launch()
   await app.type('id:rich', 'Area $r^2$')
