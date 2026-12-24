@@ -1,20 +1,20 @@
 import { basename, extname } from 'path'
 import { Image, Scroll, Text, View, batch, cleanup, computed, createMotion, effect, reduceMotion,
   signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
-import { Editor, Input, Popover, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
+import { Editor, Input, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
   type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
 import { titleBar, windowState } from 'nsh/desktop'
-import { cancelReach, followCaret, gliding, restoreScroll, type Run } from './analysis'
+import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { alive, decorate, holdKeys, typedIn } from './live'
-import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, mono, monoFont, prefs, rowOf, run,
+import { bodyFont, configure, follows, headingFont, insertBlock, look, mono, monoFont, prefs, run,
   slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
-  Sidebar, Stats, Tool, WindowControls, card, figure, fitRail, glide, minutesOf, ring, settle, tip } from './panels'
-import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'
+  Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
+import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
 import { standing, w, type Mode, type Tab as Doc } from './workspace'
@@ -404,6 +404,10 @@ const CARET_REST = 120, SELECTION_REST = 220, RELEASE_REST = 60, HELD_REST = 700
 // The side buttons of a mouse go back and forward, as they do in a browser.
 const aside = ({ button }: AuxClickEvent) => { if (button === 'back') run(w, 'back')
   else if (button === 'forward') run(w, 'forward') }
+// What is selected on the page or in the source in front, for the count.
+const chosen = signal<{ view: Mode; from: number; to: number } | undefined>(undefined)
+const choose = (view: Mode, a: number, b: number) =>
+  chosen.set(a === b ? undefined : { view, from: Math.min(a, b), to: Math.max(a, b) })
 function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const { tab, view } = p, f = w.finder, on = signal<string[]>([])
   const selected = signal(false), rested = signal(false)
@@ -428,6 +432,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     restore = 0
   } cleanup(() => { gone = true
     cancelAnimationFrame(frame); cancelAnimationFrame(probe); view.ref = undefined
+    if (untracked(chosen)?.view === view) chosen.set(undefined)
     for (const timer of [wait, still, resting]) clearTimeout(timer) })
   // The outline follows what is read: the section at the top of the view, or near its foot once the text ends
   // there. A scroll the caret made, by typing or moving it, leaves the outline on the caret's section.
@@ -470,9 +475,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         }} onChange={({ value }) => { if (view.text !== value) { view.text = value; w.changed(tab, view) }
           if (!plain) { clearTimeout(redraw); redraw = setTimeout(() => read.set(view.text), 160) }
         }} onSelectionChange={({ selections }) => {
-          const head = selections.at(-1)?.head; if (tab.closed || view !== tab.view()) return
-          view.selections = selections; moved = Date.now()
-          if (head) tab.select((tab.index()?.lineStarts?.[head.line] ?? 0) + head.column) }} />
+          const last = selections.at(-1); if (tab.closed || view !== tab.view()) return
+          view.selections = selections; moved = Date.now(); if (!last) return
+          const [from, to] = [last.anchor, last.head].map(at => (tab.index()?.lineStarts?.[at.line] ?? 0) + at.column)
+          tab.select(to); choose(view, from, to) }} />
     </View>
   }; const editor = view.doc.editor
   const inspect = () => { if (gone) return; frame ||= requestAnimationFrame(() => { frame = 0
@@ -508,6 +514,11 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     inspect(); if (hover()) hover.set(undefined) }))
   effect(() => { f.visible(); inspect() })
   effect(() => { if (w.typewriter()) inspect() })
+  // Text selected is counted at the window's foot, that of a page that comes back with its selection as well.
+  const told = ({ kind, from, to }: { kind?: string; from: number; to: number }) =>
+    kind === 'text' || kind === 'all' ? choose(view, from, to) : choose(view, 0, 0)
+  { const { type, anchor = 0, head = 0 } = editor.selection
+    told({ kind: type, from: anchor ?? 0, to: head ?? 0 }) }
   const caret = signal<number | undefined>(editor.selection.head ?? undefined), refocus = () => view.ref?.focus()
   const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus)
   const slash = useSlash(tab, view), table = useTableBar(editor, refocus), links = useLinkTip(editor)
@@ -548,7 +559,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       </If>} onLayout={() => setTimeout(takeKeys, 0)}
       onFocus={() => { w.editing.set(true); inspect() }} onBlur={() => w.editing.set(false)}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
-        moved = Date.now(); select(selection); tab.select(selection.head); inspect()
+        moved = Date.now(); select(selection); tab.select(selection.head); inspect(); told(selection)
         const went = selection.head !== stood && !quietly && !held && !!view.extent; stood = selection.head
         if (went) followCaret(editor, view.ref, () => view.extent)
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
@@ -589,27 +600,29 @@ function TitleInput() { const doc = w.active(), own = doc.title(), value = signa
 function MenuButton() { let menu: ViewRef | undefined
   return <Tool plain icon="menu" id="menu" label={t('菜单', 'Menu')} on={w.menuState()?.kind === 'main'}
     view={node => { menu = node }} onPress={() => w.showMenu({ kind: 'main', at: menu! })} />
-} // What floats in the window's lower corners is a small capsule of glass, there to be seen at rest as well: the page
-// shows through it blurred, light lies on its upper edge, a fine line runs round it and a soft shadow lifts it. It is
-// drawn alike on every system.
-const glass = `absolute bottom-3 h-8 flex-row items-center rounded-full border border-foreground/12 bg-card/50 ${settle}`
+} // The capsule at the window's lower left is of glass, there to be seen at rest as well: the page shows through it
+// blurred, light lies on its upper edge, a fine line runs round it and a soft shadow lifts it. It is drawn alike on
+// every system.
 const frost = () => { const dark = look() === 'dark'
   return { backdropFilter: 'blur(18px) saturate(1.7)', backgroundImage: dark ?
     'linear-gradient(180deg, rgba(255,255,255,0.13), rgba(255,255,255,0.03) 55%, rgba(255,255,255,0.06))' :
     'linear-gradient(180deg, rgba(255,255,255,0.75), rgba(255,255,255,0.05) 55%, rgba(255,255,255,0.35))',
   boxShadow: dark ? '0 4px 14px rgba(0,0,0,0.45), 0 1px 3px rgba(0,0,0,0.35)' :
     '0 4px 14px rgba(37,40,45,0.13), 0 1px 3px rgba(37,40,45,0.10)' } }
-// At the lower left: the source's switch and Preferences. It stays where it is as the files come and go, and Focus
-// puts it away.
+// Focus Mode leaves the two lower corners empty until the pointer or the keyboard comes there.
+const aloof = () => w.focus() ? 'opacity-0 hover:opacity-100 focus-within:opacity-100' : ''
+// At the lower left: the ways to see the page, each an icon that wears the accent while it is on, and Preferences.
+// It stays where it is as the files come and go.
 function Dock() {
-  return <If when={!w.focus()}>
-    <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost()}
-      class={glass + ' left-3 px-0.5'}>
-      <Do plain id="source" icon="code" on={!w.active().editor()} />
-      <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
-        mark={updates.pending()} />
-    </View>
-  </If>
+  return <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost()}
+    class={`absolute bottom-3 left-3 h-8 flex-row items-center rounded-full border border-foreground/12 bg-card/50
+      px-0.5 ${settle} ${aloof()}`}>
+    <Do plain mode id="source" icon="code" on={!w.active().editor()} />
+    <Do plain mode id="focus" icon="lamp" on={w.focus()} />
+    <Do plain mode id="typewriter" icon="signature" on={w.typewriter()} />
+    <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
+      mark={updates.pending()} />
+  </View>
 } // A press that opens or closes a column slides what it moves to its new place, while the text keeps its width. Text
 // that has to wrap anew is there at once, and so is everything where motion is reduced. `page` moves the name and the
 // text, `side` the files, `knob` their switch.
@@ -672,40 +685,34 @@ function Header() { const doc = () => w.active()
     </View>
     <If when={chrome.custom() && !w.outlineShown() && !w.settings()}><WindowControls /></If>
   </ChromeBar>
-} // At the lower right: the count, which opens the numbers and the ways to see the page. It belongs to the window,
-// not to the page: with the outline open it rests at the foot of that column. While the typewriter keeps the line
-// in the middle it says so, and a press on its name turns it off.
-function Status() {
-  const words = () => w.active().index()?.words ?? 0
-  return <View testID="status" style={frost()} class={`${glass} right-3 shrink-0
-    ${w.focus() ? 'opacity-0 hover:opacity-100 focus-within:opacity-100' : ''}`}>
-    <If when={w.typewriter()}>
-      <View testID="typewriter-badge" role="button" accessibilityLabel={t('关闭打字机模式', 'Turn Off Typewriter Mode')}
-        tooltip={tip(t('关闭打字机模式', 'Turn Off Typewriter Mode'), keysOf(rowOf('typewriter'))[0])}
-        onPress={() => run(w, 'typewriter')} class={`group h-7 shrink-0 cursor-pointer flex-row items-center gap-1.5
-          rounded-full pl-3 pr-0.5 ${ring}`}>
-        <View class="size-1.5 rounded-full bg-primary" />
-        <Text class="text-[11px] font-medium text-foreground group-hover:text-primary line-clamp-1">
-          {t('打字机', 'Typewriter')}</Text>
-        <Text class="text-[11px] text-muted-foreground">·</Text>
-      </View>
-    </If>
-    <Popover open={w.panel() === 'stats'} onOpenChange={e => w.showPanel(e.open ? 'stats' : null)} placement="top"
-      align="end" offset={10} popupClass={card + ' w-64 p-3 transition duration-150 motion-reduce:transition-none'}
-      popupStartingClass="translate-y-1 opacity-0"
-      trigger={<View testID="stats" role="button" accessibilityLabel={t('字数统计', 'Word Count')}
-        class={`h-7 shrink-0 cursor-pointer justify-center rounded-full pr-3 ${w.typewriter() ? 'pl-1' : 'pl-3'}
-          ${ring}`}>
-        <Text class="shrink-0 text-[11px] tabular-nums text-muted-foreground line-clamp-1">{words() ?
-          t(`${figure(words())} 字 · ${minutesOf(words())} 分钟`, `${figure(words())} words · ${minutesOf(words())} min`) :
-          t('0 字', '0 words')}</Text>
-      </View>}><Stats /></Popover>
-  </View>
+} const figure = (n: number) => n.toLocaleString('en-US')
+// Reading runs at about 300 words, or Chinese characters, a minute.
+const minutesOf = (words: number) => Math.max(1, Math.round(words / 300))
+// At the lower right, level with the icons at the left: how long the document is, or how much of it is selected. These
+// are words on the paper, with nothing behind them, so they keep to the margin beside the text: without the minutes
+// where that is narrow, and away where even the number has no room. With the outline open they rest at its foot.
+function Status(p: { pane: () => number }) {
+  const picked = signal<number | undefined>(undefined); let resting: ReturnType<typeof setTimeout> | undefined
+  // A selection is counted once it rests, not with every point a drag moves.
+  effect(() => { const at = chosen(), index = w.active().index(); clearTimeout(resting)
+    if (!at || !index || at.view !== w.active().view()) return picked.set(undefined)
+    resting = setTimeout(() => picked.set(wordsIn(index, at.from, at.to)), 60) })
+  cleanup(() => clearTimeout(resting))
+  const said = computed(() => { const some = picked(), all = w.active().index()?.words ?? 0, n = figure(some ?? all)
+    const room = (w.outlineShown() ? railWidth() : insets(p.pane()).paddingLeft) - 28
+    const words = some == null ? t(`${n} 字`, all === 1 ? '1 word' : `${n} words`) :
+      t(`选中 ${n} 字`, some === 1 ? '1 word selected' : `${n} words selected`)
+    const long = some == null && all ? [t(`${words} · ${minutesOf(all)} 分钟`, `${words} · ${minutesOf(all)} min`)] : []
+    return [...long, words].find(text => measure(text, { size: 11 }) <= room) ?? '' })
+  return <If when={said()}><View testID="status" class={`absolute bottom-5 right-5 ${settle} ${aloof()}`}
+    style={{ pointerEvents: w.focus() ? 'auto' : 'none' }}>
+    <Text class="text-[11px] leading-4 tabular-nums text-muted-foreground line-clamp-1">{said()}</Text>
+  </View></If>
 }; export function Shell() {
   const pane = signal<Size>({ width: 850, height: 550 }), shown = computed(() => w.active().view())
   effect(() => { const width = pane().width; textWidth.set(Math.max(80, width - 2 * insets(width).paddingLeft)) })
   slides(() => pane().width)
-  const dialog = computed(() => ['link', 'stats', null].includes(w.panel()) ? [] : [w.panel()])
+  const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const menu = computed(() => [w.menuState()].filter(Boolean))
   effect(() => { const state = windowState(); if (state) chrome.mode.set(state.mode) })
@@ -767,7 +774,7 @@ function Status() {
         <Outline />
       </View>
     </If>
-    <Dock /><Status /><Faces />
+    <Dock /><Status pane={() => pane().width} /><Faces />
     <If when={w.settings()}><Preferences /></If>
     <If when={w.toast()}>{toast => <View class="absolute bottom-14 items-center" style={{
       left: w.filesShown() && !w.settings() ? prefs().sideWidth : 0,

@@ -28,7 +28,7 @@ type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[];
   text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string; middle?: number
   tally?: Tally }
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
-type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'stats' | 'move' | null
+type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'move' | null
 // The pages of Preferences, which take the window's place while they are open.
 export type Section = 'general' | 'appearance' | 'shortcuts' | 'about'
 // A `/` typed at the start of a line, with what follows it: the blocks it offers are being chosen from.

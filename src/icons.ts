@@ -23,6 +23,7 @@ import imageOff from '../resources/lucide/image-off.svg'
 import info from '../resources/lucide/info.svg'
 import italic from '../resources/lucide/italic.svg'
 import keyboard from '../resources/lucide/keyboard.svg'
+import lamp from '../resources/lucide/lamp-desk.svg'
 import link from '../resources/lucide/link.svg'
 import bulletList from '../resources/lucide/list.svg'
 import orderedList from '../resources/lucide/list-ordered.svg'
@@ -41,6 +42,7 @@ import rule from '../resources/lucide/separator-horizontal.svg'
 import settings from '../resources/lucide/settings.svg'
 import sidebar from '../resources/lucide/sidebar.svg'
 import sigma from '../resources/lucide/sigma.svg'
+import signature from '../resources/lucide/signature.svg'
 import sliders from '../resources/lucide/sliders-horizontal.svg'
 import sparkles from '../resources/lucide/sparkles.svg'
 import codeBlock from '../resources/lucide/square-code.svg'
@@ -58,7 +60,7 @@ import restore from '../resources/lucide/squares-unite.svg'
 import x from '../resources/lucide/x.svg'
 export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, bulletList, caseSensitive, check,
   chevronRight, code, codeBlock, copy, externalLink, fileText, folder, folderInput, folderOpen, folderPlus, heading1,
-  heading2, heading3, highlight, imageOff, indent, info, italic, keyboard, link, maximize, menu, minimize, more, orderedList,
-  palette, pencil, plus, quote, regex, reset, restore, rule, search, settings, sidebar, sigma, sliders, sparkles,
-  squarePen, strike, table, taskList, textSelect, trash, underline, wholeWord, workflow, x }
+  heading2, heading3, highlight, imageOff, indent, info, italic, keyboard, lamp, link, maximize, menu, minimize, more,
+  orderedList, palette, pencil, plus, quote, regex, reset, restore, rule, search, settings, sidebar, sigma, signature,
+  sliders, sparkles, squarePen, strike, table, taskList, textSelect, trash, underline, wholeWord, workflow, x }
 export type IconName = keyof typeof icons

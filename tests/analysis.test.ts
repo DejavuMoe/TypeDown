@@ -2,8 +2,8 @@ import { expect, test } from 'nsh/test'
 import { createRichEditor, RichEditorPlugin, StarterKit, TableKit, undo, type EditorRef, type EditorSelection,
   type RichNodeJSON } from 'nsh/base'
 import { activeHeading, buildIndex, cancelReach, count, findMatches, followCaret, gliding, highlightMatches, jumpTo,
-  recount, replaceMatches, restoreScroll, spaceCjk, type Tally } from '../src/analysis'
-import { createDocument } from '../src/markdown'
+  recount, replaceMatches, restoreScroll, spaceCjk, type Tally, wordsIn } from '../src/analysis'
+import { contentSize, createDocument } from '../src/markdown'
 
 const editorFor = (doc: RichNodeJSON) => createRichEditor({ doc,
   extensions: [StarterKit.configure({ image: { inline: true }, trailingNode: false }), TableKit],
@@ -54,6 +54,23 @@ test('the source counts what the page counts, and an edit reads again only what 
     expect([next, was.words, was.characters]).toEqual([next, ...Object.values(page(next))]) }
   expect(buildIndex(text, was).words).toBe(was.words)
   expect(buildIndex(text).words).toBeGreaterThan(was.words)
+})
+
+test('a selection has the words of its text and of the formulas in it, and all of the text as many as the document', () => {
+  const text = '春天 one two $r^2$ three\n\n| a b | c |\n| --- | --- |\n| d | e |\n\n$$\nx + y\n$$\n\nlast words'
+  const doc = createDocument(text), index = buildIndex(doc.editor), end = contentSize(doc.editor), { pos } = index.runs[0]
+  expect(wordsIn(index, 0, end)).toBe(index.words)
+  // From the start to any place and from there to the end: together as many as there are, but for a word cut in two.
+  expect(wordsIn(index, 0, pos + 2)).toBe(2)
+  expect(wordsIn(index, pos + 3, pos + 6)).toBe(1)
+  const formula = index.atoms!.find(a => a.text === 'r^2')!.pos
+  expect(wordsIn(index, formula, formula + 1)).toBe(count('r^2').words)
+  expect(wordsIn(index, 0, formula) + wordsIn(index, formula, end)).toBe(index.words)
+  expect([wordsIn(index, pos, pos), wordsIn(buildIndex(''), 0, 0)]).toEqual([0, 0])
+  doc.dispose()
+  // In the source the words are those written there; all of it still has as many as the page.
+  const written = buildIndex(text, { words: 9, characters: 1 })
+  expect([wordsIn(written, 0, text.length), wordsIn(written, 0, 2), wordsIn(written, 3, 10)]).toEqual([9, 2, 2])
 })
 
 test('words and code points are counted alike in source and rich text, apart from UTF-16 match ranges', () => {

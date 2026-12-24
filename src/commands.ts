@@ -252,7 +252,6 @@ export const commands: Row[] = [
   ['view', 'source', '源码模式', 'Source Code Mode', 'mod+/', w => w.toggleSource(), w => !w.active().editor()],
   ['view', 'focus', '专注模式', 'Focus Mode', 'f8', flip('focus'), w => w.focus()],
   ['view', 'typewriter', '打字机模式', 'Typewriter Mode', 'f9', flip('typewriter'), w => w.typewriter()],
-  ['view', 'stats', '字数统计', 'Word Count', '', w => w.showPanel('stats')],
   ['view', 'back', '后退到上一处', 'Go Back', 'alt+left|mod+[', w => w.back()],
   ['view', 'forward', '前进到下一处', 'Go Forward', 'alt+right|mod+]', w => w.forward()],
   ['view', 'nextTab', '下一个文稿', 'Next Document', 'ctrl+tab', w => w.cycle(1)],

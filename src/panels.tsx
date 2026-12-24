@@ -2,13 +2,13 @@ import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } fr
 import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotion, effect, keymap, signal, token,
   windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
-  type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'; import { count } from './analysis'
+  type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'
 import { createCarry, homeOf } from './carry'; import { chrome, framed } from './chrome'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
 import { isMarkdownFile, listFolders, nameOf, parentPath, searchFolder, type Hits, type Place } from './disk'
 import { icons, type IconName } from './icons'; import { measure } from './pages'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
-// One radius for every surface and control. Only the word count capsule, the switches and the dots are round.
+// One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
 export const row = 'flex-row items-center justify-between gap-4', label = 'text-[13px] text-foreground'
 export const card = 'rounded-lg border border-border bg-popover shadow-lg'
@@ -83,9 +83,9 @@ export const tip = (text: string, keys?: string) => <Tooltip class="rounded-lg b
 export const glide = 'transition duration-[130ms] motion-reduce:transition-none'
 export const settle = 'transition duration-150 motion-reduce:transition-none'
 // `plain` is for the window's tools: one look, the ink alone. On is the text's ink, off the quiet one, and no
-// tile comes under the pointer.
+// tile comes under the pointer. A `mode` of the page that is on wears the accent.
 export function Tool(p: { icon: IconName; label: string; id?: string; keys?: string; on?: boolean; class?: string
-  text?: string; plain?: boolean; small?: boolean; mark?: boolean; view?: (node: ViewRef) => void
+  text?: string; plain?: boolean; mode?: boolean; small?: boolean; mark?: boolean; view?: (node: ViewRef) => void
   onPress: () => void }) {
   return <View testID={p.id} ref={p.view} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
     accessibilityState={p.on == null ? undefined : { pressed: p.on }} onPress={() => p.onPress()}
@@ -95,7 +95,8 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
       ${p.plain ? '' : p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
     <Image src={icons[p.icon]} class={`${p.small ? 'size-3.5' : 'size-4'} transition duration-[160ms]
       motion-reduce:transition-none
-      ${p.class ?? ''} ${p.on ? 'tint-foreground' : 'tint-muted-foreground group-hover:tint-foreground'}`} />
+      ${p.class ?? ''} ${p.on ? p.mode ? 'tint-primary' : 'tint-foreground' :
+        'tint-muted-foreground group-hover:tint-foreground'}`} />
     <If when={p.text}>
       <Text class="text-xs text-muted-foreground group-hover:text-foreground">{p.text}</Text>
     </If>
@@ -104,11 +105,13 @@ export function Tool(p: { icon: IconName; label: string; id?: string; keys?: str
       <View testID={p.id + '-mark'} class="absolute right-1 top-1 size-1.5 rounded-full bg-primary" />
     </If>
   </View>
-}; export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean; label?: string
-  plain?: boolean; mark?: boolean }) {
+} // The tool of a command. One for a mode of the page gives the keys back to the page, so writing goes on.
+export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean; label?: string
+  plain?: boolean; mode?: boolean; mark?: boolean }) {
   const command = rowOf(p.id), name = () => p.label ?? t(command[2], command[3]).replace(/…$/, '')
   return <Tool icon={p.icon} id={'do-' + p.id} label={name()} keys={keysOf(command)[0]} on={p.on} plain={p.plain}
-    mark={p.mark} text={p.text ? name() : undefined} onPress={() => run(w, p.id)} />
+    mode={p.mode} mark={p.mark} text={p.text ? name() : undefined} onPress={() => { run(w, p.id)
+      if (p.mode) w.active().view().ref?.focus() }} />
 }; export function Action(p: { label: string; id?: string; primary?: boolean; danger?: boolean; class?: string
   disabled?: boolean; compact?: boolean; name?: string; onPress: () => void }) {
   return <View testID={p.id} role="button" accessibilityLabel={p.name ?? p.label} disabled={p.disabled}
@@ -530,28 +533,7 @@ export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPee
       </View>
     </Rise>
   </Overlay>
-}; export const figure = (n: number) => n.toLocaleString('en-US')
-// Reading runs at about 300 words, or Chinese characters, a minute.
-export const minutesOf = (words: number) => Math.max(1, Math.round(words / 300))
-// What the count opens: the ways to see the page, and the numbers of the selection while there is one. Those of the
-// document are in the capsule itself.
-export function Stats() {
-  const editor = w.active().editor(), { anchor = 0, head = 0 } = editor?.selection ?? {}
-  const { words, characters } = count(editor?.textBetween(Math.min(anchor, head), Math.max(anchor, head)) ?? '')
-  const named = (id: string) => { const command = rowOf(id); return t(command[2], command[3]) }
-  return <View testID="word-count" class="gap-1.5">
-    <If when={anchor !== head}>
-      <View class={row}>
-        <Text class="text-xs text-muted-foreground">{t('选区', 'Selection')}</Text>
-        <Text class="text-xs font-medium tabular-nums text-foreground">
-          {t(`${figure(words)} 字 · ${figure(characters)} 字符`,
-            `${figure(words)} words · ${figure(characters)} characters`)}</Text>
-      </View>
-      <View class="my-1 h-px bg-border" />
-    </If>
-    <Check id="focus" label={named('focus')} on={w.focus()} change={() => run(w, 'focus')} />
-    <Check id="typewriter" label={named('typewriter')} on={w.typewriter()} change={() => run(w, 'typewriter')} />
-  </View> }; function Chooser() {
+}; function Chooser() {
   const kind = w.panel(), query = signal(''), hits = signal<Hits>([])
   const busy = signal(false); let request = 0, timer: ReturnType<typeof setTimeout> | undefined
   const typed = () => [normalize(query().trim().replace(/^~(?=[\\/]|$)/, homedir))].filter(isAbsolute)
