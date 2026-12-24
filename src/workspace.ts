@@ -1108,8 +1108,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     v.ref?.scrollToPosition(pos, { block: 'center', animated: true }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, focus, reading, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
-    tree, treeRows, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog, problem, menuState, versions, comparison,
-    ready, finder, placing, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
+    tree, treeRows, rowsWith, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
+    problem, menuState, versions, comparison, ready, finder, placing, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,
     back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
