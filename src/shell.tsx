@@ -8,7 +8,7 @@ import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, followCaret, gliding, restoreScroll, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { alive, decorate, holdKeys, typedIn } from './live'
-import { bodyFont, configure, headingFont, insertBlock, keysOf, look, mac, mono, monoFont, prefs, rowOf, run,
+import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, mono, monoFont, prefs, rowOf, run,
   slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
@@ -561,8 +561,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
             y: at.top + (end ? at.height * 0.85 : Math.min(120, at.height * 0.3)) })) })
       }} onMouseUp={e => { if (e.button === 'left') hold(false)
         // ⌘-click on the Mac, Ctrl-click elsewhere, follows the link under the pointer.
-        const held = mac ? e.modifiers.platform : e.modifiers.control, href = held && e.button === 'left' &&
-          !e.modifiers.shift && !e.modifiers.alt ? hrefAt(editor, e.pagePosition) : undefined
+        const href = e.button === 'left' && follows(e.modifiers) ? hrefAt(editor, e.pagePosition) : undefined
         if (href) w.invoke(() => w.openLink(href, e.pagePosition))
       }} onMouseMove={e => { hold(e.pressedButton === 'left')
         if (!held) links.move(e.pagePosition) }} onMouseLeave={() => links.leave()}

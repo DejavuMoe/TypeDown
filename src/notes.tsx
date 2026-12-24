@@ -1,6 +1,6 @@
 import { Text, View, effect, platform, signal, type InputRef, type JSX } from 'nsh'
 import { Input, Tooltip, type RichNodeJSON as Node, type RichNodeViewProps } from 'nsh/base'
-import { bodyFont, mac, mono, monoFont, prefs, t } from './commands'
+import { bodyFont, follows, mono, monoFont, prefs, t } from './commands'
 import { keyOf, pageHooks, useLiveSource } from './diagram'
 import { alive } from './live'
 // Footnotes and front matter as the page shows them. A reference `[^1]` is a small raised label in the line that
@@ -113,7 +113,7 @@ function spansOf(nodes: Node[], pressed: () => void, bare: () => void) {
       ${on('strike') ? 'line-through' : ''} ${href ? 'text-primary underline' : ''}
       ${on('code') ? 'rounded bg-muted' : ''}`} style={on('code') ? { fontFamily: mono, fontSize: '0.9em' } : undefined}
       role={href ? 'link' : undefined} accessibilityLabel={href ? n.text : undefined}
-      onPress={href ? e => { if (!(mac ? e.modifiers.platform : e.modifiers.control)) return bare()
+      onPress={href ? e => { if (!follows(e.modifiers)) return bare()
         pressed(); pageHooks.openLink(href) } : undefined}>{n.text}</Text> })
 }
 // A note: its label, its text in smaller type, and an arrow back to where it is referred to. A press on the text

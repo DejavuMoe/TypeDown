@@ -4,9 +4,9 @@ import process from 'process'
 import { keymap } from 'nsh'
 import { command, setNodeAttribute, setNodeSelection, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
-import { NSH_VERSION, canonical, commands, configure, fileMenu, friendlyError, insertBlock, keysOf, loadPreferences,
-  mac, menu, menuGroups, menus, ownerOf, palette, paperMenu, prefs, reserved, resetShortcut, rowOf, run, setShortcut,
-  slashMatches, t, tableMenu, windows, type Item } from '../src/commands'
+import { NSH_VERSION, canonical, commands, configure, fileMenu, follows, friendlyError, insertBlock, keysOf,
+  loadPreferences, mac, menu, menuGroups, menus, ownerOf, palette, paperMenu, prefs, reserved, resetShortcut, rowOf,
+  run, setShortcut, slashMatches, t, tableMenu, windows, type Item } from '../src/commands'
 import { removeRecovery } from '../src/disk'
 import { icons } from '../src/icons'
 import { createDocument } from '../src/markdown'; import { findNote } from '../src/notes'
@@ -31,6 +31,14 @@ afterEach(async () => {
     await removeRecovery(tab.id)
   }
   loadPreferences(null)
+})
+
+test('a press on a link follows it with ⌘ on a Mac and Ctrl elsewhere, and with nothing else held', () => {
+  const none = { platform: false, control: false, shift: false, alt: false }
+  const by = (held: Partial<typeof none>) => [follows({ ...none, ...held }, true), follows({ ...none, ...held }, false)]
+  expect([by({}), by({ platform: true }), by({ control: true })]).toEqual([[false, false], [true, false], [false, true]])
+  for (const more of [{ shift: true }, { alt: true }])
+    expect([by(more), by({ platform: true, control: true, ...more })]).toEqual([[false, false], [false, false]])
 })
 
 test('commands have unique ids, unique bindable shortcuts on every platform and bilingual labels', () => {

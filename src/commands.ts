@@ -18,6 +18,9 @@ export type Item = { id: string; label: string; keys?: string; checked?: boolean
   icon?: IconName; segment?: boolean; run: () => void } | null
 export type Target = { path: string; directory: boolean; root?: boolean }
 export const mac = platform.os === 'macos', windows = platform.os === 'windows'
+// Whether a press on a link follows it: with ⌘ held on a Mac and Ctrl elsewhere, and neither Shift nor Alt.
+export const follows = (held: { platform: boolean; control: boolean; shift: boolean; alt: boolean }, apple = mac) =>
+  (apple ? held.platform : held.control) && !held.shift && !held.alt
 // Short labels in the app's own interface (keys, counts) in the code face's default list.
 export const mono = MONO
 // The NSH release TypeDown is built with, as `scripts/nsh-release.json` pins it.
