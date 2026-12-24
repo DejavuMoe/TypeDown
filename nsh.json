@@ -1,8 +1,8 @@
 {
   "name": "TypeDown",
   "id": "com.packr2.typedown",
-  "version": "0.1.24",
-  "build": 25,
+  "version": "0.1.25",
+  "build": 26,
   "icon": "resources/icon.png",
   "singleInstance": true,
   "updater": { "github": "DejavuMoe/TypeDown", "publicKey": "ZuVGFtGG9K4oW5zUwuAy9sv3Pue9LCQDX8MSqYmv904=",

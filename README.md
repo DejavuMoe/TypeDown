@@ -100,6 +100,7 @@ How it stays small and quiet:
 - The native RichEditor owns caret, IME composition, undo and tables. Stats and outline share one index, rebuilt about 340 ms after you stop typing.
 - Clean documents other than the current and previous one hibernate to text, caret and scroll position, and release their editor session. Documents with unsaved edits, conflicts, saves in flight or active composition never hibernate. (The memory this saves has not been measured yet; it is on the [roadmap](docs/roadmap.md).)
 - Diagram and formula caches are capped by count and bytes; pele loads only on the first diagram.
+- What limits a document is what it is made of, more than its size. A file may be up to 8 MiB. One table of more than 6,000 cells, one list of more than 15,000 items, or about 40,000 paragraphs opens in the source view, which shows any of them at once; the switch still brings the page, up to about 20,000 cells or 30,000 items. The exact limits are in the [manual](docs/manual.md#大文稿).
 
 More: [docs/design.md](docs/design.md) (Chinese) covers every module, the Markdown round-trip, saving and recovery, export and benchmarks. [docs/manual.md](docs/manual.md) is the user manual with the full shortcut table.
 
