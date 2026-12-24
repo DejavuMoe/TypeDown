@@ -23,7 +23,10 @@ jobs:
   # and a job that waits for one a quarter of an hour is cancelled, so one of them has two lanes.
   desktop:
     name: ${{ matrix.lane }}${{ matrix.part && ' ' }}${{ matrix.part }} (${{ matrix.host }})
-    runs-on: ${{ matrix.host }}
+    # A Mac of our own takes a lane once a repository variable holds its label: MACOS_RUNNER for the tests, and
+    # MACOS_PACKAGE_RUNNER for the package, which people install, so only a Mac we trust with that. Without them
+    # GitHub's does, as it always does for a pull request from a fork.
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && matrix.own || matrix.host }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -34,8 +37,8 @@ jobs:
           - { lane: check, host: ubuntu-24.04 }
           - { lane: native, host: ubuntu-24.04, part: 1/2 }
           - { lane: native, host: ubuntu-24.04, part: 2/2 }
-          - { lane: package, host: macos-15 }
-          - { lane: native and bench, host: macos-15 }
+          - { lane: package, host: macos-15, own: '${{ vars.MACOS_PACKAGE_RUNNER }}' }
+          - { lane: native and bench, host: macos-15, own: '${{ vars.MACOS_RUNNER }}' }
           - { lane: native, host: windows-2025, part: 1/2 }
           - { lane: native, host: windows-2025, part: 2/2 }
     steps:
