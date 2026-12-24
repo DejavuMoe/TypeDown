@@ -27,7 +27,7 @@ const bytes = (text: string) => new TextEncoder().encode(text).length
 const letter = (c: number) => c > 64 && c !== 96 && c !== 124 && c !== 126
 export function measure(text: string, linux: boolean): Limits {
   let entries = 0, layout = 0, table = 0, list = 0
-  let columns = 0, cells = 0, items = 0, gap = true, above = 0, lines = 0, from = 0, read = 0
+  let columns = 0, cells = 0, items = 0, gap = true, above = 0, lines = 0, from = 0, read = 0, bare = 0
   // A paragraph or a block of code is laid out as one, and the time goes with its lines times its bytes. On Linux it
   // is some thirty times that of the other systems.
   const share = linux ? 1 : 1 / 32, settle = (end: number) => {
@@ -41,7 +41,9 @@ export function measure(text: string, linux: boolean): Limits {
       list <= beyond.items; at = end + 1) {
     end = text.indexOf('\n', at); if (end < 0) end = text.length
     const first = text.charCodeAt(at), words = letter(first), line = words ? '' : text.slice(at, end)
-    if (!words && !line.trim()) { if (lines > 1) settle(at); lines = 0; gap = true; columns = cells = 0; continue }
+    // Every two empty lines past the first are one of the page.
+    if (!words && !line.trim()) { if (lines > 1) settle(at); lines = 0; gap = true; columns = cells = 0
+      if (++bare > 1) entries += PARAGRAPH / 2; continue }; bare = 0
     const fence = words ? undefined : opening.exec(line)?.[1]; if (fence) { settle(at); style(at); from = end + 1
       const close = new RegExp(`^[ \\t>]*${fence}+[ \\t]*$`, 'gm'); close.lastIndex = from
       const last = close.exec(text), stop = last?.index ?? text.length; entries += PARAGRAPH

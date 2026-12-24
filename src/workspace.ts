@@ -74,7 +74,12 @@ function release(view?: Mode) {
   const old = owner(view); if (!old) return; let tries = 0
   const free = () => { if (!old.ref) old.doc.dispose(); else if (++tries < 40) setTimeout(free, 50) }
   if (old.ref) queueMicrotask(free); else old.doc.dispose()
-}; function mapCaret(index: DocumentIndex, source: string, pos: number, toSource: boolean) {
+}; function mapCaret(index: DocumentIndex, source: string, pos: number, toSource: boolean,
+  blanks: ReturnType<MarkdownDocument['blanks']>) {
+  // An empty line of the page is two in the file, and is found by its place: there is no text in it to look for.
+  const blank = blanks.findLast(b => toSource ? b.pos === pos : b.at <= pos)
+  const end = toSource ? -1 : source.indexOf('\n', pos)
+  if (blank && (toSource || !source.slice(blank.at, end < 0 ? undefined : end).trim())) return toSource ? blank.at : blank.pos
   let cursor = 0, best = toSource ? 0 : 1; for (const run of index.runs) {
     let at = run.pos; for (const { text = '' } of run.nodes ?? [run]) {
       const found = source.indexOf(text, cursor), from = toSource ? at : found
@@ -165,21 +170,23 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
       if (v.doc.syntax.shown()) { v.doc.syntax.settle(); stale = true }
       const original = snapshot(), bom = original.startsWith('\uFEFF') ? '\uFEFF' : '', index = refresh()
       const text = original.slice(bom.length).replace(/\r\n?/g, '\n'), eol = /\r\n?|\n/.exec(original)?.[0] ?? '\n'
-      const start = mapCaret(index, text, v.doc.editor.selection.head ?? 0, true), seen = v.extent
+      const blanks = v.doc.blanks(), seen = v.extent
+      const start = mapCaret(index, text, v.doc.editor.selection.head ?? 0, true, blanks)
       const middle = !v.ref || !seen ? null : seen.top < 1 ? 0 :
         v.doc.editor.posAtCoords({ x: 0, y: seen.top + seen.height / 2 })
       const { words, characters } = index
       return switchView({ kind: 'source', original, bom, text, eol, initial: text, start, previous: v,
         tally: { text, words, characters },
-        previousOffset: state.offset }, 0, middle == null ? undefined : mapCaret(index, text, middle, true))
+        previousOffset: state.offset }, 0, middle == null ? undefined : mapCaret(index, text, middle, true, blanks))
     }; const previous = v.text === v.initial ? v.previous : undefined, source = previous ? '' : snapshot()
     if (weigh(source) === 'beyond') throw tooMuch()
     const next = previous ?? rich(source, path(), shut); insisted = true
     const head = v.selections?.at(-1)?.head
     const pos = head ? (refresh().lineStarts?.[head.line] ?? 0) + head.column : state.position
     const same = previous && pos === v.start, index = same && v.middle == null ? undefined : buildIndex(next.doc.editor)
-    if (!same) jumpTo(next.doc.editor, mapCaret(index!, v.text, pos, false))
-    const anchor = v.middle == null ? undefined : mapCaret(index!, v.text, v.middle, false)
+    const blanks = next.doc.blanks()
+    if (!same) jumpTo(next.doc.editor, mapCaret(index!, v.text, pos, false, blanks))
+    const anchor = v.middle == null ? undefined : mapCaret(index!, v.text, v.middle, false, blanks)
     switchView(next, same && anchor == null ? v.previousOffset : 0, anchor); if (!previous) release(v)
   }; function reload(source: string, next: Stamp) {
     const old = mode(); Object.assign(state, { serial: state.serial + 1, saved: source, stamp: next })
@@ -252,8 +259,8 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
       // No page is made only to find a place in one that takes seconds: it is as far down the source as it was there.
       if (v.kind === 'source' && weigh(text) !== 'light') map = pos => Math.round(pos * size / Math.max(1, p.size))
       else { const other = v.kind === 'source' ? rich(text, path()) : undefined
-        const runs = other ? buildIndex(other.doc.editor) : index; other?.doc.dispose()
-        map = pos => mapCaret(runs, text, pos, v.kind === 'source') } }
+        const runs = other ? buildIndex(other.doc.editor) : index, page = other ?? (v as Rich), blanks = page.doc.blanks()
+        other?.doc.dispose(); map = pos => mapCaret(runs, text, pos, v.kind === 'source', blanks) } }
     const [from, to, seen] = [p.from, p.to, p.seen].map(pos => Math.max(0, Math.min(size, map(pos))))
     if (shown) v.ref?.focus()
     jumpTo(editor() ?? index, from, to, shown ? v.ref : undefined, () => v.kind === 'rich' ? v.extent : undefined,
@@ -865,7 +872,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const found = fold.indexOf(needle, text.split('\n').slice(0, hit.line).join('\n').length)
     const at = found < 0 ? fold.lastIndexOf(needle) : found
     if (at < 0 || tab.path() !== normalize(hit.path)) return; leave(origin)
-    const pos = v.kind === 'source' ? at : mapCaret(tab.refresh(), text, at, false)
+    const pos = v.kind === 'source' ? at : mapCaret(tab.refresh(), text, at, false, v.doc.blanks())
     const { from, to } = v.kind === 'source' ? { from: at, to: at + query.length } :
       findMatches(tab.refresh(), query).find(r => r.to > pos) ?? { from: pos, to: pos }
     tab.jump(from, to, true, 'center'); if (tab !== shown) tab.reveal = [from, to]; glow(tab, from)

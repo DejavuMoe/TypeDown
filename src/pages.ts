@@ -271,7 +271,9 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { nodes = pl
     let first = true; for (const part of segments) {
       if (part.length === 1 && part[0].type === 'image' && assets.images.has(String(part[0].attrs?.src))) {
         picture(part[0], env, first ? o.top : S * 0.3); first = false; continue }
-      const list = atoms(part, o.face, o.color); if (!list.length && (!first || !env.marker)) continue
+      // An empty line of the page is one on paper.
+      const list = atoms(part, o.face, o.color), bare = !content?.length && !env.tight
+      if (!list.length && (!first || !env.marker && !bare)) continue
       const rows = lines(list, env.width, o.face, o.lh), made: Slab[] = [], mark = take(env)
       rows.forEach((row, i) => { const ruled = o.heading && o.heading <= 2 && i === rows.length - 1
         const offset = o.align === 'center' ? (env.width - row.w) / 2 : o.align === 'right' ? env.width - row.w : 0

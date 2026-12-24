@@ -353,3 +353,10 @@ test('a closed or composing tab is not exported and asks for no path', async () 
   tab.dispose()
   for (const format of ['png', 'html', 'txt'] as const) expect(await exportDocument(tab, format, asking)).toBeUndefined()
 })
+
+test('an empty line of the page is one in every format', () => {
+  const nodes = (gap: number) => snapshotNodes('甲' + '\n'.repeat(gap) + '乙'), tall = (gap: number) => column(layout(nodes(gap), A4, none()).slabs, A4).height
+  expect([2, 3, 4, 6].map(gap => renderText(nodes(gap)))).toEqual(['甲\n乙', '甲\n\n乙', '甲\n\n乙', '甲\n\n\n乙'])
+  expect(renderHtml(nodes(4), 't')).toContain('<p>甲</p><p><br></p><p>乙</p>')
+  const line = tall(4) - tall(2); expect([line > 20, tall(3) - tall(2), tall(6) - tall(4)]).toEqual([true, line, line])
+})

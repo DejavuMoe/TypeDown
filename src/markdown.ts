@@ -12,6 +12,8 @@ export { sizeOf }; export { alive, contentSize, decorate } from './live'
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
   last?: { nodes: Node[]; value: string }; spare?: boolean
+  // An empty line of the page, for two of the file more than the one that parts two blocks.
+  blank?: boolean
   // The block it follows in the file, where that is not the one read before it.
   after?: number }
 type CachedTree = { revision: number; tree: Node; caret?: number; until: ReturnType<typeof setTimeout> }
@@ -148,7 +150,8 @@ export function alike(a: string, b: string, most: number, back = false) { let n 
     while (n + size <= most && part(a, size) === part(b, size)) n += size
   return n }
 // The blocks a text is read as, each as it is written.
-export const blocksOf = (text: string) => splitSource(text).blocks.map(block => block.raw)
+export const blocksOf = (text: string) => splitSource(text).blocks.filter(b => !b.blank).map(b => b.raw)
+const anEnd = /\r\n?|\n/g, blankLine = /^(?:[^\r\n]*(?:\r\n?|\n)){2}/
 function splitSource(text: string) {
   const lines = text.includes('\r') ? text.split(/\r\n?|\n/) : text.split('\n'), blocks: Block[] = []
   const skip = (at: number) => at + (text.startsWith('\r\n', at) ? 2 : 1); let offset = 0, end = 0
@@ -183,7 +186,14 @@ function splitSource(text: string) {
           break
         } last = j
       } }; for (; i < last; i++) offset = skip(offset + lines[i].length); offset += lines[i++].length
-    blocks.push({ gap: text.slice(end, start), raw: text.slice(start, offset), literal }); end = offset
+    // The page writes each of its empty lines as two in the file, and reads as many back: between two blocks those past
+    // the one that parts them, and at the start all of them. One left over is an empty line of the page as well. What
+    // stands on these lines stays in the gaps, to the byte.
+    let gap = text.slice(end, start), more = gap.length < 3 && blocks.length ? 0 :
+      (gap.match(anEnd)?.length ?? 0) - (blocks.length ? 2 : 0)
+    for (; more > 0; more -= 2) { const piece = blocks.length ? blankLine.exec(gap)![0] : ''
+      blocks.push({ gap: piece, raw: '', blank: true }); gap = gap.slice(piece.length) }
+    blocks.push({ gap, raw: text.slice(start, offset), literal }); end = offset
     offset = skip(offset)
   }; if (!blocks.length) blocks.push({ gap: '', raw: '' }); return { blocks, tail: text.slice(end) }
 }; const price = /(?!\d+(?:[.,]\d+)*[.,;:!?]?[ \t]+(?:\$|\p{L}{2,}|[*_~=]{2}))/u.source
@@ -465,7 +475,9 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       if (!nodes && !block.literal && !/[\ue000-\ue004]/.test(raw)) { waiting.push(i); raws.push(raw) }
       return nodes }); const parsed = new Map(parseAll(raws).map((nodes, i) => [waiting[i], nodes]))
     return list.flatMap((block, i) => ready[i] ?? readBlock(block, from + i, parsed.get(i) ?? []))
-  } function readLine(block: Block, raw: string, index: number): Node[] | undefined { if (toc.test(raw))
+  } function readLine(block: Block, raw: string, index: number): Node[] | undefined {
+    if (block.blank) return block.original = [{ type: 'paragraph', attrs: { sourceIndex: index } }]
+    if (toc.test(raw))
       return block.original = [{ type: 'toc', attrs: { source: raw, sourceIndex: index } }]
     const plain = !block.literal && plainLine(raw, index); if (plain) {
       block.plainText = plain.content![0].text
@@ -541,7 +553,7 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     }; return restore(encodeMarkdown(nodes.map(n => encode(n))))
   }; const paste = new RichEditorPlugin('markdown-paste').handlePaste((_slice, { text, html }) => {
     if (!text || html || editor.isActive('codeBlock') || editor.isActive('table')) return false
-    const parts = splitSource(text.replace(/^\ufeff/, '')).blocks
+    const parts = splitSource(text.replace(/^\ufeff?(?:[ \t]*(?:\r\n?|\n))*/, '')).blocks
     const nodes = readAll(parts, blocks.length)
     const inline = nodes.length === 1 && nodes[0].type === 'paragraph' && !toc.test(parts[0].raw)
     if (!editor.insertContent(inline ? nodes[0].content ?? [] : nodes)) return false
@@ -679,16 +691,18 @@ export function createDocument(source: string, path = '', readOnly = false, lock
   } function serialize(content: Node[], whole = true, runs?: Run[]) {
     const added = content[0]?.attrs?.sourceIndex == null &&
       (content[0]?.type === 'frontmatter' || content[0]?.attrs?.language === 'yaml')
-    let output = whole ? bom + (added ? '' : lead) : '', previous = -1, previousChanged = false
+    let output = whole ? bom + (added ? '' : lead) : '', previous = -1, previousChanged = false, filled = false
     for (let i = 0; i < content.length;) {
       const first = i, node = content[i++], id = node.attrs?.sourceIndex, text = node.content?.[0]
-      const block = typeof id === 'number' ? blocks[id] : undefined, fixed = !block || !!block.literal
+      const block = typeof id === 'number' ? blocks[id] : undefined, fixed = !block || !!block.literal || !!block.blank
       if (block?.spare && !node.content?.length && i === content.length) break
       const kind = block?.original?.[0]?.type ?? (block?.level ? 'heading' : 'paragraph')
       while (!fixed && content[i]?.attrs?.sourceIndex === id) i++; const group = content.slice(first, i)
-      if (first && block && previous === (block.after ?? (id as number) - 1) && (block.gap || output === bom))
-        output += (previousChanged || kind !== node.type) && /^(?:\r\n?|\n)$/.test(block.gap) ? block.gap + eol :
-          block.gap; else if (first) output += eol + eol
+      // The spaces of an empty line that was typed in would end that line with a break.
+      const gap = filled ? block?.gap.replace(/^[ \t]+/, '') : block?.gap
+      if (first && block && previous === (block.after ?? (id as number) - 1) && (gap || output === bom))
+        output += (previousChanged || filled || kind !== node.type) && /^(?:\r\n?|\n)$/.test(gap!) ? gap + eol : gap
+      else if (first) output += eol + eol; filled = !!block?.blank && !!node.content?.length
       previousChanged = (block?.original?.at(-1)?.type ?? kind) !== content[i - 1].type; const start = output.length
       previous = block ? id as number : -2
       if (block?.plainText != null && i === first + 1 && node.type === kind && !node.attrs?.textAlign &&
@@ -711,6 +725,14 @@ export function createDocument(source: string, path = '', readOnly = false, lock
   }; let revision = editor.revision, saved = source, live = true; function snapshot() {
     flushTask(); flushDrafts(editor); if (revision !== editor.revision) saved = serialize(shownTree())
     revision = editor.revision; return saved
+  } // Where the empty lines of the page are in the file, as the source view has it: no text there tells them apart.
+  function blanks() { const content = shownTree(), out: { pos: number; at: number }[] = []
+    const empty = (n: Node) => n.type === 'paragraph' && !n.content?.length; if (!content.some(empty)) return out
+    const runs: Run[] = [], text = serialize(content, true, runs); let pos = 1, node = 0, from = bom.length, cut = from
+    for (const run of runs) { for (; node < run.from; node++) pos += sizeOf(content[node])
+      if (!empty(content[node])) continue
+      if (eol === '\r\n') cut += text.slice(from, run.start).split(eol).length - 1
+      from = run.start; out.push({ pos, at: run.start - cut }) } return out
   } // Takes in what another program wrote into the file. Only the blocks that are not as they were are read and set in
   // the place of the old ones, so the caret, the scrolling and what can be undone here stay. Told back is where a place
   // of the old page is in the new one. It is checked to the byte: with nothing told back the document is to be made
@@ -777,7 +799,7 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     pendingTask = undefined; cacheTree(editor); try { editor.dispose() } catch { /* Already gone. */ } }
   // What is still on its way into the document goes in, and the marks at the caret go: it is as its file will be.
   const rest = () => { flushTask(); flushDrafts(editor); syntax.settle() }
-  return { editor, snapshot, adopt, slice, syntax, rest, setPath: (next: string) => location.set(next), dispose,
+  return { editor, snapshot, blanks, adopt, slice, syntax, rest, setPath: (next: string) => location.set(next), dispose,
     alive: () => live, picture: imageAttrs, isolate: breaks?.isolate ?? (() => 0) }
 } // Where a block goes in at the top level of the document: after the block around `pos`, or in place of it
 // when that is an empty paragraph.
