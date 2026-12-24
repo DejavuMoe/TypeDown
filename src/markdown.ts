@@ -175,6 +175,7 @@ const mathSpan = new RegExp(String.raw`\$\$|\$${price}(?:\\[^\n]|[^$\\\n])+\$(?!
 const guard = new RegExp(/\\[^\n]|(?<!\x60)(\x60+)(?!\x60)[^\x60\n]*\1(?!\x60)|~{2,}|~[^~\s]+~(?!~)/.source +
   /|(?<![=\s])==(?!=)|(?<!=)==(?![=\s])|<\/?u>|\[toc\]|\[\^[^\[\]\n]+\]|\[[^\[\]\n]+\]\[[^\[\]\n]*\]/.source +
   /|<(?![a-z][\w+.-]*:\S|\S+@)\/?[a-z!][^<>\n]*>|/.source + mathSpan.source, 'giu')
+const guarded = /[\\\x60~=<[$]/
 const spelled: Record<string, string> = { '==': '\ue002', '<u>': '\ue003', '</u>': '\ue004' }
 const literal = Object.fromEntries(Object.entries(spelled).map(([text, mark]) => [mark, text]))
 const styles = [['highlight', '\ue002', '\ue002'], ['underline', '\ue003', '\ue004']].map(([type, open, close]) =>
@@ -185,7 +186,7 @@ function shield(text: string, mask: (s: string) => string, write = false): strin
   const one = (s: string) => write && s === '\\=' ? '\\' + mask(s) : write && s[0] === '\x60' ?
     s[0] + shield(s.slice(1), mask, true) : /^(?:[\\\x60]|~~)/.test(s) ? s : !spelled[s] ? mask(s) :
     write ? mask('\\' + s) : spelled[s]
-  if (!write) return text.replace(guard, one); let out = '', at = 0
+  if (!write) return guarded.test(text) ? text.replace(guard, one) : text; let out = '', at = 0
   for (let m = (guard.lastIndex = 0, guard.exec(text)); m; m = guard.exec(text)) {
     const dollar = m[0][0] === '$' && m[0] !== '$$', piece = dollar ? mask('\\$') : one(m[0])
     out += text.slice(at, m.index) + piece; guard.lastIndex = at = m.index + (dollar ? 1 : m[0].length)
@@ -334,7 +335,31 @@ export function codec() { clearTimeout(idle); idle = setTimeout(releaseCodec, CO
   return shared ??= createRichEditor({
     extensions: [StarterKit.configure({ ...settings, history: false }), tables, origin, htmlMarks], plugins: [] }) }
 export function releaseCodec() { clearTimeout(idle); idle = undefined; shared?.dispose(); shared = undefined }
-function encodeMarkdown(nodes: Node[]) { codec().setContent(nodes)
+// Puts Markdown or nodes into the codec, and returns the nodes it then holds. An empty heading or list set in place of
+// a rule comes out as an empty paragraph in NSH 0.11.0, but not when it is set again.
+function load(content: string | Node[]): Node[] {
+  const set = () => { codec().setContent(content, typeof content === 'string' ? 'markdown' : undefined)
+    return codec().doc.content! }
+  const nodes = set(), lost = nodes.length === 1 && nodes[0].type === 'paragraph' && !nodes[0].content
+  return lost && content.length ? set() : nodes }
+// Every call into the codec costs more than the few lines it reads, so blocks are read together, with a line of
+// their own between two of them that no document holds. A block that would reach over that line (code or HTML left
+// open) takes it along, and then each of them is read alone. The time to read grows faster than the text, so what is
+// read together is limited by its length too.
+const SEAM = '\ue005', BATCH = 32, BATCH_TEXT = 4 << 10
+function readTogether(texts: string[]): Node[][] {
+  // The parser gives up on a few texts, such as a list with an open comment before a list of another kind. Such a
+  // block is nothing it can read, and is kept as its source. What it leaves behind is not read with again.
+  const read = (text: string) => { try { return load(text) } catch { releaseCodec(); return [] } }
+  if (texts.length < 2) return texts.map(read); const out: Node[][] = [[]]
+  for (const n of read(texts.join(`\n\n${SEAM}\n\n`)))
+    if (n.type === 'paragraph' && n.content?.length === 1 && n.content[0].text === SEAM) out.push([])
+    else out[out.length - 1].push(n)
+  return out.length === texts.length ? out : texts.map(read)
+} // A block is read alone when it names a link, which would give the name to all that is read with it, or when it holds
+// HTML that a blank line does not end, which inside a list or a quote would take in the line break after it.
+const alone = (raw: string) => /\]:|\ue005|<(?:[!?]|pre|script|style|textarea)/i.test(raw)
+function encodeMarkdown(nodes: Node[]) { load(nodes)
   return spaces(codec().getMarkdown().replace(/\n$/, ''))
 } // NSH writes the space at the edge of a line as an entity, so that reading keeps it. A file is not to say `word&#32;`
 // because it was saved between two words: what ends a line is written as it is, and so are up to three spaces that
@@ -388,27 +413,45 @@ export function createDocument(source: string, path = '', readOnly = false) {
     return { src: /^[a-z]:\//i.test(base) ? local.replace(/\//g, '\\') : local, markdownSrc: src }
   }; const localImage = RichImage.configure({ inline: true })
     .extend({ addNodeView: () => props => PictureView(props, raw => imageAttrs(raw).src) })
-  function parse(raw: string): Node[] {
-    const code = fence.test(raw) || indented.test(raw), { mask, restore, saved } = tokens()
-    codec().setContent(code ? raw : shield(raw, mask), 'markdown'); let nodes = codec().doc.content!
-    if (!code && /==|<u>/.test(raw)) {
-      walk(nodes, n => { if (n.type !== 'codeBlock' && n.content?.some(c => c.text)) style(n.content) })
-      codec().setContent(nodes); nodes = codec().doc.content!
-    }; if (!code && saved.length && spans(nodes, saved)) { codec().setContent(nodes); nodes = codec().doc.content! }
-    if (!code && saved.length) formulas(nodes, saved)
-    walk(nodes, n => { if (n.text) n.text = restore(n.text); for (const { attrs } of [n, ...n.marks ?? []])
-        for (const k in attrs) if (typeof attrs[k] === 'string') attrs[k] = restore(attrs[k])
-      if (n.type === 'image') Object.assign(n.attrs!, imageAttrs(String(n.attrs!.src ?? '')))
-    }); if (!code && raw.includes(']:')) nestedNotes(nodes, raw, parse)
-    if (fence.test(raw)) for (const n of nodes) if (n.type === 'codeBlock') n.attrs!.fenced = true
-    return nodes
-  }; function read(block: Block, index: number) {
-    const raw = lf(block.raw); if (toc.test(raw))
+  const parse = (raw: string) => parseAll([raw])[0]; function parseAll(raws: string[]): Node[][] {
+    const out: Node[][] = []; for (let i = 0, end = 0; i < raws.length; i = end) { let size = raws[end++].length
+      if (!alone(raws[i])) while (end < raws.length && end - i < BATCH && !alone(raws[end]) &&
+        (size += raws[end].length) < BATCH_TEXT) end++
+      out.push(...parseBatch(raws.slice(i, end))) } return out
+  } function parseBatch(raws: string[]): Node[][] {
+    const pieces = raws.map(raw => ({ raw, code: fence.test(raw) || indented.test(raw), ...tokens() }))
+    const read = readTogether(pieces.map(({ raw, code, mask }) => code ? raw : shield(raw, mask)))
+    // The blocks a style is put in are given the editor's own form again: runs of text joined, marks in its order.
+    const restyle = (change: (piece: typeof pieces[0], nodes: Node[]) => boolean) => {
+      const which = pieces.flatMap((piece, i) => !piece.code && change(piece, read[i]) ? [i] : [])
+      if (!which.length) return; let at = 0
+      const nodes = load(which.flatMap(i => read[i])); for (const i of which) read[i] = nodes.slice(at, at += read[i].length) }
+    restyle(({ raw }, nodes) => { if (!/==|<u>/.test(raw)) return false; walk(nodes, n => {
+      if (n.type !== 'codeBlock' && n.content?.some(c => c.text)) style(n.content) }); return true })
+    restyle(({ saved }, nodes) => saved.some(s => s[0] === '<') && spans(nodes, saved))
+    for (const [i, { raw, code, saved, restore }] of pieces.entries()) { const nodes = read[i]
+      if (!code && saved.length) formulas(nodes, saved)
+      // Only a block something was set aside in has it to put back, and few hold a picture.
+      if (saved.length || !code && /==|<\/?u>/i.test(raw)) walk(nodes, n => { if (n.text) n.text = restore(n.text)
+        for (const { attrs } of [n, ...n.marks ?? []])
+          for (const k in attrs) if (typeof attrs[k] === 'string') attrs[k] = restore(attrs[k]) })
+      if (/!\[|<img/i.test(raw)) walk(nodes, n => {
+        if (n.type === 'image') Object.assign(n.attrs!, imageAttrs(String(n.attrs!.src ?? ''))) })
+      if (!code && raw.includes(']:')) nestedNotes(nodes, raw, parse)
+      if (fence.test(raw)) for (const n of nodes) if (n.type === 'codeBlock') n.attrs!.fenced = true
+    } return read
+  } // The nodes of a run of blocks. A line without any marks is told apart here, and the codec reads the rest.
+  function readAll(list: Block[], from = 0): Node[] { const waiting: number[] = [], raws: string[] = []
+    const ready = list.map((block, i) => { const raw = lf(block.raw), nodes = readLine(block, raw, from + i)
+      if (!nodes && !block.literal && !/[\ue000-\ue004]/.test(raw)) { waiting.push(i); raws.push(raw) }
+      return nodes }); const parsed = new Map(parseAll(raws).map((nodes, i) => [waiting[i], nodes]))
+    return list.flatMap((block, i) => ready[i] ?? readBlock(block, from + i, parsed.get(i) ?? []))
+  } function readLine(block: Block, raw: string, index: number): Node[] | undefined { if (toc.test(raw))
       return block.original = [{ type: 'toc', attrs: { source: raw, sourceIndex: index } }]
     const plain = !block.literal && plainLine(raw, index); if (plain) {
       block.plainText = plain.content![0].text
-      block.level = plain.attrs!.level as number | undefined; return [plain]
-    }; let nodes = block.literal || /[\ue000-\ue004]/.test(raw) ? [] : parse(raw)
+      block.level = plain.attrs!.level as number | undefined; return [plain] }
+  } function readBlock(block: Block, index: number, nodes: Node[]) { const raw = lf(block.raw)
     const wide = (n: Node) => n.type === 'table' &&
       raw.split('\n').some(s => cells(s) > n.content![0].content!.length)
     const one = nodes.length === 1 ? nodes[0] : undefined, mark = fence.exec(raw)?.[1]
@@ -480,11 +523,11 @@ export function createDocument(source: string, path = '', readOnly = false) {
   }; const paste = new RichEditorPlugin('markdown-paste').handlePaste((_slice, { text, html }) => {
     if (!text || html || editor.isActive('codeBlock') || editor.isActive('table')) return false
     const parts = splitSource(text.replace(/^\ufeff/, '')).blocks
-    const nodes = parts.flatMap((block, i) => read(block, blocks.length + i))
+    const nodes = readAll(parts, blocks.length)
     const inline = nodes.length === 1 && nodes[0].type === 'paragraph' && !toc.test(parts[0].raw)
     if (!editor.insertContent(inline ? nodes[0].content ?? [] : nodes)) return false
     if (!inline) blocks.push(...parts); return true
-  }); const content = blocks.flatMap(read), tree = { type: 'doc', content }
+  }); const content = readAll(blocks), tree = { type: 'doc', content }
   // A note of nothing but cards, such as one with only its front matter yet, has a line after them to write on. It
   // is no part of the file until something is written there.
   if (!readOnly && firstLine(content) == null) {
