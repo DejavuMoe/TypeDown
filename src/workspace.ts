@@ -314,7 +314,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       // last file was in, which nobody chose: it is left behind.
       const [files, places, root, kept] = await Promise.all([present(paths(session.recent)),
         present(paths(session.folders)), present(paths(session.folders ? [session.folder] : [])),
-        present(paths(session.paths))])
+        present(paths(session.paths, 2000))])
       batch(() => { recent.set(files); recentFolders.set(places) }); let orphans = 0
       // The folder comes back listed, as it was when chosen, while the documents open.
       if (root[0] && await isFolder(root[0]).catch(() => false)) { folder.set(root[0]); invoke(() => browse(root[0]))

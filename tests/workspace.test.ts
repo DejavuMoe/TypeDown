@@ -600,6 +600,18 @@ test('a restored tab whose file went away before it was shown leaves quietly, on
   expect(w.tabs().map(tab => [tab.path(), tab.snapshot(), tab.conflict()])).toEqual([['', '', false]])
 })
 
+test('every document that was open comes back in its place, however many there were', async () => {
+  const files = Array.from({ length: 60 }, (_, i) => join(root, `${i}.md`))
+  await Promise.all(files.map(path => writeFile(path, basename(path))))
+  await Storage.setItem('workspace', JSON.stringify({ paths: files, active: files[45] }))
+  await w.start()
+  expect([w.tabs().map(tab => tab.path()), w.active().path()]).toEqual([files, files[45]])
+  // Only the one shown is read. The others wait for it, and are remembered all the same.
+  expect(w.tabs().filter(tab => !tab.deferred()).length).toBe(1)
+  await until(async () => (await session()).recent)
+  expect((await session()).paths).toEqual(files)
+})
+
 test('files and folders are chosen in the dialogs of the system, one dialog at a time', async () => {
   const sub = join(root, 'sub'), one = join(sub, 'one.md'), two = join(sub, 'two.txt')
   await mkdir(sub)
