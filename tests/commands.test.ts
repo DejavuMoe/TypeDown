@@ -5,7 +5,7 @@ import { keymap } from 'nsh'
 import { command, setNodeAttribute, setNodeSelection, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
 import { NSH_VERSION, canonical, commands, configure, fileMenu, follows, friendlyError, insertBlock, keysOf,
-  loadPreferences, mac, menu, menuGroups, menus, openMenu, ownerOf, palette, paperMenu, prefs, reserved, resetShortcut, rowOf,
+  loadPreferences, mac, menu, menuGroups, menus, openMenu, ownerOf, palette, paperMenu, prefs, recording, reserved, resetShortcut, rowOf,
   run, setShortcut, slashMatches, t, tableMenu, windows, type Item } from '../src/commands'
 import { removeRecovery } from '../src/disk'
 import { trayOptions } from '../src/tray'
@@ -766,4 +766,60 @@ test('no command writes into a document that is only read, run from anywhere or 
   // A draft made while the mode is on is there to be written.
   w.toggleReading(); w.newTab(); expect(w.reading()).toBe(false)
   run(w, 'heading2'); expect(w.active().snapshot()).toMatch(/^##/)
+})
+
+test('application menu shortcuts and actions pause while a modal overlay, recorder or Preferences is open', () => {
+  const { w } = editing('文档', 1)
+  configure({ language: 'en' }, false)
+  const findItem = () => (menu(w, 'edit') as { label: string; shortcut?: string; disabled?: boolean; onSelect?: () => void }[])
+    .find(item => item.label === 'Find')!
+  const prefsItem = () => (menu(w, 'file') as { label: string; shortcut?: string; disabled?: boolean }[])
+    .find(item => item.label === 'Preferences…')!
+
+  expect(findItem()).toMatchObject({ shortcut: 'mod+f', disabled: false })
+  expect(prefsItem()).toMatchObject({ shortcut: 'mod+,', disabled: false })
+
+  // Quick Open (or any modal panel) blocks Find and other menu shortcuts.
+  w.showPanel('open')
+  expect(findItem()).toMatchObject({ shortcut: undefined, disabled: true })
+  expect(prefsItem()).toMatchObject({ shortcut: undefined, disabled: true })
+  findItem().onSelect?.()
+  expect(w.finder.visible()).toBe(false)
+  w.showPanel(null)
+  expect(findItem()).toMatchObject({ shortcut: 'mod+f', disabled: false })
+
+  // Preferences blocks every command except Preferences itself.
+  w.showSettings('general')
+  expect(findItem()).toMatchObject({ shortcut: undefined, disabled: true })
+  expect(prefsItem()).toMatchObject({ shortcut: 'mod+,', disabled: false })
+  findItem().onSelect?.()
+  expect(w.finder.visible()).toBe(false)
+  w.showSettings(null)
+
+  // An open menu blocks menu shortcuts and actions.
+  w.menuState.set({ kind: 'main', at: { x: 0, y: 0 } })
+  expect(findItem()).toMatchObject({ shortcut: undefined, disabled: true })
+  findItem().onSelect?.()
+  expect(w.finder.visible()).toBe(false)
+  w.menuState.set(undefined)
+
+  // A confirm dialog blocks menu shortcuts and actions.
+  w.confirmDialog.set({ title: 'Test', primary: 'OK' })
+  expect(findItem()).toMatchObject({ shortcut: undefined, disabled: true })
+  findItem().onSelect?.()
+  expect(w.finder.visible()).toBe(false)
+  w.confirmDialog.set(undefined)
+
+  // Shortcut recording blocks menu shortcuts and actions.
+  expect(prefsItem()).toMatchObject({ shortcut: 'mod+,', disabled: false })
+  recording.set('find')
+  try {
+    expect(findItem()).toMatchObject({ shortcut: undefined, disabled: true })
+    expect(prefsItem()).toMatchObject({ shortcut: undefined, disabled: true })
+    findItem().onSelect?.()
+    expect(w.finder.visible()).toBe(false)
+  } finally {
+    recording.set('')
+  }
+  expect(findItem()).toMatchObject({ shortcut: 'mod+f', disabled: false })
 })
