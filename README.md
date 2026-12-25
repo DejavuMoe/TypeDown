@@ -16,7 +16,7 @@
 ## Why TypeDown
 
 - **Pure native.** Windows, macOS and Linux draw the editor with system controls. No WebView, no DOM, no browser engine, no local server.
-- **Small.** The Windows `TypeDown.exe` is 31.4 MB (29.9 MiB); the portable ZIP is 12.9 MB.
+- **Small.** The Windows `TypeDown.exe` is 31.3 MB (29.8 MiB); the portable ZIP is 12.9 MB.
 - **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.176 ms at P50 and 0.358 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
 - **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. Press `Ctrl+/` (`⌘/`) to switch between the document and its Markdown source and keep typing where you left off.
 - **Lossless Markdown.** What you did not edit is written back byte for byte: BOM, line endings, trailing whitespace, fences, lists, tables. Syntax it cannot parse losslessly stays as editable source.
@@ -86,7 +86,7 @@ Numbers are for `v0.2.0`, release-mode benchmarks on a Windows 11 workstation, m
 
 | Measure | Result |
 | --- | --- |
-| `TypeDown.exe` (Windows) | 31,355,904 bytes; `TypeDown.zip` 12.9 MB |
+| `TypeDown.exe` (Windows) | 31,256,576 bytes; `TypeDown.zip` 12.9 MB |
 | Typing in a 100k-word document | P50 0.176 ms, P95 0.358 ms |
 | Parse that document | 156 ms |
 | Rebuild index, find, jump | 21 ms, 38 ms, 2.2 ms |
