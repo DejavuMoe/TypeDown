@@ -64,7 +64,7 @@
   "image": "en",
   "facts": [
     ["No browser inside", "TypeDown draws with the system's own controls and carries no WebView. The Windows program is 31.4 MB."],
-    ["100,000 words, no lag", "In a document that long, half of all keystrokes are handled within 0.171 ms and 95 in 100 within 0.300 ms. Medians of nine runs of 0.1.27 on a Windows 11 workstation."],
+    ["100,000 words, no lag", "In a document that long, half of all keystrokes are handled within 0.176 ms and 95 in 100 within 0.358 ms. Medians of nine runs of 0.2.0 on a Windows 11 workstation."],
     ["What you leave alone stays as it was", "Byte for byte, line endings and trailing spaces included. When another program changes the file, the page follows. With unsaved edits of your own, TypeDown asks before it saves."],
     ["Your words stay on your computer", "No account, no telemetry, no cloud. Only web pictures, links you open and update checks go online, and you can do without all three."],
     ["Take it with you", "Export to PDF, a long picture, HTML or plain text, in any of four layouts. In the PDF, words can be selected and searched, and links work."],

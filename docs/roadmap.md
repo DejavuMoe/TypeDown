@@ -1,6 +1,15 @@
-# TypeDown 0.1.27 功能与验证清单
+# TypeDown 0.2.0 功能与验证清单
 
-这是 `0.1.27`（build 28）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.0`（build 29）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.0 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 连续的界面（[#75](https://github.com/DejavuMoe/TypeDown/pull/75)） | 十处从一个样子跳到另一个样子的地方改成连续的：查找跳转、正在读的那一行、快速打开一类的卡片、切换文稿和视图、文件树的改动、斜杠列表、查找条和链接卡片、图表和公式卡片、菜单、文件夹的开合。规则和每一处的时长见[桌面设计](design.md)。除快速打开一类的卡片和斜杠列表停的位置以外，比过的四十多张静止画面与 0.1.27 逐像素相同，亮暗两种主题都有 |
+| 减少动态效果 | 上面各处和从脚注跳回正文都直接到位，不留淡入淡出 |
+| 文件夹的开合 | 在 Windows 11 的打包应用里 45 秒随机开合 1,414 次，最多 10 个文件夹同时在动，约每秒 60 帧，最长一帧 39 毫秒，没有闪退 |
+| 验证范围 | 界面测试在三个系统的 CI 上通过；动作的画面在 Windows 上逐帧看过，没有在 macOS 和 Linux 的真实桌面上看过 |
 
 ## 0.1.27 新增
 
@@ -365,14 +374,15 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 | 0.1.25 | 内容特别多的文稿用源码视图打开，打不开的文件说得清楚，重启后全部文稿回来，没有显卡的 Linux 少用内存 |
 | 0.1.26 | 文稿跟随被别的程序改动的文件，切回小文稿不必等，长文稿打开更快，AppImage 自带 GTK 4 |
 | 0.1.27 | 阅读模式，跟随窗口的正文宽度，左下角一排图标，同步滑动的两栏，表示文稿状态的圆点，重启后回到原处，显示多余的空行，PDF 里的文字和链接 |
+| 0.2.0 | 界面从一个样子连续地变成另一个样子：查找、文件夹、菜单、切换文稿、各种卡片和列表 |
 
 ## 接下来的版本
 
 要做的事都在 GitHub 的 issue 里，由[里程碑](https://github.com/DejavuMoe/TypeDown/milestones)排期：一个版本一个里程碑，还没有定下版本的放在 `Backlog`，开工前再决定放进哪一版。绕开的 NSH 问题带 [`upstream`](https://github.com/DejavuMoe/TypeDown/labels/upstream) 标签，各记一条。这份文件只记方向和已经完成的内容，不再列待办。
 
-每版的版本号只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的四种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
+每版的版本号平时只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的四种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
 
-每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。到 0.1.27 完工时最新的正式版仍是 0.11.0。
+每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。到 0.2.0 完工时最新的正式版仍是 0.11.0，这些 issue 都放在 `Backlog`，等下一个正式版。
 
 2026-12-24 用 12 月 23 日的 nightly（b57d470）逐条核对过一遍，换到下一个正式版要做的事列在 [#49](https://github.com/DejavuMoe/TypeDown/issues/49)：
 

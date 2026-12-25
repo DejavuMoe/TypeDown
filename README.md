@@ -17,7 +17,7 @@
 
 - **Pure native.** Windows, macOS and Linux draw the editor with system controls. No WebView, no DOM, no browser engine, no local server.
 - **Small.** The Windows `TypeDown.exe` is 31.4 MB (29.9 MiB); the portable ZIP is 12.9 MB.
-- **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.175 ms at P50 and 0.274 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
+- **Fast where typing happens.** Typing in a 100,000-word document (554,111 UTF-16 units) takes 0.176 ms at P50 and 0.358 ms at P95. Ordinary keystrokes never rebuild the session, never round-trip the whole file and never touch the disk.
 - **True live WYSIWYG.** Headings, lists, tables, tasks, math, diagrams and footnotes are laid out as you write. Press `Ctrl+/` (`⌘/`) to switch between the document and its Markdown source and keep typing where you left off.
 - **Lossless Markdown.** What you did not edit is written back byte for byte: BOM, line endings, trailing whitespace, fences, lists, tables. Syntax it cannot parse losslessly stays as editable source.
 - **Private by default.** No account, telemetry, cloud sync or online fonts. The network is used for three things. Two can be switched off in *Preferences → General*: loading `http(s)` pictures and handing a link you Ctrl/⌘-click to your browser. The third is the update check, which asks nothing of the network until you press *Check for Updates* (or switch on *Check for Updates Automatically*, off by default). It reads only the release manifest, from the website or GitHub, accepts it only with a valid Ed25519 signature, and sends nothing about you. Switch the first two off and never check for updates for a strictly offline editor.
@@ -26,10 +26,10 @@
 
 | | |
 | --- | --- |
-| **Quiet window** | A full-height sidebar on the left lies on the same paper as the page, held off it by a hairline: the `≡` menu at its top left, its own switch at the top right, and below them a file tree that lists only Markdown notes and the folders holding them until you ask for every file. A dot before the name marks each open document: blue when nothing is to be done, amber with unsaved edits, red when another program changed the file; a shut folder wears the most pressing one inside. Drag a note or a folder onto another folder to move it, or pick the folder by name with *Move To…*; only the file moves, and the message at the foot of the window can undo it. Fold it away and the switch waits beside `≡`; find opens with Ctrl+F / ⌘F or from the `≡` menu and its bar stays at the top right of the page. The title bar keeps only the document name and the window buttons: macOS and Windows 11 supply them, while on Windows 10 and Linux TypeDown draws a frameless, rounded window with its own minimize, maximize and close buttons and resizable edges. The outline's own switch is at the top right, on the side it opens from. The ways to see the page (reading, source, focus, typewriter) and preferences are five icons in a small capsule of frosted glass at the bottom left, each in the accent colour while it is on, and the word count is a few quiet words at the bottom right (Focus Mode hides both until the pointer comes there). On the right, an outline set off by a hairline marks the section you are reading with a soft rounded pill, and says a quiet "No outline" when there are no headings; drag its edge to make it wider, double-click the edge to fit the longest heading, right-click to show headings only down to a level, and hover a heading that is cut short to read it whole. Each side glides in and out on its own and the page moves along with it, Focus Mode keeps only `≡`, and the text stays centred either way: half as wide as the window, from 668 to 960 points, or a width you choose. |
+| **Quiet window** | A full-height sidebar on the left lies on the same paper as the page, held off it by a hairline: the `≡` menu at its top left, its own switch at the top right, and below them a file tree that lists only Markdown notes and the folders holding them until you ask for every file. A dot before the name marks each open document: blue when nothing is to be done, amber with unsaved edits, red when another program changed the file; a shut folder wears the most pressing one inside. Drag a note or a folder onto another folder to move it, or pick the folder by name with *Move To…*; only the file moves, and the message at the foot of the window can undo it. Fold it away and the switch waits beside `≡`; find opens with Ctrl+F / ⌘F or from the `≡` menu and its bar stays at the top right of the page. The title bar keeps only the document name and the window buttons: macOS and Windows 11 supply them, while on Windows 10 and Linux TypeDown draws a frameless, rounded window with its own minimize, maximize and close buttons and resizable edges. The outline's own switch is at the top right, on the side it opens from. The ways to see the page (reading, source, focus, typewriter) and preferences are five icons in a small capsule of frosted glass at the bottom left, each in the accent colour while it is on, and the word count is a few quiet words at the bottom right (Focus Mode hides both until the pointer comes there). On the right, an outline set off by a hairline marks the section you are reading with a soft rounded pill, and says a quiet "No outline" when there are no headings; drag its edge to make it wider, double-click the edge to fit the longest heading, right-click to show headings only down to a level, and hover a heading that is cut short to read it whole. Each side glides in and out on its own and the page moves along with it. What you press is where the next thing comes from: a menu grows out of its button, a folder slides open, another document comes from the side of its name. It takes effect at once, and nothing moves if your system is set to reduce motion. Focus Mode keeps only `≡`, and the text stays centred either way: half as wide as the window, from 668 to 960 points, or a width you choose. |
 | **Reading mode** | `F7`, or the book at the bottom left, leaves only the text: no caret, no Markdown marks, no tools, and nothing you press or type can change the document. A plain click follows a link, Space turns the page, and text can still be selected, copied and searched. It stays on after a restart. |
 | **Safe HTML** | The HTML that READMEs are made of (tables, centred pictures and badges, `<details>` disclosures, links) is drawn natively, with no WebView and no script ever run; `<script>`, event attributes and `javascript:` links are dropped. Click it to edit the source in place with a live preview. |
-| **Diagrams** | Mermaid and Pele diagrams drawn in place by the bundled [pele](https://github.com/obsidianmd/pele) engine, which loads only when the first diagram appears. Click a diagram to edit its source with a live preview. |
+| **Diagrams** | Mermaid and Pele diagrams drawn in place by the bundled [pele](https://github.com/obsidianmd/pele) engine, which loads only when the first diagram appears. Click a diagram and its source opens above it, while the picture stays and follows what you type. |
 | **Math** | TeX formulas typeset offline, inline and as blocks, with matrices, cases and aligned environments. |
 | **Contents, and the way back** | A line of `[TOC]` shows as a table of contents you can press, and stays `[TOC]` in the file. After a jump by the outline, the contents, a link, a footnote or a search, `Alt+←` / `⌘[` returns to where you were reading and `Alt+→` / `⌘]` goes forward again; the side buttons of a mouse do the same. |
 | **Footnotes and metadata** | Real footnotes (hover to preview, click to jump, `↩` to return; press a definition to edit it in place; links inside it open only with Ctrl/⌘ held, or with a plain click in reading mode). YAML or TOML front matter is a quiet block of monospaced text, edited in place. |
@@ -82,18 +82,18 @@ macOS and Linux builds come from CI. The Windows build is the one tested by hand
 
 ## Architecture and performance snapshot
 
-Numbers are for `v0.1.27`, release-mode benchmarks on a Windows 11 workstation, median of nine runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
+Numbers are for `v0.2.0`, release-mode benchmarks on a Windows 11 workstation, median of nine runs. They vary from run to run; read them as orders of magnitude. Method and the full table are in [docs/design.md](docs/design.md#性能与可复现基准).
 
 | Measure | Result |
 | --- | --- |
 | `TypeDown.exe` (Windows) | 31,355,904 bytes; `TypeDown.zip` 12.9 MB |
-| Typing in a 100k-word document | P50 0.171 ms, P95 0.300 ms |
-| Parse that document | 138 ms |
-| Rebuild index, find, jump | 17 ms, 34 ms, 2.1 ms |
-| Search a folder of 400 notes | 378 ms |
-| Typing inside a highlighted code block | P50 0.270 ms, P95 0.669 ms |
-| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.25 ms, P95 0.55 ms; typing in an open run P50 0.08 ms, P95 0.10 ms |
-| Tests | 454 headless, 95 native UI, 5 benchmarks |
+| Typing in a 100k-word document | P50 0.176 ms, P95 0.358 ms |
+| Parse that document | 156 ms |
+| Rebuild index, find, jump | 21 ms, 38 ms, 2.2 ms |
+| Search a folder of 400 notes | 291 ms |
+| Typing inside a highlighted code block | P50 0.279 ms, P95 0.602 ms |
+| Inline syntax reveal, 3,000 styled paragraphs (291,778 UTF-16 units) | caret into or out of a run P50 0.27 ms, P95 0.70 ms; typing in an open run P50 0.09 ms, P95 0.18 ms |
+| Tests | 471 headless, 107 native UI, 5 benchmarks |
 
 How it stays small and quiet:
 
