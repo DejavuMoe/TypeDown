@@ -1,6 +1,15 @@
-# TypeDown 0.2.0 功能与验证清单
+# TypeDown 0.2.1 功能与验证清单
 
-这是 `0.2.0`（build 29）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.1`（build 30）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.1 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 外部导出工具（[#78](https://github.com/DejavuMoe/TypeDown/issues/78)） | `nsh.json` 的 `capabilities.process.execute` 仅精确白名单本机已安装的 `pandoc` 与 `weavon`（含 macOS 常见 Homebrew 绝对路径），不经由 shell、按参数数组传递；「偏好设置 → 导出」独立标签页提供工具探测、常用预设与自定义参数模板（最多 24 条），添加后进入「`≡` → 文件」菜单与命令面板，基于独立临时 Markdown 快照导出并原子替换目标文件。`verifyPackage` 断言打包后权限清单一致；本机未装 Pandoc/Weavon，执行层由单元测试（模拟运行器）与三端界面测试覆盖 |
+| 关闭最后一篇文稿（[#77](https://github.com/DejavuMoe/TypeDown/issues/77)） | 关闭最后一篇文稿后不再自动新建无标题草稿，空白页提供新建、打开文件与打开文件夹入口及快捷键；没有文稿打开时，需要文稿的快捷键由应用接住并忽略，不再落给系统处理 |
+| 拖放与命令行打开文件夹（[#74](https://github.com/DejavuMoe/TypeDown/pull/74)，由 catouse 提交；[#82](https://github.com/DejavuMoe/TypeDown/issues/82)） | 拖放文件夹到页面或启动时传入文件夹路径会直接在侧栏文件树中打开，不影响已打开的草稿；同时过滤 Windows 上 NSH 0.11.0 宿主透传的启动参数与 `dataDir` |
+| CI 运行器缓存（[#76](https://github.com/DejavuMoe/TypeDown/issues/76)） | CI 的 Rust 运行器缓存键纳入 `rustc` 版本，Rust 升级后只重新编译一次 |
 
 ## 0.2.0 新增
 
@@ -376,6 +385,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 | 0.1.26 | 文稿跟随被别的程序改动的文件，切回小文稿不必等，长文稿打开更快，AppImage 自带 GTK 4 |
 | 0.1.27 | 阅读模式，跟随窗口的正文宽度，左下角一排图标，同步滑动的两栏，表示文稿状态的圆点，重启后回到原处，显示多余的空行，PDF 里的文字和链接 |
 | 0.2.0 | 界面从一个样子连续地变成另一个样子：查找、文件夹、菜单、切换文稿、各种卡片和列表 |
+| 0.2.1 | 外部导出工具（Pandoc / Weavon）与独立「导出」设置页，关闭最后一篇文稿不再自动新建无标题草稿，拖放或命令行传入文件夹打开，CI 缓存按 Rust 版本区分 |
 
 ## 接下来的版本
 
@@ -383,7 +393,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 每版的版本号平时只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的四种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
 
-每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。到 0.2.0 完工时最新的正式版仍是 0.11.0，这些 issue 都放在 `Backlog`，等下一个正式版。
+每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。到 0.2.1 完工时最新的正式版仍是 0.11.0，这些 issue 都放在 `Backlog`，等下一个正式版。
 
 2026-12-24 用 12 月 23 日的 nightly（b57d470）逐条核对过一遍，换到下一个正式版要做的事列在 [#49](https://github.com/DejavuMoe/TypeDown/issues/49)：
 
