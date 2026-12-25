@@ -488,7 +488,10 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
   // only the key that opened them, which closes them.
   const layered = () => !!(w.menuState() || w.confirmDialog())
   effect(() => { if (mac && w.ready()) Menu.setApplicationMenu(menus(w, true)) }); effect(() => {
-    const active = commands.filter(row => w.settings() ? row[1] === 'settings' : held(w, row))
+    // The keys of what rests with no document open are taken as well, and do nothing: on a Mac the window
+    // hears no press any more after a ⌘F nobody took.
+    const active = commands.filter(row => w.settings() ? row[1] === 'settings' : held(w, row) ||
+      w.vacant() && !editing.includes(row[0]) && !editing.includes(row[1]))
     if (!w.ready() || recording()) return
     const keys = w.panel() || layered() ? [] : active.flatMap(row => keysOf(row).map(key => [key, () => run(w, row[1])]))
     // A Ctrl+W nobody takes closes the whole window on GTK, and the application with it. It closes a document, and
