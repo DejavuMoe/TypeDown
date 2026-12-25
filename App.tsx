@@ -1,3 +1,4 @@
+import { normalize } from 'path'; import process from 'process'
 import { appInfo, cleanup, mount } from 'nsh'; import { Scrollbar } from 'nsh/base'
 import { Application, Window } from 'nsh/desktop'
 import { chrome, startChrome } from './src/chrome'; import { installCommands, mac } from './src/commands'
@@ -16,6 +17,20 @@ Scrollbar.setTheme({ mode: 'scrolling', motion: { idle: 900, enter: 120, exit: 1
   minThumbLength: 36, vertical: bar, horizontal: { class: 'absolute inset-x-0 bottom-0 h-2.5 p-[3px]',
     thumbClass: 'h-full rounded-full bg-foreground/25' } })
 startChrome().then(() => mount(() => { const started = w.start(), launch = Application.launch()
+  // On Windows, NSH 0.11.0 leaks `nsh-windows-host` flags (including `--data-dir <dir>`) into `Application.launch().args`
+  // and `linking::start` forwards `--data-dir` into `openFiles` when `fileTypes` includes folders.
+  const hostValued = new Set(['--dev-server', '--bundle', '--app-id', '--data-dir', '--name', '--icon', '--window-size'])
+  const hostBare = new Set(['--trace', '--fps', '--background', '--headless'])
+  const appArgs = (args: string[]) => { const out: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '--') return [...out, ...args.slice(i + 1)]
+      if (hostValued.has(args[i])) { i++; continue }
+      if (hostBare.has(args[i])) continue
+      out.push(args[i])
+    } return out }
+  const ownData = (path: string) => !!process.dataDir &&
+    (process.platform === 'windows' ? normalize(path).toLowerCase() === normalize(process.dataDir).toLowerCase() :
+      normalize(path) === normalize(process.dataDir))
   const receive = (paths: string[], cwd?: string) => started.then(() => w.receive(paths, cwd)); installCommands(w)
   // A newer version is looked for only where Preferences ask for it, and says so with a point on Settings.
   started.then(() => { log('start', `TypeDown ${appInfo().version} (${appInfo().build})`)
@@ -24,8 +39,8 @@ startChrome().then(() => mount(() => { const started = w.start(), launch = Appli
   // The document in front follows its file while the window is on the screen.
   const files = setInterval(() => { const { visible, minimized } = Window.get('main')?.state() ?? {}
     if (visible && !minimized && w.ready()) w.look() }, 1500); cleanup(() => clearInterval(files))
-  receive(launch.args, launch.cwd); cleanup(Application.on('secondInstance', e => receive(e.args, e.cwd)))
-  cleanup(Application.on('openFiles', e => receive(e.paths)))
+  receive(appArgs(launch.args), launch.cwd); cleanup(Application.on('secondInstance', e => receive(appArgs(e.args), e.cwd)))
+  cleanup(Application.on('openFiles', e => receive(e.paths.filter(p => !ownData(p)))))
   cleanup(startTray(w)); cleanup(Application.on('quitRequest', () => w.quit()))
   Application.setQuitRequestOptions({ system: true })
   const custom = chrome.custom()

@@ -257,6 +257,21 @@ test('a folder and a note named at launch open from the working directory, each 
     expect(app.shows('id:doc-1')).toBe(false)
   }))
 
+test('dev-host launch flags (such as --data-dir on Windows) never open as a workspace folder', () =>
+  inFolder({ 'host-data/one.md': '', 'TypeDown/two.md': '', 'real/three.md': '' }, async root => {
+    const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': {
+      'Application.launch': { args: ['--dev-server', 'ws://127.0.0.1:1/ws', '--data-dir', join(root, 'host-data'),
+        '--name', 'TypeDown', '--background', '--headless', '--window-size', '1090x750'], cwd: root } } } })
+    await app.waitFor('id:open-folder')
+    expect(app.shows('id:file-one.md')).toBe(false)
+    expect(app.shows('id:file-two.md')).toBe(false)
+    // Arguments after `--` still pass through to the app.
+    const next = await launch({ platform: 'windows', modules: { 'nsh/desktop': {
+      'Application.launch': { args: ['--dev-server', 'ws://127.0.0.1:1/ws', '--data-dir', join(root, 'host-data'),
+        '--', 'real'], cwd: root } } } })
+    await next.waitFor('id:file-three.md')
+  }))
+
 test('a file named at launch opens, saves in place, exports, and a change on disk is shown before anything is lost', () =>
   inFolder(async root => {
     const file = join(root, 'note.md'), starts: (string | undefined)[] = []; let out = join(root, 'note.html')
