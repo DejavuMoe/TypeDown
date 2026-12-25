@@ -1,5 +1,5 @@
 import { basename, extname } from 'path'
-import { Image, Overlay, Scroll, Text, View, batch, cleanup, computed, createMotion, effect,
+import { Image, Overlay, Scroll, Text, View, batch, cleanup, computed, createMotion, effect, keymap,
   signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
 import { Editor, Input, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
   type RichDecoration,
@@ -8,8 +8,8 @@ import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Extent, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { moveColumns, shifts, there } from './columns'; import { alive, decorate, holdKeys, typedIn } from './live'
-import { bodyFont, configure, follows, headingFont, insertBlock, look, measured, mono, monoFont, prefs, run,
-  slashMatches, t } from './commands'
+import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, measured, mono, monoFont, prefs, resting,
+  rowOf, run, slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, bar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
@@ -682,6 +682,7 @@ const frost = () => { const dark = look() === 'dark'
     '0 4px 14px rgba(37,40,45,0.13), 0 1px 3px rgba(37,40,45,0.10)' } }
 // Focus Mode leaves the two lower corners empty until the pointer or the keyboard comes there.
 const aloof = () => w.focus() ? 'opacity-0 hover:opacity-100 focus-within:opacity-100' : ''
+const rests = (id: string) => resting(w, rowOf(id))
 // At the lower left: the ways to see the page, each an icon that wears the accent while it is on, and Preferences.
 // It stays where it is as the files come and go.
 function Dock() {
@@ -694,10 +695,11 @@ function Dock() {
   return <View testID="dock" role="toolbar" accessibilityLabel={t('视图', 'View')} style={frost()}
     class={`absolute bottom-3 left-3 h-8 flex-row items-center rounded-full border border-foreground/12 bg-card/50
       px-0.5 ${settle} ${lit() ? 'opacity-100' : aloof()}`}>
-    <View style={{ transform: book.transform }}><Do plain mode id="reading" icon="book" on={w.reading()} /></View>
-    <Do plain mode id="source" icon="code" on={!w.active().editor()} />
-    <Do plain mode id="focus" icon="lamp" on={w.focus()} />
-    <Do plain mode id="typewriter" icon="signature" on={w.centering()} disabled={w.reading()} />
+    <View style={{ transform: book.transform }}><Do plain mode id="reading" icon="book" on={w.reading()}
+      disabled={rests('reading')} /></View>
+    <Do plain mode id="source" icon="code" on={!w.vacant() && !w.active().editor()} disabled={rests('source')} />
+    <Do plain mode id="focus" icon="lamp" on={w.focus()} disabled={rests('focus')} />
+    <Do plain mode id="typewriter" icon="signature" on={w.centering()} disabled={rests('typewriter')} />
     <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
       mark={updates.pending()} />
   </View>
@@ -728,7 +730,7 @@ function Header() { const doc = () => w.active()
         <If when={!w.filesShown() && !w.focus()}><FilesSwitch /></If>
       </View>
       {space(lean)}
-      <If when={w.renaming()} else={<View testID="doc-title" role="button" accessibilityLabel={doc().title()}
+      <If when={!w.vacant()}><If when={w.renaming()} else={<View testID="doc-title" role="button" accessibilityLabel={doc().title()}
         accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
         onPress={() => w.renaming.set(true)} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
           at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
@@ -737,7 +739,7 @@ function Header() { const doc = () => w.active()
         <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
           {doc().title()}</Text>
         <If when={standing(doc()) > 1}><Dot level={standing(doc())} id="dirty" /></If>
-      </View>}><TitleInput /></If>
+      </View>}><TitleInput /></If></If>
       {space(() => -lean())}
       <View class="flex-row justify-end" style={{ width: beside() }}>
         <If when={!w.outlineShown() && !w.focus()}><OutlineSwitch /></If>
@@ -764,10 +766,30 @@ function Status(p: { pane: () => number }) {
       t(`选中 ${n} 字`, some === 1 ? '1 word selected' : `${n} words selected`)
     const long = some == null && all ? [t(`${words} · ${minutesOf(all)} 分钟`, `${words} · ${minutesOf(all)} min`)] : []
     return [...long, words].find(text => measure(text, { size: 11 }) <= room) ?? '' })
-  return <If when={said()}><View testID="status" class={`absolute bottom-5 right-5 ${settle} ${aloof()}`}
+  return <If when={!w.vacant() && said()}><View testID="status" class={`absolute bottom-5 right-5 ${settle} ${aloof()}`}
     style={{ pointerEvents: w.focus() ? 'auto' : 'none' }}>
     <Text class="text-[11px] leading-4 tabular-nums text-muted-foreground line-clamp-1">{said()}</Text>
   </View></If>
+} // The page while no document is open: three quiet rows, each with its keys, where one would look for the text. The first
+// two make a document and open one. The third is what this window lacks: a way through the folder that is open, or a
+// folder. A press on anything else of the page does nothing, and no document is made unasked.
+function Vacant() {
+  const names: Record<string, [IconName, string, string]> = { new: ['squarePen', '新建文稿', 'New Note'],
+    openFile: ['fileText', '打开文稿…', 'Open File…'], open: ['search', '快速打开…', 'Quick Open…'],
+    openFolder: ['folderOpen', '打开文件夹…', 'Open Folder…'] }
+  return <View testID="vacant" class="flex-1 items-center justify-center pb-11">
+    <View class="w-64 max-w-full gap-0.5">
+      <Each of={['new', 'openFile', w.folder() ? 'open' : 'openFolder']}>{id => { const [icon, zh, en] = names[id()]
+        const keys = () => keysOf(rowOf(id()))[0]
+        return <View testID={'start-' + id()} role="button" accessibilityLabel={t(zh, en)} onPress={() => run(w, id())}
+          class={`group h-8 cursor-pointer flex-row items-center gap-2.5 rounded-lg px-2.5 ${glide} hover:bg-accent/70 ${ring}`}>
+          <Image src={icons[icon]} class={`size-4 tint-muted-foreground group-hover:tint-foreground ${glide}`} />
+          <Text class="flex-1 text-[13px] text-muted-foreground group-hover:text-foreground line-clamp-1">{t(zh, en)}</Text>
+          <If when={keys()}><Text class="text-[11.5px] text-muted-foreground/85" style={{ fontFamily: mono }}>
+            {keymap.label(keys()!)}</Text></If>
+        </View> }}</Each>
+    </View>
+  </View>
 }; export function Shell() {
   const pane = signal<Size>({ width: 850, height: 550 }), shown = computed(() => w.active().view())
   effect(() => textWidth.set(Math.max(80, textIn(pane().width))))
@@ -839,7 +861,8 @@ function Status(p: { pane: () => number }) {
         onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
         <View class="flex-1" style={{ ...shifts.page(railWidth), ...shifts.ink() }}>
           <View testID="page" class="flex-1" style={page.style}>
-            <Each of={[shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
+            <Each of={w.vacant() ? [] : [shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
+            <If when={w.vacant()}><Vacant /></If>
           </View>
         </View>
         <If when={finding()}><View class="absolute inset-0"

@@ -723,6 +723,32 @@ test('every transition and motion of the interface stands down under reduced mot
   expect(panels).toContain("settle = 'transition duration-150 motion-reduce:transition-none'")
 })
 
+test('with no document open only what makes or opens one, the folder and the window take commands', async () => {
+  const { w } = editing('文档', 1)
+  w.active().dirty.set(false)
+  await w.close()
+  expect(w.vacant()).toBe(true)
+  const live = (group: string) => (paperMenu(w, group).filter(Boolean) as NonNullable<Item>[]).filter(item => !item.disabled)
+    .map(item => item.id)
+  expect(menuGroups().map(g => live(g.id))).toEqual([['new', 'openFile', 'open', 'settings', 'openFolder', 'reopen'], ['findInFolder'],
+    [], [], [], ['palette', 'sidebar', 'outline', 'zoomIn', 'zoomOut', 'zoomReset']])
+  expect(palette(w).filter(item => !item.disabled).map(item => item.id).sort()).toEqual([...live('file'), ...live('edit'),
+    ...live('view'), 'closeFolder', 'back', 'forward'].sort())
+  // The rest does nothing, from wherever it is run.
+  const size = prefs().fontSize, reading = prefs().reading
+  for (const row of commands.filter(row => !menuGroups().some(g => live(g.id).includes(row[1])) && row[1] !== 'closeFolder'))
+    run(w, row[1])
+  expect([w.vacant(), w.tabs(), w.toast(), w.panel(), w.finder.visible(), w.focus(), w.typewriter(), prefs().fontSize, prefs().reading])
+    .toEqual([true, [], undefined, null, false, false, false, size, reading])
+  // Focus Mode that was on before can still be left.
+  w.focus.set(true)
+  expect(live('view')).toContain('focus')
+  run(w, 'focus')
+  expect([w.focus(), live('view').includes('focus')]).toEqual([false, false])
+  run(w, 'new')
+  expect([w.vacant(), w.tabs().length]).toEqual([false, 1])
+})
+
 test('no command writes into a document that is only read, run from anywhere or on its own, and a new draft takes them all', () => {
   const source = '# 雪山\n\n有 **粗体** 的话\n\n- 看山\n- 看湖\n\n' + table + '\n'
   const { w, tab, editor } = editing(source, 3)

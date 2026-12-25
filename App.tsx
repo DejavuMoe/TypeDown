@@ -29,7 +29,7 @@ startChrome().then(() => mount(() => { const started = w.start(), launch = Appli
   cleanup(startTray(w)); cleanup(Application.on('quitRequest', () => w.quit()))
   Application.setQuitRequestOptions({ system: true })
   const custom = chrome.custom()
-  return <Window id="main" title={w.active().title() + ' – TypeDown'} restoreBounds
+  return <Window id="main" title={w.vacant() ? 'TypeDown' : w.active().title() + ' – TypeDown'} restoreBounds
     frame={custom ? 'none' : 'default'} transparent={custom} shadow
     titleBar={custom ? { style: 'default' } : { style: 'hidden', height: mac ? 40 : 36 }}
     defaultSize={{ width: 1090, height: 750 }} minSize={{ width: 680, height: 460 }} closeOnPress={false}

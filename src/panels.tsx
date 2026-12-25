@@ -238,8 +238,9 @@ export function Outline() {
         </If>
       </View> }}
   </List>
-  {/* A document with no headings leaves the rail calm: a whisper in its middle, and no lesson. */}
-  <If when={!rows().length}>
+  {/* A document with no headings leaves the rail calm: a whisper in its middle, and no lesson. Without a document there is
+      no outline to be missed. */}
+  <If when={!rows().length && !w.vacant()}>
     <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: 'none' }}>
       <Text testID="outline-empty" class="text-xs text-muted-foreground opacity-60">{t('暂无大纲', 'No outline')}</Text>
     </View>
@@ -272,10 +273,11 @@ function Documents(p: { below: () => ViewRef | undefined }) {
   const shown = w.others; let many = untracked(() => shown().length)
   // One that is closed leaves its place to what is below it, which closes up: its rows, and the files.
   effect(() => { const now = shown().length
-    if (now < many) (now ? list : p.below())?.animateLayout(steady); many = now })
+    if (now < many) (now ? list : w.folder() ? p.below() : undefined)?.animateLayout(steady); many = now })
   const menu = (doc: Doc, at: { x: number; y: number }) => {
     if (doc.path()) w.showMenu({ kind: 'file', at, target: { path: doc.path(), directory: false } }) }
-  return <If when={shown().length}>
+  // Without a folder the head of the list stays also when nothing is open: its buttons are the way to a folder.
+  return <If when={shown().length || !w.folder()}>
     <View testID="open-docs" ref={node => { list = node }} class="gap-0.5 px-2 pb-1.5">
       <View class="h-7 flex-row items-center pl-2">
         <Text class="flex-1 text-[11px] font-medium text-muted-foreground">{w.folder() ?

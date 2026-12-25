@@ -331,9 +331,9 @@ test('a folder is opened from a menu, left with one press, and its notes are mad
     await app.waitFor('id:confirm-discard')
     await app.press('id:confirm-discard')
     await app.waitFor('id:tree', { state: 'gone' })
-    // Those as they are on disk close without a word: what is left is one empty page, and nothing was written.
-    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '未命名')
-    expect([app.count('id:doc-1'), app.shows('id:recent-folders'), await readFile(join(root, '月报.md'), 'utf8')])
+    // Those as they are on disk close without a word: no document is left, none is made, and nothing was written.
+    await app.waitFor('id:vacant')
+    expect([app.count('id:doc-0'), app.shows('id:recent-folders'), await readFile(join(root, '月报.md'), 'utf8')])
       .toEqual([0, false, ''])
     await app.waitUntil(() => JSON.parse(app.storage().workspace ?? '{}').folder === '')
     // The folders opened before are offered in the menu a folder is opened from, not in the sidebar.

@@ -298,6 +298,12 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName, fresh, locked,
     deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump, place, carryPlaces, comeBack, whereabouts,
     checkpoint, hibernate, takes, renew, shifted, asleep: () => asleep, plain, dispose })
+} // What stands in front while no document is open. It is in no list and counts as closed from the start, and its text is
+// a source without an editor, so whatever asks for the document in front finds one that nothing can be written in, and
+// that is never saved, kept or drawn.
+export function nobody() { const tab = createTab()
+  tab.mode.set({ kind: 'source', original: '', text: '', initial: '', start: 0, previousOffset: 0, bom: '', eol: '\n' })
+  tab.closed = true; return tab
 }; const paths = (value: unknown, most = 32): string[] =>
   Array.isArray(value) ? value.filter(v => typeof v === 'string' && isAbsolute(v)).slice(0, most) : []
 const parse = (json: string | null) => { try { return JSON.parse(json || '{}') ?? {} } catch { return {} } }
@@ -328,6 +334,9 @@ export const NARROW = 980
 export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof stashImage = stashImage) {
   const system = { ...desktop, ...own }
   const first = createTab(), active = signal(first), tabs = signal([first]), typewriter = signal(false)
+  // No document is in front: the last one was closed, or none was open when TypeDown was left. A new one is made only
+  // when it is asked for.
+  const none = nobody(), vacant = () => active() === none
   const focus = signal(false), settings = signal<Section | null>(null), peek = signal(false)
   const editing = signal(false), panel = signal<Panel>(null), recent = signal<string[]>([]), ready = signal(false)
   const slash = signal<Slash>(); let section: Section = 'general'
@@ -348,7 +357,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   const behind: Place[] = [], beyond: Place[] = []
   const here = (settle?: boolean): Place => { const tab = active(); carried(tab); return { tab, path: tab.path(), ...tab.place(settle) } }
   const carried = (tab: Tab) => tab.carryPlaces([...behind, ...beyond].filter(p => p.tab === tab))
-  function leave(at = here()) { const last = behind.at(-1); beyond.length = 0
+  function leave(at = here()) { if (at.tab === none) return; const last = behind.at(-1); beyond.length = 0
     if (last?.tab === at.tab && last.kind === at.kind && last.from === at.from && last.seen === at.seen) return
     behind.push(at); if (behind.length > PLACES) behind.shift()
   } async function travel(from: Place[], to: Place[]) { if (active().composing) return; carried(active())
@@ -358,7 +367,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (!tab && !(p.path && await exists(p.path).catch(() => false))) continue
       if (tab) await activate(tab); else { await open(p.path); tab = byPath(p.path) }
       if (!tab || tab !== active()) return
-      to.push(now); if (tab === p.tab && tab !== now.tab) tab.carryPlaces([p]); return tab.comeBack(p, tab === now.tab)
+      if (now.tab !== none) to.push(now); if (tab === p.tab && tab !== now.tab) tab.carryPlaces([p]); return tab.comeBack(p, tab === now.tab)
     }
   }
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
@@ -442,8 +451,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       tabs.update(list => [...list, ...rest])
       const restored = tabs().find(tab => tab.id === session.activeId) ?? byPath(session.active ?? '') ?? tabs()[1]
       if (restored) await activate(restored)
-      if (active() !== first) tabs.update(list => list.filter(tab => tab !== first))
-      if (active() !== first) first.dispose()
+      // An empty document to write in is there on the very first start, and after one was left open. When nothing was
+      // open, or nothing of it can be shown any more, nothing is.
+      if (active() === first && (session.vacant || drafts.length || paths(session.paths).length)) await activate(none)
+      if (active() !== first) { tabs.update(list => list.filter(tab => tab !== first)); first.dispose() }
       if (orphans) notify(t('原文件已移动或删除，已为你保留未保存草稿',
         'Original file moved or deleted; kept your unsaved draft'))
       else if (drafts.length && !toast()?.stay) notify(t('已恢复上次未保存的编辑', 'Recovered unsaved edits'))
@@ -451,7 +462,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     } }; function remember(now = false): Promise<void> { clearTimeout(rememberTimer); if (!ready() || !now) {
       if (ready()) rememberTimer = setTimeout(() => invoke(() => remember(true)), 300); return Promise.resolve()
     }; const data = JSON.stringify({ paths: tabs().map(tab => tab.path()).filter(Boolean),
-      active: active().path(), activeId: active().id, folder: folder(), recent: recent(),
+      active: active().path(), activeId: active().id, vacant: !tabs().length, folder: folder(), recent: recent(),
       folders: recentFolders(), expanded: expanded(), places: Object.fromEntries(tabs().flatMap(tab => {
         const p = tab.whereabouts(); return p ? [[tab.path() || tab.id,
           [p.from, p.to, p.seen, p.size, +(p.kind === 'source')]]] : [] })) })
@@ -463,11 +474,11 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     forget(tab.path()); invoke(() => tab.checkpoint(true))
   }; function add(tab: Tab, replaceEmpty = true) {
     const old = active(), idle = !old.path() && !old.dirty() && !old.saving() && !old.composing
-    const empty = replaceEmpty && tabs().length === 1 && idle && old.snapshot() === ''
+    const empty = replaceEmpty && old !== none && tabs().length === 1 && idle && old.snapshot() === ''
     batch(() => { tabs.set(empty ? [tab] : [...tabs(), tab]); activate(tab) }); if (empty) old.dispose()
   }; function activate(tab: Tab): void | Promise<void> {
     const current = active(), request = ++switchRequest, latest = () => request === switchRequest
-    if (tab.closed || current.composing && current !== tab) return
+    if (tab.closed && tab !== none || current.composing && current !== tab) return
     if (tab.deferred()) return tab.load().then(() => { if (latest() && !tab.deferred()) activate(tab) })
       .catch(e => { const lost = isMissing(e) && !tab.closed; if (lost) discard(tab)
         if (lost || latest() && !tab.closed) fail(e) })
@@ -487,8 +498,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   function rest() { used = used.filter(tab => !tab.closed && tabs().includes(tab)); let room = AWAKE.bytes
     for (const tab of used) if (tab !== active()) { const bytes = tab.takes()
       if (bytes <= room || !tab.hibernate()) room -= bytes }
-  } async function cycle(by: number) {
-    await activate(tabs()[(tabs().indexOf(active()) + by + tabs().length) % tabs().length]); follow() }
+  } async function cycle(by: number) { const list = tabs(), at = list.indexOf(active()); if (!list.length) return
+    await activate(list[at < 0 ? by < 0 ? list.length - 1 : 0 : (at + by + list.length) % list.length]); follow() }
   // A file opens in a tab and a folder becomes the one browsed. Neither follows the other on its own.
   async function open(input: string) { log('open', named(input))
     const path = normalize(input); if (!input) return; if (byPath(path)) return activate(byPath(path)!)
@@ -774,12 +785,12 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       const saved = action === 'primary' && await save(tab) && !tab.dirty()
       if (!saved && (action !== 'discard' || tab.serial !== serial) || tab.composing || tab.saving()) return
       for (;;) { const list = tabs(), rest = list.filter(item => item !== tab)
-        const next = rest[Math.min(list.indexOf(tab), rest.length - 1)] ?? createTab(), current = tab.guard()
+        const next = rest[Math.min(list.indexOf(tab), rest.length - 1)] ?? none, current = tab.guard()
         if (tab === active() && next.deferred()) {
           // The neighbor to show next may have lost its file. It leaves, and the one after it is tried.
           if (await next.load().then(() => false, e => isMissing(e) || Promise.reject(e))) { discard(next)
             continue }; if (!current() || tab.saving() || list !== tabs() || next.deferred()) return
-        }; batch(() => { tabs.set(rest.length ? rest : [next]); if (tab === active()) activate(next) }); break
+        }; batch(() => { tabs.set(rest); if (tab === active()) activate(next) }); break
       }; const path = tab.path(); tab.dispose()
       if (path) closed.update(list => [path, ...list.filter(item => item !== path)].slice(0, 20)); remember()
       await tab.checkpoint(true) } finally { confirming = false } }
@@ -1107,7 +1118,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (select) return tab.jump(pos, pos, true, 'center')
     v.ref?.scrollToPosition(pos, { block: 'center', animated: !reduceMotion() }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
-  return { active, tabs, focus, reading, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
+  return { active, tabs, vacant, focus, reading, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
     tree, treeRows, rowsWith, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
     problem, menuState, versions, comparison, ready, finder, placing, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,

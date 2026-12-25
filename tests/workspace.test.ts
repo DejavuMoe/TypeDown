@@ -615,10 +615,82 @@ test('a restored tab whose file went away before it was shown leaves quietly, on
   expect([w.active().path(), lazy.closed, w.recent()]).toEqual([file, true, []])
   expect(w.toast()).toEqual({ text: '“second.md” was not opened. File not found; it may have been moved or deleted',
     warning: true, stay: true })
-  // The neighbor that would be shown next is gone too: it leaves, and an empty document takes the place.
+  // The neighbor that would be shown next is gone too: it leaves, and no document is open.
   await unlink(third)
   await w.close()
-  expect(w.tabs().map(tab => [tab.path(), tab.snapshot(), tab.conflict()])).toEqual([['', '', false]])
+  expect([w.tabs(), w.vacant()]).toEqual([[], true])
+})
+
+test('closing the last document leaves none, and nothing can be done to the one that is not there', async () => {
+  await writeFile(file, '# 山湖')
+  await w.start()
+  // The very first start has an empty document to write in. It closes like any other, and no other one comes.
+  expect([w.tabs().length, w.vacant()]).toEqual([1, false])
+  const first = w.active()
+  await w.close()
+  expect([w.tabs(), w.vacant(), first.closed]).toEqual([[], true, true])
+  await w.close()
+  await w.cycle(1)
+  await w.back()
+  expect([await w.save(), w.active().snapshot(), w.tabs(), w.vacant(), w.toast()]).toEqual([false, '', [], true, undefined])
+  await w.image([{ name: 'shot.png', data: png(1) }])
+  w.changed(w.active())
+  w.toggleOutline()
+  w.toggleOutline()
+  expect([w.active().dirty(), w.active().editor(), w.active().refresh().words, w.vacant()]).toEqual([false, null, 0, true])
+  // One that is asked for comes alone, and so does a file. Going back opens the document that was closed since.
+  w.newTab()
+  expect([w.tabs().length, w.vacant(), w.active().path()]).toEqual([1, false, ''])
+  await w.close()
+  await w.open(file)
+  expect([w.tabs().map(tab => tab.path()), w.vacant()]).toEqual([[file], false])
+  // Unsaved edits are asked about as ever, and Cancel keeps the document.
+  w.active().editor()!.insertContent('x')
+  w.changed(w.active())
+  const asked = w.close()
+  await until(() => w.confirmDialog())
+  await w.answer('cancel')
+  await asked
+  expect(w.vacant()).toBe(false)
+  const closing = w.close()
+  await until(() => w.confirmDialog())
+  await w.answer('discard')
+  await closing
+  expect([w.vacant(), await readFile(file, 'utf8'), await listRecoveries()]).toEqual([true, '# 山湖', []])
+  await w.reopen()
+  expect([w.active().path(), w.active().snapshot()]).toEqual([file, '# 山湖'])
+})
+
+test('a start finds what the last one left: no document, an empty one, or none once all its files are gone', async () => {
+  const again = async () => { const next = make(); await next.start(); return next }
+  await writeFile(file, 'Lake')
+  await w.start()
+  await w.close()
+  await until(async () => (await session()).vacant)
+  const none = await again()
+  expect([none.vacant(), none.tabs(), none.toast()]).toEqual([true, [], undefined])
+  // An empty document left open is there again, also after an earlier version, which always had one.
+  none.newTab()
+  await until(async () => (await session()).vacant === false)
+  const blank = await again()
+  expect([blank.vacant(), blank.tabs().length, blank.active().snapshot()]).toEqual([false, 1, ''])
+  await Storage.setItem('workspace', JSON.stringify({ paths: [], active: '' }))
+  const older = await again()
+  expect([older.vacant(), older.tabs().length]).toEqual([false, 1])
+  // The folder comes back, and no document beside it.
+  await Storage.setItem('workspace', JSON.stringify({ paths: [], active: '', vacant: true, folder: root, folders: [root] }))
+  const folder = await again()
+  await until(() => folder.tree().length)
+  expect([folder.vacant(), folder.tabs(), folder.others(), folder.folder(), folder.tree().map(item => item.label)])
+    .toEqual([true, [], [], root, ['山湖.md']])
+  // Files that are gone leave nothing in their place.
+  await Storage.setItem('workspace', JSON.stringify({ paths: [join(root, 'gone.md')], active: join(root, 'gone.md') }))
+  const lost = await again()
+  expect([lost.vacant(), lost.tabs()]).toEqual([true, []])
+  // A file TypeDown is started with opens on its own.
+  await lost.receive([file])
+  expect([lost.vacant(), lost.tabs().map(tab => tab.path())]).toEqual([false, [file]])
+  for (const one of [blank, older, lost]) for (const tab of one.tabs()) tab.dispose()
 })
 
 test('every document that was open comes back in its place, however many there were', async () => {
@@ -1187,6 +1259,16 @@ test('the bin is asked for first, takes a file or a folder, and an unsaved edit 
   expect([w.folders().has(dir), w.recent(), await readdir(root)]).toEqual([false, [file], ['山湖.md']])
   await w.reopen()
   expect(w.tabs().length).toBe(2)
+  // The last document that is open goes with its file, and none comes in its place.
+  const dropping = w.close(tab)
+  await until(() => w.confirmDialog())
+  await w.answer('discard')
+  await dropping
+  const lone = w.trash({ path: file, directory: false })
+  await w.answer('primary')
+  await lone
+  expect([w.tabs(), w.vacant(), w.tree().map(item => item.label)]).toEqual([[], true, []])
+  await writeFile(file, 'Lake')
   // A bin that fails is said calmly, and nothing is closed or forgotten.
   w = make({
     trash: async () => { throw Object.assign(Error('remove failed (os error 5)'), { code: 'EACCES' }) } })

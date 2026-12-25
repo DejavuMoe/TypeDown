@@ -264,7 +264,7 @@ export const commands: Row[] = [
   ['view', 'sidebar', '文件侧栏', 'Files Sidebar', 'mod+shift+l', w => w.toggleFiles(), w => w.filesShown()],
   ['view', 'outline', '大纲', 'Outline', 'mod+shift+o', w => w.toggleOutline(), w => w.outlineShown()],
   ['view', 'reading', '阅读模式', 'Reading Mode', 'f7', w => w.toggleReading(), w => w.reading()],
-  ['view', 'source', '源码模式', 'Source Code Mode', 'mod+/', w => w.toggleSource(), w => !w.active().editor()],
+  ['view', 'source', '源码模式', 'Source Code Mode', 'mod+/', w => w.toggleSource(), w => !w.vacant() && !w.active().editor()],
   ['view', 'focus', '专注模式', 'Focus Mode', 'f8', flip('focus'), w => w.focus()],
   ['view', 'typewriter', '打字机模式', 'Typewriter Mode', 'f9', flip('typewriter'), w => w.typewriter()],
   ['view', 'back', '后退到上一处', 'Go Back', 'alt+left|mod+[', w => w.back()],
@@ -278,9 +278,13 @@ const groups: Record<string, [string, string]> = { file: ['文件', 'File'], edi
   paragraph: ['段落', 'Paragraph'], format: ['格式', 'Format'], table: ['表格', 'Table'], view: ['视图', 'View'] }
 export const menuGroups = () => Object.keys(groups).map(id => ({ id, label: t(...groups[id]) }))
 const editing = ['paragraph', 'format', 'table', 'pastePlain'], divider: MenuItem = { type: 'separator' }
-// What changes the document, and Typewriter Mode, which follows the caret, rest while the document is only read.
-const resting = (w: Workspace, [group, id]: Row) => w.reading() &&
-  [...editing, 'replace', 'typewriter'].some(name => name === group || name === id)
+// What works with no document open: what makes or opens one, the folder and the window itself. Focus Mode can be left.
+const free = ['new', 'openFile', 'openFolder', 'open', 'closeFolder', 'reopen', 'settings', 'findInFolder', 'palette',
+  'sidebar', 'outline', 'back', 'forward', 'zoomIn', 'zoomOut', 'zoomReset']
+// What changes the document, and Typewriter Mode, which follows the caret, rest while the document is only read. All that
+// is done to a document, or to how it is seen, rests while there is none.
+export const resting = (w: Workspace, [group, id]: Row) => w.vacant() ? !free.includes(id) && !(id === 'focus' && w.focus()) :
+  w.reading() && [...editing, 'replace', 'typewriter'].some(name => name === group || name === id)
 const held = (w: Workspace, row: Row) => !resting(w, row) &&
   (w.editing() || !editing.includes(row[0]) && !editing.includes(row[1]))
 const roles = (...names: string[]) => names.map(role => (role ? { role } : divider) as MenuItem)
@@ -371,7 +375,7 @@ export function paperMenu(w: Workspace, group: string): Item[] {
     row[1] === 'back' && !w.canGo(-1) || row[1] === 'forward' && !w.canGo(1) ||
     ['versions', 'compare', 'reload'].includes(row[1]) && !w.active().path())
   const own = edits.map(([role, zh, en, keys]): Item => ({ id: role, label: t(zh, en), keys,
-    disabled: w.reading() && role !== 'copy' && role !== 'selectAll', run: () => w.perform(role) }))
+    disabled: w.vacant() || w.reading() && role !== 'copy' && role !== 'selectAll', run: () => w.perform(role) }))
   const rows = commands.filter(row => row[0] === group).map((row): NonNullable<Item> => ({ id: row[1],
     label: t(row[2], row[3]), keys: keysOf(row)[0], checked: row[6]?.(w), disabled: off(row),
     run: () => run(w, row[1]) })), sections = [group === 'edit' ? own : [], rows.filter(row => row.keys),
@@ -485,9 +489,11 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
   const layered = () => !!(w.menuState() || w.confirmDialog())
   effect(() => { if (mac && w.ready()) Menu.setApplicationMenu(menus(w, true)) }); effect(() => {
     const active = commands.filter(row => w.settings() ? row[1] === 'settings' : held(w, row))
-    if (!w.ready() || w.panel() || layered() || recording()) return
-    const keys = active.flatMap(row => keysOf(row).map(key => [key, () => run(w, row[1])]))
-    return keymap.bind(Object.fromEntries(keys), options)
+    if (!w.ready() || recording()) return
+    const keys = w.panel() || layered() ? [] : active.flatMap(row => keysOf(row).map(key => [key, () => run(w, row[1])]))
+    // A Ctrl+W nobody takes closes the whole window on GTK, and the application with it. It closes a document, and
+    // where there is none to close, or something lies over it, nothing.
+    return keymap.bind({ 'mod+w': () => {}, ...Object.fromEntries(keys) }, options)
   }); effect(() => { const back = layered() || recording() ? undefined : w.renaming() ?
       () => w.renaming.set(false) : w.naming() ? () => w.cancelNaming() : w.linkPeek() ?
       () => w.linkPeek.set(undefined) : w.panel() === 'link' ?

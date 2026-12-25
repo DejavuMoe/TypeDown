@@ -253,6 +253,110 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
   expect([app.dialogs().length, app.menu()]).toEqual([0, null])
 }, 30000)
 
+test('with the last document closed the page offers what opens one, by a press and by the keys, and none is made unasked', async () =>
+  inFolder({ '山湖.md': '# 山湖\n\nLake', '周记.md': '# 周记' }, async root => {
+  const app = await launch(), gone = ['doc-title', 'status', 'rich', 'doc-0', 'outline-empty', 'dirty']
+  const modes = ['do-reading', 'do-source', 'do-focus', 'do-typewriter']
+  const starts = () => ['new', 'openFile', 'open', 'openFolder'].filter(id => app.shows('id:start-' + id))
+  const before = ['menu', 'do-sidebar', 'do-outline', 'dock', 'open-folder'].map(id => box(app, id))
+  await app.keyboard.press('mod+w')
+  await app.waitFor('id:vacant')
+  // Nothing of a document is left, what acts on one rests, and all that stays keeps its place.
+  expect(gone.filter(id => app.shows('id:' + id))).toEqual([])
+  expect(modes.map(id => [app.accessibility('id:' + id)?.disabled, app.accessibility('id:' + id)?.pressed]))
+    .toEqual(modes.map(() => [true, 'false']))
+  expect(app.accessibility('id:do-settings')?.disabled).toBeFalsy()
+  expect(['menu', 'do-sidebar', 'do-outline', 'dock', 'open-folder'].map(id => box(app, id))).toEqual(before)
+  expect(starts()).toEqual(['new', 'openFile', 'openFolder'])
+  expect(starts().map(id => [app.accessibility('id:start-' + id)?.role, app.accessibility('id:start-' + id)?.label]))
+    .toEqual([['button', '新建文稿'], ['button', '打开文稿…'], ['button', '打开文件夹…']])
+  // The rows stand in the middle of the page, which lies between the files and the outline.
+  const side = box(app, 'side'), rail = box(app, 'outline-rail'), row = box(app, 'start-new')
+  expect(Math.abs(row.x + row.width / 2 - (side.x + side.width + rail.x) / 2)).toBeLessThan(1.5)
+  // The window still has the keys. One more press closes nothing and makes nothing, and neither do the modes.
+  for (const keys of ['mod+w', 'f7', 'f8', 'f9', 'mod+/', 'mod+f', 'x']) await app.keyboard.press(keys)
+  expect([app.shows('id:vacant'), app.shows('id:side'), app.shows('id:find-bar'), app.count('id:doc-0')]).toEqual([true, true, false, 0])
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  await app.press('id:menu-tab-file')
+  expect(['new', 'openFile', 'open', 'save', 'saveAs', 'exportPdf', 'close'].map(id => app.accessibility('id:menu-' + id)?.disabled))
+    .toEqual([false, false, false, true, true, true, true])
+  await app.keyboard.press('escape')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+  // A new one is there to be written in at once, with the keys.
+  await app.keyboard.press('mod+n')
+  await app.waitFor('id:rich')
+  await app.keyboard.press('y')
+  await app.waitFor('id:dirty')
+  expect([app.shows('id:vacant'), app.count('id:doc-0'), app.accessibility('id:do-source')?.disabled]).toEqual([false, 1, false])
+  await app.keyboard.press('mod+w')
+  await app.waitFor('id:confirm-discard')
+  await app.press('id:confirm-discard')
+  await app.waitFor('id:vacant')
+  await app.press('id:start-new')
+  await app.waitFor('id:rich')
+  await app.keyboard.press('mod+w')
+  await app.waitFor('id:vacant')
+  // With a folder open the third row is the way through it, and no document stands beside the folder.
+  await openPath(app, root)
+  await app.waitFor('id:file-山湖.md')
+  await app.waitUntil(() => starts().join() === 'new,openFile,open')
+  expect([app.shows('id:open-docs'), app.shows('id:vacant')]).toEqual([false, true])
+  await app.press('id:start-open')
+  await app.type('id:chooser', '周记')
+  await app.waitUntil(() => app.texts().includes('周记.md'))
+  await app.keyboard.press('enter')
+  await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周记.md')
+  expect(app.accessibility('id:file-周记.md')?.selected).toBe(true)
+  await app.press('id:file-山湖.md')
+  await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '山湖.md')
+  // Closed one after the other, the last one leaves the tree without a row that is marked, and the page as it was.
+  await app.keyboard.press('mod+w')
+  await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周记.md')
+  await app.keyboard.press('mod+w')
+  await app.waitFor('id:vacant')
+  expect(['山湖.md', '周记.md'].map(name => [app.accessibility('id:file-' + name)?.selected, app.shows('id:file-dot-' + name)]))
+    .toEqual([[false, false], [false, false]])
+  expect([app.viewStyle('id:tree-fill')?.opacity, app.shows('id:open-docs')]).toEqual([0, false])
+  // Left like that, the window opens like that.
+  await app.waitUntil(() => JSON.parse(app.storage().workspace ?? '{}').vacant === true)
+  const again = await launch({ storage: app.storage() })
+  await again.waitFor('id:file-山湖.md')
+  expect([again.shows('id:vacant'), again.shows('id:doc-title'), again.shows('id:open-docs')]).toEqual([true, false, false])
+}), 60000)
+
+test('the key that closes a document never closes the window: over Preferences, a menu and Quick Open it does nothing', async () => {
+  const app = await launch(), opened = { 'do-settings': 'preferences', menu: 'paper-menu' }
+  for (const [button, layer] of Object.entries(opened)) {
+    await app.press('id:' + button)
+    await app.waitFor('id:' + layer)
+    await app.keyboard.press('mod+w')
+    expect([app.shows('id:' + layer), app.count('id:doc-0')]).toEqual([true, 1])
+    await app.keyboard.press('escape')
+    await app.waitFor('id:' + layer, { state: 'gone' })
+  }
+  await app.keyboard.press('mod+p')
+  await app.waitFor('id:chooser')
+  await app.keyboard.press('mod+w')
+  expect([app.shows('id:chooser'), app.count('id:doc-0')]).toEqual([true, 1])
+  await app.keyboard.press('escape')
+  await app.waitFor('id:chooser', { state: 'gone' })
+  await app.keyboard.press('mod+w')
+  await app.waitFor('id:vacant')
+})
+
+test('Focus Mode is left with the key that began it, or its icon, also once the last document is closed', async () => {
+  const app = await launch()
+  await app.keyboard.press('f8')
+  await app.waitFor('id:side', { state: 'gone' })
+  await app.keyboard.press('mod+w')
+  await app.waitFor('id:vacant')
+  expect([app.shows('id:side'), app.accessibility('id:do-focus')?.disabled]).toEqual([false, false])
+  await app.keyboard.press('f8')
+  await app.waitFor('id:side')
+  expect([app.shows('id:vacant'), app.accessibility('id:do-focus')?.disabled]).toEqual([true, true])
+})
+
 test('a menu that closes is only drawn: what it hid takes the next press, the page has the keys, and its command has run',
   async () => {
   const app = await framedApp('macos', 'native', { clock: {} }), clock = app.clock!
