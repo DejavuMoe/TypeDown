@@ -5,7 +5,7 @@ import project from '../nsh.json'
 import { configure, externalCommandId, friendlyError, loadPreferences, menu, palette, paperMenu, prefs, run,
   type Item } from '../src/commands'
 import { removeRecovery } from '../src/disk'
-import { EXTERNAL_EXECUTE, EXTERNAL_PRESETS, cleanExporters, cleanExtension, clearProbeCache, expandArgs, exportExternal,
+import { EXTERNAL_EXECUTE, EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExporters, cleanExtension, clearProbeCache, expandArgs, exportExternal,
   makeExporterId, parseArgs, probeTool, validateExporter, type CommandRun, type ExternalExporter } from '../src/external'
 import { createTab, createWorkspace, type Workspace } from '../src/workspace'
 import { inFolder } from './kit'
@@ -24,6 +24,21 @@ test('nsh.json allows only Pandoc and Weavon executables and their standard macO
   expect(project.capabilities.process.execute).toEqual([...EXTERNAL_EXECUTE])
   expect(project.capabilities.process.execute.every(cmd => !/[*?]/.test(cmd) && !/(?:^|\/)(?:sh|bash|zsh|cmd|powershell)$/i.test(cmd)))
     .toBe(true)
+})
+
+test('Weavon defaults and presets enable markdown+mark while Pandoc keeps standard arguments', () => {
+  expect(EXTERNAL_TOOLS.pandoc.defaultArgs).toBe('{input} -o {output}')
+  expect(EXTERNAL_TOOLS.weavon.defaultArgs).toBe('-f markdown+mark {input} -t pdf -o {output}')
+  const byId = Object.fromEntries(EXTERNAL_PRESETS.map(p => [p.id, p.args]))
+  expect(byId).toEqual({
+    'pandoc-docx': '{input} -o {output}',
+    'pandoc-epub': '{input} -o {output}',
+    'weavon-pdf': '-f markdown+mark {input} -t pdf -o {output}',
+    'weavon-docx': '-f markdown+mark {input} -t docx -o {output}',
+  })
+  expect(validateExporter({ name: 'Weavon PDF', tool: 'weavon', extension: 'pdf', args: EXTERNAL_TOOLS.weavon.defaultArgs })).toBe('')
+  expect(expandArgs(EXTERNAL_TOOLS.weavon.defaultArgs, { input: '/tmp/a.md', output: '/tmp/a.pdf', title: 'a', dir: '/tmp' }))
+    .toEqual(['-f', 'markdown+mark', '/tmp/a.md', '-t', 'pdf', '-o', '/tmp/a.pdf'])
 })
 
 test('argument templates split without a shell and expand placeholders in a single safe pass', () => {

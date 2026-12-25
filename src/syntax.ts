@@ -8,7 +8,10 @@ import { defineExtension, type RichEditorSession as Editor, type RichMarkJSON as
 export const MARKER = 'mdMarker'
 // Showing and putting away go under this origin: the page tells them from the writer's changes by it.
 export const QUIET = 'plugin:typedown-syntax'
-export const syntaxMarks = defineExtension({ name: MARKER, mark: { inclusive: false, excludes: '' } })
+export const syntaxMarks = defineExtension({ name: MARKER, mark: { inclusive: false, excludes: '',
+  attrs: { kind: { default: '' } } } })
+const INLINE_MARK: Mark = { type: MARKER, attrs: { kind: '' } }
+const HEADING_MARK: Mark = { type: MARKER, attrs: { kind: 'heading' } }
 // A pair of HTML tags in a line, such as `<abbr title="…">` and `</abbr>`, is a style on the text between them
 // that keeps both tags as they were written. The page shows the text; the tags show at the caret, as Markdown does.
 export const HTML = 'htmlSpan'
@@ -32,6 +35,8 @@ function delimiter(mark: Mark, close: boolean, flavor: Flavor) {
 const rank = (mark: Mark) => TYPES.indexOf(mark.type)
 const styled = (node: Node) => (node.marks ?? []).filter(mark => rank(mark) >= 0).sort((a, b) => rank(a) - rank(b))
 const marked = (node: Node) => !!node.marks?.some(mark => mark.type === MARKER)
+const headingMarked = (node: Node) => !!node.marks?.some(mark => mark.type === MARKER && mark.attrs?.kind === 'heading')
+const inlineMarked = (node: Node) => !!node.marks?.some(mark => mark.type === MARKER && mark.attrs?.kind !== 'heading')
 const same = (a: Mark, b: Mark) => a.type === b.type && JSON.stringify(a.attrs ?? {}) === JSON.stringify(b.attrs ?? {})
 const size = (node: Node) => node.text != null ? node.text.length : 1
 // The inline content of a textblock as pieces with their offsets in it.
@@ -65,14 +70,50 @@ function runAt(list: Piece[], offset: number) {
   let last = first; while (on(list[first - 1])) first--; while (on(list[last + 1])) last++
   const beyond = (piece?: Piece) => !!piece && piece.node.text == null && styled(piece.node).length > 0
   return beyond(list[first - 1]) || beyond(list[last + 1]) ? undefined : list.slice(first, last + 1) }
-// What is open in a textblock: from its first shown delimiter to its last, with the styled text that touches them.
+// What is open in a textblock: from its first shown inline delimiter to its last, with the styled text that touches them.
 function shownIn(list: Piece[]) {
-  let first = list.findIndex(piece => marked(piece.node)); if (first < 0) return
-  let last = list.findLastIndex(piece => marked(piece.node))
+  let first = list.findIndex(piece => inlineMarked(piece.node)); if (first < 0) return
+  let last = list.findLastIndex(piece => inlineMarked(piece.node))
   const on = (piece?: Piece) => !!piece && piece.node.text != null &&
-    (styled(piece.node).length > 0 || marked(piece.node))
+    (styled(piece.node).length > 0 || inlineMarked(piece.node))
   while (on(list[first - 1])) first--; while (on(list[last + 1])) last++
   return list.slice(first, last + 1) }
+// Reads the leading `# ` prefix of a heading whose marker was shown: either a level 1..6 heading (with how many
+// leading characters belong to the prefix and whether nothing about it changed), or a paragraph once the prefix
+// no longer names a heading.
+function parseHeading(content: Node[], level: number) {
+  let lead = ''; const hm: boolean[] = []
+  for (const node of content) {
+    if (node.text == null || styled(node).length > 0 || inlineMarked(node)) break
+    const isH = headingMarked(node); lead += node.text
+    for (let i = 0; i < node.text.length; i++) hm.push(isH)
+  }
+  const m = /^(#{1,6}) /.exec(lead)
+  if (m) {
+    const next = m[1].length, cut = m[0].length
+    const list = pieces(content)
+    const clean = hm.slice(0, cut).every(Boolean) && !list.some(p => headingMarked(p.node) && p.to > cut)
+    return { kind: 'heading' as const, level: next, cut, pure: next === level && clean }
+  }
+  const dropSpace = lead[0] === ' ' && hm[0] ? 1 : 0
+  return { kind: 'paragraph' as const, dropSpace, pure: false }
+}
+function stripHeadingMarks(nodes: Node[], drop: number): Node[] {
+  const out: Node[] = []; let skip = drop
+  for (const node of nodes) {
+    const n = size(node)
+    if (skip >= n) { skip -= n; continue }
+    let cur = node
+    if (skip > 0 && cur.text != null) { cur = { ...cur, text: cur.text.slice(skip) }; skip = 0 }
+    if (headingMarked(cur)) {
+      const marks = cur.marks!.filter(m => !(m.type === MARKER && m.attrs?.kind === 'heading'))
+      const { marks: _m, ...rest } = cur
+      cur = marks.length ? { ...rest, marks } : rest
+    }
+    out.push(cur)
+  }
+  return out
+}
 export type Inline = (text: string) => Node[] | undefined
 // What a shown run becomes once it is read as Markdown again: which of its characters stay, and the styles on
 // them. Without a reading it loses its delimiters and keeps the rest as it is.
@@ -81,37 +122,60 @@ function reading(run: Piece[], inline: Inline) {
   const literal = texts ? run.map(piece => piece.node.text).join('') : ''
   const parsed = texts && literal ? inline(literal) : undefined
   const plain = parsed?.every(node => node.text != null) ? parsed.map(node => node.text).join('') : undefined
-  const unmarked = run.flatMap(piece => Array(size(piece.node)).fill(!marked(piece.node))) as boolean[]
+  const unmarked = run.flatMap(piece => Array(size(piece.node)).fill(!inlineMarked(piece.node))) as boolean[]
   // Untouched, what stays is what was there before the delimiters; else the characters the reading kept, the
   // first of each that fits.
   let keep = unmarked, next = plain?.length ?? 0
-  if (plain != null && run.filter(piece => !marked(piece.node)).map(piece => piece.node.text).join('') !== plain) {
+  if (plain != null && run.filter(piece => !inlineMarked(piece.node)).map(piece => piece.node.text).join('') !== plain) {
     keep = []; next = 0
     for (const char of literal) { const stays = plain[next] === char; keep.push(stays); if (stays) next++ } }
   if (plain == null || next !== plain.length) return { nodes: undefined as Node[] | undefined, keep: unmarked }
   return { keep, nodes: parsed!.map(node => { const marks = styled(node)
     return marks.length ? { type: 'text', text: node.text, marks } : { type: 'text', text: node.text } }) as Node[] } }
-// A tree with nothing shown in it: every shown run read as Markdown, for what is saved, copied and exported.
+// A tree with nothing shown in it: every shown run and heading prefix read as Markdown, for what is saved, copied and exported.
 export function settled(nodes: Node[], inline: Inline): Node[] {
   return nodes.map(node => { if (!node.content) return node
     if (!node.content.some(child => child.text != null)) {
       const content = settled(node.content, inline); return content.some((c, i) => c !== node.content![i]) ?
         { ...node, content } : node }
-    const list = pieces(node.content), run = shownIn(list); if (!run) return node
-    const read = reading(run, inline), first = list.indexOf(run[0]), last = list.indexOf(run.at(-1)!)
-    const kept = read.nodes ?? run.flatMap(piece => marked(piece.node) ? [] : [piece.node])
-    return { ...node, content: [...node.content.slice(0, first), ...kept, ...node.content.slice(last + 1)] } }) }
+    let content = node.content, changed = false
+    const list = pieces(content), run = shownIn(list)
+    if (run) {
+      const read = reading(run, inline), first = list.indexOf(run[0]), last = list.indexOf(run.at(-1)!)
+      const kept = read.nodes ?? run.flatMap(piece => inlineMarked(piece.node) ? [] : [piece.node])
+      content = [...content.slice(0, first), ...kept, ...content.slice(last + 1)]; changed = true
+    }
+    if (content.some(headingMarked)) {
+      if (node.type === 'heading') {
+        const level = Number(node.attrs?.level) || 1, parsed = parseHeading(content, level)
+        const { content: _c, ...base } = node
+        if (parsed.kind === 'heading') {
+          const next = stripHeadingMarks(content, parsed.cut)
+          const attrs = parsed.level === level ? node.attrs : { ...node.attrs, level: parsed.level }
+          return next.length ? { ...base, attrs, content: next } : { ...base, attrs }
+        }
+        const next = stripHeadingMarks(content, parsed.dropSpace)
+        const { level: _l, ...rest } = (node.attrs ?? {}) as Record<string, unknown>
+        return { type: 'paragraph', ...(Object.keys(rest).length ? { attrs: rest } : {}),
+          ...(next.length ? { content: next } : {}) }
+      }
+      content = content.filter(child => !headingMarked(child)); changed = true
+    }
+    return changed ? { ...node, content } : node }) }
 type Step = Record<string, unknown>
 type Caret = { head?: number | null; anchor?: number | null }
-// One document's shown run. It is remembered by what stands before and after it in its block, which typing in
-// it leaves alone: a run whose delimiters were all taken away is still found.
+// One document's shown inline run and heading prefix. An inline run is remembered by what stands before and after it
+// in its block, which typing in it leaves alone: a run whose delimiters were all taken away is still found. A heading
+// is remembered by its content start and level, so deleting all of its `# ` still converts it to a paragraph on leave.
 export function createSyntax(editor: Editor, inline: Inline,
   rawAt: (pos: number) => string | undefined = () => undefined) {
-  let open: { start: number; before: number; after: number } | undefined, busy = false
-  const block = (pos: number) => { try { const at = editor.resolve(pos) as { parent: string; start: number }
+  let open: { start: number; before: number; after: number } | undefined
+  let heading: { start: number; level: number } | undefined, busy = false
+  const block = (pos: number) => { try { const at = editor.resolve(pos) as { parent: string; start: number; end: number }
     if (at.parent !== 'paragraph' && at.parent !== 'heading') return
     const node = editor.nodeAt(at.start - 1)
-    return node?.content ? { start: at.start, list: pieces(node.content) } : undefined
+    return node ? { type: at.parent as 'paragraph' | 'heading', start: at.start, end: at.end,
+      level: Number(node.attrs?.level) || 1, list: pieces(node.content ?? []), node } : undefined
   } catch { return undefined } }
   const length = (list: Piece[]) => list.at(-1)?.to ?? 0
   const hold = (start: number, list: Piece[], run: Piece[]) => {
@@ -130,12 +194,12 @@ export function createSyntax(editor: Editor, inline: Inline,
   // `broken`: the run lost its end to a new line and is not read again, it only loses what was shown.
   function collapse(pos: number, broken = false) { const at = block(pos), run = at && region(at.list)
     open = undefined; if (!at || !run) return false
-    const bare = () => run.flatMap(piece => Array(size(piece.node)).fill(!marked(piece.node)) as boolean[])
+    const bare = () => run.flatMap(piece => Array(size(piece.node)).fill(!inlineMarked(piece.node)) as boolean[])
     const read = broken ? { nodes: undefined, keep: bare() } : reading(run, inline)
     const base = at.start + run[0].from, steps: Step[] = []; let pure = true
     // What goes, from the end: runs of characters that do not stay.
     const chars: { marker: boolean; marks: Mark[] }[] = run.flatMap(piece =>
-      Array(size(piece.node)).fill({ marker: marked(piece.node), marks: styled(piece.node) }))
+      Array(size(piece.node)).fill({ marker: inlineMarked(piece.node), marks: styled(piece.node) }))
     for (let i = read.keep.length; i > 0;) { if (read.keep[i - 1]) { i--; continue }
       let from = i - 1; while (from > 0 && !read.keep[from - 1]) from--
       if (chars.slice(from, i).some(char => !char.marker)) pure = false
@@ -148,7 +212,7 @@ export function createSyntax(editor: Editor, inline: Inline,
       for (let i = 0; i < node.text!.length; i++, offset++) { const has = stay[offset]
         for (const old of has.marks) if (!want.some(m => same(m, old))) mark('removeMark', old)
         for (const added of want) if (!has.marks.some(m => same(m, added))) mark('addMark', added)
-        if (has.marker) mark('removeMark', { type: MARKER }) } }
+        if (has.marker) mark('removeMark', INLINE_MARK) } }
     // Neighbouring characters with one change make one step.
     marks = marks.reduce<Step[]>((out, step) => {
       const earlier = out.find(o => o.stepType === step.stepType && o.to === step.from &&
@@ -164,7 +228,7 @@ export function createSyntax(editor: Editor, inline: Inline,
       return { puts, text: written(run, puts) } })
     const { puts: chosen, text: literal } = raw && spelled.find(way => raw.includes(way.text)) || spelled[0]
     const read = inline(literal); if (!read || flat(read) !== now) return false
-    const marks = [{ type: MARKER }], first = at.start + run[0].from, last = run.at(-1)!.to
+    const marks = [INLINE_MARK], first = at.start + run[0].from, last = run.at(-1)!.to
     // A caret before the run stays before its Markdown. One at its end stays where what is typed next would go
     // before any showed: at the end of the run's words, before the Markdown that closes it, while the run's style
     // is still on there (a caret moved to its end, a style just switched on), and after that Markdown once the
@@ -176,10 +240,50 @@ export function createSyntax(editor: Editor, inline: Inline,
     send(chosen.map(put => ({ stepType: 'replace', from: at.start + put.at, to: at.start + put.at,
       slice: { content: [{ type: 'text', text: put.text, marks }] } })), false,
       caret == null ? undefined : { anchor: caret, head: caret }); return true }
+  // Shows the leading `# ` of the heading the caret entered, outside the history, keeping the caret at the same character.
+  function revealHeading(head: number) {
+    const at = block(head); if (!at || at.type !== 'heading') return false
+    if (at.list.some(piece => headingMarked(piece.node))) {
+      heading = { start: at.start, level: at.level }; return false }
+    const text = '#'.repeat(at.level) + ' '
+    heading = { start: at.start, level: at.level }
+    send([{ stepType: 'replace', from: at.start, to: at.start,
+      slice: { content: [{ type: 'text', text, marks: [HEADING_MARK] }] } }], false,
+      { anchor: head + text.length, head: head + text.length }); return true }
+  // Puts away the heading prefix shown at `pos`: unchanged it leaves outside the history; edited, it updates the
+  // heading's level (1..6) or turns the heading into a paragraph as an undoable change.
+  function collapseHeading(pos: number, broken = false) {
+    const was = heading?.level, at = block(pos); heading = undefined; if (!at) return false
+    if (at.type !== 'heading' || broken) {
+      const stray = at.list.filter(piece => headingMarked(piece.node))
+      if (!stray.length) return false
+      send(stray.reverse().map(piece => ({ stepType: 'replace', from: at.start + piece.from,
+        to: at.start + piece.to }))); return true }
+    // Already updated and collapsed by redo or an external command: do not turn it into a paragraph.
+    if (was != null && at.level !== was && !at.list.some(piece => headingMarked(piece.node))) return false
+    const parsed = parseHeading(at.node.content ?? [], at.level), steps: Step[] = [], headingPos = at.start - 1
+    if (parsed.kind === 'heading') {
+      for (const piece of at.list) {
+        if (!headingMarked(piece.node) || piece.to <= parsed.cut) continue
+        steps.push({ stepType: 'removeMark', from: at.start + Math.max(piece.from, parsed.cut),
+          to: at.start + piece.to, mark: HEADING_MARK }) }
+      if (parsed.cut > 0) steps.push({ stepType: 'replace', from: at.start, to: at.start + parsed.cut })
+      if (parsed.level !== at.level)
+        steps.push({ stepType: 'attr', pos: headingPos, attr: 'level', value: parsed.level })
+      send(steps, !parsed.pure); return true }
+    for (const piece of at.list) {
+      if (!headingMarked(piece.node) || piece.to <= parsed.dropSpace) continue
+      steps.push({ stepType: 'removeMark', from: at.start + Math.max(piece.from, parsed.dropSpace),
+        to: at.start + piece.to, mark: HEADING_MARK }) }
+    if (parsed.dropSpace > 0) steps.push({ stepType: 'replace', from: at.start, to: at.start + parsed.dropSpace })
+    const newEnd = at.end - parsed.dropSpace
+    steps.push({ stepType: 'replaceAround', from: headingPos, to: newEnd + 1, gapFrom: at.start, gapTo: newEnd,
+      slice: { content: [{ type: 'paragraph' }] }, insert: 1, structure: true })
+    send(steps, true); return true }
   // A line broken inside an open run carries the Markdown that closed it into the new line, where it closes
   // nothing: there it only goes, and the words on both lines keep the style they had.
-  function sweep(pos: number) { const at = block(pos); if (!at) return
-    send(at.list.filter(piece => marked(piece.node)).reverse().map(piece => ({ stepType: 'replace',
+  function sweep(pos: number, match: (node: Node) => boolean) { const at = block(pos); if (!at) return
+    send(at.list.filter(piece => match(piece.node)).reverse().map(piece => ({ stepType: 'replace',
       from: at.start + piece.from, to: at.start + piece.to }))) }
   // Follows the caret: called when the selection or the document changed. Nothing happens while an input method
   // composes, and nothing is shown for a selection, which would shift under the pointer that drags it.
@@ -188,24 +292,53 @@ export function createSyntax(editor: Editor, inline: Inline,
     if (open) { const at = block(open.start), run = at && region(at.list)
       const inside = (pos?: number | null) => pos != null && !!at && !!run && pos >= at.start + run[0].from &&
         pos <= at.start + run.at(-1)!.to
-      if (allowed && inside(head) && inside(anchor)) return hold(at!.start, at!.list, run!)
-      const from = open.start, there = block(head)
-      const broken = !!there && there.start !== from && there.list.some(piece => marked(piece.node))
-      collapse(from, broken); const moved = (editor.selection as Caret).head
-      if (broken && moved != null) sweep(moved) }
+      if (allowed && inside(head) && inside(anchor)) hold(at!.start, at!.list, run!)
+      else { const from = open.start, there = block(head)
+        const broken = !!there && there.start !== from && there.list.some(piece => inlineMarked(piece.node))
+        collapse(from, broken); const moved = (editor.selection as Caret).head
+        if (broken && moved != null) sweep(moved, inlineMarked) } }
+    const afterInline = editor.selection as Caret
+    if (heading) { const at = block(heading.start)
+      const inside = (pos?: number | null) => pos != null && !!at && at.type === 'heading' &&
+        pos >= at.start && pos <= at.end
+      if (allowed && inside(afterInline.head) && inside(afterInline.anchor)) {
+        if (at!.level !== heading.level) {
+          const lead = at!.list[0]
+          if (lead && headingMarked(lead.node) && lead.node.text === '#'.repeat(heading.level) + ' ') {
+            const next = '#'.repeat(at!.level) + ' '
+            send([{ stepType: 'replace', from: at!.start, to: at!.start + lead.to,
+              slice: { content: [{ type: 'text', text: next, marks: [HEADING_MARK] }] } }], false)
+            heading = { start: at!.start, level: at!.level }
+          } else if (!at!.list.some(piece => headingMarked(piece.node))) {
+            heading = undefined
+          } else {
+            heading = { start: at!.start, level: at!.level }
+          } }
+      } else { const from = heading.start, there = afterInline.head != null ? block(afterInline.head) : undefined
+        const broken = !!there && there.start !== from && there.list.some(piece => headingMarked(piece.node))
+        collapseHeading(from, broken); const moved = (editor.selection as Caret).head
+        if (broken && moved != null) sweep(moved, headingMarked) } }
     if (!allowed) return
-    const now = editor.selection as Caret; if (now.head != null && now.head === now.anchor) reveal(now.head) }
-  // A change that came back through undo may bring delimiters with it: the run they stand in is shown again, and
-  // the caret is taken as being in it.
-  function adopt() { if (open || busy || editor.composing) return
+    const cur = editor.selection as Caret
+    if (cur.head != null && cur.head === cur.anchor) {
+      if (!heading) revealHeading(cur.head)
+      const now = editor.selection as Caret
+      if (!open && now.head != null && now.head === now.anchor) reveal(now.head) } }
+  // A change that came back through undo may bring delimiters with it: the run or heading they stand in is shown
+  // again, and the caret is taken as being in it.
+  function adopt() { if (busy || editor.composing) return
     const { head } = editor.selection as Caret
-    const at = head == null ? undefined : block(head), run = at && shownIn(at.list); if (!at || !run) return
-    const from = at.start + run[0].from, to = at.start + run.at(-1)!.to; hold(at.start, at.list, run)
-    if (head! < from || head! > to) send([], false, { anchor: to, head: to }) }
+    const at = head == null ? undefined : block(head); if (!at) return
+    if (!heading && at.type === 'heading' && at.list.some(piece => headingMarked(piece.node)))
+      heading = { start: at.start, level: at.level }
+    if (!open) { const run = shownIn(at.list); if (!run) return
+      const from = at.start + run[0].from, to = at.start + run.at(-1)!.to; hold(at.start, at.list, run)
+      if (head! < from || head! > to) send([], false, { anchor: to, head: to }) } }
   // Where a place is once what is shown is put away again. Nothing is changed for it.
-  function bare(pos: number) { const at = open && block(open.start)
+  function bare(pos: number) { const start = open?.start ?? heading?.start, at = start != null ? block(start) : undefined
     return pos - (at?.list ?? []).reduce((sum, piece) => sum + (!marked(piece.node) ? 0 :
       Math.max(0, Math.min(size(piece.node), pos - at!.start - piece.from))), 0) }
-  return { sync, bare, shown: () => !!open, settle: () => { if (open && !editor.composing) collapse(open.start) } }
+  return { sync, bare, shown: () => !!(open || heading), settle: () => {
+    if (editor.composing) return; if (open) collapse(open.start); if (heading) collapseHeading(heading.start) } }
 }
 export type Syntax = ReturnType<typeof createSyntax>

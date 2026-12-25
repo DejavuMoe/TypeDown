@@ -10,8 +10,55 @@ import { w } from './workspace'
 // turned the check on; a version skipped is offered again only when asked for.
 export const RELEASES = 'https://github.com/DejavuMoe/TypeDown/releases/latest'
 export const SITE = 'https://typedown.wz.io/#download'
+export type NotePart = { kind: 'text' | 'code' | 'bold'; text: string }
+export type NoteItem = { bullet: boolean; heading: boolean; parts: NotePart[] }
 type Source = 'mirror' | 'github'
 const DAYS = { start: 0, day: 1, week: 7, month: 30 }
+const noteInline = new RegExp([
+  String.raw`\\([\\\x60*_{}\[\]()#+\-.!~])`,
+  String.raw`(\x60+)([^\x60]|[^\x60][\s\S]*?[^\x60])\2(?!\x60)`,
+  String.raw`\*\*([^*\n]+)\*\*`,
+  String.raw`__([^_\n]+)__`,
+  String.raw`\[([^\]]+)\]\([^)]+\)`,
+].join('|'), 'g')
+function parseNoteParts(text: string): NotePart[] {
+  const parts: NotePart[] = []; let at = 0
+  const push = (kind: NotePart['kind'], value: string) => {
+    const clean = kind === 'text' ? value.replace(/`/g, '') : value
+    if (!clean) return
+    const last = parts.at(-1)
+    if (kind === 'text' && last?.kind === 'text') last.text += clean
+    else parts.push({ kind, text: clean })
+  }
+  for (const m of text.matchAll(noteInline)) {
+    if (m.index > at) push('text', text.slice(at, m.index))
+    at = m.index + m[0].length
+    if (m[1] != null) push('text', m[1])
+    else if (m[2]) push('code', m[3])
+    else if (m[4] ?? m[5]) push('bold', (m[4] ?? m[5]).replace(/`/g, ''))
+    else if (m[6] != null) push('text', m[6])
+  }
+  if (at < text.length) push('text', text.slice(at))
+  return parts
+}
+// Structured release notes: headings, bullet items with optional bold lead and inline code spans, and zero raw
+// backticks or bold markers.
+export function parseReleaseNotes(raw: string): NoteItem[] {
+  return raw.trim().split(/\r?\n/).filter(line => line.trim()).slice(0, 20).map(line => {
+    const heading = /^#+\s+/.test(line)
+    const bullet = !heading && /^\s*[-*]\s+/.test(line)
+    const body = heading ? line.replace(/^#+\s+/, '').trim() : bullet ? line.replace(/^\s*[-*]\s+/, '').trim() : line.trim()
+    const parts = parseNoteParts(body)
+    if (bullet && !parts.some(part => part.kind === 'bold') && parts[0]?.kind === 'text') {
+      const lead = /^([^:：\n]{1,36}?)(：\s*|:\s+)/.exec(parts[0].text)
+      if (lead && lead[1].trim() && (parts[0].text.length > lead[0].length || parts.length > 1)) {
+        const rest = lead[2] + parts[0].text.slice(lead[0].length)
+        parts.splice(0, 1, { kind: 'bold', text: lead[1] }, ...(rest ? [{ kind: 'text' as const, text: rest }] : []))
+      }
+    }
+    return { bullet, heading, parts }
+  })
+}
 // `found` is an update a person may take, `loading` its download, `waiting` one that goes in as the app quits.
 type Phase = 'idle' | 'checking' | 'current' | 'found' | 'loading' | 'waiting'
 const native = { check: checkForUpdate, download: downloadUpdate, stage: installOnQuit, restart: installAndRestart,
@@ -21,9 +68,10 @@ export function createUpdates(api = native) {
   const phase = signal<Phase>('idle'), found = signal<AppUpdate | null>(null), share = signal(0), problem = signal('')
   let stop: AbortController | undefined, spare: Source | undefined
   const ask = (source: Source) => api.check({ locale: t('zh', 'en'), ...source === 'mirror' ? { channel: source } : {} })
-  // What the notes say, at most a dozen lines of it, their list marks as the interface writes them.
-  const notes = computed(() => (found()?.notes ?? '').trim().split(/\r?\n/).filter(line => line.trim()).slice(0, 12)
-    .map(line => line.replace(/^\s*[-*]\s+/, '· ').replace(/^#+\s+/, '')).join('\n'))
+  // Structured items for the Updates view, and a clean plain-text form with no raw Markdown markers.
+  const noteItems = computed(() => parseReleaseNotes(found()?.notes ?? ''))
+  const notes = computed(() => noteItems().map(item =>
+    (item.bullet ? '· ' : '') + item.parts.map(part => part.text).join('')).join('\n'))
   // Whether a newer version waits to be looked at: the mark on the way to Preferences.
   effect(() => log('update', phase(), found()?.version ?? ''))
   const pending = computed(() => phase() === 'found' || phase() === 'loading' || phase() === 'waiting')
@@ -72,5 +120,5 @@ export function createUpdates(api = native) {
   } function cancel() { if (phase() === 'loading') stop?.abort() }
   function skip() { const update = found(); if (!update || phase() !== 'found') return
     configure({ skippedUpdate: update.version }); found.set(null); problem.set(''); phase.set('idle')
-  } return { phase, found, share, problem, notes, pending, check, look, install, cancel, skip }
+  } return { phase, found, share, problem, notes, noteItems, pending, check, look, install, cancel, skip }
 } export const updates = createUpdates()

@@ -82,18 +82,21 @@ test('a picture from the web loads only while Preferences allow it, and a blocke
   expect(await source(app)).toBe(`前文\n\n![山](${url})\n\n后文`)
 }, 30000)
 
-test('a press on a picture shows its Markdown on a card to type over, and nothing on the page moves', async () => {
+test('a press on a picture expands its Markdown bar in flow directly above it to type over', async () => {
   const app = await launch({ storage: { preferences: JSON.stringify({ remoteImages: false }) } })
   const url = 'https://example.invalid/hill.webp'
   await app.paste('id:rich', { text: `前文\n\n![山](${url})\n\n后文` })
   await app.waitFor('id:picture-badge')
-  const before = box(app, 'picture-badge')
+  const before = box(app, 'picture-badge'), above = app.layout('text:前文')!
   await app.press('id:picture-badge')
   await app.waitFor('id:picture-source')
   expect(app.value('id:picture-source')).toBe(`![山](${url})`)
+  await app.waitUntil(() => box(app, 'picture-badge').y > before.y + 30)
   const card = box(app, 'picture-card'), badge = box(app, 'picture-badge')
-  expect([badge.x, badge.y, badge.height]).toEqual([before.x, before.y, before.height])
-  expect(card.y).toBeGreaterThan(badge.y + badge.height)
+  expect([badge.x, badge.height]).toEqual([before.x, before.height])
+  expect(badge.y).toBeGreaterThan(before.y)
+  expect(card.y + card.height).toBeLessThanOrEqual(badge.y + 1)
+  expect(card.y).toBeGreaterThanOrEqual(above.y + above.height - 1)
   // Return reads what was typed as the picture it names: its description, address and title.
   await app.clear('id:picture-source')
   await app.type('id:picture-source', '![湖 景](<https://example.invalid/a lake.png> "碧 \\"水\\"")')

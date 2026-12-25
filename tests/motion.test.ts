@@ -1,7 +1,10 @@
 // How things of the interface move: where they start, where they end, and when they do not move at all.
-import { AnimatedValue, signal } from 'nsh'
+import { readFile } from 'fs/promises'
+import { resolve } from 'path'
+import { AnimatedValue, reduceMotion, signal } from 'nsh'
 import { expect, open, test } from 'nsh/test'
 import { lessOf } from '../src/grow'
+import { MENU_CLOSE, MENU_OPEN, SHUTS, menuMotion } from '../src/motion'
 import { createSlides } from '../src/slide'
 
 test('rows glide only while some of them go and the others keep their order', () => {
@@ -53,4 +56,50 @@ test('a row of the tree starts where it was seen and ends where it stands, whate
       if (gone.length) expect([dir, back + off(sent, first), off(sent, last)]).toEqual([dir, 0, opens ? room * pitch : 0])
     }
   } finally { AnimatedValue.prototype.interpolate = real }
+})
+
+test('menu motion uses composite scale, translateY and opacity with Option A timing and instant reduced motion', async () => {
+  expect(MENU_OPEN).toEqual({ duration: 220, easing: [0.22, 1, 0.36, 1] })
+  expect(MENU_CLOSE).toEqual({ duration: 150, easing: 'easeIn' })
+  expect(SHUTS).toBe(150)
+
+  const realInterp = AnimatedValue.prototype.interpolate
+  const realTiming = AnimatedValue.prototype.timing
+  const realSet = AnimatedValue.prototype.set
+  const calls: { to: number; options?: unknown }[] = [], sets: number[] = []
+  AnimatedValue.prototype.interpolate = ((range: unknown) => range) as unknown as typeof realInterp
+  AnimatedValue.prototype.timing = (function (to: number, options?: unknown) {
+    calls.push({ to, options }); return Promise.resolve({ finished: true })
+  }) as unknown as typeof realTiming
+  AnimatedValue.prototype.set = (function (v: number) { sets.push(v) }) as unknown as typeof realSet
+  try {
+    const leaving = signal(false), up = signal(false)
+    const m = menuMotion(leaving, up)
+    expect(calls).toEqual([{ to: 1, options: MENU_OPEN }])
+    expect(m.style()).toEqual({
+      opacity: m.progress,
+      transform: [
+        { translateY: { inputRange: [0, 1], outputRange: [-6, 0] } },
+        { scale: { inputRange: [0, 1], outputRange: [0.95, 1] } },
+      ],
+    })
+    // Opening upward flips the vertical shift to +6 -> 0 while keeping scale and opacity unified.
+    up.set(true)
+    expect(m.style().transform[0]).toEqual({ translateY: { inputRange: [0, 1], outputRange: [6, 0] } })
+    // Leaving reverses with MENU_CLOSE, and calling it back reverses with MENU_OPEN.
+    leaving.set(true)
+    expect(calls.at(-1)).toEqual({ to: 0, options: MENU_CLOSE })
+    leaving.set(false)
+    expect(calls.at(-1)).toEqual({ to: 1, options: MENU_OPEN })
+
+    // Verify Grow has no delayed inner opacity fade and passes presses through when leaving.
+    const growSrc = await readFile(resolve('src/grow.tsx'), 'utf8')
+    expect(growSrc).not.toContain('delay-[60ms]')
+    expect(growSrc).toContain("pointerEvents: p.leaving() ? 'none' : 'box-none'")
+    expect(reduceMotion()).toBe(false)
+  } finally {
+    AnimatedValue.prototype.interpolate = realInterp
+    AnimatedValue.prototype.timing = realTiming
+    AnimatedValue.prototype.set = realSet
+  }
 })

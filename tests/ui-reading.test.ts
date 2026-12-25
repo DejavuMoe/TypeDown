@@ -11,7 +11,7 @@ const fence = '```', every = ['---', 'title: 雪', '---', '', '# 雪山', '', '�
   '$$', 'E = mc^2', '$$', '', '![图](a.png)', '', '<div align="center">居中的字</div>', '', '[^1]: 脚注的话', ''].join('\n')
 const files = { 'a.md': every, 'b.md': '# 山脚\n\n湖\n', 'a.png': solidPng(120, 80) }
 const writing = ['math-inline-input', 'math-input', 'note-input', 'html-input', 'picture-card', 'code-language', 'table-bar',
-  'heading-level', 'selection-bar', 'slash-menu', 'paper-menu']
+  'selection-bar', 'slash-menu', 'paper-menu']
 const none = (app: App) => expect(writing.filter(id => app.shows('id:' + id))).toEqual([])
 const on = (app: App) => app.accessibility('id:do-reading')?.pressed === 'true'
 
@@ -29,7 +29,9 @@ test('a document that is only read is the same after every press, key, command a
     await app.waitUntil(() => on(app) && !app.shows('id:code-language'))
     for (const step of ['text:雪山', 'id:math-inline', 'text:看山', 'text:引用', 'text:const a = 1', 'text:1 >> nth=1',
       'id:math-view', picture()!, 'id:html-view', 'id:note-text', 'id:frontmatter-input']) {
-      await app.press(step.startsWith('text:') ? 'id:rich >> ' + step : step)
+      // Press near the top of the picture so headless simulated inline height never lets the next card cover its midpoint.
+      await app.press(step.startsWith('text:') ? 'id:rich >> ' + step : step,
+        step === picture() ? { position: { x: 20, y: 12 } } : undefined)
       await app.wait(180)
       // Every key on the first, and on the others those that a field would take.
       for (const key of step === 'text:雪山' ? ['x', 'enter', 'backspace', 'mod+b', 'mod+1', 'mod+alt+t', 'mod+z', 'mod+x',
@@ -50,18 +52,19 @@ test('a document that is only read is the same after every press, key, command a
       '后退到上一处', '前进到下一处'])
     await app.keyboard.press('escape')
     await app.waitFor('id:paper-menu', { state: 'gone' })
-    // Its source can be looked at and not written in.
-    await app.keyboard.press('mod+/')
-    await app.waitFor('id:source')
-    await app.keyboard.press('x')
-    await app.keyboard.press('mod+v')
-    expect(app.value('id:source')).toBe(every)
-    await app.keyboard.press('mod+/')
-    await app.waitFor('id:rich')
-    expect(app.shows('id:dirty')).toBe(false)
-    // Saved, the file is what it was to the byte. Once the mode ends the page is written in again.
+    // Saved, the file is what it was to the byte, with no dirty indicator.
+    expect([app.shows('id:dirty'), app.shows('id:doc-dot-0')]).toEqual([false, false])
     await app.keyboard.press('mod+s')
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe(every)
+    // Source Mode and Reading Mode are mutually exclusive (#87): switching to Source exits Reading, and f7 returns to Reading Rich.
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:source')
+    expect([on(app), app.accessibility('id:do-source')?.pressed, app.value('id:source') === every])
+      .toEqual([false, 'true', true])
+    await app.keyboard.press('f7')
+    await app.waitFor('id:rich')
+    expect([on(app), app.accessibility('id:do-source')?.pressed]).toEqual([true, 'false'])
+    // Once Reading Mode ends the page is written in again.
     await app.keyboard.press('f7')
     await app.waitUntil(() => !on(app))
     await app.press('id:rich >> text:雪山')
@@ -122,12 +125,16 @@ test('the mode is there after a restart and follows the file, and a new draft is
     await app.waitFor('id:math-input', { state: 'gone' })
     expect(await source(app)).toMatch(/\$\$\n(xE|Ex)\n\$\$/)
     await app.keyboard.press('mod+/')
+    await app.waitFor('id:rich')
     await app.keyboard.press('mod+s')
-    await app.waitFor('id:dirty', { state: 'gone' })
+    await app.waitFor('id:doc-dot-0', { state: 'gone' })
+    // Re-enter Reading Mode (exited when inspecting source above, since Reading and Source are mutually exclusive).
+    await app.keyboard.press('f7')
+    await app.waitUntil(() => on(app))
     // Another program writes into the file.
     await writeFile(file, '# 雪山\n\n湖面\n\n新的一段\n')
     await app.waitUntil(() => app.texts().includes('新的一段'), { timeout: 8000 })
-    expect([app.shows('id:dirty'), app.shows('id:conflict')]).toEqual([false, false])
+    expect([app.shows('id:doc-dot-0'), app.shows('id:dirty'), app.shows('id:conflict')]).toEqual([false, false, false])
     await app.keyboard.press('mod+n')
     await app.waitUntil(() => !on(app))
     await app.type('id:rich', '草稿')
@@ -144,7 +151,8 @@ test('the mode is there after a restart and follows the file, and a new draft is
     await app.waitUntil(() => !on(app))
     await app.press('id:rich >> text:新的一段')
     await app.keyboard.press('x')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:doc-dot-0')
+    expect(app.shows('id:dirty')).toBe(false)
   }), 30000)
 
 test('the text stays where it is as the mode comes and goes, also with Typewriter Mode, and the keys of a reader scroll it', () => {

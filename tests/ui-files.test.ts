@@ -9,13 +9,14 @@ import { box, folderMenu, inFolder, launch, openPath, source, taken } from './ki
 test('documents close from their list after asking on a card of TypeDown’s own, and the title is typed over in place',
   async () => {
   const app = await launch()
+  expect(app.shows('id:doc-dot-0')).toBe(false)
   await app.type('id:rich', 'one')
-  expect(app.shows('id:dirty')).toBe(true)
+  expect(app.shows('id:doc-dot-0')).toBe(true)
   await app.keyboard.press('mod+n')
   await app.type('id:rich', 'two')
   await app.waitFor('id:doc-1')
-  // The edited documents wear the amber dot in the list and beside the title.
-  expect(['doc-dot-0', 'doc-dot-1', 'dirty'].map(id => app.shows('id:' + id))).toEqual([true, true, true])
+  // Only edited documents wear the amber dot in the list (no blue dots on clean open files, no header dirty dot).
+  expect(['doc-dot-0', 'doc-dot-1'].map(id => app.shows('id:' + id))).toEqual([true, true])
   expect(['doc-0', 'doc-1'].map(id => app.accessibility('id:' + id)?.description)).toEqual(['未保存', '未保存'])
   await app.hover('id:doc-1')
   await app.press('id:doc-close-1')
@@ -94,7 +95,7 @@ test('long titles stay on one line in the bar and in the list of open documents,
     await app.waitUntil(() => app.accessibility('id:heading-0')?.selected === true)
     expect(app.count('id:outline-mark')).toBe(1)
     await app.type('id:rich', 'x')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:doc-dot-4')
     await app.waitFor('id:doc-4')
     const check = (width: number, live: number) => {
       const side = box(app, 'side'), rows = names.map((_, i) => box(app, `doc-${i}`))
@@ -109,12 +110,13 @@ test('long titles stay on one line in the bar and in the list of open documents,
       })
       expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.label)).toEqual(names)
       expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.selected)).toEqual(names.map((_, i) => i === live))
-      // Every document has one dot, of one size, in one column before the names. The edited one's says so.
-      const dots = names.map((_, i) => box(app, `doc-dot-${i}`))
-      expect(dots.map(dot => [dot.x, dot.width, dot.height])).toEqual(names.map(() => [dots[0].x, 6, 6]))
-      expect(dots[0].x + 6).toBeLessThan(box(app, 'doc-title-0').x - 16)
-      expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.description)).toEqual(names.map((_, i) =>
-        i === 4 ? '未保存' : '已打开'))
+      // Only edited documents show a dot (no blue dots on clean open files); clean rows still keep the slot aligned.
+      expect(names.map((_, i) => app.shows(`id:doc-dot-${i}`))).toEqual([false, false, false, false, true])
+      const dot = box(app, 'doc-dot-4')
+      expect([dot.width, dot.height]).toEqual([6, 6])
+      expect(dot.x + 6).toBeLessThan(box(app, 'doc-title-4').x - 16)
+      expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.description ?? '')).toEqual(names.map((_, i) =>
+        i === 4 ? '未保存' : ''))
       // In the bar the title stays on its line inside the page, and the dot follows it. The tools at the foot of
       // the files stay inside the window.
       const bar = box(app, 'doc-title'), page = box(app, 'rich'), source = box(app, 'do-source')
@@ -302,7 +304,7 @@ test('a folder is opened from a menu, left with one press, and its notes are mad
     await app.waitFor('id:paper-menu', { state: 'gone' })
     // Reloading over an edit asks on the card, and Return takes its primary answer.
     await app.type('id:rich', 'unsaved')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:file-dot-月报.md')
     await app.press('id:menu')
     await app.waitFor('id:paper-menu')
     await app.press('id:menu-tab-file')
@@ -310,7 +312,7 @@ test('a folder is opened from a menu, left with one press, and its notes are mad
     await app.waitFor('id:confirm-title')
     expect(app.texts()).toContain('放弃编辑并重新载入？')
     await app.keyboard.press('enter')
-    await app.waitFor('id:dirty', { state: 'gone' })
+    await app.waitFor('id:file-dot-月报.md', { state: 'gone' })
     expect([app.texts().includes('unsaved'), await readFile(join(root, '月报.md'), 'utf8')]).toEqual([false, ''])
     // One press on a note opens it; one on a folder opens or closes it.
     await app.press('id:file-山湖.md')
@@ -321,7 +323,7 @@ test('a folder is opened from a menu, left with one press, and its notes are mad
     // Leaving the folder takes its documents along. One with edits asks first, and a question left unanswered
     // keeps the folder and the documents as they were.
     await app.type('id:rich', 'kept?')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:file-dot-月报.md')
     await folderMenu(app, 'closeFolder')
     await app.waitFor('id:confirm-title')
     expect(app.texts()).toContain('保存对「月报.md」的修改？')
@@ -504,7 +506,7 @@ test('a file that is not opened is named until its message is closed, and one to
       await openPath(app, join(root, '表.md'))
       await app.waitFor('id:source')
       expect(app.texts()).toContain('内容太多，已用源码模式打开')
-      expect([app.shows('id:toast-close'), app.shows('id:dirty')]).toEqual([false, false])
+      expect([app.shows('id:toast-close'), app.shows('id:doc-dot-0')]).toEqual([false, false])
     }), 30000)
 
 test('a page without edits follows its file, with the caret and the lines being read where they were, and one with edits does not',
@@ -517,21 +519,20 @@ test('a page without edits follows its file, with the caret and the lines being 
   await openPath(app, file)
   await app.waitFor('id:heading-20')
   await app.press('id:heading-20')
-  // The mark beside the heading tells that the caret is there. Which row of the outline is lit tells what is read, and
-  // on a slow machine that can be the end of the section before.
-  await app.waitFor('id:heading-level')
+  const line20 = 'text:' + '第 20 节的正文，写到一行放不下为止。'.repeat(6)
+  await app.waitUntil(() => !!app.layout(line20))
   await app.wait(1500)
-  const at = box(app, 'heading-level').y
+  const at = app.layout(line20)!.y
   // Written above, changed on the way, and written below: the line with the caret does not move in the window.
   const after = all(i => i === 3 ? '新的一段\n\n'.repeat(4) + part(i) : part(i, i === 12 || i === 25 ? '（改过）' : ''))
   await writeFile(file, after)
   await app.waitUntil(() => rows().includes('第 12 节（改过）'), { timeout: 8000 })
   await app.wait(600)
-  expect(Math.abs(box(app, 'heading-level').y - at)).toBeLessThan(2)
-  expect([app.shows('id:conflict'), app.shows('id:dirty')]).toEqual([false, false])
+  expect(Math.abs(app.layout(line20)!.y - at)).toBeLessThan(2)
+  expect([app.shows('id:conflict'), app.shows('id:doc-dot-0')]).toEqual([false, false])
   // Typing goes on where it was. From then on the file is not followed, and the bar says that it changed.
   await app.type('id:rich', '湖')
-  await app.waitFor('id:dirty')
+  await app.waitFor('id:doc-dot-0')
   await writeFile(file, after + '又一行\n')
   await app.waitFor('id:conflict', { timeout: 8000 })
   const text = await source(app)
@@ -554,7 +555,7 @@ test('a row of the tree is dragged onto a folder, which lights up and opens, and
     expect([await at('草稿/渡口.md'), await at('渡口.md'), app.shows('id:file-夏至.md')])
       .toEqual(['# 渡口', undefined, false])
     expect(app.texts()).toContain('已移到「草稿」')
-    expect([app.accessibility('id:doc-title')?.label, app.shows('id:dirty')]).toEqual(['渡口.md', false])
+    expect([app.accessibility('id:doc-title')?.label, app.shows('id:file-dot-渡口.md')]).toEqual(['渡口.md', false])
     await app.press('id:toast-action')
     await app.waitFor('id:file-渡口.md')
     expect([await at('草稿/渡口.md'), await at('渡口.md')]).toEqual([undefined, '# 渡口'])
@@ -646,7 +647,7 @@ test('an entry is moved by the name of a folder, and a name that is taken there 
     expect((await readdir(root)).sort()).toEqual(['空', '笔记', '草稿'].sort())
   }), 40000)
 
-test('one dot tells which notes are open and how each stands, on a shut folder the most pressing one in it', () =>
+test('status dots mark only unsaved edits and external conflicts, and switching auto-closes clean in-tree files', () =>
   inFolder({ '甲/一.md': '# 一', '甲/深/二.md': '# 二', '乙.md': '# 乙', '丙.md': '# 丙', '账目.txt': '12' }, async root => {
     const app = await launch(), told = (name: string) => app.accessibility('id:file-' + name)?.description ?? ''
     const ink = (name: string) => app.viewStyle('id:file-dot-' + name)?.backgroundColor
@@ -657,23 +658,24 @@ test('one dot tells which notes are open and how each stands, on a shut folder t
     await app.waitFor('id:file-一.md')
     expect(app.shows('id:file-dot-一.md')).toBe(false)
     for (const name of ['一.md', '乙.md']) { await app.press('id:file-' + name); await titled(name) }
-    expect(['一.md', '乙.md', '丙.md', '甲', '深'].map(told)).toEqual(['已打开', '已打开', '', '', ''])
-    // It has the place of a folder's chevron, so the names stand where they stood.
-    const dot = box(app, 'file-dot-乙.md'), row = box(app, 'file-乙.md')
-    expect([dot.width, dot.height, dot.x + 3 - row.x, Math.round(dot.y + 3 - row.y)]).toEqual([6, 6, 12, 14])
-    const open = ink('乙.md')
-    // Unsaved edits change its color and nothing else, and what another program does to the file then goes before them.
+    // Clean open files never wear blue dots, and switching from clean 一.md to 乙.md auto-closed 一.md (no close button).
+    expect(['一.md', '乙.md', '丙.md', '甲', '深'].map(told)).toEqual(['', '', '', '', ''])
+    expect(['一.md', '乙.md', '丙.md', '甲', '深'].map(n => app.shows('id:file-dot-' + n))).toEqual([false, false, false, false, false])
+    expect([app.shows('id:file-close-一.md'), app.shows('id:file-close-乙.md'), app.shows('id:file-close-丙.md')]).toEqual([false, true, false])
+    // Unsaved edits show the amber dot in the chevron slot, and external conflict turns it red.
     await app.type('id:rich', '改')
     await app.waitUntil(() => told('乙.md') === '未保存')
+    const dot = box(app, 'file-dot-乙.md'), row = box(app, 'file-乙.md')
+    expect([dot.width, dot.height, dot.x + 3 - row.x, Math.round(dot.y + 3 - row.y)]).toEqual([6, 6, 12, 14])
     const unsaved = ink('乙.md')
     await writeFile(join(root, '乙.md'), '# 乙\n\n别处写的')
     await app.waitUntil(() => told('乙.md') === '文件已被其他程序更改')
-    expect([box(app, 'file-dot-乙.md'), app.count('id:file-dot-乙.md'), new Set([open, unsaved, ink('乙.md')]).size])
-      .toEqual([dot, 1, 3])
-    // A note reached by its path in a folder that is shut marks that folder, which stays shut. Its row is not there.
+    expect([box(app, 'file-dot-乙.md'), app.count('id:file-dot-乙.md'), ink('乙.md') !== unsaved])
+      .toEqual([dot, 1, true])
+    // A clean note opened inside a shut folder adds NO dot to that folder until edited.
     await openPath(app, join(root, '甲', '深', '二.md'))
     await titled('二.md')
-    expect([told('深'), told('甲'), app.shows('id:file-二.md')]).toEqual(['里面有打开的文稿', '', false])
+    expect([told('深'), told('甲'), app.shows('id:file-dot-深'), app.shows('id:file-二.md')]).toEqual(['', '', false, false])
     await app.type('id:rich', '改')
     await app.waitUntil(() => told('深') === '里面有未保存的文稿')
     await app.press('id:file-甲')
@@ -682,14 +684,18 @@ test('one dot tells which notes are open and how each stands, on a shut folder t
     await app.press('id:file-甲')
     await app.waitFor('id:file-一.md')
     expect([told('甲'), app.shows('id:file-dot-甲')]).toEqual(['', false])
-    // A text file of the folder that the tree leaves out is listed above it, under a name that promises no more.
+    // A text file of the folder that the tree leaves out is listed above it, with no blue dot when clean.
     await openPath(app, join(root, '账目.txt'))
     await app.waitFor('id:open-docs')
     expect([app.texts().includes('其他已打开的'), app.texts().includes('已打开文稿'), app.accessibility('id:doc-0')?.label,
-      app.shows('id:doc-1')]).toEqual([true, false, '账目.txt', false])
-    // A note closes from its row, and the one in the window stays.
+      app.shows('id:doc-dot-0'), app.shows('id:doc-1')]).toEqual([true, false, '账目.txt', false, false])
+    // An edited in-tree note closes from its row while the active document stays, and clean rows have no close button.
+    await app.press('id:file-一.md'); await titled('一.md'); await app.type('id:rich', '改'); await app.waitUntil(() => told('一.md') === '未保存')
+    await app.press('id:doc-0'); await titled('账目.txt')
     await app.hover('id:file-一.md')
     await app.press('id:file-close-一.md')
+    await app.waitFor('id:confirm-discard')
+    await app.press('id:confirm-discard')
     await app.waitUntil(() => told('一.md') === '')
     expect([app.accessibility('id:doc-title')?.label, app.shows('id:file-close-丙.md')]).toEqual(['账目.txt', false])
     // The others close together from the menu of a row. Each with edits asks, and Cancel leaves the rest open.
@@ -699,13 +705,13 @@ test('one dot tells which notes are open and how each stands, on a shut folder t
     await others()
     await app.press('id:confirm-cancel')
     await app.waitFor('id:confirm-title', { state: 'gone' })
-    expect([told('乙.md'), told('深'), told('丙.md')]).toEqual(['文件已被其他程序更改', '里面有未保存的文稿', '已打开'])
+    expect([told('乙.md'), told('深'), told('丙.md')]).toEqual(['文件已被其他程序更改', '里面有未保存的文稿', ''])
     await others()
     await app.press('id:confirm-discard')
     await app.waitUntil(() => told('乙.md') === '' && app.texts().includes('保存对「二.md」的修改？'))
     await app.press('id:confirm-discard')
     await app.waitUntil(() => told('深') === '')
-    expect([app.accessibility('id:doc-title')?.label, told('丙.md'), app.shows('id:open-docs')]).toEqual(['丙.md', '已打开',
+    expect([app.accessibility('id:doc-title')?.label, told('丙.md'), app.shows('id:open-docs')]).toEqual(['丙.md', '',
       false])
   }), 40000)
 
@@ -766,6 +772,9 @@ test('the tree scrolls to a note that Ctrl+Tab or Quick Open brings up, and open
     await app.waitFor('id:file-00.md')
     await app.press('id:file-00.md')
     await titled('00.md')
+    // Edit 00.md so it remains open as a dirty tab while 59.md opens.
+    await app.type('id:rich', '改')
+    await app.waitFor('id:file-dot-00.md')
     expect(inside('59.md')).toBe(false)
     await openPath(app, join(root, '59.md'))
     await titled('59.md')
@@ -775,7 +784,10 @@ test('the tree scrolls to a note that Ctrl+Tab or Quick Open brings up, and open
     await app.waitUntil(() => inside('00.md'))
     await openPath(app, join(root, '夹', '里.md'))
     await titled('里.md')
-    expect([app.shows('id:file-里.md'), app.accessibility('id:file-夹')?.description]).toEqual([false, '里面有打开的文稿'])
+    // Clean open file inside a collapsed folder shows no blue dot; editing it marks the folder amber.
+    expect([app.shows('id:file-里.md'), app.accessibility('id:file-夹')?.description ?? '']).toEqual([false, ''])
+    await app.type('id:rich', '改')
+    await app.waitUntil(() => app.accessibility('id:file-夹')?.description === '里面有未保存的文稿')
   }), 30000)
 
 test('every document comes back after a restart with its caret and the line that was read, as a page or in its source', () => {
@@ -817,3 +829,29 @@ test('every document comes back after a restart with its caret and the line that
     expect(Math.abs(now[key('丙.md')][2] - places[key('丙.md')][2])).toBeLessThan(120)
   })
 }, 60000)
+
+test('#87 dock mode buttons render a soft primary pill when active and Reading/Source are mutually exclusive', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.type('id:rich', '# Hello')
+  const offBg = app.viewStyle('id:do-reading')?.backgroundColor
+  // Turning Reading Mode on gives it a rounded soft primary pill background.
+  await app.press('id:do-reading')
+  await app.waitUntil(() => app.accessibility('id:do-reading')?.pressed === 'true')
+  const readingStyle = app.viewStyle('id:do-reading')
+  expect(readingStyle?.backgroundColor).toBeTruthy()
+  expect(readingStyle?.backgroundColor).not.toEqual(offBg)
+  expect(readingStyle?.cornerRadii?.[0]).toBeGreaterThanOrEqual(14)
+  // Switching to Source Mode exits Reading Mode and moves the active pill to Source.
+  await app.press('id:do-source')
+  await app.waitFor('id:source')
+  expect([app.accessibility('id:do-reading')?.pressed, app.accessibility('id:do-source')?.pressed])
+    .toEqual(['false', 'true'])
+  expect(app.viewStyle('id:do-reading')?.backgroundColor).toEqual(offBg)
+  expect(app.viewStyle('id:do-source')?.backgroundColor).toEqual(readingStyle?.backgroundColor)
+  // Switching back to Reading Mode exits Source Mode and returns to Rich Mode.
+  await app.press('id:do-reading')
+  await app.waitFor('id:rich')
+  expect([app.accessibility('id:do-reading')?.pressed, app.accessibility('id:do-source')?.pressed])
+    .toEqual(['true', 'false'])
+  await app.press('id:do-reading')
+}, 25000)

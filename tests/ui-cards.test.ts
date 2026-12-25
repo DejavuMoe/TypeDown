@@ -1,7 +1,7 @@
 // What draws as a card in the page and opens for its source: diagrams, formulas, footnotes, front matter and HTML.
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { expect, test } from 'nsh/test'
-import { box, launch, source, taken, undo } from './kit'
+import { box, launch, solidPng, source, taken, undo } from './kit'
 
 test('the ≡ menu inserts a diagram card open for its source, and Mod+Enter draws it', async () => {
   const app = await launch()
@@ -361,3 +361,81 @@ test('an arrow from the line below opens a diagram for its source, and Escape le
   await app.waitFor('id:diagram-input', { state: 'gone' })
   expect(await source(app)).toBe(text)
 }, 22000)
+
+test('a picture expands its Markdown bar in flow directly above it without overlapping preceding text', async () => {
+  const app = await launch({ storage: { preferences: JSON.stringify({ remoteImages: false }) } })
+  const png = 'data:image/png;base64,' + solidPng(600, 300).toString('base64')
+  await app.paste('id:rich', { text: `前文\n\n![图](${png})\n\n后文` })
+  await app.waitUntil(() => app.shows('id:picture') || app.shows('id:picture-pending'))
+  const imgId = app.shows('id:picture') ? 'picture' : 'picture-pending'
+  const imgBefore = box(app, imgId), above = app.layout('text:前文')!, after0 = app.layout('text:后文')!
+  await app.press('id:' + imgId)
+  await app.waitFor('id:picture-source')
+  expect(app.value('id:picture-source')).toBe(`![图](${png})`)
+  await app.waitUntil(() => box(app, imgId).y > imgBefore.y + 30)
+  const imgCard = box(app, 'picture-card'), imgOpen = box(app, imgId), after1 = app.layout('text:后文')!
+  // In-flow bar sits directly above the picture, pushing it down without covering the paragraph above.
+  expect(imgCard.y + imgCard.height).toBeLessThanOrEqual(imgOpen.y + 1)
+  expect(imgCard.y).toBeGreaterThanOrEqual(above.y + above.height - 1)
+  expect(imgOpen.y).toBeGreaterThan(imgBefore.y)
+  // On native hosts (where inline node views size their line), the paragraph below also moves down.
+  if (after0.y > imgBefore.y + 100) expect(after1.y).toBeGreaterThan(after0.y + 30)
+  // Clicking the picture again toggles the in-flow bar closed and returns the picture to its original y.
+  await app.press('id:' + imgId)
+  await app.waitFor('id:picture-source', { state: 'gone' })
+  await app.waitUntil(() => Math.abs(box(app, imgId).y - imgBefore.y) < 2)
+  // Also verify badge editing: alt/src/title parsing on Enter, invalid text on Escape, empty deletion.
+  const url = 'https://example.invalid/hill.webp'
+  await app.keyboard.press('mod+n')
+  await app.paste('id:rich', { text: `前文\n\n![山](${url})` })
+  await app.waitFor('id:picture-badge')
+  const before = box(app, 'picture-badge'), badgeAbove = app.layout('text:前文')!
+  await app.press('id:picture-badge')
+  await app.waitFor('id:picture-source')
+  expect(app.value('id:picture-source')).toBe(`![山](${url})`)
+  await app.waitUntil(() => box(app, 'picture-badge').y > before.y + 30)
+  const card = box(app, 'picture-card'), badge = box(app, 'picture-badge')
+  expect(card.y + card.height).toBeLessThanOrEqual(badge.y + 1)
+  expect(card.y).toBeGreaterThanOrEqual(badgeAbove.y + badgeAbove.height - 1)
+  await app.clear('id:picture-source')
+  await app.type('id:picture-source', '![湖 景](<https://example.invalid/a lake.png> "碧 \\"水\\"")')
+  await app.submit('id:picture-source')
+  await app.waitFor('id:picture-source', { state: 'gone' })
+  expect(await source(app)).toBe('前文\n\n![湖 景](<https://example.invalid/a lake.png> "碧 \\"水\\"")')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:picture-badge')
+  await app.press('id:picture-badge')
+  await app.waitFor('id:picture-source')
+  await app.clear('id:picture-source')
+  await app.type('id:picture-source', '不是图片')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:picture-source', { state: 'gone' })
+  expect(await source(app)).toBe('前文\n\n![湖 景](<https://example.invalid/a lake.png> "碧 \\"水\\"")')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:picture-badge')
+  await app.press('id:picture-badge')
+  await app.waitFor('id:picture-source')
+  await app.clear('id:picture-source')
+  await app.submit('id:picture-source')
+  await app.waitFor('id:picture-badge', { state: 'gone' })
+  expect(String(await source(app)).includes('![')).toBe(false)
+}, 30000)
+
+test('placeholder shows only on a truly empty document and hides whenever front matter or any block exists', async () => {
+  const app = await launch()
+  await app.waitFor('id:rich')
+  // Empty document shows placeholder.
+  expect(app.texts().some(text => text.includes('开始写作'))).toBe(true)
+  // Pasting front matter alone hides the placeholder immediately.
+  await app.paste('id:rich', { text: '---\ntitle: 札记\n---' })
+  await app.waitFor('id:frontmatter-input')
+  await app.waitUntil(() => !app.texts().some(text => text.includes('开始写作')))
+  // Typing a heading in a fresh note also hides it, and clearing back to empty restores it.
+  await app.keyboard.press('mod+n')
+  await app.waitUntil(() => app.texts().some(text => text.includes('开始写作')))
+  await app.type('id:rich', 'Hello')
+  await app.waitUntil(() => !app.texts().some(text => text.includes('开始写作')))
+  await app.keyboard.press('mod+a')
+  await app.keyboard.press('backspace')
+  await app.waitUntil(() => app.texts().some(text => text.includes('开始写作')))
+}, 25000)

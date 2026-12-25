@@ -27,12 +27,13 @@ function draw(text, at) {
   text.forEach((one, i) => { const { kind, html } = line(one, at?.[0] === i ? at[1] : -1)
     const row = sheet.children[i] ?? sheet.appendChild(document.createElement('div')); row.className = kind; row.innerHTML = html })
   light(at); measure(text); win.classList.toggle('dirty', !sheet.classList.contains('typing') && text.join('\n') !== say.join('\n')) }
-// The caret moved and the text did not: marks open and close where they stand.
+// The caret moved and the text did not: marks open and close where they stand, including inline `# ` on headings.
 function light(at) { [...sheet.children].forEach((row, i) => { if (at) row.classList.toggle('lit', at[0] === i)
+  row.classList.toggle('open', writing && !has('read') && /^h[1-6]$/.test(row.classList[0] ?? '') && at?.[0] === i)
   for (const run of all('.run', row)) run.classList.toggle('open', at?.[0] === i && at[1] >= +run.dataset.at && at[1] <= +run.dataset.to) }) }
 // The outline and the count follow what is written, as in the application.
 const below = all('.h2', rest).map(h => h.textContent), under = $('.set', rest).textContent
-function measure(text) { const heads = text.map(one => /^(#{1,3}) (.+)/.exec(one)).filter(Boolean).map(m => ['h' + m[1].length, m[2].replace(/\*\*|~~|==|[`*]/g, '')])
+function measure(text) { const heads = text.map(one => /^(#{1,6}) (.+)/.exec(one)).filter(Boolean).map(m => ['h' + m[1].length, m[2].replace(/\*\*|~~|==|[`*]/g, '')])
   rail.replaceChildren(...[...heads, ...below.map(h => ['h2', h])].map(([kind, name]) => { const li = document.createElement('li'); li.className = kind; li.textContent = name; return li }))
   const n = (text.join(' ') + ' ' + under).match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]|[\p{L}\p{N}]+/gu)?.length ?? 0
   said = `${n.toLocaleString('en-US')} ${count.dataset.words.replace('{n}', Math.max(1, Math.round(n / 300)))}`; tell() }
@@ -48,7 +49,7 @@ function roll(smooth) { const from = getSelection(), at = writing && from.rangeC
   page.scrollBy({ top: (at ? (box.top + box.bottom) / 2 : box.bottom - 15) - (over.top + over.bottom) / 2, behavior: smooth && !still ? 'smooth' : 'instant' }) }
 
 let writing = false, composing = false, done = [], undone = [], show = 0
-const say = lines(), lead = one => /^(#{1,3} |> |- \[[ x]\] |[-*] )/.exec(one)?.[0].length ?? 0
+const say = lines(), lead = one => /^(#{1,6} |> |- \[[ x]\] |[-*] )/.exec(one)?.[0].length ?? 0
 // The caret stays at the end of the first paragraph until somebody takes it.
 const here = row => { for (const one of sheet.children) one.classList.toggle('here', one === row) }
 function finished() { draw(say); light([1, -1]); here(sheet.children[1]); sheet.classList.remove('typing'); sheet.classList.add('resting') }
@@ -64,7 +65,7 @@ function take() { if (writing || has('read')) return; writing = true; win.classL
   // Whoever takes the page while it writes gets all of it, and the caret at its end.
   if (sheet.classList.contains('typing')) { show++; finished(); here(null); put([1, say[1].length]) }
   sheet.classList.remove('resting'); light(caret()) }
-function leave() { writing = false; win.classList.remove('writing'); for (const run of all('.run', sheet)) run.classList.remove('open') }
+function leave() { writing = false; win.classList.remove('writing'); for (const el of all('.open', sheet)) el.classList.remove('open') }
 const keep = () => { done.push([lines(), caret()]); if (done.length > 300) done.shift(); undone = [] }
 function change(text, at) { draw(text, at); put(at) }
 function back(from, to) { const last = from.pop(); if (!last) return; to.push([lines(), caret()]); draw(last[0], last[1]); if (last[1]) put(last[1]) }
@@ -76,7 +77,7 @@ sheet.addEventListener('beforeinput', e => { if (composing || e.isComposing) ret
   if (e.inputType === 'historyRedo') { e.preventDefault(); return back(undone, done) }
   if (e.inputType.startsWith('format')) return e.preventDefault()
   keep(); if (!getSelection().isCollapsed) return
-  const text = lines(), [row, column] = caret() ?? [0, 0], one = text[row], hidden = has('source') ? 0 : lead(one)
+  const text = lines(), [row, column] = caret() ?? [0, 0], one = text[row], hidden = has('source') || /^#{1,6} /.test(one) ? 0 : lead(one)
   // The mark of a heading or a list is folded away: Backspace at the first letter takes all of it.
   if (e.inputType === 'deleteContentBackward' && hidden && column <= hidden) { e.preventDefault(); text[row] = one.slice(hidden); return change(text, [row, 0]) }
   if (column < hidden) put([row, hidden])
@@ -116,6 +117,9 @@ const wear = paper => { root.dataset.paper = paper; for (const one of all('.pape
   const page = getComputedStyle(root).getPropertyValue('--page').trim(); for (const meta of all('meta[name=theme-color]')) meta.content = page }
 function set(name, on) { const was = has(name); win.classList.toggle(name + '-on', on); $(`[data-tool=${name}]`)?.setAttribute('aria-pressed', on)
   if (was === on) return
+  // Reading Mode and Source Mode are mutually exclusive, matching the desktop app.
+  if (name === 'read' && on && has('source')) set('source', false)
+  if (name === 'source' && on && has('read')) set('read', false)
   if (name === 'read') { if (on && sheet.classList.contains('typing')) { show++; finished() }
     // Nothing is written on a page that is read: no caret, no marks, and the typewriter waits.
     if (on) { rolled = has('roll'); set('roll', false); leave(); here(null) }

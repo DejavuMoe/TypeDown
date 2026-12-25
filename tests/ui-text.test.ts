@@ -155,7 +155,7 @@ test('returning from unchanged source keeps the keyboard and caret in an open fi
     expect(await source(app)).toBe(text)
     await app.keyboard.press('mod+/')
     await app.waitFor('id:rich')
-    expect(app.shows('id:dirty')).toBe(false)
+    expect([app.shows('id:dirty'), app.shows('id:doc-dot-0')]).toEqual([false, false])
     // A targeted type would give the editor focus even if the shortcut had lost it.
     await app.keyboard.press('x')
     expect(await source(app)).toBe('Lxake\n\n## 北岸')
@@ -203,9 +203,11 @@ test('the keys that would align a paragraph, which Markdown cannot say, leave th
     await openPath(app, join(root, 'a.md'))
     await app.waitFor('text:一段文字')
     for (const key of ['mod+shift+e', 'mod+shift+r', 'mod+shift+j']) await app.keyboard.press(key)
-    expect(app.shows('id:dirty')).toBe(false)
+    expect([app.shows('id:dirty'), app.shows('id:doc-dot-0')]).toEqual([false, false])
     await app.type('id:rich', '新')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:doc-dot-0')
+    // No dirty dot in the top title bar (#79).
+    expect(app.shows('id:dirty')).toBe(false)
   }), 20000)
 
 test('the line being read keeps its place as the text grows and as Typewriter Mode goes, and comes to the middle as it is turned on', async () => {
@@ -297,15 +299,25 @@ test('a table shows a quiet bar of its commands while the caret is in it, and no
   expect(await source(app)).toBe('Intro')
 }, 22000)
 
-test('a code block keeps a quiet copy button, and the caret in it shows its language to type over as one change', async () => {
+test('a code block hides its copy button until hovered, keeps it icon-only, and lets its language be edited', async () => {
   const app = await launch(), code = 'const a = 1\n  // 缩进 & <b>'
   await app.paste('id:rich', { text: `Intro\n\n\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`\nplain\n\`\`\`\n\nEnd` })
   await app.waitFor('id:code-badge-1')
-  // At rest the blocks show only their copy buttons, above the code's first line.
+  // At rest the blocks show neither language labels nor visible copy buttons.
   expect([app.texts().includes('TypeScript'), app.shows('id:code-language')]).toEqual([false, false])
+  expect(app.viewStyle('id:code-badge-0')?.opacity).toBe(0)
+  // Hovering the code block area reveals the icon-only copy button; leaving hides it again.
+  await app.hover('text:const a = 1\n  // 缩进 & <b>')
+  await app.waitUntil(() => app.viewStyle('id:code-badge-0')?.opacity === 1)
+  expect(app.viewStyle('id:code-badge-1')?.opacity).toBe(0)
+  await app.hover('text:Intro')
+  await app.waitUntil(() => app.viewStyle('id:code-badge-0')?.opacity === 0)
+  // Pressing copy copies the code, shows the icon-only copied state (no text label), and keeps focus in the editor.
   await app.press('id:code-copy-0')
   await app.waitUntil(() => app.clipboard() === code)
   expect(app.accessibility('id:code-copy-0')?.label).toBe('已复制')
+  expect(app.viewStyle('id:code-badge-0')?.opacity).toBe(1)
+  expect(app.texts().some(text => text === '复制' || text === '已复制' || text === 'Copy' || text === 'Copied')).toBe(false)
   // The editor keeps the focus and the caret stays at the end of the document, where the next key goes.
   await app.keyboard.press('x')
   expect(await source(app)).toBe(`Intro\n\n\`\`\`ts\n${code}\n\`\`\`\n\n\`\`\`\nplain\n\`\`\`\n\nEndx`)
@@ -435,26 +447,16 @@ test('the tools of a selection come once it rests, and never while it is being d
   await app.waitFor('id:do-bold')
 }, 25000)
 
-test('the pointer over a link is told where it goes and how to follow it', async () => {
+test('hovering a link shows no floating tooltip, while inline link syntax and settings stay intact', async () => {
   const app = await launch()
   // Every line is link text, so the middle of the editor rests on one.
   const lines = (href: string) => Array.from({ length: 12 }, () => `[${'很长的链接文字'.repeat(20)}](${href})`)
   await app.paste('id:rich', { text: lines('https://example.org/lake').join('\n\n') })
   await app.hover('id:rich')
-  await app.waitFor('id:link-tip')
-  expect(app.shows('text:https://example.org/lake')).toBe(true)
-  // How to follow a link is known to anyone: the tip says nothing of it.
-  expect(app.texts().some(text => text.includes('点击打开') || text.includes('Ctrl') || text.includes('⌘'))).toBe(false)
-  expect(app.shows('id:link-tip-off')).toBe(false)
-  await app.keyboard.press('mod+a')
-  await app.paste('id:rich', { text: lines('旁边.md#水位').join('\n\n') })
-  await app.hover('id:do-settings')
-  await app.hover('id:rich')
-  await app.waitFor('text:旁边.md#水位')
-  expect(app.texts().some(text => text.includes('目标文件'))).toBe(false)
-  // Only what cannot be guessed is said: a web link that Preferences no longer open.
-  await app.keyboard.press('mod+a')
-  await app.paste('id:rich', { text: lines('https://example.org/lake').join('\n\n') })
+  await app.wait(200)
+  // No floating link-tip popup on hover (#84).
+  expect(app.shows('id:link-tip')).toBe(false)
+  // Settings for picture storage and opening links still work cleanly.
   await app.press('id:do-settings')
   await app.waitFor('id:open-links')
   // One compact row decides where a folder's pictures go: three choices, each label on one line and in its segment.
@@ -468,11 +470,8 @@ test('the pointer over a link is told where it goes and how to follow it', async
   await app.waitFor('id:open-links', { state: 'gone' })
   await app.hover('id:do-settings')
   await app.hover('id:rich')
-  await app.waitFor('id:link-tip-off')
-  expect(app.texts()).toContain('· 已在设置中关闭')
-  await app.keyboard.press('mod+a')
-  await app.type('id:rich', 'x')
-  expect(app.shows('id:link-tip')).toBe(false)
+  await app.wait(200)
+  expect([app.shows('id:link-tip'), app.shows('id:link-tip-off')]).toEqual([false, false])
 }, 25000)
 
 test('a press on a link in the text follows it with ⌘ or Ctrl held, and with nothing else', async () => {
@@ -636,7 +635,7 @@ test('the Markdown of styled text shows where the caret is, leaves the note clea
     await app.keyboard.press('right')
     await page('一段 粗体 和 [山湖](https://example.org/lake) 末尾')
     // Walking through is no edit: the note is as clean as it was opened, and there is nothing to undo.
-    expect(app.shows('id:dirty')).toBe(false)
+    expect([app.shows('id:dirty'), app.shows('id:doc-dot-0')]).toEqual([false, false])
     // The finder marks its matches in the text as it reads: nothing is shown while it is open.
     await app.keyboard.press('mod+f')
     await app.waitFor('id:query')
@@ -644,7 +643,7 @@ test('the Markdown of styled text shows where the caret is, leaves the note clea
     await app.keyboard.press('escape')
     await app.waitFor('id:query', { state: 'gone' })
     await page('一段 粗体 和 [山湖](https://example.org/lake) 末尾')
-    expect(app.shows('id:dirty')).toBe(false)
+    expect([app.shows('id:dirty'), app.shows('id:doc-dot-0')]).toEqual([false, false])
     // The caret stood before the link, before its bracket. Two steps on it is among the link's words.
     for (let i = 0; i < 2; i++) await app.keyboard.press('right')
     // An input method composes in the open run undisturbed, and what is typed there is the writer's change.
@@ -654,6 +653,26 @@ test('the Markdown of styled text shows where the caret is, leaves the note clea
       await app.compose('id:rich', '')
     }
     await app.type('id:rich', '湖')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:doc-dot-0')
+    expect(app.shows('id:dirty')).toBe(false)
     expect(await source(app)).toBe('一段 **粗体** 和 [山湖湖](https://example.org/lake) 末尾')
   }), 30000)
+
+test('entering a heading reveals inline # markers without a gutter badge, and editing # updates its level', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '## **山湖** 笔记\n\n正文段落' })
+  await app.waitFor('id:heading-0')
+  // No gutter heading-level indicator exists anymore (#84).
+  expect(app.shows('id:heading-level')).toBe(false)
+  // Jump to the heading from the outline: `# ` reveals inline while the outline title stays clean.
+  await app.press('id:heading-0')
+  await app.waitUntil(() => app.texts().some(t => t.startsWith('## ')))
+  expect(app.shows('id:heading-level')).toBe(false)
+  expect(app.accessibility('id:heading-0')?.label).toBe('山湖 笔记')
+  // Move into `# ` prefix and add a `#` to turn H2 into H3, then move down to the body paragraph.
+  await app.keyboard.press('home')
+  await app.type('id:rich', '#')
+  await app.keyboard.press('down')
+  await app.waitUntil(() => !app.texts().some(t => t.startsWith('### ')))
+  expect(await source(app)).toBe('### **山湖** 笔记\n\n正文段落')
+}, 25000)

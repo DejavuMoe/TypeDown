@@ -17,7 +17,7 @@ import { basename, collectMarkdown, createEntry, documentStamp, entryName, entry
   readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameMeta, sameStamp, saveFile, stashImage,
   unfitting, uniqueId, writeRecovery,
   type Entry, type Hit, type Stamp, type Version } from './disk'
-import { contextBundle, exportDocument, type Format } from './export'
+import type { Format } from './export'
 import { exportExternal, type ExternalExporter } from './external'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alike, alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
@@ -32,7 +32,7 @@ type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[];
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
 type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'move' | null
 // The pages of Preferences, which take the window's place while they are open.
-export type Section = 'general' | 'appearance' | 'export' | 'shortcuts' | 'about'
+export type Section = 'general' | 'appearance' | 'export' | 'shortcuts' | 'updates' | 'about'
 // A `/` typed at the start of a line, with what follows it: the blocks it offers are being chosen from.
 export type Slash = { query: string; from: number; to: number }
 // A question TypeDown asks in a card of its own. With `input` it asks for a name, and `act` runs on the
@@ -128,7 +128,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     saveTask: undefined as Promise<boolean> | undefined,
     autoTimer: undefined as Timer | undefined, recoveryTimer: undefined as Timer | undefined }
   let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true, asleep = false, insisted = false
-  let weighed: { source: string | null; bytes: number } | undefined
+  let weighed: { source: string | null; bytes: number } | undefined, outlineHold: number | null = null
   const deferred = () => pending === null
   async function load() { const current = guard(), at = path()
     const data = await readDocument(at).catch(e => { throw unopened(e, at) })
@@ -158,13 +158,13 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
         else state.position = first.doc.editor.selection.head ?? 0 }
       asleep = false; pending = undefined; mode.set(first)
       // One that was open when TypeDown was last quit opens where it was left, as a page or in its source.
-      if (left) untracked(() => { if (left.kind === 'source' && first.kind === 'rich') changeMode()
+      if (left) untracked(() => { if (left.kind === 'source' && first.kind === 'rich' && !locked()) changeMode()
         comeBack(left, false) }) } pending = undefined; return mode()!
   }; const editor = (v = view()) => v.kind === 'rich' ? v.doc.editor : null; function snapshot(): string {
     if (pending != null) return pending; const v = view(); if (v.kind === 'rich') return v.doc.snapshot()
     return v.initial === v.text ? v.original : v.bom + v.text.replace(/\n/g, v.eol)
   }; function switchView(v: Mode, offset = 0, anchor?: number) {
-    cancelReach(); stale = true; state.position = v.kind === 'rich' ? v.doc.editor.selection.head ?? 0 : v.start
+    cancelReach(); outlineHold = null; stale = true; state.position = v.kind === 'rich' ? v.doc.editor.selection.head ?? 0 : v.start
     Object.assign(state, { offset, anchor }); batch(() => { mode.set(v); refresh() })
   } // The other view opens on what this one showed: the text in the middle of the page stays in its middle, and a
   // page at its top stays there.
@@ -211,28 +211,32 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
       if (was != null) keepInPlace(v, moved(seen!), was - extent!.top)
       return }
     const left = place(); reload(source, next); comeBack(left, false)
-  }; function changed() { const v = mode(); if (v?.kind === 'source' && v.previous && v.text !== v.initial) {
+  }; function changed() { if (state.closed) return; const v = mode(); if (v?.kind === 'source' && v.previous && v.text !== v.initial) {
        release(v); v.previous = undefined
     }; state.serial++; dirty.set(true); stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
   } // What was shown or put away around the caret moved the places after it, and is no edit.
-  function shifted() { stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
-  }; function refresh() { const v = view()
+  function shifted() { if (state.closed) return; stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
+  }; function refresh() { clearTimeout(indexing); const v = view()
+    if (v.kind === 'rich' && (state.closed || !v.doc.alive())) return index()!
     // A plain text file has lines to count and jump to, and no Markdown headings for the outline.
-    clearTimeout(indexing); if (stale) { const made = v.kind === 'rich' ? buildIndex(v.doc.editor) :
+    if (stale) { const made = v.kind === 'rich' ? buildIndex(v.doc.editor) :
         buildIndex(v.text, v.tally &&= recount(v.text, v.tally))
       index.set(plain() ? { ...made, headings: [] } : made) }
     if (stale) select(state.position); stale = false; return index()!
   }; function select(pos: number) {
-    state.position = pos; outlineRow.set(activeHeading(index()?.headings ?? [], pos))
+    state.position = pos; outlineRow.set(activeHeading(index()?.headings ?? [], outlineHold ?? pos))
+  } // Locks the outline row to an atom card's section while the card is open for editing, suppressing scroll updates.
+  function holdOutline(pos: number | null) {
+    outlineHold = pos; if (pos != null) outlineRow.set(activeHeading(index()?.headings ?? [], pos))
   } // The section being read, where the view is scrolled to: the outline marks it, and the caret stays put. A
   // jump on its way is not followed.
   function follow(pos: number) {
-    if (!gliding() && Date.now() - state.jumped > 400) outlineRow.set(activeHeading(index()?.headings ?? [], pos))
+    if (outlineHold == null && !gliding() && Date.now() - state.jumped > 400) outlineRow.set(activeHeading(index()?.headings ?? [], pos))
   } // With `glide` the view scrolls there in one smooth motion and rests with the place at that part of it.
   function jump(from: number, to = from, focus = true, glide?: Rest) {
     const v = view(); if (state.composing) return; if (focus) v.ref?.focus()
     jumpTo(editor() ?? refresh(), from, to, v.ref, () => v.kind === 'rich' ? v.extent : undefined, glide)
-    state.jumped = Date.now(); select(to)
+    outlineHold = null; state.jumped = Date.now(); select(to)
   } // The caret and what the page shows, to come back to. The Markdown shown around the caret is put away first, so
   // the places are those of the document itself.
   function place(settle = true) { const v = view()
@@ -268,7 +272,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     jumpTo(editor() ?? index, from, to, shown ? v.ref : undefined, () => v.kind === 'rich' ? v.extent : undefined,
       'center', seen)
     if (!shown) { state.anchor = seen; if (v.kind === 'source') v.selections = undefined }
-    state.jumped = Date.now(); select(to); if (shown) return
+    outlineHold = null; state.jumped = Date.now(); select(to); if (shown) return
     state.left = { kind: v.kind, from, to, seen, size }; state.sent = { to, until: Date.now() + ARRIVES }
   } // Where the document is being read or was left, for the session. It is told without waking or changing it. A page on
   // its way to a place shows others until it is there, so that place is the one told.
@@ -288,7 +292,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   function hibernate() { const v = mode()
     if (v?.kind !== 'rich' || v.ref || state.closed || state.composing || dirty() || conflict() || saving() ||
       state.saveTask) return false
-    pending = v.doc.snapshot(); asleep = true; stale = true; mode.set(undefined); release(v); return true
+    outlineHold = null; pending = v.doc.snapshot(); asleep = true; stale = true; mode.set(undefined); release(v); return true
   } // What its live editor takes, told from the file: what was typed since adds little to it, and it is weighed once.
   function takes() { if (mode()?.kind !== 'rich') return 0; const source = state.saved
     if (weighed?.source !== source) weighed = { source, bytes: footprint(source ?? '') }
@@ -297,7 +301,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     state.closed = true; for (const timer of [indexing, state.autoTimer, state.recoveryTimer]) clearTimeout(timer)
     release(mode())
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName, fresh, locked,
-    deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, follow, jump, place, carryPlaces, comeBack, whereabouts,
+    deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, holdOutline, follow, jump, place, carryPlaces, comeBack, whereabouts,
     checkpoint, hibernate, takes, renew, shifted, asleep: () => asleep, plain, dispose })
 } // What stands in front while no document is open. It is in no list and counts as closed from the start, and its text is
 // a source without an editor, so whatever asks for the document in front finds one that nothing can be written in, and
@@ -366,7 +370,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       // A document closed since is opened again when it has a file. A draft that is gone has no place to go to.
       let tab: Tab | undefined = p.tab.closed ? byPath(p.path) : p.tab
       if (!tab && !(p.path && await exists(p.path).catch(() => false))) continue
-      if (tab) await activate(tab); else { await open(p.path); tab = byPath(p.path) }
+      if (tab) await activate(tab); else { await open(p.path, false); tab = byPath(p.path) }
       if (!tab || tab !== active()) return
       if (now.tab !== none) to.push(now); if (tab === p.tab && tab !== now.tab) tab.carryPlaces([p]); return tab.comeBack(p, tab === now.tab)
     }
@@ -374,6 +378,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
   let rootRequest = 0, switchRequest = 0, compareRequest = 0, quitting = false, confirming = false
   let settle: ((choice: Choice, value: string) => void) | undefined, answering = false, used: Tab[] = []
+  // Last reading positions of clean in-tree files that were auto-closed on switch, kept bounded in memory and session.
+  const savedPlaces = new Map<string, Left>()
+  function rememberPlace(path: string, p: Left) { if (!path) return; savedPlaces.set(path, p)
+    if (savedPlaces.size > PLACES) savedPlaces.delete(savedPlaces.keys().next().value!) }
   function linger(ms: number) { clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.set(undefined), ms) }
   function notify(text: string, warning = false, action?: Toast['action'], ms = action ? 7000 : warning ? 6000 : 2400) {
     toast.set({ text, warning, ...action ? { action } : {} }); linger(ms)
@@ -425,6 +433,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   const present = async (list: string[]) => (await Promise.all(list.map(async path =>
     await exists(path).catch(() => true) ? [path] : []))).flat()
   function forget(path: string) { const keep = (list: string[]) => list.filter(p => !under(p, path))
+    for (const key of savedPlaces.keys()) if (under(key, path)) savedPlaces.delete(key)
     batch(() => { recent.update(keep); closed.update(keep); recentFolders.update(keep); expanded.update(keep) })
     remember()
   } async function start() { try {
@@ -440,7 +449,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       batch(() => { recent.set(files); recentFolders.set(places) }); let orphans = 0
       // The folder comes back listed, as it was when chosen, while the documents open.
       if (root[0] && await isFolder(root[0]).catch(() => false)) { folder.set(root[0]); invoke(() => browse(root[0]))
-        invoke(() => unfold(paths(session.expanded, 256))) }
+        invoke(() => unfold(paths(session.expanded, 256)))
+        for (const [key, value] of Object.entries(left)) {
+          const parsed = isAbsolute(key) && under(key, root[0]) ? leftAt(value) : undefined
+          if (parsed) rememberPlace(key, parsed) } }
       for (const d of [...drafts].reverse()) {
         // A draft whose file is gone stays as an untitled one. No conflict is claimed with a file that is gone.
         const lost = !!d.path && !(await present([d.path])).length, named = !lost && !byPath(d.path)
@@ -462,11 +474,12 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     } catch (e) { fail(e) } finally { active().refresh(); ready.set(true); remember()
     } }; function remember(now = false): Promise<void> { clearTimeout(rememberTimer); if (!ready() || !now) {
       if (ready()) rememberTimer = setTimeout(() => invoke(() => remember(true)), 300); return Promise.resolve()
-    }; const data = JSON.stringify({ paths: tabs().map(tab => tab.path()).filter(Boolean),
+    }; const places = new Map(savedPlaces)
+    for (const tab of tabs()) { const p = tab.whereabouts(); if (p) places.set(tab.path() || tab.id, p) }
+    const data = JSON.stringify({ paths: tabs().map(tab => tab.path()).filter(Boolean),
       active: active().path(), activeId: active().id, vacant: !tabs().length, folder: folder(), recent: recent(),
-      folders: recentFolders(), expanded: expanded(), places: Object.fromEntries(tabs().flatMap(tab => {
-        const p = tab.whereabouts(); return p ? [[tab.path() || tab.id,
-          [p.from, p.to, p.seen, p.size, +(p.kind === 'source')]]] : [] })) })
+      folders: recentFolders(), expanded: expanded(), places: Object.fromEntries([...places].map(([key, p]) =>
+        [key, [p.from, p.to, p.seen, p.size, +(p.kind === 'source')]])) })
     return sessionWrites = sessionWrites.catch(() => {}).then(() => Storage.setItem('workspace', data))
   }; function record(path: string) {
     recent.update(list => [path, ...list.filter(p => p !== path)].slice(0, 20)); remember()
@@ -477,19 +490,31 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const old = active(), idle = !old.path() && !old.dirty() && !old.saving() && !old.composing
     const empty = replaceEmpty && old !== none && tabs().length === 1 && idle && old.snapshot() === ''
     batch(() => { tabs.set(empty ? [tab] : [...tabs(), tab]); activate(tab) }); if (empty) old.dispose()
+  }; // Switches a non-plain, renderable Markdown tab out of Source Mode so Reading Mode and Source Mode never coexist.
+  function ensureRich(tab: Tab) {
+    const v = tab.view()
+    if (tab !== none && !tab.plain() && v.kind === 'source' && (v.previous || weigh(tab.snapshot()) !== 'beyond')) {
+      try { tab.changeMode() } catch { /* Too heavy or deep for a page. */ }
+    }
+    return tab.view()
   }; function activate(tab: Tab): void | Promise<void> {
     const current = active(), request = ++switchRequest, latest = () => request === switchRequest
     if (tab.closed && tab !== none || current.composing && current !== tab) return
     if (tab.deferred()) return tab.load().then(() => { if (latest() && !tab.deferred()) activate(tab) })
       .catch(e => { const lost = isMissing(e) && !tab.closed; if (lost) discard(tab)
         if (lost || latest() && !tab.closed) fail(e) })
-    finder.close(false); compareRequest++; if (tab !== current) current.whereabouts(); tab.view()
+    const autoClose = tab !== current && current !== none && !current.closed && untracked(tabs).includes(current) &&
+      !!current.path() && inTree(current.path()) && !current.dirty() && !current.conflict() && !current.saving() &&
+      !current.composing && !current.saveTask
+    finder.close(false); compareRequest++; const left = tab !== current ? current.whereabouts() : undefined
+    if (tab.locked()) ensureRich(tab); else tab.view()
     batch(() => { panel.set(null); menuState.set(undefined); comparison.set(undefined); linkPeek.set(undefined)
-      renaming.set(false); active.set(tab) })
+      renaming.set(false); if (autoClose) tabs.update(list => list.filter(item => item !== current)); active.set(tab) })
+    if (autoClose) { if (left) rememberPlace(current.path(), left); current.dispose() }
     // The outline marks the section of the document switched to at once, before its page reports where it is.
     tab.refresh(); tab.select(tab.position); if (tab !== current && toast()?.stay) linger(6000); explain(tab)
     tab.view().ref?.focus(); remember(); if (tab !== current && ready()) invoke(() => checkDisk(tab))
-    used = [tab, ...used.filter(other => other !== tab)]; setTimeout(rest, 0)
+    used = [tab, ...used.filter(other => other !== tab && (!autoClose || other !== current))]; setTimeout(rest, 0)
   } // Says once why a document stands in its source, where a page was to be expected.
   function explain(tab: Tab) { const why = tab.unfit; if (!why || tab !== active()) return; tab.unfit = undefined
     notify(typeof why === 'string' ? t('内容太多，已用源码模式打开', 'Too much for a page: opened in Source Code Mode') :
@@ -502,12 +527,15 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   } async function cycle(by: number) { const list = tabs(), at = list.indexOf(active()); if (!list.length) return
     await activate(list[at < 0 ? by < 0 ? list.length - 1 : 0 : (at + by + list.length) % list.length]); follow() }
   // A file opens in a tab and a folder becomes the one browsed. Neither follows the other on its own.
-  async function open(input: string) { log('open', named(input))
+  async function open(input: string, restore = true) { log('open', named(input))
     const path = normalize(input); if (!input) return; if (byPath(path)) return activate(byPath(path)!)
     try { if (await isFolder(path)) return showFolder(path)
       if (!isOpenable(path)) throw Error(t('请选择 Markdown 或纯文本文件', 'Choose a Markdown or plain text file'))
       const { source, stamp } = await readDocument(path), existing = byPath(path)
-      if (existing) return activate(existing); add(createTab(source, path, stamp)); record(path)
+      if (existing) return activate(existing)
+      const tab = createTab(source, path, stamp)
+      if (restore) { const left = savedPlaces.get(path); if (left) tab.left = left }
+      add(tab); record(path)
     } catch (e) { if (isMissing(e)) forget(path); throw unopened(e, path) }
   } // Files are opened one after another, and those that were not are told of once, after the last.
   async function openAll(list: string[]) { const errors: unknown[] = []
@@ -556,17 +584,18 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         entryShown(basename(at), i < way.length - 1, prefs().showHidden, prefs().showAllFiles) })
   } // The open documents the tree has no row for: drafts, files from elsewhere, and files it leaves out.
   const others = computed(() => tabs().filter(tab => !inTree(tab.path())))
-  // How the other ones stand, by path, and for each folder above them the most pressing of those in it. It is worked
-  // out once for all rows, when a document opens, closes or stands differently, and not as one types.
+  // How the tree's documents stand, by path, and for each folder above them the most pressing of those in it. Only
+  // documents with unsaved edits (2) or external conflicts (3) are recorded; clean open files carry no dot.
   const standings = computed(() => { const all = new Map<string, number>(), root = folder()
-    for (const tab of tabs()) if (inTree(tab.path())) for (let at = tab.path(); at !== root; at = parentPath(at))
-      all.set(at, Math.max(all.get(at) ?? 0, standing(tab)))
+    for (const tab of tabs()) { const level = standing(tab)
+      if (level > 1 && inTree(tab.path())) for (let at = tab.path(); at !== root; at = parentPath(at))
+        all.set(at, Math.max(all.get(at) ?? 0, level)) }
     return all })
   // The tree scrolls to the document in the window when it was reached some other way. No folder opens for it.
   function follow() { const path = active().path(), root = folder(); if (!inTree(path)) return
     for (let at = parentPath(path); at !== root; at = parentPath(at)) if (!expanded().includes(at)) return
     revealed.set(path) }
-  function closeFolder() { rootRequest++; made.clear()
+  function closeFolder() { rootRequest++; made.clear(); savedPlaces.clear(); untracked(folders).clear()
     batch(() => { folder.set(''); folders.set(new Map()); expanded.set([]); chosen.set(null); naming.set(undefined)
       namingProblem.set('') }); remember()
   } // Leaving the folder takes its documents along: those as they are on disk close without a word, and one with
@@ -591,9 +620,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
     remember(); ahead(list, request).catch(() => {}) }
   // The folders just listed are read one level on, so a folder shows its rows the moment it is opened and no
-  // empty row stands there first: at most 48 of them, one after another, and none that is already known.
+  // empty row stands there first: at most 24 of them, one after another, and none that is already known.
   async function ahead(list: Entry[], request: number) { const found = new Map<string, Entry[]>()
-    for (const e of list.filter(e => e.directory && !folders().has(e.path)).slice(0, 48)) {
+    for (const e of list.filter(e => e.directory && !folders().has(e.path)).slice(0, 24)) {
       if (request !== rootRequest) return
       try { found.set(e.path, await listFolder(e.path, 1000, prefs().showHidden, prefs().showAllFiles, madeFolders))
       } catch { /* Gone or closed to us: it is read when it is opened. */ } }
@@ -654,7 +683,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   const reading = () => active().locked(), centering = () => typewriter() && !reading()
   function toggleReading() { const tab = active(); if (tab.composing) return
     if (reading()) return configure({ reading: false })
-    const v = tab.view(); if (v.kind === 'rich') v.doc.rest()
+    const v = ensureRich(tab); if (v.kind === 'rich') v.doc.rest()
     slash.set(undefined); if (panel() === 'link') showPanel(null); finder.replacing.set(false)
     // An open card closes as the mode begins, and what was typed in it still goes in.
     taking = true
@@ -671,7 +700,11 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   } async function showFolder(root: string) { focus.set(false); configure({ showFiles: true })
     if (root) await browse(root, root !== folder())
   } // A source switch keeps the place being read: the view opens where the other one stood.
-  function toggleSource() { finder.close(false); cancelReach(); slash.set(undefined); active().changeMode()
+  // Source Mode and Reading Mode are mutually exclusive: entering Source Mode exits Reading Mode.
+  function toggleSource() { const tab = active(); if (tab === none || tab.composing) return
+    const toSource = tab.view().kind === 'rich' && !tab.plain()
+    finder.close(false); cancelReach(); slash.set(undefined)
+    batch(() => { if (toSource && reading()) configure({ reading: false }); tab.changeMode() })
   }; function changed(tab: Tab, from?: Mode) {
     if (tab.closed || from && from !== tab.view()) return; tab.changed(); if (active() === tab) finder.edited()
     clearTimeout(tab.recoveryTimer)
@@ -782,6 +815,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (choice !== 'primary') return undefined; const picked = isTemplate(value) ? value : current
     if (picked !== current) configure({ exportTemplate: picked }); return picked
   } async function exportFile(format: Format) { const dark = colorScheme() === 'dark'
+    const { exportDocument } = await import('./export')
     const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text), dark,
       near: near(active()), template: pickTemplate })
     if (done) notify(done.text, done.warn)
@@ -807,7 +841,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
             continue }; if (!current() || tab.saving() || list !== tabs() || next.deferred()) return
         }; batch(() => { tabs.set(rest); if (tab === active()) activate(next) }); break
       }; const path = tab.path(); tab.dispose()
-      if (path) closed.update(list => [path, ...list.filter(item => item !== path)].slice(0, 20)); remember()
+      if (path) { savedPlaces.delete(path); closed.update(list => [path, ...list.filter(item => item !== path)].slice(0, 20)) }
+      remember()
       await tab.checkpoint(true) } finally { confirming = false } }
   // Every document but one closes, and that one is shown. One with edits asks, and Cancel leaves the rest open.
   async function closeOthers(tab: Tab) { await activate(tab)
@@ -879,6 +914,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const files = found.filter(file => file.text.trim()).map(({ path, text }) => ({ text,
       name: !target ? tab.title() + path : target.directory ? inside(path) : basename(path) }))
     if (!files.length) return notify(t('没有可复制的 Markdown 内容', 'No Markdown to copy'))
+    const { contextBundle } = await import('./export')
     const bundle = contextBundle(files), tokens = Math.ceil(bundle.length / 3.5).toLocaleString('en-US')
     const cut = 'partial' in found && found.partial ? t('（已达上限，仅含部分文件）', ' (limits reached, partial)') : ''
     await copy(bundle); notify(t(`已复制 AI 上下文：${files.length} 个文件，约 ${tokens} tokens${cut}`,
@@ -1055,6 +1091,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     batch(() => { for (const tab of own) { const next = swap(tab.path())
         owner(tab.mode())?.doc.setPath(next); tab.path.set(next) }
       for (const list of [recent, closed, recentFolders]) list.update(all => all.map(swap)); expanded.update(all => all.map(swap))
+      for (const [key, value] of [...savedPlaces]) if (under(key, from)) { savedPlaces.delete(key); savedPlaces.set(swap(key), value) }
       folders.set(new Map([...folders()].map(([dir, list]) => [swap(dir), under(dir, from) ?
         list.map(e => ({ ...e, path: swap(e.path) })) : dir !== left && dir !== home ? list :
         [...list.filter(e => e.path !== from), ...dir === home ? now : []].sort(inOrder)])))
@@ -1127,6 +1164,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     return v?.kind === 'rich' && editorKey(v.doc.editor) === key })
   Object.assign(pageHooks, { reading, headings: (key: string) => keyed(key)?.index()?.headings ?? [],
     toHeading(key: string, index: number) { const tab = active(); if (tab === keyed(key)) goHeading(tab, index) },
+    holdOutline(key: string, pos: number | null) { keyed(key)?.holdOutline(pos) },
     jump(key: string, pos: number, select = true) {
     const tab = active(), v = tab.mode(); if (v?.kind !== 'rich' || editorKey(v.doc.editor) !== key) return
     if (pos < 0 || pos > contentSize(v.doc.editor)) return; leave(here(false))

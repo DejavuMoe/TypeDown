@@ -9,13 +9,14 @@ import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probe
 import { chrome } from './chrome'
 import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
 import { Paper } from './templates'; import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
-import { stays } from './tray'; import { updates } from './updates'; import { w, type Section } from './workspace'
+import { stays } from './tray'; import { updates, type NotePart } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
-// returns to the document as it was left. Five pages, and no switch that does not earn its place.
+// returns to the document as it was left. Six pages, and no switch that does not earn its place.
 const sections: [Section, IconName, string, string][] = [['general', 'sliders', '通用', 'General'],
   ['appearance', 'palette', '外观', 'Appearance'], ['export', 'externalLink', '导出', 'Export'],
-  ['shortcuts', 'keyboard', '快捷键', 'Shortcuts'], ['about', 'info', '关于', 'About']]
+  ['shortcuts', 'keyboard', '快捷键', 'Shortcuts'], ['updates', 'arrowUp', '更新', 'Updates'],
+  ['about', 'info', '关于', 'About']]
 const hint = 'text-xs leading-[18px] text-muted-foreground'
 // Every control at the right of a line shares one height and one corner, and the segmented controls and steppers
 // one width, so the right edges of the rows stand on one line.
@@ -38,9 +39,30 @@ function Line(p: { label: string; note?: string; first?: boolean; children?: JSX
   <Switch testID={p.id} checked={p.on} onChange={() => p.change()} accessibilityLabel={p.label}
     class="cursor-pointer" trackClass={`h-5 w-9 rounded-full bg-input p-0.5 ${settle} checked:bg-primary`}
     thumbClass={`size-4 rounded-full bg-white shadow-sm ${settle} checked:translate-x-4`} />
-// A shortcut as plain text, with no box: it stands beside a button without a second height of its own.
-const Keys = (p: { keys: string; id?: string }) => <Text testID={p.id} class="text-[11.5px] text-muted-foreground/85"
-  style={{ fontFamily: mono }}>{keymap.label(p.keys)}</Text>
+// Splits a platform shortcut label (`Ctrl+Shift+S` or `⇧⌘S`) into individual keycap tokens.
+export function splitKeyLabel(label: string): string[] {
+  const trimmed = label.trim()
+  if (!trimmed) return []
+  const macMods = /^([⌃⌥⇧⌘]+)(.+)?$/.exec(trimmed)
+  if (macMods) return [...macMods[1], ...(macMods[2] ? [macMods[2]] : [])]
+  if (trimmed.includes('+') && trimmed !== '+') {
+    const endsPlus = trimmed.endsWith('++')
+    const parts = (endsPlus ? trimmed.slice(0, -1) : trimmed).split('+').filter(Boolean)
+    return endsPlus ? [...parts, '+'] : parts
+  }
+  return [trimmed]
+}
+// A shortcut chord rendered as crisp keycap chips on the paper surface.
+const Keys = (p: { keys: string; id?: string }) => {
+  const parts = () => splitKeyLabel(keymap.label(p.keys))
+  return <View testID={p.id} class="flex-row items-center gap-1">
+    <Each of={parts()}>{part => <View class="min-w-[22px] items-center justify-center rounded-[5px] border
+      border-border bg-muted px-1.5 py-0.5">
+      <Text class="text-[11px] font-medium leading-[14px] text-foreground/85" style={{ fontFamily: mono }}>
+        {part()}</Text>
+    </View>}</Each>
+  </View>
+}
 // A number stepped with its two buttons, its unit tucked inside the display.
 function Stepper(p: { id: string; label: string; value: number; min: number; max: number; by: number; unit: string;
   change: (value: number) => void }) {
@@ -112,23 +134,6 @@ function General() { const versions = signal<number>(), path = w.active().path()
         `${mac ? '⌘' : 'Ctrl'}-press a link to open it in the system browser.`)}>
       <Toggle id="open-links" label={t('允许点击打开外部链接', 'Open Links in the Browser')} on={prefs().openLinks}
         change={() => configure({ openLinks: !prefs().openLinks })} />
-    </Line>
-  </Group>, <Group id="updates" title={t('更新', 'Updates')}>
-    <Line first label={t('自动检查更新', 'Check for Updates Automatically')}>
-      <Toggle id="check-updates" label={t('自动检查更新', 'Check for Updates Automatically')} on={prefs().checkUpdates}
-        change={() => configure({ checkUpdates: !prefs().checkUpdates })} />
-    </Line>
-    <If when={prefs().checkUpdates}>
-      <Line label={t('检查频率', 'How Often')}>
-        <View class="w-[264px]"><Segments id="update-every" value={prefs().updateEvery}
-          change={updateEvery => configure({ updateEvery })} options={[['start', t('每次启动', 'At Start')],
-            ['day', t('每天', 'Daily')], ['week', t('每周', 'Weekly')], ['month', t('每月', 'Monthly')]]} /></View>
-      </Line>
-    </If>
-    <Line label={t('更新来源', 'Update Source')} note={t('连不上时改用另一个。', 'The other is used when this one cannot be reached.')}>
-      <View class={column}><Segments id="update-source" value={prefs().updateSource}
-        change={updateSource => configure({ updateSource })}
-        options={[['mirror', t('官网镜像', 'Website')], ['github', 'GitHub']]} /></View>
     </Line>
   </Group>, <Group id="diagnostics" title={t('诊断', 'Diagnostics')}>
     <Line first label={t('记录运行日志', 'Keep a Log')} note={t('只写在这台电脑上，不含文稿内容。',
@@ -238,15 +243,21 @@ const candidates = [...chords.flatMap(m => [...plain, ...named, ...fkeys, 'backs
 export const modifierHint = () => mac ? t('快捷键需包含 ⌘、⌃ 或 ⌥，或使用 F1–F12', 'Use ⌘, ⌃ or ⌥, or a key from F1–F12') :
   t('快捷键需包含 Ctrl 或 Alt，或使用 F1–F12', 'Use Ctrl or Alt, or a key from F1–F12')
 function Shortcuts() {
-  const query = signal(''), note = signal(''), clash = signal<{ id: string; key: string; label: string }>()
+  const query = signal(''), filter = signal('all'), note = signal('')
+  const clash = signal<{ id: string; key: string; label: string }>()
   const name = (row: Command) => t(row[2], row[3]).replace(/…$/, '')
+  const customCount = () => Object.keys(prefs().keymap).length
+  const chips = () => [{ id: 'all', label: t('全部', 'All') }, ...menuGroups(),
+    { id: 'custom', label: t('已自定义', 'Custom') }]
   // By default the page lists the commands that have keys, or whose keys a person is changing: a wall of
-  // "None" rows says nothing. What is typed in the search finds any command, to give it keys of its own.
+  // "None" rows says nothing. Group chips narrow the view; what is typed in the search finds any command.
   const found = (row: Command) => { const q = query().trim().toLowerCase()
-    if (!q) return keysOf(row).length > 0 || row[1] in prefs().keymap || recording() === row[1] ||
-      clash()?.id === row[1]
-    return [row[1], row[2], row[3], ...keysOf(row).flatMap(k => [k, keymap.label(k)])]
-      .some(s => s.toLowerCase().includes(q)) }
+    if (q) return [row[1], row[2], row[3], ...keysOf(row).flatMap(k => [k, keymap.label(k)])]
+      .some(s => s.toLowerCase().includes(q))
+    const active = row[1] in prefs().keymap || recording() === row[1] || clash()?.id === row[1]
+    if (filter() === 'custom') return active
+    if (filter() !== 'all' && row[0] !== filter()) return false
+    return keysOf(row).length > 0 || active }
   function start(id: string) { clash.set(undefined); note.set(''); recording.set(id) }
   function stop() { recording.set(''); note.set('') }
   function capture(id: string, keys: string) { const key = canonical(keys)
@@ -265,14 +276,14 @@ function Shortcuts() {
   })
   const line = (row: Command, first: boolean) => {
     const id = row[1], keys = () => keysOf(row), own = () => id in prefs().keymap
-    return <View testID={'shortcut-row-' + id}>
-      <View class={`min-h-10 flex-row items-center gap-3 py-1.5 ${first ? '' : 'border-t border-border'}`}>
+    return <View testID={'shortcut-row-' + id} class={first ? '' : 'border-t border-border/60'}>
+      <View class={`min-h-[42px] flex-row items-center gap-2.5 px-3 py-1.5 ${glide} hover:bg-accent/45`}>
         <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{name(row)}</Text>
         <If when={recording() === id} else={<View testID={'shortcut-keys-' + id} role="button"
           accessibilityLabel={t(`修改「${name(row)}」的快捷键`, `Change the shortcut of ${name(row)}`)}
           onPress={() => start(id)} class={`min-h-7 cursor-pointer flex-row items-center justify-end
-            gap-2 rounded-[7px] px-1.5 ${glide} hover:bg-accent ${ring}`}>
-          <If when={keys().length} else={<Text class="px-2 text-xs text-muted-foreground">{t('未设置', 'None')}</Text>}>
+            gap-2 rounded-[7px] px-1.5 py-0.5 ${glide} hover:bg-accent ${ring}`}>
+          <If when={keys().length} else={<Text class="px-1.5 text-xs text-muted-foreground">{t('未设置', 'None')}</Text>}>
             <Each of={keys()}>{key => <Keys keys={key()} />}</Each>
           </If>
         </View>}>
@@ -283,16 +294,16 @@ function Shortcuts() {
             <Action id="shortcut-stop" label={t('取消', 'Cancel')} onPress={stop} />
           </View>
         </If>
-        <View class={own() ? '' : 'opacity-0'}>
-          <Tool icon="reset" id={'shortcut-reset-' + id} label={t('恢复默认', 'Restore Default')}
-            onPress={() => { if (own()) resetShortcut(id) }} />
-        </View>
+        <If when={own() && recording() !== id}>
+          <Tool small icon="reset" id={'shortcut-reset-' + id} label={t('恢复默认', 'Restore Default')}
+            onPress={() => resetShortcut(id)} />
+        </If>
       </View>
       <If when={recording() === id && note()}>
-        <Text testID="shortcut-note" role="alert" class="pb-2 text-right text-xs text-warning">{note()}</Text>
+        <Text testID="shortcut-note" role="alert" class="px-3 pb-2 text-right text-xs text-warning">{note()}</Text>
       </If>
       <If when={clash()?.id === id}>
-        <View testID="shortcut-conflict" class="mb-2 flex-row items-center gap-2 rounded-lg bg-warning/10 px-3 py-2">
+        <View testID="shortcut-conflict" class="mx-3 mb-2.5 flex-row items-center gap-2 rounded-lg bg-warning/10 px-3 py-2">
           <Text role="alert" class="flex-1 text-xs leading-[18px] text-foreground">{t(`${keymap.label(clash()!.key)} ` +
             `已被「${clash()!.label}」使用。替换后，它将不再有这个快捷键。`, `${keymap.label(clash()!.key)} belongs to ` +
             `${clash()!.label}, which loses it if you replace.`)}</Text>
@@ -303,7 +314,7 @@ function Shortcuts() {
       </If>
     </View>
   }
-  return [<View class="gap-2">
+  return [<View class="gap-2.5">
     <View class="flex-row items-center gap-2">
       <View class="h-[30px] flex-1 flex-row items-center gap-2 rounded-[7px] border border-border bg-background pl-2.5">
         <Image src={icons.search} class="size-4 tint-muted-foreground" />
@@ -313,60 +324,108 @@ function Shortcuts() {
           class="h-[30px] flex-1 pr-2.5 text-[13px] text-foreground" />
       </View>
       <Action id="shortcuts-reset-all" label={t('恢复默认', 'Restore Defaults')}
-        disabled={!Object.keys(prefs().keymap).length}
+        disabled={!customCount()}
         onPress={() => { stop(); clash.set(undefined); resetShortcut() }} />
     </View>
-    <Text class={hint + ' px-1'}>{t('点按录制 · Esc 取消 · Backspace 清除',
+    <View testID="shortcut-filters" role="tablist" accessibilityLabel={t('快捷键分组', 'Shortcut groups')}
+      class="flex-row flex-wrap items-center gap-1.5">
+      {chips().map(chip => { const on = () => !query().trim() && filter() === chip.id
+        return <View testID={'shortcut-filter-' + chip.id} role="tab" accessibilityLabel={chip.label}
+          accessibilityState={{ selected: on() }} onPress={() => { filter.set(chip.id); if (query()) query.set('') }}
+          class={`h-[26px] cursor-pointer flex-row items-center gap-1 rounded-full border px-2.5 ${glide} ${ring}
+            ${on() ? 'border-foreground bg-foreground' : 'border-border bg-background hover:bg-accent/50'}`}>
+          <Text class={`text-xs ${on() ? 'font-medium text-background' : 'text-muted-foreground'}`}>{chip.label}</Text>
+          <If when={chip.id === 'custom' && customCount() > 0}>
+            <Text class={`text-[11px] tabular-nums ${on() ? 'text-background/80' : 'text-muted-foreground/80'}`}>
+              {String(customCount())}</Text>
+          </If>
+        </View> })}
+    </View>
+    <Text class={hint + ' px-0.5'}>{t('点按录制 · Esc 取消 · Backspace 清除',
       'Click to record · Esc cancels · Backspace clears')}</Text>
   </View>, ...menuGroups().map(group => { const rows = () => commands.filter(row => row[0] === group.id && found(row))
     return <If when={rows().length}>
-      <View testID={'shortcut-group-' + group.id} class="gap-2">
-        <Text class="text-xs font-semibold text-muted-foreground">{group.label}</Text>
-        <View>
+      <View testID={'shortcut-group-' + group.id} class="gap-1.5">
+        <Text class="px-0.5 text-xs font-semibold text-muted-foreground">{group.label}</Text>
+        <View class="overflow-hidden rounded-lg border border-border/75 bg-background">
           <Each of={rows()}>{(row, i) => line(row(), i() === 0)}</Each>
         </View>
       </View>
     </If> }), <If when={!commands.some(found)}>
-    <Text class="px-1 py-6 text-center text-[13px] text-muted-foreground">{t('没有匹配的命令', 'No matching commands')}</Text>
+    <Text class="px-1 py-6 text-center text-[13px] text-muted-foreground">
+      {!query().trim() && filter() === 'custom' ? t('尚未自定义任何快捷键', 'No customized shortcuts yet') :
+        t('没有匹配的命令', 'No matching commands')}</Text>
   </If>]
-} // The project's page, which the About page links to.
+}
+// The project's repository and author site linked from About.
 const REPO = 'https://github.com/DejavuMoe/TypeDown'
-// The way to a newer version: one button, and once a version is found what it brings and how to take it. Taking
-// it later needs no button: the page is left, and the point on Settings stays.
-function Update() { const u = updates, version = () => u.found()?.version ?? ''
+const AUTHOR = 'https://blog.dejavu.moe'
+const noteSpans = (parts: NotePart[]) => parts.map(part =>
+  part.kind === 'code' ? <Text class="rounded bg-muted px-1 text-[12px] text-foreground"
+    style={{ fontFamily: mono }}>{part.text}</Text> :
+  part.kind === 'bold' ? <Text class="font-semibold text-foreground">{part.text}</Text> : part.text)
+// Check for updates, formatted release notes, download progress and installation controls.
+function Update() { const u = updates, info = appInfo(), current = info.version ?? ''
+  const version = () => u.found()?.version ?? ''
   const percent = () => `${Math.round(u.share() * 100)}%` as const
-  return <View testID="update" class="items-center gap-2.5">
-    <If when={u.found()} else={<View class="items-center gap-2">
+  return <View testID="update" class="gap-2.5">
+    <If when={u.found()} else={<View class="flex-row items-center gap-4 rounded-lg border border-border/75
+      bg-background px-4 py-3.5">
+      <View class="flex-1 gap-0.5">
+        <Text class="text-[13px] font-medium tabular-nums text-foreground">
+          {current ? `TypeDown v${current}` : 'TypeDown'}</Text>
+        <If when={u.phase() === 'current'} else={<Text class={hint}>
+          {u.phase() === 'checking' ? t('正在检查新版本…', 'Checking for a newer version…') :
+            t('手动检查或开启下方的自动检查', 'Check manually or enable automatic checks below')}</Text>}>
+          <Text testID="update-current" class={hint}>{t('已是最新版本', 'TypeDown is up to date')}</Text>
+        </If>
+      </View>
       <Action id="update-check" disabled={u.phase() === 'checking'} onPress={() => u.check()}
         label={u.phase() === 'checking' ? t('正在检查…', 'Checking…') : t('检查更新', 'Check for Updates')} />
-      <If when={u.phase() === 'current'}>
-        <Text testID="update-current" class={hint}>{t('已是最新版本', 'TypeDown is up to date')}</Text>
-      </If>
     </View>}>
-      <View class="w-full max-w-[440px] gap-3 border-y border-border py-4">
-        <Text testID="update-version" class="text-[13px] font-medium text-foreground">
-          {t(`新版本 ${version()}`, `Version ${version()}`)}</Text>
-        <If when={u.notes()}>
-          <Text testID="update-notes" class="text-[13px] leading-5 text-muted-foreground">{u.notes()}</Text>
+      <View class="gap-3.5 rounded-lg border border-border/80 bg-background p-4">
+        <View class="gap-0.5">
+          <Text class="text-xs font-medium text-primary">{t('发现新版本', 'Update Available')}</Text>
+          <Text testID="update-version" class="text-[15px] font-semibold tabular-nums text-foreground">
+            {current ? `v${current} → v${version()}` : `v${version()}`}</Text>
+        </View>
+        <If when={u.noteItems().length}>
+          <Scroll testID="update-notes" class="max-h-[180px]" contentClass="gap-2 pr-1">
+            <Each of={u.noteItems()}>{item => item().heading ?
+              <Text class="text-xs font-semibold text-foreground">{noteSpans(item().parts)}</Text> :
+              item().bullet ? <View class="flex-row items-start gap-2">
+                <View class="mt-[7px] size-1.5 shrink-0 rounded-full bg-muted-foreground/65" />
+                <Text class="flex-1 text-[13px] leading-[20px] text-muted-foreground">
+                  {noteSpans(item().parts)}</Text>
+              </View> :
+              <Text class="text-[13px] leading-[20px] text-muted-foreground">{noteSpans(item().parts)}</Text>}
+            </Each>
+          </Scroll>
         </If>
         <If when={u.phase() === 'loading'}>
-          <View class="flex-row items-center gap-3">
-            <View class="h-1 flex-1 overflow-hidden rounded-full bg-border">
-              <View testID="update-progress" class="h-1 rounded-full bg-foreground" style={{ width: percent() }} />
+          <View class="gap-2 pt-0.5">
+            <View class="flex-row items-center justify-between">
+              <Text class={hint}>{t('正在下载更新…', 'Downloading update…')}</Text>
+              <Text class="text-xs tabular-nums text-muted-foreground">{percent()}</Text>
             </View>
-            <Text class="w-9 text-right text-xs tabular-nums text-muted-foreground">{percent()}</Text>
-            <Action compact id="update-cancel" label={t('取消', 'Cancel')} onPress={() => u.cancel()} />
+            <View class="flex-row items-center gap-3">
+              <View testID="update-progress" role="progressbar" accessibilityLabel={t('下载进度', 'Download progress')}
+                class="h-1.5 flex-1 overflow-hidden rounded-full bg-border">
+                <View class={`h-1.5 rounded-full bg-primary ${settle}`} style={{ width: percent() }} />
+              </View>
+              <Action compact id="update-cancel" label={t('取消', 'Cancel')} onPress={() => u.cancel()} />
+            </View>
           </View>
         </If>
         <If when={u.phase() === 'waiting'}>
-          <View class="flex-row items-center gap-3">
+          <View class="flex-row items-center gap-3 pt-0.5">
             <Text testID="update-waiting" class={hint + ' flex-1'}>
               {t('退出 TypeDown 时安装', 'Installs when TypeDown quits')}</Text>
             <Action id="update-restart" primary label={t('现在重启', 'Restart Now')} onPress={() => u.install(true)} />
           </View>
         </If>
         <If when={u.phase() === 'found' || u.phase() === 'checking'}>
-          <View class="flex-row items-center gap-2">
+          <View class="flex-row items-center gap-2 pt-0.5">
             <If when={u.found()?.canInstall} else={<Action id="update-open" primary
               label={t('前往下载页', 'Open the Releases Page')} onPress={() => u.install(true)} />}>
               <Action id="update-now" primary label={t('安装并重启', 'Install and Restart')}
@@ -384,25 +443,54 @@ function Update() { const u = updates, version = () => u.found()?.version ?? ''
     </If>
   </View>
 }
+function UpdatesPage() {
+  return [<Update />, <Group id="updates" title={t('自动更新', 'Automatic Updates')}>
+    <Line first label={t('自动检查更新', 'Check for Updates Automatically')}>
+      <Toggle id="check-updates" label={t('自动检查更新', 'Check for Updates Automatically')} on={prefs().checkUpdates}
+        change={() => configure({ checkUpdates: !prefs().checkUpdates })} />
+    </Line>
+    <If when={prefs().checkUpdates}>
+      <Line label={t('检查频率', 'How Often')}>
+        <View class="w-[264px]"><Segments id="update-every" value={prefs().updateEvery}
+          change={updateEvery => configure({ updateEvery })} options={[['start', t('每次启动', 'At Start')],
+            ['day', t('每天', 'Daily')], ['week', t('每周', 'Weekly')], ['month', t('每月', 'Monthly')]]} /></View>
+      </Line>
+    </If>
+    <Line label={t('更新来源', 'Update Source')} note={t('连不上时改用另一个。', 'The other is used when this one cannot be reached.')}>
+      <View class={column}><Segments id="update-source" value={prefs().updateSource}
+        change={updateSource => configure({ updateSource })}
+        options={[['mirror', t('官网镜像', 'Website')], ['github', 'GitHub']]} /></View>
+    </Line>
+  </Group>]
+}
 function About() { const info = appInfo(), version = info.version ?? '—'
-  return [<View class="items-center gap-2 pb-2 pt-6">
+  const linkClass = `group cursor-pointer rounded px-1 py-0.5 ${glide} hover:bg-accent/60 ${ring}`
+  return [<View class="items-center gap-2 pb-4 pt-8">
     <Image src={mark} accessibilityLabel="TypeDown" class="size-[72px]" />
-    <Text class="text-[22px] font-semibold text-foreground">TypeDown</Text>
-    <Text testID="about-version" class="text-xs tabular-nums text-muted-foreground">
-      {t(`版本 ${version}`, `Version ${version}`) + (info.build ? ` (${info.build})` : '')} · NSH {NSH_VERSION}</Text>
-  </View>, <Update />, <View class="items-center gap-1.5 pt-2">
-    <Text testID="about-credit" class="text-center text-[13px] leading-5 text-muted-foreground">{t(
-      'MIT 开源 · 图标 Lucide · 图表 pele · 运行时 NSH', 'Open source under MIT · Icons Lucide · ' +
-      'Diagrams pele · Runtime NSH')}</Text>
-    <Text class="text-center text-[13px] leading-5 text-muted-foreground">{t(
-      '没有账号、遥测或云同步，文稿只保存在这台电脑上。', 'No account, telemetry or cloud sync. Your documents ' +
-      'stay on this computer.')}</Text>
-    <View testID="about-link" role="link" accessibilityLabel={REPO} onPress={() => w.invoke(() => w.openLink(REPO))}
-      class={`mt-1 h-7 cursor-pointer flex-row items-center gap-1.5 rounded-[7px] px-2.5 ${glide}
-        hover:bg-accent/60 ${ring}`}>
-      <Image src={icons.externalLink} class="size-3.5 tint-muted-foreground" />
-      <Text class="text-[13px] text-foreground" style={{ textDecorationLine: 'underline' }}>{REPO}</Text>
+    <Text class="mt-1 text-[22px] font-semibold text-foreground">TypeDown</Text>
+    <Text testID="about-version" class="text-[13px] tabular-nums text-muted-foreground">
+      {`v${version}` + (info.build ? ` (${info.build})` : '')}</Text>
+  </View>, <View class="items-center gap-3 border-t border-border/60 pt-5">
+    <View class="flex-row items-center justify-center">
+      <Text class="text-[13px] text-muted-foreground">Made with ❤️ by </Text>
+      <View testID="about-author" role="link" accessibilityLabel="Dejavu Moe"
+        onPress={() => w.invoke(() => w.openLink(AUTHOR))} class={linkClass}>
+        <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">Dejavu Moe</Text>
+      </View>
     </View>
+    <View class="flex-row items-center justify-center gap-2">
+      <View testID="about-link" role="link" accessibilityLabel="GitHub"
+        onPress={() => w.invoke(() => w.openLink(REPO))} class={linkClass}>
+        <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">GitHub</Text>
+      </View>
+      <Text class="text-xs text-muted-foreground/60">·</Text>
+      <Text class="text-[13px] text-muted-foreground">{t('MIT 许可', 'MIT License')}</Text>
+      <Text class="text-xs text-muted-foreground/60">·</Text>
+      <Text testID="about-runtime" class="text-[13px] tabular-nums text-muted-foreground">{`NSH ${NSH_VERSION}`}</Text>
+    </View>
+    <Text testID="about-credit" class="text-center text-xs leading-5 text-muted-foreground/85">{t(
+      '图标 Lucide · 图表 pele · 本地优先，没有账号、遥测或云同步',
+      'Icons Lucide · Diagrams pele · Local-first, no account, telemetry or cloud sync')}</Text>
   </View>]
 } const exporterError = (code: ExporterError) => code === 'name' ?
   t('请输入 1–60 个字符的名称', 'Enter a name up to 60 characters') : code === 'extension' ?
@@ -472,42 +560,58 @@ function ExportPage() {
     configure({ exporters: prefs().exporters.filter(item => item.id !== id) })
   }
   const box = 'h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[13px] text-foreground'
-  return [<View testID="export-tools" class="gap-2">
+  return [<View testID="export-tools" class="gap-2.5">
     <View class="flex-row items-center justify-between">
       <Text class="text-xs font-semibold text-muted-foreground">{t('外部工具', 'External Tools')}</Text>
       <Action compact id="export-recheck" disabled={checking()} onPress={() => detect(true)}
         label={checking() ? t('正在检测…', 'Checking…') : t('重新检测', 'Recheck')} />
     </View>
-    <View>
-      {(['pandoc', 'weavon'] as ExternalTool[]).map((id, i) => <Line first={i === 0} label={EXTERNAL_TOOLS[id].label}
-        note={noteOf(id)}>
-        <Text testID={'tool-status-' + id} class={`text-xs ${probes()[id]?.ok ? 'font-medium text-primary' :
-          'text-muted-foreground'}`}>{statusOf(id)}</Text>
-      </Line>)}
+    <View class="flex-row gap-3">
+      {(['pandoc', 'weavon'] as ExternalTool[]).map(id => { const ok = () => !!probes()[id]?.ok
+        return <View testID={'tool-card-' + id} class="flex-1 gap-1.5 rounded-lg border border-border/80 bg-muted/35 px-3.5 py-3">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-[13px] font-semibold text-foreground">{EXTERNAL_TOOLS[id].label}</Text>
+            <View class={`flex-row items-center gap-1.5 rounded-full px-2 py-0.5 ${ok() ? 'bg-primary/12' : 'bg-muted'}`}>
+              <View class={`size-1.5 rounded-full ${ok() ? 'bg-primary' : 'bg-muted-foreground/50'}`} />
+              <Text testID={'tool-status-' + id} class={`text-[11px] ${ok() ? 'font-medium text-primary' :
+                'text-muted-foreground'}`}>{statusOf(id)}</Text>
+            </View>
+          </View>
+          <Text class="text-xs text-muted-foreground line-clamp-1" style={ok() ? { fontFamily: mono } : undefined}>
+            {noteOf(id)}</Text>
+        </View> })}
     </View>
-    <Text class={hint}>{t('仅允许运行本机已安装的 Pandoc 与 Weavon，导出时传入当前文稿的临时 Markdown 快照，不修改原文。',
-      'Runs locally installed Pandoc or Weavon on a temporary Markdown snapshot without modifying your document.')}</Text>
+    <Text class={hint}>{t('仅调用本机已安装的 Pandoc 与 Weavon，传入当前文稿的临时 Markdown 快照，不修改原文。',
+      'Runs locally installed Pandoc or Weavon on a temp Markdown snapshot without modifying your document.')}</Text>
   </View>, <Group id="export-presets" title={t('自定义导出', 'External Exports')}>
     <If when={prefs().exporters.length > 0} else={<Text testID="exporters-empty" class={hint + ' py-3'}>
       {t('尚未添加外部导出。添加后会出现在「≡ → 文件」菜单和命令面板中。',
         'No external exports yet. Added entries appear in the ≡ File menu and Command Palette.')}</Text>}>
-      <Each of={prefs().exporters}>{(item, i) => <View testID={'exporter-row-' + item().id}
-        class={`min-h-[52px] flex-row items-center gap-4 py-3 ${i() === 0 ? '' : 'border-t border-border'}`}>
-        <View class="flex-1 gap-0.5">
-          <Text class="text-[13px] text-foreground line-clamp-1">{item().name}</Text>
-          <Text class="text-xs text-muted-foreground line-clamp-1" style={{ fontFamily: mono }}>
-            {`${item().tool} · .${item().extension} · ${item().args}`}</Text>
-        </View>
-        <View class="flex-row items-center gap-1">
-          <Tool small icon="pencil" id={'exporter-edit-' + item().id} label={t('编辑', 'Edit')}
-            onPress={() => openEdit(item())} />
-          <Tool small icon="trash" id={'exporter-delete-' + item().id} label={t('删除', 'Delete')}
-            onPress={() => removeItem(item().id)} />
-        </View>
-      </View>}</Each>
+      <View class="overflow-hidden rounded-lg border border-border/75 bg-background">
+        <Each of={prefs().exporters}>{(item, i) => <View testID={'exporter-row-' + item().id}
+          class={`min-h-[54px] flex-row items-center gap-3 px-3 py-2.5 ${glide} hover:bg-accent/40
+            ${i() === 0 ? '' : 'border-t border-border/60'}`}>
+          <View class="min-w-[50px] shrink-0 items-center justify-center rounded-[5px] border border-border
+            bg-muted px-2 py-1">
+            <Text class="text-[11px] font-semibold text-foreground/85" style={{ fontFamily: mono }}>
+              {item().extension.toUpperCase()}</Text>
+          </View>
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="text-[13px] font-medium text-foreground line-clamp-1">{item().name}</Text>
+            <Text class="text-xs text-muted-foreground line-clamp-1" style={{ fontFamily: mono }}>
+              {`${EXTERNAL_TOOLS[item().tool].label} · ${item().args}`}</Text>
+          </View>
+          <View class="flex-row items-center gap-1">
+            <Tool small icon="pencil" id={'exporter-edit-' + item().id} label={t('编辑', 'Edit')}
+              onPress={() => openEdit(item())} />
+            <Tool small icon="trash" id={'exporter-delete-' + item().id} label={t('删除', 'Delete')}
+              onPress={() => removeItem(item().id)} />
+          </View>
+        </View>}</Each>
+      </View>
     </If>
     <If when={editing() !== null}>
-      <View testID="exporter-form" class="mt-2 gap-3 border-y border-border py-4">
+      <View testID="exporter-form" class="mt-2.5 gap-3 rounded-lg border border-border/80 bg-background p-4">
         <View class="flex-row items-center gap-3">
           <View class="flex-1 gap-1">
             <Text class="text-xs text-muted-foreground">{t('名称', 'Name')}</Text>
@@ -546,17 +650,17 @@ function ExportPage() {
         </View>
       </View>
     </If>
-    <View testID="exporter-add-bar" class="flex-row flex-wrap gap-2 pt-3">
+    <View testID="exporter-add-bar" class="flex-row flex-wrap items-center gap-2 pt-3">
       {EXTERNAL_PRESETS.map(p => <Action compact id={'exporter-preset-' + p.id}
         disabled={hasPreset(p) || prefs().exporters.length >= 24} onPress={() => addPreset(p)}
-        label={`+ ${EXTERNAL_TOOLS[p.tool].label} · ${p.extension.toUpperCase()}`} />)}
+        label={`${hasPreset(p) ? '✓' : '+'} ${EXTERNAL_TOOLS[p.tool].label} · ${p.extension.toUpperCase()}`} />)}
       <Action compact id="exporter-add" disabled={prefs().exporters.length >= 24}
         label={t('+ 自定义…', '+ Custom…')} onPress={openNew} />
     </View>
   </Group>]
 }
 const pages: Record<Section, () => JSX.Element> = { general: General, appearance: Appearance, export: ExportPage,
-  shortcuts: Shortcuts, about: About }
+  shortcuts: Shortcuts, updates: UpdatesPage, about: About }
 export function Preferences() { const section = () => w.settings() ?? 'general'
   const title = () => { const [, , zh, en] = sections.find(([id]) => id === section())!; return t(zh, en) }
   return <View testID="preferences" class="absolute inset-0 z-30 flex-row bg-background">
@@ -582,8 +686,8 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
           <Image src={icons[icon]} class="size-4 tint-muted-foreground group-selected:tint-foreground" />
           <Text class="flex-1 text-[13px] text-sidebar-foreground group-selected:font-medium
             group-selected:text-foreground">{t(zh, en)}</Text>
-          <If when={id === 'about' && updates.pending()}>
-            <View testID="prefs-about-mark" class="size-1.5 rounded-full bg-primary" />
+          <If when={id === 'updates' && updates.pending()}>
+            <View testID="prefs-updates-mark" class="size-1.5 rounded-full bg-primary" />
           </If>
         </Tab>)}
       </Tabs>

@@ -7,19 +7,19 @@ import { Editor, Input, RichEditor, setNodeAttribute, setSuggestionOpen, setText
 import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Extent, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
-import { moveColumns, shifts, there } from './columns'; import { alive, decorate, holdKeys, typedIn } from './live'
+import { moveColumns, shifts, there } from './columns'; import { alive, contentSize, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, measured, mono, monoFont, prefs, resting,
   rowOf, run, slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
-import { Action, CONTROLS, ChromeBar, bar, Do, Dot, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
+import { Action, CONTROLS, ChromeBar, bar, Do, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
 import { Grow, through } from './grow'; import { LEAVES, SHUTS, lingers, pageTurn } from './motion'
 import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
-import { standing, w, type Mode, type Tab as Doc } from './workspace'
+import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
 // The outline rail at the right is as wide as it was dragged to. A window too small for that leaves the page
@@ -96,8 +96,8 @@ function pageStyles(pane: Size): RichEditorStyles {
         paddingTop: 6, marginTop: 4, marginBottom: 12, ...(dim ? {} : { color: quiet }),
         ...(kami ? { backgroundColor: accent.slice(0, 7) + '0F', paddingTop: 14, paddingBottom: 4, paddingRight: 12,
           borderTopRightRadius: 6, borderBottomRightRadius: 6 } : {}) },
-      // Room above the code for its copy button and below it for its language, so neither covers a line.
-      codeBlock: { ...fixed, paddingTop: 30, paddingBottom: 18, paddingHorizontal: 16, marginTop: 10, marginBottom: 14,
+      // Compact code padding; the copy button reveals on hover in the upper right corner.
+      codeBlock: { ...fixed, paddingTop: 12, paddingBottom: 12, paddingHorizontal: 16, marginTop: 10, marginBottom: 14,
         backgroundColor: soft, borderRadius: 8 },
       horizontalRule: { backgroundColor: rule, height: 1, marginVertical: 16 }, bulletList: { paddingLeft: 24 },
       orderedList: { paddingLeft: 30 }, taskList: { paddingLeft: 26 },
@@ -137,11 +137,30 @@ type Badge = Box & { pos: number; end: number; height: number; label: string; la
 function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => number | undefined,
   refocus: () => void) {
   const paint = createHighlighter(undefined, () => look() === 'kami'), badges = signal<Badge[]>([]), copied = signal(-1)
-  let frame = 0, timer: ReturnType<typeof setTimeout> | undefined, rest: ReturnType<typeof setTimeout> | undefined
+  const hovered = signal(-1), overBadge = signal(-1)
+  let frame = 0, hoverFrame = 0, timer: ReturnType<typeof setTimeout> | undefined, rest: ReturnType<typeof setTimeout> | undefined
   let last: Run[] = [], behind = false, view = { top: 0, height: 900 }, shown: RichDecoration[] = [], gone = false
-  let found: Run[] | undefined
+  let found: Run[] | undefined, pointer: Point | undefined
   const rect = (run: Run) => { if (gone || !alive(editor) || run.pos < 1) return null
     try { return editor.nodeRect(run.pos - 1) as Box | null } catch { return null } }
+  function hit() {
+    if (!pointer || !badges().length || gone || !alive(editor)) {
+      if (hovered() !== -1) hovered.set(-1); return }
+    const top = view.top - 64, bottom = view.top + view.height + 64
+    let next = -1
+    for (const b of badges()) {
+      if (b.y + b.height < top || b.y > bottom) continue
+      try { const r = editor.pageNodeRect(b.pos - 1) as Box | null
+        if (r && pointer.x >= r.x && pointer.x <= r.x + r.width &&
+          pointer.y >= r.y && pointer.y <= r.y + (r.height ?? 0)) { next = b.pos; break }
+      } catch { /* Gone. */ }
+    }
+    if (hovered() !== next) hovered.set(next)
+  }
+  const checkHover = () => { if (gone) return; hoverFrame ||= requestAnimationFrame(() => { hoverFrame = 0; hit() }) }
+  const move = (at: Point) => { pointer = at; checkHover() }
+  const leave = () => { pointer = undefined; cancelAnimationFrame(hoverFrame); hoverFrame = 0
+    if (hovered() !== -1) hovered.set(-1) }
   // Once the text changes, the places the index found are behind it until it is made again. The caret moving
   // changes nothing. The colors already set move with the text meanwhile.
   cleanup(editor.on('update', () => { behind = true }))
@@ -179,17 +198,17 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
     if (list.length !== old.length || list.some((b, i) => b.pos !== old[i].pos || b.x !== old[i].x ||
       b.y !== old[i].y || b.width !== old[i].width || b.height !== old[i].height || b.label !== old[i].label ||
       b.language !== old[i].language)) badges.set(list)
-    color()
+    if (pointer) checkHover(); color()
     if (missing && attempt < RETRY.length && !again)
       again = setTimeout(() => { again = undefined; measure(attempt + 1) }, RETRY[attempt]) }) }
   const scrolled = (top: number, height: number) => { view = { top, height: height || view.height }
-    clearTimeout(rest); if (!gone) rest = setTimeout(color, 120) }
+    if (pointer) checkHover(); clearTimeout(rest); if (!gone) rest = setTimeout(color, 120) }
   // Only an index made anew brings the places up to the text. A theme switched while the text is ahead of its
   // index paints again with what it has once the index catches up, never with places from the older text.
   effect(() => { const all = runs(), list = all?.filter(run => run.code) ?? []; look(); untracked(() => {
     if (all !== found) { found = all; last = list; behind = false }; color(); measure() }) })
-  cleanup(() => { gone = true; cancelAnimationFrame(frame); frame = 0; clearTimeout(timer); clearTimeout(rest)
-    clearTimeout(again) })
+  cleanup(() => { gone = true; cancelAnimationFrame(frame); frame = 0; cancelAnimationFrame(hoverFrame); hoverFrame = 0
+    clearTimeout(timer); clearTimeout(rest); clearTimeout(again) })
   // What is copied is the block's code as it is now, which the badge was measured for.
   async function copy(pos: number) { let code: string | undefined; if (gone || !alive(editor)) return
     try { const at = editor.resolve(pos) as { parent: string; start: number; end: number }
@@ -204,14 +223,16 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
     return badges().find(b => b.pos <= head && head <= b.end) ?? typing() })
   const layer = <If when={!w.focus() || w.reading()}>
     <Each of={badges()}>{(b, i) => <View class="flex-row justify-end pr-1.5"
-      style={{ position: 'absolute', left: b().x, top: b().y + 4, width: b().width, pointerEvents: 'box-none' }}>
-      <View testID={`code-badge-${i()}`} class="h-6 flex-row items-center rounded-lg opacity-45 transition duration-150
-        motion-reduce:transition-none
-        hover:opacity-100 focus-within:opacity-100">
+      style={{ position: 'absolute', left: b().x, top: b().y + 6, width: b().width, pointerEvents: 'box-none' }}>
+      <View testID={`code-badge-${i()}`} onMouseEnter={() => overBadge.set(b().pos)}
+        onMouseLeave={() => { if (overBadge() === b().pos) overBadge.set(-1) }}
+        class={`h-6 flex-row items-center rounded-lg bg-muted/90 transition duration-150
+          motion-reduce:transition-none focus-within:opacity-100 ${hovered() === b().pos || overBadge() === b().pos ||
+          copied() === b().pos ? 'opacity-100' : 'opacity-0'}`}>
         <View testID={`code-copy-${i()}`} role="button" accessibilityLabel={copied() === b().pos ?
           t('已复制', 'Copied') : t('复制代码', 'Copy code')} tooltip={tip(copied() === b().pos ? t('已复制', 'Copied') :
           t('复制代码', 'Copy code'))} onPress={() => w.invoke(() => copy(b().pos))}
-          class={`group h-6 cursor-pointer flex-row items-center gap-1 rounded-lg px-1.5 hover:bg-accent ${ring}`}>
+          class={`group h-6 cursor-pointer flex-row items-center justify-center rounded-lg px-1.5 hover:bg-accent ${ring}`}>
           {/* The copy icon gives way to a check as one fades and shrinks while the other grows in. */}
           <View class="size-3.5">
             <Image src={icons.copy} class={`absolute size-3.5 tint-muted-foreground group-hover:tint-foreground
@@ -225,7 +246,7 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
       </View>
     </View>}</Each>
     <If when={current()}>{b => <LanguagePill badge={b} editor={editor} typing={typing} refocus={refocus} />}</If>
-  </If>; return { layer, measure, scrolled }
+  </If>; return { layer, measure, scrolled, move, leave }
 } // The language of the code block the caret is in, at the block's foot as Typora has it: typed over or picked
 // from the languages that start with what is typed, it goes into the block as one change and colors it anew. A
 // pause commits only a language it knows, so half a name typed leaves the colors alone until Return or leaving.
@@ -345,13 +366,7 @@ function linkAt(editor: Session, page: Point) { if (!alive(editor)) return
     if (typeof href === 'string' && href.trim()) return { href, pos }
   } catch { /* Outside the document. */ }
 }; const hrefAt = (editor: Session, page: Point) => linkAt(editor, page)?.href
-// What the pointer over a link is told: where it goes, as the address, the path or the heading it names.
-function describeLink(href: string) { const url = href.trim()
-  const plain = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
-  if (url.startsWith('#')) return t(`本文标题「${plain(url.slice(1))}」`, `Heading “${plain(url.slice(1))}”`)
-  if (/^[a-z][\w+.-]*:/i.test(url)) return url
-  return plain(url)
-} // While the caret is in a table, a quiet bar rests over its right end: a row, a column, how the column's text
+// While the caret is in a table, a quiet bar rests over its right end: a row, a column, how the column's text
 // lines up, and the table gone. The table has no grips of its own; a right press in a cell opens its menu.
 function useTableBar(editor: Session, refocus: () => void) {
   const box = signal<{ x: number; y: number; width: number } | undefined>(), align = signal('left')
@@ -387,50 +402,6 @@ function useTableBar(editor: Session, refocus: () => void) {
       <Button id="deleteTable" icon="trash" label={t('删除表格', 'Delete Table')} />
     </View>
   </View>}</If>; return { bar, place }
-} // While the caret is in a heading, its level stands in the margin beside its first line, in quiet ink: sizes alone do
-// not tell a third level from a fourth. It lies over the page, so no word moves and nothing of it is copied or saved.
-// It keeps to the margin of the page, also for a heading in a quote or a list, clear of their rule and marker.
-function useLevel(editor: Session, pane: () => Size) {
-  const mark = signal({ level: 0, y: 0, height: 0 }), on = signal(false)
-  function place() { let next: { level: number; y: number; height: number } | undefined
-    if (alive(editor)) try { const found = editor.findParentNode('heading') as { pos: number } | null
-      const node = found && editor.nodeAt(found.pos), line = found && editor.coordsAtPos(found.pos + 1) as Box | null
-      if (node && line) next = { level: Number(node.attrs?.level) || 1, y: line.y, height: line.height ?? 0 }
-    } catch { /* Gone. */ }
-    const old = mark(); on.set(!!next)
-    if (next && (next.level !== old.level || next.y !== old.y || next.height !== old.height)) mark.set(next) }
-  const edge = () => insets(pane().width).paddingLeft, slim = () => edge() < 48
-  const label = <If when={mark().level && !w.focus() && !w.reading()}><View testID="heading-level" accessibilityElementsHidden
-    class={`items-end justify-center transition duration-[130ms] motion-reduce:transition-none ${on() ? 'opacity-100' : 'opacity-0'}`}
-    style={{ position: 'absolute', left: 0, top: mark().y, width: edge() - (slim() ? 5 : 9), height: mark().height,
-      pointerEvents: 'none' }}>
-    <Text class={`text-muted-foreground ${slim() ? 'text-[10px]' : 'text-[11px]'}`} style={{ fontFamily: mono }}>
-      {'H' + mark().level}</Text>
-  </View></If>; return { label, place }
-} // Over a link the pointer is told where it goes and how it is followed, under the link's line.
-function useLinkTip(editor: Session) {
-  const hover = signal<{ href: string; x: number; y: number } | undefined>(); let frame = 0, page: Point | undefined
-  let gone = false; cleanup(() => { gone = true; cancelAnimationFrame(frame) })
-  function move(at: Point) { page = at; if (gone) return; frame ||= requestAnimationFrame(() => { frame = 0
-    const found = !gone && alive(editor) && page && linkAt(editor, page)
-    if (!found) { if (hover()) hover.set(undefined); return }
-    let box: Box | null = null; try { box = editor.coordsAtPos(found.pos) as Box | null } catch { /* Gone. */ }
-    if (!box) return; const old = hover(), y = box.y + (box.height ?? 20) + 4
-    if (old?.href !== found.href || old.y !== y) hover.set({ href: found.href, x: box.x, y }) }) }
-  // One tip, which moves: the view stays while a link is under the pointer and only its place and words change,
-  // so a second link, or the same one on another line, never leaves a tip behind.
-  const at = () => hover() ?? { href: '', x: 0, y: 0 }
-  const tip = <If when={!!hover()}><View testID="link-tip" class="max-w-[440px] flex-row items-center gap-1.5
-    rounded-lg border border-border bg-popover px-2 py-1 shadow-md" style={{ position: 'absolute', left: at().x,
-    top: at().y, pointerEvents: 'none' }}>
-    <Text testID="link-tip-target" class="shrink text-[11px] text-popover-foreground line-clamp-1">
-      {describeLink(at().href)}</Text>
-    <If when={/^(?:https?|mailto):/i.test(at().href.trim()) && !prefs().openLinks}>
-      <Text testID="link-tip-off" class="text-[11px] text-muted-foreground">
-        · {t('已在设置中关闭', 'Disabled in Settings')}</Text>
-    </If>
-  </View></If>
-  return { hover, tip, move, leave: () => { page = undefined; if (hover()) hover.set(undefined) } }
 }
 // How long a caret that only moved, and a selection, rest before the page answers: with the Markdown at the caret, and
 // with the tools of the selection. A button let go says that the selection is done; one still held, that it is not.
@@ -534,7 +505,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       if (gone || !alive(editor) || tab.composing || tab.closed || view !== tab.view() || w.active() !== tab) return
       // The Markdown of the styled text the caret is in shows there, and goes when the caret leaves or the
       // finder marks its matches. It takes room in the line, so nothing comes or goes under a mouse that selects.
-      if (calm && !held) syntax.sync(!f.visible() && !w.reading())
+      if (calm && !held) syntax.sync(!f.visible() && !w.reading() && !typedIn())
       const { head, anchor } = editor.selection; caret.set(head ?? undefined); if (!held) placeOver()
       // A jump from the outline glides to its heading. Centering the caret waits until it has landed.
       if (w.centering() && !parked && !gliding() && !f.visible() && head != null && head === anchor)
@@ -555,13 +526,19 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // Whether the mouse holds the page, as its moves and its release over the page tell it.
   function hold(on: boolean) { if (on) { held = true; if (!rested()) rest(HELD_REST) }
     else if (held) { held = false; inspect(); if (selected() && !rested()) rest(RELEASE_REST) } }
+  const isBlank = () => {
+    if (!alive(editor) || contentSize(editor) !== 2) return false
+    const first = editor.nodeAt(0)
+    return first?.type === 'paragraph' && !first.content?.length
+  }
+  const blank = signal(isBlank())
   // Showing the Markdown at the caret and putting it away again is no edit: the document stays as clean as it was,
   // and only what is counted and listed from it is read again.
   cleanup(editor.on('transaction', value => { const change = value as { origin?: string; docChanged?: boolean }
     quietly = change.origin === QUIET || change.origin === OUTSIDE; if (change.docChanged && !quietly) written = true }))
   cleanup(editor.on('update', () => { calm = true; wrote = Date.now()
     if (written) w.changed(tab, view); else tab.shifted(); written = false
-    inspect(); if (hover()) hover.set(undefined) }))
+    blank.set(isBlank()); inspect() }))
   effect(() => { f.visible(); inspect() })
   effect(() => { if (w.typewriter()) inspect() })
   // Text selected is counted at the window's foot, that of a page that comes back with its selection as well.
@@ -572,12 +549,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const caret = signal<number | undefined>(editor.selection.head ?? undefined), refocus = () => view.ref?.focus()
   const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus)
   const quiet = () => !w.reading() && !f.visible() && !w.panel() && !w.menuState() && !w.settings()
-  const slash = useSlash(tab, view, quiet), table = useTableBar(editor, refocus), links = useLinkTip(editor)
-  const level = useLevel(editor, p.pane), placeOver = () => { table.place(); level.place(); slash.place() }
-  // The layer over the text: the code blocks' buttons, the bar of the table the caret is in, the level of the
-  // heading it is in, the blocks a slash offers, and where the link under the pointer goes.
-  const layer = [code.layer, table.bar, level.label, slash.layer, links.tip]
-  const hover = links.hover
+  const slash = useSlash(tab, view, quiet), table = useTableBar(editor, refocus)
+  const placeOver = () => { table.place(); slash.place() }
+  // The layer over the text: the code blocks' buttons, the bar of the table the caret is in, and the blocks a slash offers.
+  const layer = [code.layer, table.bar, slash.layer]
   // A sidebar opening or closing changes the width of the page without always changing its height: the code
   // blocks' buttons and the table bar are measured again once the text has settled into its new width.
   let settle: ReturnType<typeof setTimeout> | undefined, again = 0
@@ -610,8 +585,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // later corrections do not pull the view back. The view around the editor only observes the wheel.
   return <View class="flex-1" onLayout={relayout} onWheel={() => { place.free(); cancelReach() }} onAuxClick={aside}>
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
-      accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={w.reading() ? '' :
-        t('开始写作，或输入 / 插入块…', 'Start writing, or type / for blocks…')}
+      accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={!w.reading() && blank() ?
+        t('开始写作，或输入 / 插入块…', 'Start writing, or type / for blocks…') : ''}
       class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() && !w.reading() ? 'shallowest' : undefined}
       pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
       onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
@@ -625,7 +600,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         </Rise>
       </If>} onLayout={() => setTimeout(takeKeys, 0)}
       onFocus={() => { w.editing.set(true); keyed.set(true); inspect() }}
-      onBlur={() => { w.editing.set(false); keyed.set(false) }}
+      onBlur={() => { w.editing.set(false); keyed.set(false)
+        setTimeout(() => { if (!gone && alive(editor) && typedIn() && !editor.composing) syntax.sync(false) }, 0) }}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
         parked = false; moved = Date.now(); select(selection); tab.select(selection.head); inspect(); told(selection)
         const went = selection.head !== stood && !quietly && !held && !!view.extent; stood = selection.head
@@ -635,8 +611,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         view.extent = { content, height, top }; place.settle(); scrolled(top, content, height); code.scrolled(top, height)
         // Read where the page is when the frame comes, so a scroll that set it right after it opened counts.
         probe ||= requestAnimationFrame(() => { probe = 0; const at = view.extent ?? { top, content, height }
-          const end = at.top >= at.content - at.height - 2 && at.content > at.height
-          if (!gone && alive(editor) && !tab.closed && view === tab.view()) reading(editor.posAtCoords({ x: 0,
+          const end = at.top >= at.content - at.height - 48 && at.content > at.height
+          if (!gone && alive(editor) && !tab.closed && view === tab.view() && !typedIn()) reading(editor.posAtCoords({ x: 0,
             y: at.top + (end ? at.height * 0.85 : Math.min(120, at.height * 0.3)) })) })
       }} onMouseUp={e => { if (e.button === 'left') hold(false)
         // ⌘-click on the Mac, Ctrl-click elsewhere, follows the link under the pointer, and so does any press on a page
@@ -645,7 +621,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           hrefAt(editor, e.pagePosition) : undefined
         if (href) w.invoke(() => w.openLink(href, e.pagePosition))
       }} onMouseMove={e => { hold(e.pressedButton === 'left')
-        if (!held) links.move(e.pagePosition) }} onMouseLeave={() => links.leave()}
+        if (!held) code.move(e.pagePosition) }} onMouseLeave={() => code.leave()}
       onContextMenu={e => { if (!alive(editor)) return; const pos = editor.posAtPageCoords(e.pagePosition)
         if (pos == null) return
         // A right press in a table's cell puts the caret there and opens the table's menu.
@@ -698,8 +674,10 @@ function Dock() {
     <View style={{ transform: book.transform }}><Do plain mode id="reading" icon="book" on={w.reading()}
       disabled={rests('reading')} /></View>
     <Do plain mode id="source" icon="code" on={!w.vacant() && !w.active().editor()} disabled={rests('source')} />
+    <View class="mx-0.5 h-3.5 w-px bg-border" />
     <Do plain mode id="focus" icon="lamp" on={w.focus()} disabled={rests('focus')} />
     <Do plain mode id="typewriter" icon="signature" on={w.centering()} disabled={rests('typewriter')} />
+    <View class="mx-0.5 h-3.5 w-px bg-border" />
     <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
       mark={updates.pending()} />
   </View>
@@ -738,7 +716,6 @@ function Header() { const doc = () => w.active()
           items-center justify-center gap-2 rounded-lg px-3 ${settle} hover:bg-accent/70 ${ring}`}>
         <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
           {doc().title()}</Text>
-        <If when={standing(doc()) > 1}><Dot level={standing(doc())} id="dirty" /></If>
       </View>}><TitleInput /></If></If>
       {space(() => -lean())}
       <View class="flex-row justify-end" style={{ width: beside() }}>

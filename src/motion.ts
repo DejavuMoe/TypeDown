@@ -22,7 +22,21 @@ export function lingers<T>(now: () => T | undefined, time: number) {
 }
 // A bar that comes down from the upper edge of the page and goes back up to it, turning round where it is when it is
 // asked for again on its way.
-export const LEAVES = 120, SHUTS = 130
+export const LEAVES = 120, SHUTS = 150
+export const MENU_OPEN = { duration: 220, easing: [0.22, 1, 0.36, 1] as [number, number, number, number] } as const
+export const MENU_CLOSE = { duration: 150, easing: 'easeIn' as const } as const
+// A menu enters and leaves on a single composite layer (scale, vertical shift and opacity together), reversing cleanly
+// if interrupted, and jumping at once where the system asks for less motion.
+export function menuMotion(leaving: () => boolean, up: () => boolean = () => false) {
+  const calm = untracked(reduceMotion), progress = new AnimatedValue(calm ? 1 : 0)
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] })
+  const down = progress.interpolate({ inputRange: [0, 1], outputRange: [-6, 0] })
+  const lift = progress.interpolate({ inputRange: [0, 1], outputRange: [6, 0] })
+  effect(() => { const goes = leaving(), still = reduceMotion()
+    untracked(() => { if (still) { progress.set(goes ? 0 : 1); return }
+      progress.timing(goes ? 0 : 1, goes ? MENU_CLOSE : MENU_OPEN) }) })
+  return { progress, style: () => ({ opacity: progress, transform: [{ translateY: up() ? lift : down }, { scale }] }) }
+}
 export function hangs(leaving: () => boolean) {
   const calm = untracked(reduceMotion), ink = new AnimatedValue(calm ? 1 : 0), way = new AnimatedValue(calm ? 0 : -12)
   effect(() => { const goes = leaving(); if (untracked(reduceMotion)) return
@@ -34,5 +48,5 @@ export function hangs(leaving: () => boolean) {
 // `quick`. A mark that goes to another row: `glideTo`. A card that opens out of a button or a line, and goes back.
 const curve = (duration: number, ...bezier: [number, number, number, number]) => ({ type: 'bezier', bezier, duration }) as const
 export const steady = { type: 'spring', ...SPRING } as const
-export const glideTo = curve(200, 0.4, 0, 0.2, 1), opens = curve(180, 0.32, 0.72, 0, 1), closes = curve(130, 0.4, 0, 0.2, 1)
+export const glideTo = curve(200, 0.4, 0, 0.2, 1), opens = curve(220, 0.22, 1, 0.36, 1), closes = curve(150, 0.4, 0, 1, 1)
 export const quick = { type: 'spring', stiffness: 1218, damping: 70, mass: 1 } as const

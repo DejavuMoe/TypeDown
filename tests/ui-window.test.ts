@@ -157,27 +157,46 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.press('id:fontSize-minus')
   await app.press('id:width-window')
   await app.waitUntil(() => app.accessibility('id:width-window')?.selected === true)
-  // Shortcuts: the keys of what has them, one search box and one button of the same height, no wall of "None".
+  // Shortcuts: the keys of what has them, one search box and one button of the same height, group filter chips, no wall of "None".
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
   for (const id of ['save', 'find', 'source', 'palette', 'heading1']) expect(app.shows('id:shortcut-row-' + id)).toBe(true)
   for (const id of ['exportPdf', 'exportPng', 'exportHtml', 'exportText', 'versions', 'compare', 'reload', 'closeFolder',
     'zoomReset']) expect(app.shows('id:shortcut-row-' + id)).toBe(false)
+  expect(app.shows('id:shortcut-reset-bold')).toBe(false)
   expect(app.texts()).not.toContain('未设置')
   const search = box(app, 'shortcut-search'), reset = box(app, 'shortcuts-reset-all')
   expect([reset.height, app.viewStyle('id:shortcuts-reset-all')?.cornerRadii?.[0]]).toEqual([30, 7])
   expect(Math.abs(search.y + search.height / 2 - (reset.y + reset.height / 2))).toBeLessThan(1)
-  // Typing finds any command, including those without keys, to give them keys of their own.
+  // Group filter chips narrow the displayed groups; Custom shows an empty state until a shortcut is changed.
+  for (const id of ['all', 'file', 'edit', 'paragraph', 'format', 'table', 'view', 'custom'])
+    expect(app.shows('id:shortcut-filter-' + id)).toBe(true)
+  await app.press('id:shortcut-filter-file')
+  await app.waitUntil(() => !app.shows('id:shortcut-group-format'))
+  expect([app.shows('id:shortcut-group-file'), app.shows('id:shortcut-row-save')]).toEqual([true, true])
+  await app.press('id:shortcut-filter-custom')
+  await app.waitUntil(() => !app.shows('id:shortcut-group-file'))
+  expect(app.texts()).toContain('尚未自定义任何快捷键')
+  // Typing finds any command across all groups, including those without keys, to give them keys of their own.
   await app.type('id:shortcut-search', '导出')
   await app.waitFor('id:shortcut-row-exportPdf')
   expect(app.texts()).toContain('未设置')
   await app.clear('id:shortcut-search')
-  await app.waitUntil(() => !app.shows('id:shortcut-row-exportPdf'))
-  // About: the icon, the title, the versions, two lines of credit and the project's address.
+  await app.press('id:shortcut-filter-all')
+  await app.waitFor('id:shortcut-row-bold')
+  expect(app.shows('id:shortcut-row-exportPdf')).toBe(false)
+  // About: info-only, with icon, version, author link, one clean link/meta row and a separate quiet credit row.
   await app.press('id:prefs-about')
   await app.waitFor('id:about-link')
   expect(app.texts()).toContain('TypeDown')
-  expect(app.accessibility('id:about-link')?.label).toBe('https://github.com/DejavuMoe/TypeDown')
+  expect(app.texts()).toContain(`v${project.version} (${project.build})`)
+  expect([app.shows('id:update'), app.shows('id:update-check'), app.shows('id:about-author')]).toEqual([false, false, true])
+  expect(app.texts().some(text => text.includes('↗'))).toBe(false)
+  expect(Math.abs(box(app, 'about-link').y - box(app, 'about-runtime').y)).toBeLessThan(4)
+  expect(box(app, 'about-credit').y).toBeGreaterThan(box(app, 'about-link').y + box(app, 'about-link').height - 1)
+  await app.press('id:about-author')
+  await app.waitUntil(() => app.openedUrls().includes('https://blog.dejavu.moe'))
+  expect(app.accessibility('id:about-link')?.label).toBe('GitHub')
   await app.press('id:about-link')
   await app.waitUntil(() => app.openedUrls().includes('https://github.com/DejavuMoe/TypeDown'))
   await app.keyboard.press('escape')
@@ -287,7 +306,7 @@ test('with the last document closed the page offers what opens one, by a press a
   await app.keyboard.press('mod+n')
   await app.waitFor('id:rich')
   await app.keyboard.press('y')
-  await app.waitFor('id:dirty')
+  await app.waitFor('id:doc-dot-0')
   expect([app.shows('id:vacant'), app.count('id:doc-0'), app.accessibility('id:do-source')?.disabled]).toEqual([false, 1, false])
   await app.keyboard.press('mod+w')
   await app.waitFor('id:confirm-discard')
@@ -310,9 +329,7 @@ test('with the last document closed the page offers what opens one, by a press a
   expect(app.accessibility('id:file-周记.md')?.selected).toBe(true)
   await app.press('id:file-山湖.md')
   await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '山湖.md')
-  // Closed one after the other, the last one leaves the tree without a row that is marked, and the page as it was.
-  await app.keyboard.press('mod+w')
-  await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '周记.md')
+  // Switching away from clean in-tree `周记.md` auto-closed it, so closing `山湖.md` leaves the tree unmarked and the page vacant.
   await app.keyboard.press('mod+w')
   await app.waitFor('id:vacant')
   expect(['山湖.md', '周记.md'].map(name => [app.accessibility('id:file-' + name)?.selected, app.shows('id:file-dot-' + name)]))
@@ -455,8 +472,8 @@ test('the window is quiet: the menu above, the title, five tools in a capsule be
   expect(dock.x + dock.width).toBeLessThan(side.x + side.width)
   // A wheel over the page ends a jump that is on its way.
   expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onWheel={() => { place.free(); cancelReach() }}')
-  // Those of the capsule stand side by side with no gap, and find is not among them.
-  expect(boxes.slice(4).map((b, i) => b.x - boxes[i + 3].x)).toEqual([28, 28, 28, 28])
+  // Those of the capsule stand in three groups separated by 5-point hairlines: [reading, source] | [focus, typewriter] | [settings].
+  expect(boxes.slice(4).map((b, i) => b.x - boxes[i + 3].x)).toEqual([28, 33, 28, 33])
   expect(app.shows('id:do-find')).toBe(false)
   // They have one look, the ink alone: no tile under the pointer and none when on.
   expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain("p.plain ? '' : p.on ? 'bg-accent'")
@@ -477,14 +494,21 @@ test('the window is quiet: the menu above, the title, five tools in a capsule be
   for (const id of ['stats', 'word-count', 'do-read', 'do-versions', 'do-palette']) {
     expect(app.shows('id:' + id)).toBe(false)
   }
-  // A mode that is on says so in the capsule: no ground comes behind its icon, and nothing changes its size.
+  // A mode that is on wears a soft primary pill in the capsule without changing its size.
   const ground = app.viewStyle('id:do-typewriter')?.backgroundColor
   await app.press('id:do-typewriter')
   expect(app.accessibility('id:do-typewriter')?.pressed).toBe('true')
-  expect(app.viewStyle('id:do-typewriter')?.backgroundColor).toEqual(ground)
+  const lit = app.viewStyle('id:do-typewriter')?.backgroundColor
+  expect([!!lit && lit !== ground, app.viewStyle('id:do-typewriter')?.cornerRadii?.[0]! >= 14]).toEqual([true, true])
   expect([box(app, 'dock').height, box(app, 'dock').width, box(app, 'status').height]).toEqual([32, dock.width, 16])
   await app.keyboard.press('f9')
   expect(app.accessibility('id:do-typewriter')?.pressed).toBe('false')
+  expect(app.viewStyle('id:do-typewriter')?.backgroundColor).not.toEqual(lit)
+  // Move the pointer off the button so its inactive hover tint clears before checking unhovered ground.
+  await app.hover('id:rich')
+  await app.waitUntil(() => app.viewStyle('id:do-typewriter')?.backgroundColor === ground)
+  expect(app.viewStyle('id:do-typewriter')?.backgroundColor).toEqual(ground)
+  expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain("p.mode ? p.on ? 'bg-primary/14'")
   expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain("p.on ? p.mode ? 'tint-primary' : 'tint-foreground'")
   // The tools work from their corner: the source switch turns the page to Markdown and back.
   await app.press('id:do-source')
@@ -540,7 +564,7 @@ test('folded away, the files leave the menu and their switch at the page’s top
     .toEqual([[was.menu.x, was.menu.y], [was.dock.x, was.dock.y, was.dock.width], was.knob.y])
   expect([dock.x - page.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
   expect(['do-reading', 'do-source', 'do-focus', 'do-typewriter', 'do-settings'].map(id => Math.round(box(app, id).x - dock.x)))
-    .toEqual([3, 31, 59, 87, 115])
+    .toEqual([3, 31, 64, 92, 125])
   // The title stays centered on the page.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
   expect([menu.x - page.x < 96, menu.y < 24]).toEqual([true, true])
@@ -711,10 +735,10 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.type('id:rich', '湖水')
   await app.keyboard.press('mod+,')
   await app.waitFor('id:preferences')
-  // Five pages: General, Appearance, Export (external tools), Shortcuts and About; no essay on writing and privacy.
-  const pages = ['general', 'appearance', 'export', 'shortcuts', 'about']
-  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.label)).toEqual(['通用', '外观', '导出', '快捷键', '关于'])
-  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.selected)).toEqual([true, false, false, false, false])
+  // Six pages: General, Appearance, Export (external tools), Shortcuts, Updates and About.
+  const pages = ['general', 'appearance', 'export', 'shortcuts', 'updates', 'about']
+  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.label)).toEqual(['通用', '外观', '导出', '快捷键', '更新', '关于'])
+  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.selected)).toEqual([true, false, false, false, false, false])
   expect(app.shows('id:prefs-writing')).toBe(false)
   // They cover the whole window, the sidebar too, and the way back is at the top left.
   const whole = box(app, 'shell'), cover = box(app, 'preferences'), back = box(app, 'prefs-back')
@@ -725,14 +749,18 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.keyboard.press('mod+b')
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  expect(app.texts().find(text => text.startsWith('版本'))).toMatch(new RegExp(`^版本 ${project.version.replaceAll('.', '\\.')} \\(${project.build}\\) · NSH \\d+\\.\\d+\\.\\d+$`))
-  expect(app.shows('id:about-link')).toBe(true)
-  expect(app.accessibility('id:about-link')?.label).toBe('https://github.com/DejavuMoe/TypeDown')
+  expect(app.texts()).toContain(`v${project.version} (${project.build})`)
+  expect(app.texts().some(text => /^NSH \d+\.\d+\.\d+$/.test(text))).toBe(true)
+  expect([app.shows('id:about-link'), app.shows('id:about-author'), app.shows('id:update')]).toEqual([true, true, false])
+  expect(app.accessibility('id:about-link')?.label).toBe('GitHub')
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
-  // Keys are named as the platform names them.
+  // Keys are split into platform keycaps, and per-row reset stays hidden until customized.
   const shows = (mac: string, other: string) => app.texts().some(text => text === mac || text === other)
-  expect(shows('⌘B', 'Ctrl+B')).toBe(true)
+  const hasCaps = (macCaps: string[], otherCaps: string[]) =>
+    macCaps.every(c => app.texts().includes(c)) || otherCaps.every(c => app.texts().includes(c))
+  expect(hasCaps(['⌘', 'B'], ['Ctrl', 'B'])).toBe(true)
+  expect(app.shows('id:shortcut-reset-bold')).toBe(false)
   // A press on the keys records new ones. A key without a modifier is refused with a word of why.
   await app.press('id:shortcut-keys-bold')
   await app.waitFor('id:shortcut-recording')
@@ -741,7 +769,21 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.waitFor('id:shortcut-note')
   await app.keyboard.press('mod+shift+j')
   await app.waitFor('id:shortcut-recording', { state: 'gone' })
-  expect(shows('⇧⌘J', 'Ctrl+Shift+J')).toBe(true)
+  expect(hasCaps(['⇧', '⌘', 'J'], ['Ctrl', 'Shift', 'J'])).toBe(true)
+  expect(app.shows('id:shortcut-reset-bold')).toBe(true)
+  // Custom filter chip lists only customized commands.
+  await app.press('id:shortcut-filter-custom')
+  await app.waitUntil(() => !app.shows('id:shortcut-row-save'))
+  expect(app.shows('id:shortcut-row-bold')).toBe(true)
+  await app.press('id:shortcut-reset-bold')
+  await app.waitUntil(() => !app.shows('id:shortcut-row-bold'))
+  expect(app.texts()).toContain('尚未自定义任何快捷键')
+  await app.press('id:shortcut-filter-all')
+  await app.waitFor('id:shortcut-row-save')
+  expect(app.shows('id:shortcut-reset-bold')).toBe(false)
+  await app.press('id:shortcut-keys-bold')
+  await app.keyboard.press('mod+shift+j')
+  await app.waitFor('id:shortcut-recording', { state: 'gone' })
   // A key another command has is taken only once that is confirmed.
   await app.press('id:shortcut-keys-bold')
   await app.keyboard.press('mod+i')
@@ -858,28 +900,34 @@ test('Preferences → Export adds, edits and removes external exporters and expo
   await app.waitFor('id:preferences')
   await app.press('id:prefs-export')
   await app.waitFor('id:export-tools')
-  for (const id of ['tool-status-pandoc', 'tool-status-weavon', 'export-recheck', 'exporters-empty',
-    'exporter-preset-pandoc-docx', 'exporter-add']) expect(app.shows('id:' + id)).toBe(true)
+  for (const id of ['tool-card-pandoc', 'tool-card-weavon', 'tool-status-pandoc', 'tool-status-weavon',
+    'export-recheck', 'exporters-empty', 'exporter-preset-pandoc-docx', 'exporter-add']) expect(app.shows('id:' + id)).toBe(true)
+  // Pandoc and Weavon status cards stand side by side on one row.
+  const pandocCard = box(app, 'tool-card-pandoc'), weavonCard = box(app, 'tool-card-weavon')
+  expect([Math.abs(pandocCard.y - weavonCard.y) < 1, weavonCard.x > pandocCard.x + pandocCard.width]).toEqual([true, true])
 
-  // One press adds a preset and shows it in the list and the ≡ File menu.
+  // One press adds a preset, marks the chip with ✓, and shows it with its format badge in the list and ≡ File menu.
   await app.press('id:exporter-preset-pandoc-docx')
   await app.waitFor('id:exporter-row-pandoc-docx')
   expect(app.shows('id:exporters-empty')).toBe(false)
   expect(app.accessibility('id:exporter-preset-pandoc-docx')?.disabled).toBe(true)
+  expect(app.accessibility('id:exporter-preset-pandoc-docx')?.label).toBe('✓ Pandoc · DOCX')
+  expect(app.texts()).toContain('DOCX')
 
-  // Custom exporter form validates required fields and saves cleanly.
+  // Custom exporter form validates required fields, switches Weavon default args to include markdown+mark, and saves cleanly.
   await app.press('id:exporter-add')
   await app.waitFor('id:exporter-form')
   await app.press('id:exporter-save')
   await app.waitFor('id:exporter-problem')
   await app.type('id:exporter-name', '自定 PDF')
   await app.press('id:exporter-tool-weavon')
+  expect(app.value('id:exporter-args')).toBe('-f markdown+mark {input} -t pdf -o {output}')
   await app.clear('id:exporter-args')
   await app.type('id:exporter-args', '{input}')
   await app.press('id:exporter-save')
   await app.waitFor('id:exporter-problem')
   await app.clear('id:exporter-args')
-  await app.type('id:exporter-args', '{input} -t pdf -o {output}')
+  await app.type('id:exporter-args', '-f markdown+mark {input} -t pdf -o {output}')
   await app.press('id:exporter-save')
   await app.waitFor('id:exporter-form', { state: 'gone' })
   await app.waitFor('id:exporter-row-weavon-pdf')

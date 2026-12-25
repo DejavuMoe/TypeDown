@@ -55,14 +55,14 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     expect([revealed, app.clipboard()]).toEqual([[file], file])
     // An unsaved edit is asked about on a card. Escape leaves everything as it is.
     await app.type('id:rich', 'More ')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:file-dot-note.md')
     await app.keyboard.press('mod+w')
     await app.waitFor('id:confirm')
     expect(app.texts()).toContain('Save changes to “note.md”?')
     expect(['confirm-discard', 'confirm-cancel', 'confirm-primary'].map(id => app.accessibility('id:' + id)?.label)).toEqual(['Don’t Save', 'Cancel', 'Save'])
     await app.keyboard.press('escape')
     await app.waitFor('id:confirm', { state: 'gone' })
-    expect(app.shows('id:dirty')).toBe(true)
+    expect(app.shows('id:file-dot-note.md')).toBe(true)
     // The file goes to the bin after a question that Return answers. Its unsaved words stay, as an untitled draft.
     await fileMenu('trash')
     await app.press('id:menu-trash')
@@ -73,7 +73,7 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await app.keyboard.press('enter')
     await app.waitFor(`text:Moved “note.md” to the ${bin}`)
     expect([trashed, app.shows('id:file-note.md'), app.shows('id:conflict')]).toEqual([[file], false, false])
-    expect([app.accessibility('id:doc-title')?.label, app.shows('id:dirty'), app.texts().includes('More Note')]).toEqual(['Untitled', true, true])
+    expect([app.accessibility('id:doc-title')?.label, app.shows('id:doc-dot-0'), app.texts().includes('More Note')]).toEqual(['Untitled', true, true])
     // The draft is no longer in the folder, so it is listed with the open documents above the tree.
     expect([app.accessibility('id:doc-0')?.label, app.accessibility('id:doc-0')?.description, app.shows('id:doc-1')]).toEqual(['Untitled', 'Not saved', false])
     // Nothing was asked of the system: no dialog, no menu popped up.
@@ -117,7 +117,8 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await app.keyboard.press('mod+/')
     await app.paste('id:source', { text: '# Web\n\n![no](https://example.net/a.png)\n\n$x^2$' })
     await app.keyboard.press('mod+/')
-    await app.waitFor('text:Web')
+    await app.waitFor('id:rich')
+    await app.waitUntil(() => app.texts().some(text => text === 'Web' || text === '# Web'))
     // Nothing but the picture itself is asked of the web, and only to read it.
     expect(app.requests().filter(r => r.method !== 'GET' || r.url !== 'https://example.net/a.png')).toEqual([])
     await app.keyboard.press('mod+/')
@@ -281,11 +282,11 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
         'FileDialog.saveFile': (asked: { directory?: string }) => { starts.push(asked.directory); return out } } } })
     await app.waitFor('id:heading-0')
     expect(app.texts().includes('note.md')).toBe(true)
-    expect(app.shows('id:dirty')).toBe(false)
+    expect(app.shows('id:doc-dot-0')).toBe(false)
     await app.type('id:rich', 'New ')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:doc-dot-0')
     await app.keyboard.press('mod+s')
-    await app.waitUntil(() => !app.shows('id:dirty'))
+    await app.waitUntil(() => !app.shows('id:doc-dot-0'))
     expect(await readFile(file, 'utf8')).toBe('# New Launch\n\ntext')
     await exportHtml(app)
     // The Export sheet offers the four templates first; one press switches, and the choice is kept.
@@ -322,7 +323,7 @@ test('a file named at launch opens, saves in place, exports, and a change on dis
     out = join(root, 'note.html')
     // With an edit of its own the document keeps its text, and the bar offers what to do.
     await app.type('id:rich', 'Own ')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:doc-dot-0')
     await writeFile(file, '# Launch\n\nchanged elsewhere')
     await app.keyboard.press('mod+n')
     await app.press('id:doc-0')

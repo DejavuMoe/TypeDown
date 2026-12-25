@@ -1,4 +1,4 @@
-import { Text, View, effect, platform, signal, type InputRef, type JSX } from 'nsh'
+import { Text, View, cleanup, effect, platform, signal, type InputRef, type JSX } from 'nsh'
 import { Input, Tooltip, type RichNodeJSON as Node, type RichNodeViewProps } from 'nsh/base'
 import { bodyFont, follows, mono, monoFont, prefs, t } from './commands'
 import { keyOf, pageHooks, useLiveSource } from './diagram'
@@ -91,10 +91,11 @@ export function NoteRef(props: RichNodeViewProps): JSX.Element {
   return <View testID="note-ref" role="link" accessibilityLabel={t(`脚注 ${label()}`, `Footnote ${label()}`)}
     onMouseEnter={() => { const found = note(); peek.set(found ? noteContent(found.text).map(n => n.text ?? ' ')
       .join('') || t('（空脚注）', '(empty note)') : t(`没有脚注 [^${label()}] 的内容`, `No note for [^${label()}]`)) }}
-    tooltip={peekCard(peek)} onPress={go} class={`cursor-pointer rounded px-[1px] hover:bg-primary/10
-      ${props.selected ? 'bg-primary/15' : ''}`} style={{ translate: [0, -Math.round(size() * 0.4)] }}>
+    tooltip={peekCard(peek)} onPress={go} class={`min-w-[16px] cursor-pointer items-center justify-center rounded px-1
+      hover:bg-primary/10 ${props.selected ? 'bg-primary/15' : ''}`}
+    style={{ marginBottom: Math.round(size() * 0.35) }}>
     <Text class="font-medium text-primary" style={{ fontSize: Math.round(size() * 0.68),
-      lineHeight: Math.round(size() * 0.8) }}>{label()}</Text>
+      lineHeight: Math.round(size() * 0.85) }}>{label()}</Text>
   </View>
 }
 // A field sets a line at the foot of its height where the page centres it, so a field that opens over text is
@@ -126,6 +127,15 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
   const small = noteSize, lead = () => Math.round(small() * 1.62)
   let input: InputRef | undefined, linked = false
   const shown = () => lit() === `${keyOf(props)}\n${label()}`
+  // Hold the outline on this footnote's section while its editor is open so expanding it never jumps the outline.
+  effect(() => {
+    const key = keyOf(props)
+    if (live.open()) {
+      const pos = alive(props.editor) ? props.getPos() : null
+      if (pos != null) pageHooks.holdOutline?.(key, pos)
+      cleanup(() => { pageHooks.holdOutline?.(key, null) })
+    }
+  })
   function back() { if (!alive(props.editor)) return; const pos = findReference(props.editor.doc, label())
     if (pos != null) pageHooks.jump(keyOf(props), pos + 1, true) }
   function Editing() { live.bindKeys()

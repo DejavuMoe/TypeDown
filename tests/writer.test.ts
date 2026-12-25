@@ -114,7 +114,8 @@ test('a picture is picked, pasted or dropped into assets beside a note of the op
     for (let i = 0; i < 100 && (await stored()).length < 4; i++) await app.wait(20)
     expect(await stored()).toEqual(['Pick-1-2.png', 'Pick-1.png', 'clip.jpg', 'drop-me.png'])
     expect(await readFile(join(root, 'assets', 'drop-me.png'))).toEqual(Buffer.from(png(3)))
-    await app.waitUntil(() => app.shows('id:dirty'))
+    await app.waitFor('id:file-dot-doc.md')
+    expect(app.shows('id:dirty')).toBe(false)
     const text = await source(app) ?? ''
     expect(text.startsWith('![](assets/Pick-1.png)![](assets/Pick-1.png)![](assets/Pick-1-2.png)')).toBe(true)
     expect(text.includes('![](assets/clip.jpg)') && text.includes('![](assets/drop-me.png)')).toBe(true)
@@ -232,7 +233,8 @@ test('documents are copied for an assistant: the selection or the document, a fi
     const app = await launched(root, 'a.md')
     await app.waitFor('id:heading-0')
     await app.type('id:rich', '新')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:doc-dot-0')
+    expect(app.shows('id:dirty')).toBe(false)
     const fence = (text: string) => (text.includes('```') ? '````' : '```')
     const bundle = (...files: [name: string, text: string][]) => '# Context Bundle\n\n' + files.map(([name, text]) =>
       `## File: ${name}\n${fence(text)}markdown\n${text}\n${fence(text)}\n`).join('\n')
@@ -284,7 +286,8 @@ test('a session whose files went away starts clean: no dead document, no warning
     await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'lost.md')
     await app.waitUntil(() => app.texts().includes('Lost'))
     await app.type('id:rich', '没存的 ')
-    await app.waitFor('id:dirty')
+    await app.waitFor('id:doc-dot-2')
+    expect(app.shows('id:dirty')).toBe(false)
     await app.quitRequest()
     expect(app.quit()).toBe(true)
     await unlink(join(root, 'gone.md'))
@@ -294,7 +297,7 @@ test('a session whose files went away starts clean: no dead document, no warning
     const next = await launch({ platform: 'windows', storage: app.storage() })
     await next.waitFor('text:原文件已移动或删除，已为你保留未保存草稿')
     expect([0, 1, 2].map(i => next.accessibility(`id:doc-${i}`)?.label)).toEqual(['未命名', 'kept.md', undefined])
-    expect([next.shows('id:conflict'), next.shows('id:dirty'), raw(next.texts())]).toEqual([false, true, []])
+    expect([next.shows('id:conflict'), next.shows('id:doc-dot-0'), next.shows('id:dirty'), raw(next.texts())]).toEqual([false, true, false, []])
     expect(next.texts().some(text => text.includes('没存的'))).toBe(true)
     // Quick Open offers what is still there: the file that is left, as an open document, and neither of the others.
     await next.keyboard.press('mod+p')

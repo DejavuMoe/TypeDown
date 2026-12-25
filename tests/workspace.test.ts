@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'nsh/test'
 import { Storage, effect } from 'nsh'
 import { insertContentAt, redo, setTextSelection, undo } from 'nsh/base'
 import { configure, loadPreferences, prefs } from '../src/commands'
+import { editorKey, pageHooks } from '../src/diagram'
 import { basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
 import { footprint } from '../src/weight'
 import { AWAKE, SETTLES, createTab, createWorkspace, type Workspace } from '../src/workspace'
@@ -427,6 +428,7 @@ test('pictures are imported beside a note of the open folder and linked from ass
   const tab = w.active(), editor = tab.editor()!
   editor.run(setTextSelection(3))
   await w.image([{ name: 'shot.png', data: png(1) }, { name: 'shot.png', data: png(1) }, { name: 'shot.png', data: png(2) }])
+  w.changed(tab)
   expect(tab.snapshot()).toBe('图：![](assets/shot.png)![](assets/shot.png)![](assets/shot-2.png)')
   expect((await readdir(join(root, 'assets'))).sort()).toEqual(['shot-2.png', 'shot.png'])
   expect(await readFile(join(root, 'assets', 'shot-2.png'))).toEqual(Buffer.from(png(2)))
@@ -1229,19 +1231,20 @@ test('the bin is asked for first, takes a file or a folder, and an unsaved edit 
   for (const [path, text] of [[file, 'Lake'], [note, 'Note'], [inner, 'Inner']]) await writeFile(path, text)
   await w.browse(root, true)
   await w.browse(dir)
-  for (const path of [file, note, inner]) await w.open(path)
-  const tab = w.tabs().find(doc => doc.path() === note)!
+  await w.open(note)
+  const tab = w.active()
   // Cancelling leaves the disk and the tabs as they were.
   const keeping = w.trash({ path: note, directory: false })
   expect(w.confirmDialog()).toEqual({ title: 'Move “月报.md” to the Trash?', primary: 'Move to Trash',
     description: 'The note leaves its folder. It can be restored from the Trash.' })
   await w.answer('cancel')
   await keeping
-  expect([calls, w.tabs().length, await readFile(note, 'utf8')]).toEqual([[], 3, 'Note'])
+  expect([calls, w.tabs().length, await readFile(note, 'utf8')]).toEqual([[], 1, 'Note'])
   // The edit of a binned note is not lost with it: it stays, as an untitled draft that conflicts with nothing.
-  w.activate(tab)
   tab.editor()!.insertContent('Mine ')
   w.changed(tab)
+  await w.open(inner)
+  w.activate(tab)
   w.chosen.set(note)
   const binning = w.trash({ path: note, directory: false })
   expect(w.confirmDialog()!.description).toBe(
@@ -1257,21 +1260,23 @@ test('the bin is asked for first, takes a file or a folder, and an unsaved edit 
   await until(async () => (await listRecoveries()).some(draft => draft.id === tab.id))
   expect((await listRecoveries()).find(draft => draft.id === tab.id)).toMatchObject({ path: '', source: 'Mine Note' })
   // A folder goes with everything in it. The clean tab of a file inside closes, and nothing can reopen it.
+  await w.open(inner)
   const last = w.trash({ path: dir, directory: true })
   expect(w.confirmDialog()).toMatchObject({ title: 'Move “旧稿” to the Trash?',
     description: 'The folder goes with everything in it. It can be restored from the Trash.' })
   await w.answer('primary')
   await last
   expect(calls).toEqual(['trash ' + note, 'trash ' + dir])
-  expect(w.tabs().map(doc => doc.path())).toEqual([file, ''])
-  expect([w.folders().has(dir), w.recent(), await readdir(root)]).toEqual([false, [file], ['山湖.md']])
+  expect(w.tabs().map(doc => doc.path())).toEqual([''])
+  expect([w.folders().has(dir), w.recent(), await readdir(root)]).toEqual([false, [], ['山湖.md']])
   await w.reopen()
-  expect(w.tabs().length).toBe(2)
+  expect(w.tabs().length).toBe(1)
   // The last document that is open goes with its file, and none comes in its place.
   const dropping = w.close(tab)
   await until(() => w.confirmDialog())
   await w.answer('discard')
   await dropping
+  await w.open(file)
   const lone = w.trash({ path: file, directory: false })
   await w.answer('primary')
   await lone
@@ -1429,7 +1434,8 @@ test('a note or folder that is made, renamed or moved changes the rows once, and
   for (const [dir, name] of [['', '乙.md'], ['', '丙.md'], ['夹', '一.md'], ['夹/深', '二.md'], ['别', '三.md']]) {
     await mkdir(join(root, dir), { recursive: true }); await writeFile(join(root, dir, name), '# x') }
   const at = (...parts: string[]) => join(root, ...parts), [deep, inner] = [at('夹', '深'), at('夹', '深', '二.md')]
-  await w.browse(root, true); await w.browse(at('夹')); w.expand([at('夹'), deep]); await w.open(at('丙.md')); await w.open(inner)
+  await w.browse(root, true); await w.browse(at('夹')); w.expand([at('夹'), deep]); await w.open(at('丙.md'))
+  w.active().editor()!.insertContent(' '); w.changed(w.active()); await w.open(inner)
   await until(() => w.folders().has(deep) && w.folders().has(at('别')))
   // Every set of rows that is ever shown, with what stands in the list above it.
   const seen: string[] = []; effect(() => { const now = JSON.stringify([w.others().map(tab => tab.path()),
@@ -1641,8 +1647,9 @@ test('a folder listed again and found as it was keeps its rows, and leaving a fo
   // Leaving the folder: its documents as they are on disk close without a word; one from elsewhere stays.
   await writeFile(other, 'else')
   try {
-    await w.open(file); await w.open(join(sub, 'a.md')); await w.open(other)
-    expect(w.tabs().length).toBe(3)
+    await w.open(other); await w.open(file); await w.open(join(sub, 'a.md'))
+    // Clean in-tree `file` auto-closed on switch; out-of-tree `other` and active `a.md` remain open.
+    expect(w.tabs().length).toBe(2)
     await w.leaveFolder()
     expect([w.folder(), w.tabs().map(tab => tab.path()), w.confirmDialog()]).toEqual(['', [resolve(other)], undefined])
     // One with edits asks first, and the folder stays open while the question is not answered.
@@ -1723,4 +1730,156 @@ test('Go Back crosses documents: to the one a link was followed from, opened aga
   await w.back()
   expect([w.active(), at()]).toEqual(here)
   expect(w.canGo(-1)).toBe(false)
+})
+
+test('#79 clean in-tree tabs auto-close on switch, only dirty/conflict tabs mark standings, and drafts/external tabs stay open', async () => {
+  const sub = join(root, 'sub'), a = join(root, 'a.md'), b = join(sub, 'b.md'), c = join(root, 'c.md')
+  const outside = join(root, '..', `.typedown-workspace-out-${randomUUID()}.md`)
+  await mkdir(sub)
+  for (const [p, text] of [[a, '# A\n\n[B](sub/b.md)\n\nEnd'], [b, '# B\n\nBody'], [c, '# C'], [outside, '# Out']])
+    await writeFile(p, text)
+  try {
+    await w.start()
+    w.showFolder(root); await until(() => w.folder() === root && w.tree().length >= 3)
+    await w.open(a)
+    const tabA = w.active()
+    // Clean open in-tree file has NO standing entry (level 1 is never recorded).
+    expect([w.tabs().map(t => t.path()), w.standings().size]).toEqual([[a], 0])
+    // Switching to another in-tree file auto-closes clean tabA silently and disposes its session.
+    await w.open(b)
+    const tabB = w.active()
+    expect([tabA.closed, w.tabs().map(t => t.path()), w.standings().size]).toEqual([true, [b], 0])
+    // Auto-closed files are not pushed onto the explicit reopen list.
+    await w.reopen()
+    expect(w.active()).toBe(tabB)
+    // Drafts and out-of-tree files stay open when switching away (a non-empty draft is never replaced or auto-closed).
+    w.newTab()
+    const draft = w.active()
+    draft.editor()!.insertContent('notes'); w.changed(draft)
+    expect([tabB.closed, w.tabs().map(t => t.path()), w.others().map(t => t.id)]).toEqual([true, [''], [draft.id]])
+    await w.open(outside)
+    const tabOut = w.active()
+    // Clean out-of-tree file stays open when switching to an in-tree file.
+    await w.open(c)
+    expect([draft.closed, tabOut.closed, w.tabs().map(t => t.path()), w.others().map(t => t.path())])
+      .toEqual([false, false, ['', outside, c], ['', outside]])
+    // Even an untouched clean draft stays open when switching between tabs.
+    w.newTab()
+    const cleanDraft = w.active()
+    await w.activate(tabOut)
+    expect([cleanDraft.closed, w.tabs().includes(cleanDraft)]).toEqual([false, true])
+    await w.close(cleanDraft)
+    await w.open(c)
+    // Dirty, conflict, saving and composing in-tree tabs do NOT auto-close, and dirty/conflict appear in standings.
+    const tabC = w.active()
+    tabC.editor()!.insertContent('edit '); w.changed(tabC)
+    expect([w.standings().get(c)]).toEqual([2])
+    await w.open(b)
+    const tabB2 = w.active()
+    expect([tabC.closed, w.tabs().includes(tabC)]).toEqual([false, true])
+    tabB2.conflict.set(true)
+    expect([w.standings().get(b), w.standings().get(sub)]).toEqual([3, 3])
+    await w.open(a)
+    expect([tabB2.closed, w.tabs().includes(tabB2)]).toEqual([false, true])
+    // Composing tab cannot switch away; saving tab stays open on switch.
+    const tabA2 = w.active()
+    tabA2.saving.set(true)
+    await w.activate(tabOut)
+    expect([tabA2.closed, w.tabs().includes(tabA2)]).toEqual([false, true])
+    tabA2.saving.set(false)
+    await w.activate(tabA2)
+    // Back/Forward history seamlessly reopens auto-closed clean in-tree files.
+    tabA2.editor()!.run(setTextSelection(6))
+    await w.openLink('sub/b.md')
+    expect([tabA2.closed, w.active().path()]).toEqual([true, b])
+    await w.back()
+    expect([w.active().path(), w.active().editor()!.selection.head]).toEqual([a, 6])
+    await w.forward()
+    expect(w.active().path()).toBe(b)
+    // Clean closeFolder clears folders map too.
+    tabC.dirty.set(false); tabB2.conflict.set(false)
+    w.closeFolder()
+    expect(w.folders().size).toBe(0)
+  } finally { await unlink(outside).catch(() => {}) }
+})
+
+test('#87 Reading Mode and Source Mode are mutually exclusive while Focus and Typewriter remain combinable', async () => {
+  const plain = join(root, 'notes.txt')
+  await writeFile(file, '# Heading\n\nBody text\n')
+  await writeFile(plain, 'plain text')
+  await w.start()
+  await w.open(file)
+  const tab = w.active()
+  // Rich -> Source -> Reading switches back to Rich so Reading and Source are never both active.
+  w.toggleSource()
+  expect([tab.view().kind, w.reading()]).toEqual(['source', false])
+  w.toggleReading()
+  expect([tab.view().kind, w.reading(), !!tab.editor()]).toEqual(['rich', true, true])
+  // Turning on Source while in Reading exits Reading Mode.
+  w.toggleSource()
+  expect([tab.view().kind, w.reading(), !!tab.editor()]).toEqual(['source', false, false])
+  // Focus and Typewriter remain combinable with Reading Mode (centering pauses during Reading).
+  w.focus.set(true); w.typewriter.set(true)
+  w.toggleReading()
+  expect([tab.view().kind, w.reading(), w.focus(), w.typewriter(), w.centering()]).toEqual(['rich', true, true, true, false])
+  w.toggleReading()
+  expect([w.reading(), w.focus(), w.typewriter(), w.centering()]).toEqual([false, true, true, true])
+  // Switching back to a tab left in Source Mode after turning Reading Mode on elsewhere switches it to Rich Mode.
+  const other = join(root, 'other.md')
+  await writeFile(other, '# Other\n\nText\n')
+  w.toggleSource()
+  expect(tab.view().kind).toBe('source')
+  await w.open(other)
+  w.toggleReading()
+  expect([w.reading(), w.active().view().kind]).toEqual([true, 'rich'])
+  await w.activate(tab)
+  expect([w.active(), w.reading(), tab.view().kind, !!tab.editor()]).toEqual([tab, true, 'rich', true])
+  w.toggleReading()
+  // Plain text files remain in Source Mode when Reading Mode is toggled on.
+  await w.open(plain)
+  w.toggleReading()
+  expect([w.active().plain(), w.active().view().kind, w.reading()]).toEqual([true, 'source', true])
+  w.toggleReading()
+  // Beyond-heavy Markdown files stay in Source Mode without throwing when Reading Mode is toggled on.
+  const heavy = join(root, 'huge.md')
+  await writeFile(heavy, rows(5200))
+  await w.open(heavy)
+  w.toggleReading()
+  expect([w.active().view().kind, w.reading()]).toEqual(['source', true])
+  w.toggleReading()
+  // Settings supports the new 'updates' section and remembers it across close/reopen.
+  w.showSettings('updates')
+  expect(w.settings()).toBe('updates')
+  w.showSettings(null)
+  w.showSettings()
+  expect(w.settings()).toBe('updates')
+})
+
+test('#85 pageHooks.holdOutline locks outlineRow and suppresses scroll follow until released', async () => {
+  await writeFile(file, '# First\n\nPara 1\n\n# Second\n\nPara 2\n\n[^1]: Note text\n')
+  await w.open(file)
+  const tab = w.active(), editor = tab.editor()!, key = editorKey(editor)
+  const headings = tab.refresh().headings
+  expect(headings.map(h => h.title)).toEqual(['First', 'Second'])
+  tab.jumped = 0
+  // Hold outline at the Second heading's section (e.g. footnote at end of document).
+  const footPos = headings[1].pos + 10
+  pageHooks.holdOutline(key, footPos)
+  expect(tab.outlineRow()).toBe(1)
+  // Scroll follow to the first heading is suppressed while held.
+  tab.follow(headings[0].pos)
+  expect(tab.outlineRow()).toBe(1)
+  // Selection/refresh while held keeps the locked outline row.
+  tab.select(headings[0].pos)
+  expect(tab.outlineRow()).toBe(1)
+  // Explicit jump (e.g. clicking an outline heading) clears the hold immediately and updates outlineRow.
+  w.goHeading(tab, 0)
+  expect(tab.outlineRow()).toBe(0)
+  // Re-holding and releasing restores normal scroll follow.
+  pageHooks.holdOutline(key, footPos)
+  expect(tab.outlineRow()).toBe(1)
+  pageHooks.holdOutline(key, null)
+  tab.jumped = 0
+  tab.follow(headings[0].pos)
+  expect(tab.outlineRow()).toBe(0)
 })

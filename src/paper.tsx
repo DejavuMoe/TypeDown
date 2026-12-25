@@ -59,8 +59,8 @@ export function Confirm() {
   </Dialog>
 } // The menu behind the ≡ button, a table's handle and a row of the files. The main one keeps the group it
 // was last on. The arrows walk its rows, Return chooses, Escape and a press beside it close it. A table's
-// handle starts with how its column lines up, three icons side by side. The menu grows out of the corner that lies at
-// what opened it. From the moment it closes it is only drawn, as it was, for as long as it takes to go back there.
+// handle starts with how its column lines up, three icons side by side. The menu rises smoothly from what opened it
+// and fades back out once closed, letting presses pass through immediately.
 let lastGroup = 'file'
 export function PaperMenu() {
   const state = w.menuState()!, main = state.kind === 'main', groups = menuGroups(), leaving = () => w.menuState() !== state
@@ -132,8 +132,7 @@ export function PaperMenu() {
   <Overlay anchor={state.at} placement="bottom" align="start" offset={main ? 6 : 4} margin={8} closing={leaving()}
     style={through(leaving)} onCancel={close} onPressOutside={close} onPosition={({ placement, bounds }) => {
       up.set(placement === 'top'); if ('x' in state.at) right.set(state.at.x > bounds.origin.x + wide / 2) }}>
-    <Grow id="paper-menu" class={card} back wide={wide} tall={full} rows={rows} from={{ width: 28, height: 28 }}
-      up={up} right={right} leaving={leaving}>
+    <Grow id="paper-menu" class={card} wide={wide} tall={full} rows={rows} up={up} right={right} leaving={leaving}>
       <View focusable ref={node => { box = node }} onLayout={() => { if (!leaving()) box?.focus() }} />
       <If when={sides().length}>
         <View class="border-b border-border p-1.5">

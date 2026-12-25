@@ -112,7 +112,8 @@ const icon = name => readFileSync(drawing(name), 'utf8').trim().replace(/^<svg[^
 // The papers of the application as CSS, and round the window a page a shade off the paper, so its edge is seen.
 const shades = { light: '#F3F1EB', dark: '#101215', kami: '#F1EBDC' }
 // Colors seen through, written out for the browsers without `color-mix`.
-const thin = t => Object.entries({ 'primary-25': t.primary + '40', 'primary-40': t.primary + '66', 'quiet-60': t['muted-foreground'] + '99',
+const thin = t => Object.entries({ 'primary-14': t.primary + '24', 'primary-25': t.primary + '40', 'primary-40': t.primary + '66',
+  'accent-70': t.accent + 'B3', 'quiet-60': t['muted-foreground'] + '99',
   'warning-35': t.warning + '59', 'popover-72': t.popover + 'B8' }).map(([key, color]) => `--${key}: ${color};`).join(' ')
 const papers = Object.entries(palettes).map(([name, tokens]) => `${name === 'light' ? ':root, ' : ''}[data-paper=${name}] { color-scheme: ${
   name === 'dark' ? 'dark' : 'light'}; --page: ${shades[name]}; ${thin(tokens)} ${Object.entries(tokens).map(([key, color]) => `--${key}: ${color};`).join(' ')} }`).join('\n')
@@ -177,7 +178,7 @@ ${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="
 <section class="stage"><div class="hold">
 <div class="says">${say.steps.map(([head, text]) => `<div><h2>${head}</h2><p>${text}</p></div>`).join('')}</div>
 <div class="window" role="group" aria-label="${say.window}">
-<div class="bar" aria-hidden="true"><span>${icon('menu')}</span><span class="name">${say.file}<i></i></span><span>${icon('minus')}${icon('square')}${icon('x')}</span></div>
+<div class="bar" aria-hidden="true"><span>${icon('menu')}</span><span class="name">${say.file}</span><span>${icon('minus')}${icon('square')}${icon('x')}</span></div>
 <div class="side" aria-hidden="true"><div><p>${say.openFiles}${icon('plus')}</p><ul>${[say.file, ...say.fileMore].map((name, i) => `<li${i ? '' : ' class="on"'}><i></i>${icon('file-text')}<span>${name}</span></li>`).join('')}</ul></div></div>
 <div class="paper"><div class="page">
 <div class="sheet" role="textbox" aria-multiline="true" aria-label="${say.window}" spellcheck="false" autocapitalize="off">${say.doc.map(one => { const { kind, html } = line(one); return `<div class="${kind}">${html}</div>` }).join('')}</div>
@@ -187,8 +188,9 @@ ${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="
 <div class="rail" aria-hidden="true"><ul></ul></div>
 <div class="switch">${tool('files', 'sidebar', say.toolFiles)}</div>
 <div class="turn">${tool('outline', 'indent', say.toolOutline)}</div>
-<div class="dock" role="toolbar">${[['read', 'book-open', say.toolRead], ['source', 'code', say.toolSource],
-  ['focus', 'lamp-desk', say.toolFocus], ['roll', 'signature', say.toolRoll], ['paper', 'settings', say.toolPaper]].map(one => tool(...one)).join('')}</div>
+<div class="dock" role="toolbar">${[tool('read', 'book-open', say.toolRead), tool('source', 'code', say.toolSource),
+  '<i class="sep" aria-hidden="true"></i>', tool('focus', 'lamp-desk', say.toolFocus), tool('roll', 'signature', say.toolRoll),
+  '<i class="sep" aria-hidden="true"></i>', tool('paper', 'settings', say.toolPaper)].join('')}</div>
 <div class="papers" hidden>${['light', 'dark', 'kami'].map((name, i) => `<button type="button" data-paper="${name}"><i data-paper="${name}"></i>${say['paper' + [1, 3, 2][i]]}</button>`).join('')}</div>
 <div class="count" data-words="${say.words}" aria-hidden="true"></div>
 </div></div></section>

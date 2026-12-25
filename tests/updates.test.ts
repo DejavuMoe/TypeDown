@@ -1,13 +1,14 @@
 import { expect, test } from 'nsh/test'
+import project from '../nsh.json'
 import { configure, prefs } from '../src/commands'
-import { RELEASES, SITE, createUpdates } from '../src/updates'
+import { RELEASES, SITE, createUpdates, parseReleaseNotes } from '../src/updates'
 import { launch, type App } from './kit'
 
 // A newer TypeDown as NSH's updater reports it. What is signed, fetched and replaced is NSH's, and is tried with a
 // packaged app against a feed on this machine; here the updater is stood in for, as it answers nothing in a run
 // that is no installed app.
-const newer = { version: '9.9.9', notes: '## 9.9.9\n\n- 第一项\n* 第二项\n', url: 'https://example.com/a.zip',
-  canInstall: true, shell: false }
+const newer = { version: '9.9.9', notes: '## 9.9.9\n\n- **第一项**：支持 `.docx` 与 `{input}`\n* 第二项\n',
+  url: 'https://example.com/a.zip', canInstall: true, shell: false }
 type Progress = (p: { received: number; total?: number | null }) => void
 // An updater whose download waits to be let through, and counts what was asked of it.
 function fake(found: typeof newer | null = newer) {
@@ -43,9 +44,22 @@ test('a check asked for says when the app is up to date, and a failed one keeps 
   expect([updates.phase(), updates.found(), calls.check]).toEqual(['current', null, [{ locale: 'zh', channel: 'mirror' }]])
   state.found = newer
   await updates.check()
-  // The notes lose their heading marks and list marks, which the interface writes its own way.
+  // The notes lose their heading marks, list marks, bold markers and backticks, and expose structured items.
   expect([updates.phase(), updates.found()?.version, updates.notes(), updates.pending()])
-    .toEqual(['found', '9.9.9', '9.9.9\n· 第一项\n· 第二项', true])
+    .toEqual(['found', '9.9.9', '9.9.9\n· 第一项：支持 .docx 与 {input}\n· 第二项', true])
+  expect(updates.notes()).not.toContain('`')
+  expect(updates.notes()).not.toContain('**')
+  expect(updates.noteItems()).toEqual([
+    { bullet: false, heading: true, parts: [{ kind: 'text', text: '9.9.9' }] },
+    { bullet: true, heading: false, parts: [
+      { kind: 'bold', text: '第一项' },
+      { kind: 'text', text: '：支持 ' },
+      { kind: 'code', text: '.docx' },
+      { kind: 'text', text: ' 与 ' },
+      { kind: 'code', text: '{input}' },
+    ] },
+    { bullet: true, heading: false, parts: [{ kind: 'text', text: '第二项' }] },
+  ])
   state.offline = true
   await updates.check()
   expect([updates.phase(), updates.found()?.version, updates.problem()])
@@ -177,6 +191,35 @@ test('the check nobody pressed for keeps to the days chosen', async () => {
   configure({ checkUpdates: false, updateEvery: 'week', updateChecked: 0 }, false)
 })
 
+test('release notes parser formats bold leads, inline code and links with zero raw backticks', () => {
+  const items = parseReleaseNotes([
+    '- External export tools: run `weavon` with `-f markdown+mark` for [PDF](https://example.com)',
+    '- 外部导出工具：支持 `.docx` 与 ``{input}``',
+    '- Plain item with stray `backtick removed',
+  ].join('\n'))
+  expect(items).toEqual([
+    { bullet: true, heading: false, parts: [
+      { kind: 'bold', text: 'External export tools' },
+      { kind: 'text', text: ': run ' },
+      { kind: 'code', text: 'weavon' },
+      { kind: 'text', text: ' with ' },
+      { kind: 'code', text: '-f markdown+mark' },
+      { kind: 'text', text: ' for PDF' },
+    ] },
+    { bullet: true, heading: false, parts: [
+      { kind: 'bold', text: '外部导出工具' },
+      { kind: 'text', text: '：支持 ' },
+      { kind: 'code', text: '.docx' },
+      { kind: 'text', text: ' 与 ' },
+      { kind: 'code', text: '{input}' },
+    ] },
+    { bullet: true, heading: false, parts: [
+      { kind: 'text', text: 'Plain item with stray backtick removed' },
+    ] },
+  ])
+  expect(items.every(item => item.parts.every(part => !part.text.includes('`') && !part.text.includes('**')))).toBe(true)
+})
+
 // The pages themselves, with `nsh/updater` stood in for in the app.
 function feed(found: typeof newer | null = newer) {
   const calls = { check: [] as unknown[], download: 0, stage: 0, restart: 0 }
@@ -189,12 +232,12 @@ function feed(found: typeof newer | null = newer) {
 const updating = (modules: object, preferences: object = {}) => launch({ platform: 'windows',
   modules: modules as never, storage: { preferences: JSON.stringify(preferences) } })
 const stored = (app: App) => JSON.parse(app.storage().preferences ?? '{}')
-async function about(app: App) { await app.press('id:do-settings'); await app.press('id:prefs-about')
-  await app.waitFor('id:about-version') }
+async function updatesTab(app: App) { await app.press('id:do-settings'); await app.press('id:prefs-updates')
+  await app.waitFor('id:update') }
 
 test('nothing is asked of the network until Check for Updates is pressed, and an app up to date says so', async () => {
   const { calls, modules } = feed(null), app = await updating(modules)
-  await about(app)
+  await updatesTab(app)
   expect([calls.check.length, app.shows('id:do-settings-mark'), app.shows('id:update-current')])
     .toEqual([0, false, false])
   expect(app.accessibility('id:update-check')?.label).toBe('检查更新')
@@ -202,18 +245,26 @@ test('nothing is asked of the network until Check for Updates is pressed, and an
   await app.waitFor('id:update-current')
   // The notes are asked for in the language of the interface.
   expect(calls.check).toEqual([{ locale: 'zh', channel: 'mirror' }])
-  expect([app.texts().includes('已是最新版本'), app.shows('id:update-version'), app.shows('id:prefs-about-mark')])
+  expect([app.texts().includes('已是最新版本'), app.shows('id:update-version'), app.shows('id:prefs-updates-mark')])
     .toEqual([true, false, false])
+  // About stays info-only, with no updater controls.
+  await app.press('id:prefs-about')
+  await app.waitFor('id:about-version')
+  for (const id of ['update', 'update-check', 'check-updates', 'prefs-about-mark']) expect(app.shows('id:' + id)).toBe(false)
 })
 
-test('a newer version shows what it brings; installed on quit it waits, and a restart takes it at once', async () => {
+test('a newer version shows formatted notes and version progression; installed on quit it waits, and restart takes it', async () => {
   const { calls, modules } = feed(), app = await updating(modules)
-  await about(app)
+  await updatesTab(app)
   await app.press('id:update-check')
   await app.waitFor('id:update-version')
-  expect(app.texts().filter(text => /9\.9\.9|第/.test(text))).toEqual(['新版本 9.9.9', '9.9.9\n· 第一项\n· 第二项'])
+  expect(app.texts()).toContain(`v${project.version} → v9.9.9`)
+  expect(app.shows('id:update-notes')).toBe(true)
+  expect(app.texts().some(text => text.includes('第一项') && text.includes('.docx') && text.includes('{input}'))).toBe(true)
+  expect(app.texts().some(text => text.includes('`') || text.includes('**'))).toBe(false)
   expect(['now', 'later', 'skip', 'open'].map(id => app.shows('id:update-' + id))).toEqual([true, true, true, false])
-  expect([app.shows('id:prefs-about-mark'), app.shows('id:update-check')]).toEqual([true, false])
+  expect([app.shows('id:prefs-updates-mark'), app.shows('id:prefs-about-mark'), app.shows('id:update-check')])
+    .toEqual([true, false, false])
   await app.press('id:update-later')
   await app.waitFor('id:update-waiting')
   expect([calls.download, calls.stage, calls.restart, app.texts().includes('退出 TypeDown 时安装'),
@@ -221,24 +272,25 @@ test('a newer version shows what it brings; installed on quit it waits, and a re
   // The point on Settings stays once the page is left.
   await app.press('id:prefs-back')
   await app.waitFor('id:do-settings-mark')
-  await about(app)
+  await updatesTab(app)
   await app.press('id:update-restart')
   await app.waitUntil(() => calls.restart === 1)
   expect([calls.download, calls.stage]).toEqual([1, 1])
 })
 
-test('a version found at start is a point on Settings, and one skipped is not offered at the next start', async () => {
+test('a version found at start is a point on Settings and Updates, and one skipped is not offered at the next start', async () => {
   const { calls, modules } = feed(), app = await updating(modules, { checkUpdates: true })
   await app.waitFor('id:do-settings-mark')
   expect([calls.check.length, app.shows('id:preferences')]).toEqual([1, false])
-  await about(app)
+  await updatesTab(app)
+  expect(app.shows('id:prefs-updates-mark')).toBe(true)
   await app.press('id:update-skip')
   await app.waitFor('id:update-check')
   await app.waitUntil(() => stored(app).skippedUpdate === '9.9.9')
-  expect([app.shows('id:update-version'), app.shows('id:prefs-about-mark')]).toEqual([false, false])
+  expect([app.shows('id:update-version'), app.shows('id:prefs-updates-mark')]).toEqual([false, false])
   const again = await updating(modules, { checkUpdates: true, skippedUpdate: '9.9.9' })
   await again.waitUntil(() => calls.check.length === 2)
-  await about(again)
+  await updatesTab(again)
   expect(again.shows('id:do-settings-mark')).toBe(false)
   await again.press('id:update-check')
   await again.waitFor('id:update-version')
@@ -246,21 +298,23 @@ test('a version found at start is a point on Settings, and one skipped is not of
 
 test('where only the system replaces the app the releases page is offered, and a check that fails says so', async () => {
   const app = await updating(feed({ ...newer, canInstall: false }).modules)
-  await about(app)
+  await updatesTab(app)
   await app.press('id:update-check')
   await app.waitFor('id:update-open')
   expect(['now', 'later', 'skip'].map(id => app.shows('id:update-' + id))).toEqual([false, false, true])
   const broken = await updating({ 'nsh/updater': { checkForUpdate: () => { throw Error('offline') } } })
-  await about(broken)
+  await updatesTab(broken)
   await broken.press('id:update-check')
   await broken.waitFor('id:update-problem')
   expect([broken.texts().includes('没能读到版本信息，请稍后再试'), broken.accessibility('id:update-check')?.label])
     .toEqual([true, '检查更新'])
 })
 
-test('the check on its own is a switch of its own group, off until turned on, with how often and from where', async () => {
+test('update settings live in the Updates tab (not General), off until turned on, with how often and from where', async () => {
   const { calls, modules } = feed(), app = await updating(modules)
-  await app.press('id:do-settings'); await app.waitFor('id:check-updates')
+  await app.press('id:do-settings'); await app.waitFor('id:autosave')
+  expect(app.shows('id:check-updates')).toBe(false)
+  await app.press('id:prefs-updates'); await app.waitFor('id:check-updates')
   expect([app.accessibility('id:check-updates')?.checked, calls.check.length, app.shows('id:update-every-week')])
     .toEqual(['false', 0, false])
   await app.press('id:check-updates')
@@ -275,4 +329,27 @@ test('the check on its own is a switch of its own group, off until turned on, wi
   expect(stored(app).updateEvery).toBe('day')
   await app.press('id:check-updates')
   await app.waitFor('id:update-every-week', { state: 'gone' })
+})
+
+test('downloading an update shows the progress bar, status label and cancel button in Updates', async () => {
+  let finish = () => {}
+  const modules = { 'nsh/updater': {
+    checkForUpdate: () => newer,
+    downloadUpdate: () => new Promise<void>(done => { finish = done }),
+    installOnQuit: () => {}, installAndRestart: () => {} } }
+  const app = await updating(modules)
+  try {
+    await updatesTab(app)
+    await app.press('id:update-check')
+    await app.waitFor('id:update-later')
+    await app.press('id:update-later')
+    await app.waitFor('id:update-progress')
+    expect([app.shows('id:update-cancel'), app.texts().includes('正在下载更新…'), app.texts().includes('0%')])
+      .toEqual([true, true, true])
+    finish()
+    await app.waitFor('id:update-waiting')
+    expect(app.shows('id:update-progress')).toBe(false)
+  } finally {
+    finish()
+  }
 })

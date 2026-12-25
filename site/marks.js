@@ -12,7 +12,7 @@ export function runs(text, caret = -1, from = 0) { let html = '', at = 0
   return html + escape(text.slice(at)) }
 // A line: what it is, and its text with the mark that makes it so.
 export function line(text, caret = -1) {
-  const m = /^(#{1,3} |> |- \[[ x]\] |[-*] )/.exec(text)
+  const m = /^(#{1,6} |> |- \[[ x]\] |[-*] )/.exec(text)
   const kind = !m ? 'p' : m[1][0] === '#' ? 'h' + (m[1].length - 1) : m[1][0] === '>' ? 'quote' : m[1].includes('[x') ? 'task done' :
     m[1].includes('[') ? 'task' : 'item'
   return { kind, html: (m ? `<span class="m">${escape(m[1])}</span>` : '') + runs(text.slice(m?.[1].length ?? 0), caret, m?.[1].length ?? 0) || '<br>' }

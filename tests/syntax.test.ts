@@ -1,5 +1,6 @@
 import { command, insertText, redo, setTextSelection, undo } from "nsh/base";
 import { expect, test } from "nsh/test";
+import { buildIndex } from "../src/analysis";
 import { createDocument } from "../src/markdown";
 import { QUIET } from "../src/syntax";
 
@@ -35,7 +36,6 @@ const styles: [string, string, string, string][] = [
   ["bold beside italic", "a **one***two* z\n", "one", "a **one***two* z"],
   ["Chinese", "中 **粗体** 文\n", "粗", "中 **粗体** 文"],
   ["emoji", "a **b😀d** z\n", "b", "a **b😀d** z"],
-  ["a heading", "# Title **bold** z\n", "bold", "Title **bold** z"],
 ];
 
 for (const [name, source, word, literal] of styles) {
@@ -265,4 +265,180 @@ test("a pair of HTML tags shows itself around its text at the caret, and what is
   caret(doc, at(doc, "z"));
   expect([shown(doc), markers(doc), doc.snapshot()]).toEqual(["a CXtrl 名 z", "",
     'a <kbd>CXtrl</kbd> <abbr title="T">**名**</abbr> z\n']);
+  doc.dispose();
+});
+
+test("entering a heading reveals its # markers for levels 1..6, keeps outline clean, and leaves no history", () => {
+  for (let level = 1; level <= 6; level++) {
+    const hashes = "#".repeat(level);
+    const source = `${hashes} Title ${level}\n\nbody\n`;
+    const doc = createDocument(source), e = doc.editor;
+    caret(doc, 1);
+    expect(shown(doc, 0)).toBe(`${hashes} Title ${level}`);
+    expect(markers(doc, 0)).toBe(`${hashes} `);
+    expect(doc.syntax.shown()).toBe(true);
+    // Caret stays at the start of the heading text (right after `# `).
+    expect(e.selection.head).toBe(1 + level + 1);
+    // Snapshot and outline titles strip the revealed `# ` marker.
+    expect(doc.snapshot()).toBe(source);
+    expect(buildIndex(e).headings.map(h => h.title)).toEqual([`Title ${level}`]);
+    expect(e.undoDepth).toBe(0);
+    // Leaving the heading collapses `# ` cleanly with no history.
+    caret(doc, at(doc, "body", 1));
+    expect(shown(doc, 0)).toBe(`Title ${level}`);
+    expect(markers(doc, 0)).toBe("");
+    expect(doc.syntax.shown()).toBe(false);
+    expect(doc.snapshot()).toBe(source);
+    expect([e.undoDepth, e.redoDepth]).toEqual([0, 0]);
+    doc.dispose();
+  }
+});
+
+test("a heading with inline marks reveals both # markers and inline delimiters cleanly", () => {
+  for (const source of ["# Title **bold** z\n\nbody\n", "## **Bold** title\n\nbody\n"]) {
+    const doc = createDocument(source), e = doc.editor;
+    const plain = shown(doc, 0), prefix = source.startsWith("##") ? "## " : "# ";
+    const word = source.startsWith("##") ? "Bold" : "bold";
+    caret(doc, at(doc, word) + 1);
+    expect(shown(doc, 0)).toBe(source.split("\n")[0]);
+    expect(doc.syntax.shown()).toBe(true);
+    expect(doc.snapshot()).toBe(source);
+    expect(buildIndex(e).headings.map(h => h.title)).toEqual([plain]);
+    expect(e.undoDepth).toBe(0);
+    // Moving to plain text inside the same heading collapses only the inline delimiters, keeping `# `.
+    const rest = source.startsWith("##") ? "title" : "Title";
+    caret(doc, at(doc, rest) + 1);
+    expect(shown(doc, 0)).toBe(prefix + plain);
+    expect(markers(doc, 0)).toBe(prefix);
+    expect(doc.syntax.shown()).toBe(true);
+    expect(doc.snapshot()).toBe(source);
+    // Leaving the heading puts `# ` away too.
+    caret(doc, at(doc, "body", 1));
+    expect(shown(doc, 0)).toBe(plain);
+    expect(markers(doc, 0)).toBe("");
+    expect(doc.syntax.shown()).toBe(false);
+    expect(doc.snapshot()).toBe(source);
+    expect([e.undoDepth, e.redoDepth]).toEqual([0, 0]);
+    doc.dispose();
+  }
+});
+
+test("adding or deleting # in an open heading updates its level on leave or settle as an undoable change", () => {
+  const doc = createDocument("# Title\n\nbody\n"), e = doc.editor;
+  caret(doc, 1);
+  expect(shown(doc, 0)).toBe("# Title");
+  // Add two `#` at the start -> H3.
+  e.run(setTextSelection(1));
+  doc.syntax.sync();
+  e.run(insertText("##"));
+  doc.syntax.sync();
+  expect(shown(doc, 0)).toBe("### Title");
+  // Even while still in the heading, snapshot reflects the edited level.
+  expect(doc.snapshot()).toBe("### Title\n\nbody\n");
+  caret(doc, at(doc, "body", 1));
+  expect((e.doc.content![0] as any)).toMatchObject({ type: "heading", attrs: { level: 3 } });
+  expect(shown(doc, 0)).toBe("Title");
+  expect(doc.snapshot()).toBe("### Title\n\nbody\n");
+  expect(e.undoDepth).toBeGreaterThan(0);
+  // Undo restores level 1.
+  while (e.undoDepth > 0) { e.run(undo()); doc.syntax.sync(); }
+  expect(doc.snapshot()).toBe("# Title\n\nbody\n");
+  // Redo brings level 3 back.
+  while (e.redoDepth > 0) { e.run(redo()); doc.syntax.sync(); }
+  expect(doc.snapshot()).toBe("### Title\n\nbody\n");
+  // Deleting one `#` drops level from 3 to 2 on settle.
+  caret(doc, 1);
+  expect(shown(doc, 0)).toBe("### Title");
+  e.dispatch({ steps: [{ stepType: "replace", from: 1, to: 2 }] } as never);
+  doc.syntax.sync();
+  expect(shown(doc, 0)).toBe("## Title");
+  doc.syntax.settle();
+  expect((e.doc.content![0] as any)).toMatchObject({ type: "heading", attrs: { level: 2 } });
+  expect(doc.snapshot()).toBe("## Title\n\nbody\n");
+  doc.dispose();
+});
+
+test("deleting all # or the space in an open heading converts it to a paragraph as an undoable change", () => {
+  // 1. Delete all `## ` (both `#` and space) -> paragraph `Title`.
+  const a = createDocument("## Title\n\nbody\n");
+  caret(a, 1);
+  expect(shown(a, 0)).toBe("## Title");
+  a.editor.dispatch({ steps: [{ stepType: "replace", from: 1, to: 4 }] } as never);
+  a.syntax.sync();
+  caret(a, at(a, "body", 1));
+  expect(a.editor.doc.content![0].type).toBe("paragraph");
+  expect(shown(a, 0)).toBe("Title");
+  expect(a.snapshot()).toBe("Title\n\nbody\n");
+  // Undo brings the heading back.
+  while (a.editor.undoDepth > 0) { a.editor.run(undo()); a.syntax.sync(); }
+  expect(a.snapshot()).toBe("## Title\n\nbody\n");
+  a.dispose();
+
+  // 2. Delete only `##` leaving the marker space -> paragraph `Title` (no stray leading space).
+  const b = createDocument("## Title\n\nbody\n");
+  caret(b, 1);
+  b.editor.dispatch({ steps: [{ stepType: "replace", from: 1, to: 3 }] } as never);
+  b.syntax.sync();
+  caret(b, at(b, "body", 1));
+  expect(b.editor.doc.content![0].type).toBe("paragraph");
+  expect(shown(b, 0)).toBe("Title");
+  expect(b.snapshot()).toBe("Title\n\nbody\n");
+  b.dispose();
+
+  // 3. Delete the space leaving `##Title` -> paragraph keeping visible text.
+  const c = createDocument("## Title\n\nbody\n");
+  caret(c, 1);
+  c.editor.dispatch({ steps: [{ stepType: "replace", from: 3, to: 4 }] } as never);
+  c.syntax.sync();
+  caret(c, at(c, "body", 1));
+  expect(c.editor.doc.content![0].type).toBe("paragraph");
+  expect(shown(c, 0)).toBe("##Title");
+  expect(markers(c, 0)).toBe("");
+  c.dispose();
+
+  // 4. Adding a 7th `#` turns level 6 into a paragraph.
+  const d = createDocument("###### Title\n\nbody\n");
+  caret(d, 1);
+  d.editor.run(setTextSelection(1));
+  d.syntax.sync();
+  d.editor.run(insertText("#"));
+  d.syntax.sync();
+  caret(d, at(d, "body", 1));
+  expect(d.editor.doc.content![0].type).toBe("paragraph");
+  expect(shown(d, 0)).toBe("####### Title");
+  d.dispose();
+});
+
+test("heading # markers work with quotes, #tag titles, bare(), sync(false), and origins", async () => {
+  // Heading inside blockquote
+  const q = createDocument("> ## Quoted\n\nbody\n");
+  q.editor.run(setTextSelection(2));
+  q.syntax.sync();
+  const qNode = () => (q.editor.doc.content![0].content![0] as any);
+  expect(qNode().content.map((n: any) => n.text).join("")).toBe("## Quoted");
+  q.editor.run(setTextSelection(2));
+  q.syntax.sync();
+  q.editor.run(insertText("#"));
+  q.syntax.sync();
+  q.syntax.settle();
+  expect(qNode()).toMatchObject({ type: "heading", attrs: { level: 3 } });
+  expect(q.snapshot()).toBe("> ### Quoted\n\nbody\n");
+  q.dispose();
+
+  // Heading whose title begins with `#tag`, bare() offset, sync(false), and transaction origins
+  const doc = createDocument("# #tag\n\nbody\n"), e = doc.editor, seen: string[] = [];
+  e.on("transaction", value => { const change = value as { origin?: string; docChanged?: boolean };
+    if (change.docChanged) seen.push(change.origin ?? ""); });
+  caret(doc, 1);
+  expect(shown(doc, 0)).toBe("# #tag");
+  // bare() removes the 2-char `# ` marker from positions after it.
+  expect(doc.syntax.bare(3)).toBe(1);
+  expect(doc.syntax.bare(7)).toBe(5);
+  doc.syntax.sync(false);
+  expect(shown(doc, 0)).toBe("#tag");
+  expect(doc.syntax.shown()).toBe(false);
+  await new Promise(done => setTimeout(done, 20));
+  expect(seen).toEqual([QUIET, QUIET]);
+  expect(doc.snapshot()).toBe("# #tag\n\nbody\n");
+  doc.dispose();
 });

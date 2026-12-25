@@ -90,16 +90,16 @@ export const tip = (text: string, keys?: string) => <Tooltip class="rounded-lg b
 export const glide = 'transition duration-[130ms] motion-reduce:transition-none'
 export const settle = 'transition duration-150 motion-reduce:transition-none'
 // `plain` is for the window's tools: one look, the ink alone. On is the text's ink, off the quiet one, and no
-// tile comes under the pointer. A `mode` of the page that is on wears the accent.
+// tile comes under the pointer. A `mode` of the page wears a soft primary pill when on and a round hover tint when off.
 export function Tool(p: { icon: IconName; label: string; id?: string; keys?: string; on?: boolean; class?: string
   text?: string; plain?: boolean; mode?: boolean; small?: boolean; mark?: boolean; view?: (node: ViewRef) => void
   disabled?: boolean; onPress: () => void }) {
   return <View testID={p.id} ref={p.view} disabled={p.disabled} role="button" accessibilityLabel={p.label} tooltip={tip(p.label, p.keys)}
     accessibilityState={p.on == null ? undefined : { pressed: p.on }} onPress={() => p.onPress()}
     class={`group cursor-pointer flex-row items-center justify-center gap-1.5
-      rounded-lg ${glide} active:scale-[0.95] disabled:opacity-40 ${ring}
+      ${p.mode ? 'rounded-full' : 'rounded-lg'} ${glide} active:scale-[0.95] disabled:opacity-40 ${ring}
       ${p.small ? 'size-6' : p.text ? 'h-7 px-2' : 'h-7 w-7'}
-      ${p.plain ? '' : p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
+      ${p.mode ? p.on ? 'bg-primary/14' : 'hover:bg-accent/70' : p.plain ? '' : p.on ? 'bg-accent' : 'hover:bg-accent'}`}>
     <Image src={icons[p.icon]} class={`${p.small ? 'size-3.5' : 'size-4'} transition duration-[160ms]
       motion-reduce:transition-none
       ${p.class ?? ''} ${p.on ? p.mode ? 'tint-primary' : 'tint-foreground' :
@@ -246,11 +246,10 @@ export function Outline() {
     </View>
   </If>
   </View>
-} // One dot says how an open document stands: blue with nothing to be done, amber with edits that are not saved, red when
-// another program changed or removed its file. The most pressing one counts, and there is never a second dot.
-const TONES = ['', 'bg-primary', 'bg-warning', 'bg-destructive']
-const told = (level: number, inside = false) => [undefined,
-  inside ? t('里面有打开的文稿', 'Open documents inside') : t('已打开', 'Open'),
+} // One dot marks a document that needs attention: amber with edits that are not saved, red when another program
+// changed or removed its file. Clean open documents carry no dot. The most pressing one counts, never a second dot.
+const TONES = ['', '', 'bg-warning', 'bg-destructive']
+const told = (level: number, inside = false) => [undefined, undefined,
   inside ? t('里面有未保存的文稿', 'Unsaved documents inside') : t('未保存', 'Not saved'),
   inside ? t('里面有被其他程序更改的文稿', 'Documents changed by another program inside') :
     t('文件已被其他程序更改', 'Changed by another program')][level]
@@ -293,14 +292,17 @@ function Documents(p: { below: () => ViewRef | undefined }) {
         <Fill id="open-docs-fill" at={() => shown().indexOf(w.active())} rows={() => shown().length} pitch={32} top={0}
           class="h-[30px]" /></View>
       <Each of={shown()}>{(doc, i) => { const live = () => doc() === w.active()
+        const level = () => { const s = standing(doc()); return s > 1 ? s : 0 }
         return <View testID={`doc-${i()}`} role="button" accessibilityLabel={doc().title()}
-          accessibilityState={{ selected: live() }} accessibilityDescription={told(standing(doc()))}
+          accessibilityState={{ selected: live() }} accessibilityDescription={told(level())}
           onPress={() => w.activate(doc())} onContextMenu={e => menu(doc(), e.pagePosition)}
           tooltip={doc().path() ? tip(doc().path()) : undefined}
           class={`group relative h-[30px] cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-1.5 pr-0.5
             ${live() ? '' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
-          {/* A draft has no path to tell, and its dot says that it is not saved. */}
-          <View class="size-3 items-center justify-center"><Dot level={standing(doc())} id={`doc-dot-${i()}`} /></View>
+          {/* Only unsaved or conflicted documents wear a dot; the 12-point slot keeps the icons aligned with the tree. */}
+          <View class="size-3 items-center justify-center">
+            <If when={level()}><Dot level={level()} id={`doc-dot-${i()}`} /></If>
+          </View>
           <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
           <Text testID={`doc-title-${i()}`} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
             'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
@@ -502,7 +504,7 @@ function Files() {
                       <Tool icon="plus" id={'file-new-' + e.label} label={t('在此新建文稿', 'New Note Here')}
                         onPress={() => w.invoke(() => w.startNaming(e.id))} />
                     </If>
-                    <If when={!e.folder && level()}>
+                    <If when={!e.folder && (live() || level())}>
                       <Tool icon="x" id={'file-close-' + e.label} label={t('关闭文稿', 'Close Document')}
                         keys={live() ? keysOf(rowOf('close'))[0] : undefined} onPress={() => w.invoke(shut)} />
                     </If>

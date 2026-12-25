@@ -125,34 +125,29 @@ test('the outline is as wide as it is dragged, a title it cuts is told whole, an
 const long = (titles: string[], lead = '') => lead + titles.map(title => title + '\n\n' + Array.from({ length: 30 },
   (_, i) => `${title.replace(/^#+ /, '')} 的第 ${i + 1} 段。`).join('\n\n')).join('\n\n')
 
-test('the level of the heading the caret is in stands in the margin, moves no text, and goes with the caret', async () => {
-  const app = await launch(), shown = () => app.shows('id:heading-level') && app.viewStyle('id:heading-level')?.opacity === 1
+test('entering a heading reveals inline # markers without a margin badge, keeps outline clean, and follows level commands', async () => {
+  const app = await launch()
   const text = '# 湖\n\n正文\n\n#### 水位\n\n> ## 引用里的\n\n尾'
   await app.paste('id:rich', { text })
   await app.waitFor('id:heading-2')
-  expect(shown()).toBe(false)
-  const page = box(app, 'rich')
+  expect(app.shows('id:heading-level')).toBe(false)
+  // Jumping to a heading reveals its leading `# ` inline while keeping the outline title free of `# `.
   await app.press('id:heading-1')
-  await app.waitUntil(() => shown() && app.texts().includes('H4'))
-  const mark = box(app, 'heading-level')
-  expect(mark.x).toBeGreaterThan(page.x - 0.5)
-  // In a quote it stays in the margin of the page, clear of the quote's rule.
+  await app.waitUntil(() => app.texts().includes('#### 水位'))
+  expect([app.shows('id:heading-level'), app.accessibility('id:heading-1')?.label]).toEqual([false, '水位'])
+  // Moving to a heading inside a quote collapses the previous `# ` and reveals the quote heading's own `## `.
   await app.press('id:heading-2')
-  await app.waitUntil(() => shown() && app.texts().includes('H2'))
-  expect([box(app, 'heading-level').x, box(app, 'heading-level').width]).toEqual([mark.x, mark.width])
-  expect(box(app, 'heading-level').y).toBeGreaterThan(mark.y)
-  // The level follows a command that changes it, and a paragraph has none.
+  await app.waitUntil(() => app.texts().includes('## 引用里的'))
+  expect([app.texts().includes('#### 水位'), app.accessibility('id:heading-2')?.label]).toEqual([false, '引用里的'])
+  // The inline markers follow heading-level commands, and a paragraph has none.
   await app.keyboard.press('mod+3')
-  await app.waitUntil(() => app.texts().includes('H3'))
+  await app.waitUntil(() => app.texts().includes('### 引用里的'))
   await app.keyboard.press('mod+0')
-  await app.waitUntil(() => app.viewStyle('id:heading-level')?.opacity === 0)
-  // In the narrowest window it is still whole within the margin.
+  await app.waitUntil(() => !app.texts().some(line => line.includes('# 引用里的')))
+  // Jump to H1: `# 湖` shows inline without leaking into the saved Markdown.
   await app.press('id:heading-0')
-  await app.waitUntil(() => shown() && app.texts().includes('H1'))
-  await app.setViewport(680, 700)
-  await app.waitUntil(() => box(app, 'heading-level').width < mark.width)
-  expect(box(app, 'heading-level').width).toBeGreaterThan(14)
-  // None of it is in the document.
+  await app.waitUntil(() => app.texts().includes('# 湖'))
+  expect(app.shows('id:heading-level')).toBe(false)
   expect(await source(app)).toBe('# 湖\n\n正文\n\n#### 水位\n\n> 引用里的\n\n尾')
 }, 20000)
 

@@ -19,7 +19,8 @@ svg.icon { display: block; width: 16px; height: 16px; fill: none; stroke: curren
 .home { display: flex; align-items: center; gap: 9px; font-weight: 600; text-decoration: none; } .home img { width: 26px; height: 26px; border-radius: 6px; }
 nav { display: flex; align-items: center; gap: 24px; color: var(--muted-foreground); } nav a { text-decoration: none; } nav a:hover, summary:hover { color: var(--foreground); }
 .languages { position: relative; z-index: 5; } .languages summary { list-style: none; cursor: pointer; } .languages summary::-webkit-details-marker { display: none; }
-.languages div { position: absolute; right: -10px; top: calc(100% + 8px); display: grid; min-width: 132px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--popover); box-shadow: 0 10px 30px #0002; }
+.languages div { position: absolute; right: -10px; top: calc(100% + 8px); display: grid; min-width: 132px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--popover); box-shadow: 0 10px 30px #0002; transform-origin: top right; }
+.languages[open] div { animation: pop-down .22s cubic-bezier(.22, 1, .36, 1); }
 .languages div a { padding: 5px 11px; border-radius: 6px; } .languages div a:hover { background: var(--accent); } [aria-current] { color: var(--foreground); font-weight: 600; }
 
 .hero { position: relative; z-index: 2; display: grid; justify-items: center; gap: 14px; padding: clamp(28px, 6vh, 64px) 24px 0; text-align: center; }
@@ -52,10 +53,9 @@ html:not(.js) .window { margin-top: 48px; } .count:empty { display: none; }
 .bar { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 13px; font-size: 13.5px; pointer-events: none; }
 .bar .icon { width: 15px; } .bar > span:last-child { display: flex; gap: 28px; } .bar > span:last-child .icon { width: 13px; stroke-width: 1.5; }
 .name { position: absolute; inset: 0; line-height: 36px; text-align: center; }
-/* One dot says how an open document stands: the accent with nothing to be done, amber with edits that are not saved. The
-   name over the page has one only then. */
-:is(.side li, .name) i { flex: none; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); } .name i { margin-left: 8px; vertical-align: .13em; }
-.window:not(.dirty) .name i { display: none; } .dirty :is(.side .on, .name) i { background: var(--warning); }
+/* A dot marks only a document with unsaved edits (amber); clean open files keep the 6-point slot empty so icons stay aligned. */
+.side li i { flex: none; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: transparent; }
+.dirty .side .on i { background: var(--warning); }
 .paper { position: relative; min-width: 0; padding-top: 36px; }
 .page { height: 100%; overflow: hidden; padding: 22px 32px 80px; font-size: 17px; line-height: 1.72; } .writing .page { overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
 .page > * { max-width: 668px; margin-inline: auto; }
@@ -63,8 +63,8 @@ html:not(.js) .window { margin-top: 48px; } .count:empty { display: none; }
 /* What is written: Markdown lines, their marks folded to nothing until the caret is with them. */
 .sheet { outline: none; caret-color: var(--primary); white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; } .js .sheet:not(.ready) { visibility: hidden; }
 .sheet > div { min-height: 1.72em; margin-bottom: 10px; transition: color .3s; }
-.page .h1, .page .h2, .page .h3 { margin: 21px 0 12px; font-weight: 700; line-height: 1.35; } .page .sheet > .h1:first-child { margin-top: 0; }
-.page .h1 { padding-bottom: 7px; border-bottom: 1px solid var(--border); font-size: 34px; } .page .h2 { padding-bottom: 7px; border-bottom: 1px solid var(--border); font-size: 25px; } .page .h3 { font-size: 21px; }
+.page .h1, .page .h2, .page .h3, .page .h4, .page .h5, .page .h6 { margin: 21px 0 12px; font-weight: 700; line-height: 1.35; } .page .sheet > .h1:first-child { margin-top: 0; }
+.page .h1 { padding-bottom: 7px; border-bottom: 1px solid var(--border); font-size: 34px; } .page .h2 { padding-bottom: 7px; border-bottom: 1px solid var(--border); font-size: 25px; } .page .h3 { font-size: 21px; } .page .h4 { font-size: 19px; } .page .h5 { font-size: 17px; } .page .h6 { font-size: 16px; }
 .sheet .quote { padding-left: 16px; border-left: 3px solid var(--primary-40); color: var(--muted-foreground); }
 .sheet .item, .sheet .task { position: relative; margin-bottom: 4px; padding-left: 27px; }
 .sheet > .task + .p, .sheet > .item + .p { margin-top: 12px; }
@@ -72,7 +72,7 @@ html:not(.js) .window { margin-top: 48px; } .count:empty { display: none; }
 .sheet .task::before { content: ""; position: absolute; left: 0; top: .36em; width: 1em; height: 1em; border: 1.4px solid var(--quiet-60); border-radius: 4px; cursor: pointer; }
 .sheet .done::before { border-color: var(--primary); background: var(--primary); }
 .sheet .done::after { content: ""; position: absolute; left: .34em; top: .55em; width: .3em; height: .52em; border: solid var(--primary-foreground); border-width: 0 1.8px 1.8px 0; transform: rotate(42deg); }
-.m { font-size: 0; opacity: 0; color: var(--muted-foreground); font-weight: 400; font-style: normal; transition: opacity .2s; } .run.open > .m { font-size: 1em; opacity: .75; }
+.m { font-size: 0; opacity: 0; color: var(--muted-foreground); font-weight: 400; font-style: normal; transition: opacity .2s; } .open > .m { font-size: 1em; opacity: .75; }
 .run > .m:first-child::after, .run > .m:last-child::before { content: "\2060"; }
 strong { font-weight: 700; } mark { border-radius: 3px; background: var(--warning-35); color: inherit; }
 code { padding: 1.5px 5px; border-radius: 4px; background: var(--muted); font: .88em var(--mono); }
@@ -86,17 +86,19 @@ code { padding: 1.5px 5px; border-radius: 4px; background: var(--muted); font: .
 /* The source: the same characters in the same type, all of them showing; code stays in its own face. */
 .source-on .sheet > div { min-height: 1.72em; margin: 0 0 1.72em; padding: 0; border: 0; color: inherit; font: inherit; } .source-on .sheet > div::before, .source-on .sheet > .done::after { content: none; }
 .source-on .sheet > .task + .task, .source-on .sheet > .item + .item, .source-on .sheet > .quote + .quote { margin-top: -1.72em; }
-.source-on .m, .source-on .run.open > .m { font-size: 1em; opacity: 1; color: var(--muted-foreground); } .source-on .sheet > :is(.h1, .h2, .h3) { font-weight: 700; } .source-on .sheet code { padding: 0; background: none; } .source-on .typed span { font-family: var(--mono); font-size: .88em; } .source-on .sheet :is(mark, em) { background: none; font-style: normal; }
+.source-on .m, .source-on .open > .m { font-size: 1em; opacity: 1; color: var(--muted-foreground); } .source-on .sheet > :is(.h1, .h2, .h3, .h4, .h5, .h6) { font-weight: 700; } .source-on .sheet code { padding: 0; background: none; } .source-on .typed span { font-family: var(--mono); font-size: .88em; } .source-on .sheet :is(mark, em) { background: none; font-style: normal; }
 .source-on .set { display: none; } .source-on .typed { display: block; }
 
 .dock { position: absolute; z-index: 3; left: 12px; bottom: 12px; display: flex; height: 32px; align-items: center; padding: 0 3px; border: 1px solid var(--border); border-radius: 16px; background: linear-gradient(#ffffffbf, #ffffff0d 55%, #ffffff59), var(--popover-72); -webkit-backdrop-filter: blur(18px) saturate(1.7); backdrop-filter: blur(18px) saturate(1.7); box-shadow: 0 4px 14px #25282d21, 0 1px 3px #25282d1a; color: var(--muted-foreground); transition: opacity .3s; }
-[data-paper=dark] .dock { background: linear-gradient(#ffffff21, #ffffff08 55%, #ffffff0f), var(--popover-72); box-shadow: 0 4px 14px #00000073, 0 1px 3px #00000059; } :is(.dock, .switch, .turn) button { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 14px; background: none; color: inherit; cursor: pointer; } :is(.dock, .switch, .turn) :is(button:hover, [aria-pressed=true], [aria-expanded=true]) { color: var(--foreground); } .dock button[aria-pressed=true] { color: var(--primary); } .dock :disabled { opacity: .4; pointer-events: none; }
+[data-paper=dark] .dock { background: linear-gradient(#ffffff21, #ffffff08 55%, #ffffff0f), var(--popover-72); box-shadow: 0 4px 14px #00000073, 0 1px 3px #00000059; } .dock .sep { flex: none; width: 1px; height: 14px; margin: 0 2px; background: var(--border); } :is(.dock, .switch, .turn) button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 14px; background: none; color: inherit; cursor: pointer; transition: background-color .13s, color .16s; } :is(.dock, .switch, .turn) :is(button:hover, [aria-pressed=true], [aria-expanded=true]) { color: var(--foreground); } .dock button:not([data-tool=paper]):hover { background: var(--accent-70); } .dock button[aria-pressed=true] { background: var(--primary-14); color: var(--primary); } .dock :disabled { opacity: .4; pointer-events: none; }
 /* The switch of the files stands at the end of their bar, and beside the menu once they are away. */
 .switch { position: absolute; z-index: 3; top: 4px; left: 40px; color: var(--muted-foreground); transition: left .3s cubic-bezier(.2, .7, .2, 1), opacity .3s; } .files-on .switch { left: 184px; }
 /* The switch of the outline stays beside the window's buttons, where its column opens. */
 .turn { position: absolute; z-index: 3; top: 4px; right: 128px; color: var(--muted-foreground); transition: opacity .3s; }
 .count { position: absolute; z-index: 3; right: 20px; bottom: 20px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; transition: opacity .3s; } html:not(.js) :is(.dock, .switch, .turn) { display: none; }
-.papers { position: absolute; z-index: 4; left: 12px; bottom: 52px; display: flex; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); box-shadow: 0 10px 30px #00000026; } .papers[hidden] { display: none; }
+@keyframes pop-up { from { opacity: 0; transform: translateY(6px) scale(.95); } }
+@keyframes pop-down { from { opacity: 0; transform: translateY(-6px) scale(.95); } }
+.papers { position: absolute; z-index: 4; left: 12px; bottom: 52px; display: flex; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); box-shadow: 0 10px 30px #00000026; transform-origin: bottom left; } .papers[hidden] { display: none; } .papers:not([hidden]) { animation: pop-up .22s cubic-bezier(.22, 1, .36, 1); }
 .papers button { display: grid; justify-items: center; gap: 5px; padding: 7px 8px 5px; border: 0; border-radius: 8px; background: none; color: inherit; font: 12.5px/1.4 var(--sans); cursor: pointer; } .papers button:hover, .papers [aria-pressed=true] { background: var(--accent); }
 .papers i { display: grid; align-content: center; gap: 5px; width: 76px; height: 50px; padding: 0 11px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); } .papers i::before, .papers i::after { content: ""; height: 4px; border-radius: 2px; background: var(--foreground); } .papers i::before { width: 60%; } .papers i::after { height: 3px; opacity: .3; }
 

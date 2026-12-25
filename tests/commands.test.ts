@@ -11,6 +11,7 @@ import { removeRecovery } from '../src/disk'
 import { trayOptions } from '../src/tray'
 import { icons } from '../src/icons'
 import { createDocument } from '../src/markdown'; import { findNote } from '../src/notes'
+import { splitKeyLabel } from '../src/preferences'
 import { createWorkspace, type Workspace } from '../src/workspace'
 
 const table = '| A | B |\n| --- | --- |\n| a | b |'
@@ -547,6 +548,17 @@ test('a slash at the start of a line offers blocks by either name, and the one c
 test('About names the NSH release the build is pinned to', async () => {
   const pinned = JSON.parse(await readFile(resolve('scripts/nsh-release.json'), 'utf8')) as { version: string }
   expect(NSH_VERSION).toBe(pinned.version)
+})
+
+test('shortcut keycap splitting handles macOS glyphs, plus-separated chords and single keys', () => {
+  expect(splitKeyLabel('Ctrl+Shift+S')).toEqual(['Ctrl', 'Shift', 'S'])
+  expect(splitKeyLabel('Ctrl+,')).toEqual(['Ctrl', ','])
+  expect(splitKeyLabel('Alt+Shift+5')).toEqual(['Alt', 'Shift', '5'])
+  expect(splitKeyLabel('⇧⌘S')).toEqual(['⇧', '⌘', 'S'])
+  expect(splitKeyLabel('⌥⌘F')).toEqual(['⌥', '⌘', 'F'])
+  expect(splitKeyLabel('⌘B')).toEqual(['⌘', 'B'])
+  expect(splitKeyLabel('F8')).toEqual(['F8'])
+  expect(splitKeyLabel('')).toEqual([])
 })
 
 test('a menu opens a file or a folder, and has the folders opened before, told apart where two share a name', () => {

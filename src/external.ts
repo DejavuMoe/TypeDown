@@ -28,7 +28,7 @@ export const EXTERNAL_EXECUTE = ['pandoc', 'weavon', '/opt/homebrew/bin/pandoc',
   '/opt/homebrew/bin/weavon', '/usr/local/bin/weavon'] as const
 export const EXTERNAL_TOOLS: Record<ExternalTool, { label: string; defaultExtension: string; defaultArgs: string }> = {
   pandoc: { label: 'Pandoc', defaultExtension: 'docx', defaultArgs: '{input} -o {output}' },
-  weavon: { label: 'Weavon', defaultExtension: 'pdf', defaultArgs: '{input} -t pdf -o {output}' },
+  weavon: { label: 'Weavon', defaultExtension: 'pdf', defaultArgs: '-f markdown+mark {input} -t pdf -o {output}' },
 }
 export const EXTERNAL_PRESETS: ExternalPreset[] = [
   { id: 'pandoc-docx', nameZh: 'Word (DOCX)', nameEn: 'Word (DOCX)', tool: 'pandoc', extension: 'docx',
@@ -36,9 +36,9 @@ export const EXTERNAL_PRESETS: ExternalPreset[] = [
   { id: 'pandoc-epub', nameZh: 'EPUB', nameEn: 'EPUB', tool: 'pandoc', extension: 'epub',
     args: '{input} -o {output}' },
   { id: 'weavon-pdf', nameZh: 'Weavon PDF', nameEn: 'Weavon PDF', tool: 'weavon', extension: 'pdf',
-    args: '{input} -t pdf -o {output}' },
+    args: '-f markdown+mark {input} -t pdf -o {output}' },
   { id: 'weavon-docx', nameZh: 'Weavon Word (DOCX)', nameEn: 'Weavon Word (DOCX)', tool: 'weavon', extension: 'docx',
-    args: '{input} -t docx -o {output}' },
+    args: '-f markdown+mark {input} -t docx -o {output}' },
 ]
 export const isExternalTool = (value: unknown): value is ExternalTool => value === 'pandoc' || value === 'weavon'
 export const cleanExtension = (raw: string) => {
