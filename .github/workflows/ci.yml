@@ -47,8 +47,15 @@ jobs:
         with:
           node-version: '24.22.1'
       # The runner is the same whatever the app's own code: NSH takes the one built before while nothing that goes into
-      # it changed, and tells so by its content, never by this key. What cargo needs to build it, over a gigabyte, is
-      # fetched only without it, and is kept once for each release of NSH. Linux links a runner without Rust.
+      # it changed, and tells so by its content, never by this key. The compiler goes into it as well, so a new release
+      # of Rust has caches of its own: under the old key the runner would be built again in every run, and never kept.
+      # What cargo needs to build it, over a gigabyte, is fetched only without it, and is kept once for each release of
+      # NSH and of Rust. Linux links a runner without Rust.
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+        if: matrix.lane == 'package' && runner.os != 'Linux'
+        with:
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin' || '' }}
       - name: Cache the runner
         id: runner
         if: matrix.lane == 'package' && runner.os != 'Linux'
@@ -58,11 +65,7 @@ jobs:
             .nsh/rust/.built
             target/runner/nsh-app--*
             target/*/runner/nsh-app--*
-          key: runner-${{ runner.os }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json', 'scripts/nsh.mjs', 'scripts/cargo.mjs') }}
-      - uses: dtolnay/rust-toolchain@stable
-        if: matrix.lane == 'package' && runner.os != 'Linux'
-        with:
-          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin' || '' }}
+          key: runner-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json', 'scripts/nsh.mjs', 'scripts/cargo.mjs') }}
       - name: Cache Cargo dependencies and targets
         if: matrix.lane == 'package' && runner.os != 'Linux' && steps.runner.outputs.cache-hit != 'true'
         uses: actions/cache@v6
@@ -71,7 +74,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('scripts/nsh-release.json') }}
+          key: cargo-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('scripts/nsh-release.json') }}
           restore-keys: cargo-${{ runner.os }}-
       - name: Cache NSH releases
         uses: actions/cache@v6
