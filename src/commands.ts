@@ -6,6 +6,7 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, comm
   unsetAllMarks,
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { nameOf, parentPath, type ImageStore } from './disk'
+import { cleanExporters, exporterLabel, type ExternalExporter } from './external'
 import type { IconName } from './icons'
 import { blockPlace, resolve } from './markdown'; import { textWidth } from './picture'
 import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
@@ -52,7 +53,9 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   checkUpdates: false, updateEvery: 'week' as 'start' | 'day' | 'week' | 'month', updateChecked: 0,
   updateSource: 'mirror' as 'mirror' | 'github', skippedUpdate: '',
   // Whether what the app does is written to a file of its own, for finding a fault afterwards.
-  log: false }
+  log: false,
+  // External Markdown converters configured in Preferences → Export (allowlisted CLI tools only).
+  exporters: [] as ExternalExporter[] }
 export type Preferences = typeof defaults
 export const prefs = signal(defaults)
 // How wide the text is where the page has room for it: half the window, no less than TEXT.standard and no more than
@@ -96,6 +99,7 @@ export function persistPreferences() {
   if (!['mirror', 'github'].includes(p.updateSource)) p.updateSource = 'mirror'
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
   if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
+  if ('exporters' in patch) p.exporters = cleanExporters(p.exporters)
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
     sideWidth: clamp(p.sideWidth, 224, 390), railWidth: clamp(p.railWidth, 200, 480),
     lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
@@ -142,6 +146,8 @@ const said: [RegExp, string, string][] = [
   [/ENAMETOOLONG/, '名称或路径过长', 'The name or path is too long'],
   [/EINVAL/, '无法使用这个位置或文件', 'That location or file cannot be used'],
   [/EIO/, '读写失败，数据可能已损坏', 'Reading or writing failed. The data may be damaged'],
+  [/ETIMEDOUT/, '外部工具执行超时，请稍后再试', 'The external tool timed out. Try again shortly'],
+  [/ERR_CHILD_PROCESS_STDIO_MAXBUFFER/, '外部工具输出过多，无法读取', 'The external tool produced too much output'],
   [/ERR_FEATURE_UNAVAILABLE_ON_PLATFORM/, '当前系统不支持此操作', 'This is not available on this system'], ]
 const numbered: Record<string, Record<number, string>> = { windows: { 2: 'ENOENT', 3: 'ENOENT', 5: 'EACCES',
   17: 'EXDEV', 19: 'EROFS', 32: 'EBUSY', 33: 'EBUSY', 39: 'ENOSPC', 80: 'EEXIST', 112: 'ENOSPC', 123: 'ERR_NAME',
@@ -350,15 +356,31 @@ export const resetShortcut = (id?: string) => id ? assign({ ...prefs().keymap },
   configure({ keymap: {} })
 // The keystroke being recorded in Preferences, if any: meanwhile no command takes a key.
 export const recording = signal('')
-export function run(w: Workspace, id: string) { const row = rowOf(id); if (resting(w, row)) return; log('command', id)
+export const externalCommandId = (id: string) => 'ext-' + id
+export function run(w: Workspace, id: string) {
+  if (id.startsWith('ext-')) {
+    const exporter = prefs().exporters.find(item => item.id === id.slice(4))
+    if (!exporter || w.vacant()) return
+    log('command', id)
+    if (w.settings()) w.showSettings(null)
+    const shown = w.active().mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
+    return w.invoke(() => w.exportWith(exporter))
+  }
+  const row = rowOf(id); if (resting(w, row)) return; log('command', id)
   if (w.settings() && id !== 'settings') w.showSettings(null)
   // A command works on the text as it is written, not on the Markdown shown around the caret.
   const shown = w.active().mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
   if (row[0] !== 'paragraph' || !w.active().editor()?.isActive('table')) w.invoke(() => row[5](w))
 }; export function menu(w: Workspace, group: string): MenuItem[] {
-  return commands.filter(row => row[0] === group).map(row => ({ label: t(row[2], row[3]), when: 'always',
+  const list = commands.filter(row => row[0] === group)
+  const rows: MenuItem[] = list.map(row => ({ label: t(row[2], row[3]), when: 'always',
     shortcut: held(w, row) ? keysOf(row)[0] : undefined, checked: row[6]?.(w), disabled: resting(w, row),
     onSelect: () => run(w, row[1]) }))
+  if (group !== 'file' || !prefs().exporters.length) return rows
+  const at = list.findIndex(row => row[1] === 'exportText')
+  const extra: MenuItem[] = prefs().exporters.map(item => ({ label: exporterLabel(item, t), when: 'always',
+    disabled: w.vacant(), onSelect: () => run(w, externalCommandId(item.id)) }))
+  return at < 0 ? [...rows, ...extra] : [...rows.slice(0, at + 1), ...extra, ...rows.slice(at + 1)]
 }; export function menus(w: Workspace, application = false): MenuItem[] {
   const edit = roles('undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', '')
   const app = { label: 'TypeDown', submenu: roles('about', '', 'hide', 'hideOthers', 'showAll', 'quit') }
@@ -378,8 +400,15 @@ export function paperMenu(w: Workspace, group: string): Item[] {
     disabled: w.vacant() || w.reading() && role !== 'copy' && role !== 'selectAll', run: () => w.perform(role) }))
   const rows = commands.filter(row => row[0] === group).map((row): NonNullable<Item> => ({ id: row[1],
     label: t(row[2], row[3]), keys: keysOf(row)[0], checked: row[6]?.(w), disabled: off(row),
-    run: () => run(w, row[1]) })), sections = [group === 'edit' ? own : [], rows.filter(row => row.keys),
-    rows.filter(row => !row.keys)].filter(list => list.length)
+    run: () => run(w, row[1]) }))
+  const keyless = rows.filter(row => !row.keys)
+  if (group === 'file' && prefs().exporters.length) {
+    const extra: NonNullable<Item>[] = prefs().exporters.map(item => ({ id: externalCommandId(item.id),
+      label: exporterLabel(item, t), disabled: w.vacant(), run: () => run(w, externalCommandId(item.id)) }))
+    const at = keyless.findIndex(row => row.id === 'exportText')
+    if (at < 0) keyless.push(...extra); else keyless.splice(at + 1, 0, ...extra)
+  }
+  const sections = [group === 'edit' ? own : [], rows.filter(row => row.keys), keyless].filter(list => list.length)
   return sections.flatMap((list, i) => i ? [null, ...list] : list)
 } // A table's handle: how the column's text lines up, then the rows and columns to add or take away.
 export function tableMenu(w: Workspace): Item[] {
@@ -436,9 +465,14 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
 } // The palette is for what the window does: files, views, export. What shapes the text under the caret (the
 // paragraph, format and table commands) has the menu, the selection's bar and its keys, and is left out of it.
 const typed = ['paragraph', 'format', 'table']
-export const palette = (w: Workspace): CommandItem[] => commands.filter(row => !typed.includes(row[0])).map(row => ({
-  id: row[1], keywords: [row[3]], label: t(row[2], row[3]), group: t(...groups[row[0]]), checked: row[6]?.(w),
-  shortcut: keysOf(row)[0], disabled: resting(w, row) }))
+export const palette = (w: Workspace): CommandItem[] => [
+  ...commands.filter(row => !typed.includes(row[0])).map(row => ({
+    id: row[1], keywords: [row[3]], label: t(row[2], row[3]), group: t(...groups[row[0]]), checked: row[6]?.(w),
+    shortcut: keysOf(row)[0], disabled: resting(w, row) })),
+  ...prefs().exporters.map(item => ({ id: externalCommandId(item.id),
+    keywords: [item.name, item.tool, item.extension, 'Export', '导出'], label: exporterLabel(item, t),
+    group: t(...groups.file), disabled: w.vacant() })),
+]
 // The blocks a `/` at the start of a line offers, found by their names in either language.
 export const slashBlocks: { id: string; icon: IconName; zh: string; en: string; words: string }[] = [
   { id: 'heading1', icon: 'heading1', zh: '标题 1', en: 'Heading 1', words: 'h1 heading title biaoti 标题 一级' },

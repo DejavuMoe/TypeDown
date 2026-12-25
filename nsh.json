@@ -42,6 +42,7 @@
     "homeDir": true,
     "openUrl": { "schemes": ["http", "https", "mailto"] },
     "network": { "http": [{ "host": "*", "methods": ["GET"], "schemes": ["http", "https"] }] },
+    "process": { "execute": ["pandoc", "weavon", "/opt/homebrew/bin/pandoc", "/usr/local/bin/pandoc", "/opt/homebrew/bin/weavon", "/usr/local/bin/weavon"] },
     "fs": { "read": ["/", "${dataDir}"], "write": ["/", "${dataDir}"] }
   }
 }

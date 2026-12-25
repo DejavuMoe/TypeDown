@@ -18,6 +18,7 @@ import { basename, collectMarkdown, createEntry, documentStamp, entryName, entry
   unfitting, uniqueId, writeRecovery,
   type Entry, type Hit, type Stamp, type Version } from './disk'
 import { contextBundle, exportDocument, type Format } from './export'
+import { exportExternal, type ExternalExporter } from './external'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alike, alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { log, named } from './log'; import { findReference } from './notes'
@@ -31,7 +32,7 @@ type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[];
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
 type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'move' | null
 // The pages of Preferences, which take the window's place while they are open.
-export type Section = 'general' | 'appearance' | 'shortcuts' | 'about'
+export type Section = 'general' | 'appearance' | 'export' | 'shortcuts' | 'about'
 // A `/` typed at the start of a line, with what follows it: the blocks it offers are being chosen from.
 export type Slash = { query: string; from: number; to: number }
 // A question TypeDown asks in a card of its own. With `input` it asks for a name, and `act` runs on the
@@ -784,6 +785,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text), dark,
       near: near(active()), template: pickTemplate })
     if (done) notify(done.text, done.warn)
+  } async function exportWith(exporter: ExternalExporter) {
+    const done = await exportExternal(active(), exporter, { overwrite, busy: text => notify(text),
+      near: near(active()), folder: folder(), t })
+    if (done) notify(done.text, done.warn)
   } async function close(tab = active()) { if (tab.closed || tab.composing || confirming || quitting) return
     confirming = true
     try { await tab.saveTask
@@ -1137,7 +1142,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, remember, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
-    exportFile, close, closeOthers, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
+    exportFile, exportWith, close, closeOthers, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
     copyAiContext, copyPath, perform,
     pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
     createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, askPlace, move, trash, detach,

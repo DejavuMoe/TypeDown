@@ -338,7 +338,7 @@ test('settings are validated the same way from storage and from the panel', () =
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
     bodyFont: '', monoFont: 'Fira Code', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
     returnKey: 'paragraph', whenClosed: 'quit', checkUpdates: false,
-    updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false })
+    updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false, exporters: [] })
   // Where a note's pictures go is one of the four places, and anything else is `assets`.
   loadPreferences('{"imageStore":"sibling"}')
   expect(prefs().imageStore).toBe('sibling')

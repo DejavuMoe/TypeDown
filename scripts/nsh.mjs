@@ -370,7 +370,8 @@ function verifyPackage(platform, folder = platform) {
   // Pictures on the web are fetched with GET over HTTP(S) only, and only web and mail links leave the app.
   deepStrictEqual(JSON.parse(readFileSync(manifest, 'utf8')), {
     network: { hosts: [], http: [{ host: '*', methods: ['GET'], schemes: ['http', 'https'] }] },
-    process: { execute: [], exit: false, env: [] },
+    process: { execute: ['pandoc', 'weavon', '/opt/homebrew/bin/pandoc', '/usr/local/bin/pandoc',
+      '/opt/homebrew/bin/weavon', '/usr/local/bin/weavon'], exit: false, env: [] },
     fs: { read: ['/', '${dataDir}'], write: ['/', '${dataDir}'] },
     statusBar: false, clipboard: true, picker: true, application: true, homeDir: true,
     openUrl: { schemes: ['http', 'https', 'mailto'] }, windows: { kinds: ['normal', 'dialog'] },

@@ -4,16 +4,18 @@ import mark from '../resources/icon.png'
 import { NSH_VERSION, TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
+import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probeTool, validateExporter,
+  type ExporterError, type ExternalExporter, type ExternalPreset, type ExternalTool, type ToolProbe } from './external'
 import { chrome } from './chrome'
 import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
 import { Paper } from './templates'; import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
 import { stays } from './tray'; import { updates } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
-// returns to the document as it was left. Four pages, and no switch that does not earn its place.
+// returns to the document as it was left. Five pages, and no switch that does not earn its place.
 const sections: [Section, IconName, string, string][] = [['general', 'sliders', '通用', 'General'],
-  ['appearance', 'palette', '外观', 'Appearance'], ['shortcuts', 'keyboard', '快捷键', 'Shortcuts'],
-  ['about', 'info', '关于', 'About']]
+  ['appearance', 'palette', '外观', 'Appearance'], ['export', 'externalLink', '导出', 'Export'],
+  ['shortcuts', 'keyboard', '快捷键', 'Shortcuts'], ['about', 'info', '关于', 'About']]
 const hint = 'text-xs leading-[18px] text-muted-foreground'
 // Every control at the right of a line shares one height and one corner, and the segmented controls and steppers
 // one width, so the right edges of the rows stand on one line.
@@ -402,7 +404,158 @@ function About() { const info = appInfo(), version = info.version ?? '—'
       <Text class="text-[13px] text-foreground" style={{ textDecorationLine: 'underline' }}>{REPO}</Text>
     </View>
   </View>]
-} const pages: Record<Section, () => JSX.Element> = { general: General, appearance: Appearance,
+} const exporterError = (code: ExporterError) => code === 'name' ?
+  t('请输入 1–60 个字符的名称', 'Enter a name up to 60 characters') : code === 'extension' ?
+  t('扩展名仅支持字母和数字，例如 docx 或 pdf', 'Use letters and digits for the extension, e.g. docx or pdf') :
+  code === 'quote' ? t('参数模板中有未闭合的引号', 'There is an unclosed quote in the arguments') :
+  code === 'input' ? t('参数模板需要包含 {input}', 'Arguments must include {input}') :
+  code === 'output' ? t('参数模板需要包含 {output}', 'Arguments must include {output}') :
+  t('请输入有效的参数模板', 'Enter valid arguments')
+function ExportPage() {
+  const probes = signal<Partial<Record<ExternalTool, ToolProbe>>>({}), checking = signal(false)
+  const editing = signal<string | null>(null), name = signal(''), tool = signal<ExternalTool>('pandoc')
+  const ext = signal('docx'), args = signal('{input} -o {output}'), problem = signal('')
+  let alive = true; cleanup(() => { alive = false })
+  async function detect(fresh = false) {
+    checking.set(true)
+    const found = await Promise.all((['pandoc', 'weavon'] as ExternalTool[])
+      .map(id => probeTool(id, undefined, undefined, fresh)))
+    if (!alive) return
+    probes.set({ pandoc: found[0], weavon: found[1] }); checking.set(false)
+  }
+  detect(false)
+  const noteOf = (id: ExternalTool) => { const p = probes()[id]
+    if (!p && checking()) return t('正在检测…', 'Checking…')
+    if (p?.ok) return p.version
+    if (p?.reason === 'denied') return t('未获得运行权限', 'Permission denied')
+    if (p?.reason === 'error') return p.message || t('无法检测', 'Unavailable')
+    return t('未在系统 PATH 中找到', 'Not found in PATH') }
+  const statusOf = (id: ExternalTool) => { const p = probes()[id]
+    if (!p && checking()) return t('检测中', 'Checking')
+    return p?.ok ? t('可用', 'Ready') : t('未找到', 'Not Found') }
+  const hasPreset = (p: ExternalPreset) => prefs().exporters.some(item =>
+    item.tool === p.tool && item.extension === p.extension && item.args === p.args)
+  function addPreset(p: ExternalPreset) {
+    if (hasPreset(p) || prefs().exporters.length >= 24) return
+    const next: ExternalExporter = { id: makeExporterId(prefs().exporters, p.id), name: t(p.nameZh, p.nameEn),
+      tool: p.tool, extension: p.extension, args: p.args }
+    configure({ exporters: [...prefs().exporters, next] })
+  }
+  function openNew() {
+    const base = EXTERNAL_TOOLS.pandoc
+    editing.set(''); name.set(''); tool.set('pandoc'); ext.set(base.defaultExtension)
+    args.set(base.defaultArgs); problem.set('')
+  }
+  function openEdit(item: ExternalExporter) {
+    editing.set(item.id); name.set(item.name); tool.set(item.tool)
+    ext.set(item.extension); args.set(item.args); problem.set('')
+  }
+  function switchTool(next: ExternalTool) {
+    const prev = EXTERNAL_TOOLS[tool()], cur = EXTERNAL_TOOLS[next]
+    if (editing() === '' && args() === prev.defaultArgs && ext() === prev.defaultExtension) {
+      ext.set(cur.defaultExtension); args.set(cur.defaultArgs)
+    }
+    tool.set(next); problem.set('')
+  }
+  function saveDraft() {
+    const draft = { name: name().trim(), tool: tool(), extension: cleanExtension(ext()), args: args().trim() }
+    const err = validateExporter({ ...draft, extension: ext() })
+    if (err) return problem.set(exporterError(err))
+    const current = prefs().exporters, target = editing()
+    if (!target && current.length >= 24) return
+    const next = target ? current.map(item => item.id === target ? { id: item.id, ...draft } : item) :
+      [...current, { id: makeExporterId(current, `${draft.tool}-${draft.extension}`), ...draft }]
+    configure({ exporters: next }); editing.set(null); problem.set('')
+  }
+  function removeItem(id: string) {
+    if (editing() === id) editing.set(null)
+    configure({ exporters: prefs().exporters.filter(item => item.id !== id) })
+  }
+  const box = 'h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[13px] text-foreground'
+  return [<View testID="export-tools" class="gap-2">
+    <View class="flex-row items-center justify-between">
+      <Text class="text-xs font-semibold text-muted-foreground">{t('外部工具', 'External Tools')}</Text>
+      <Action compact id="export-recheck" disabled={checking()} onPress={() => detect(true)}
+        label={checking() ? t('正在检测…', 'Checking…') : t('重新检测', 'Recheck')} />
+    </View>
+    <View>
+      {(['pandoc', 'weavon'] as ExternalTool[]).map((id, i) => <Line first={i === 0} label={EXTERNAL_TOOLS[id].label}
+        note={noteOf(id)}>
+        <Text testID={'tool-status-' + id} class={`text-xs ${probes()[id]?.ok ? 'font-medium text-primary' :
+          'text-muted-foreground'}`}>{statusOf(id)}</Text>
+      </Line>)}
+    </View>
+    <Text class={hint}>{t('仅允许运行本机已安装的 Pandoc 与 Weavon，导出时传入当前文稿的临时 Markdown 快照，不修改原文。',
+      'Runs locally installed Pandoc or Weavon on a temporary Markdown snapshot without modifying your document.')}</Text>
+  </View>, <Group id="export-presets" title={t('自定义导出', 'External Exports')}>
+    <If when={prefs().exporters.length > 0} else={<Text testID="exporters-empty" class={hint + ' py-3'}>
+      {t('尚未添加外部导出。添加后会出现在「≡ → 文件」菜单和命令面板中。',
+        'No external exports yet. Added entries appear in the ≡ File menu and Command Palette.')}</Text>}>
+      <Each of={prefs().exporters}>{(item, i) => <View testID={'exporter-row-' + item().id}
+        class={`min-h-[52px] flex-row items-center gap-4 py-3 ${i() === 0 ? '' : 'border-t border-border'}`}>
+        <View class="flex-1 gap-0.5">
+          <Text class="text-[13px] text-foreground line-clamp-1">{item().name}</Text>
+          <Text class="text-xs text-muted-foreground line-clamp-1" style={{ fontFamily: mono }}>
+            {`${item().tool} · .${item().extension} · ${item().args}`}</Text>
+        </View>
+        <View class="flex-row items-center gap-1">
+          <Tool small icon="pencil" id={'exporter-edit-' + item().id} label={t('编辑', 'Edit')}
+            onPress={() => openEdit(item())} />
+          <Tool small icon="trash" id={'exporter-delete-' + item().id} label={t('删除', 'Delete')}
+            onPress={() => removeItem(item().id)} />
+        </View>
+      </View>}</Each>
+    </If>
+    <If when={editing() !== null}>
+      <View testID="exporter-form" class="mt-2 gap-3 border-y border-border py-4">
+        <View class="flex-row items-center gap-3">
+          <View class="flex-1 gap-1">
+            <Text class="text-xs text-muted-foreground">{t('名称', 'Name')}</Text>
+            <Input testID="exporter-name" value={name()} autoCorrect={false}
+              accessibilityLabel={t('导出名称', 'Export Name')} placeholder={t('例如 Word (DOCX)', 'e.g. Word (DOCX)')}
+              onChange={e => { name.set(e.value); problem.set('') }} onSubmit={saveDraft} class={box} />
+          </View>
+          <View class="w-[108px] gap-1">
+            <Text class="text-xs text-muted-foreground">{t('扩展名', 'Extension')}</Text>
+            <Input testID="exporter-ext" value={ext()} autoCorrect={false} autoCapitalize="none"
+              accessibilityLabel={t('输出扩展名', 'Output Extension')} placeholder="docx"
+              onChange={e => { ext.set(e.value); problem.set('') }} onSubmit={saveDraft} class={box}
+              style={{ fontFamily: mono }} />
+          </View>
+        </View>
+        <View class="gap-1">
+          <Text class="text-xs text-muted-foreground">{t('工具', 'Tool')}</Text>
+          <View class={column}><Segments id="exporter-tool" value={tool()}
+            options={[['pandoc', 'Pandoc'], ['weavon', 'Weavon']]} change={switchTool} /></View>
+        </View>
+        <View class="gap-1">
+          <Text class="text-xs text-muted-foreground">{t('参数模板', 'Arguments')}</Text>
+          <Input testID="exporter-args" value={args()} autoCorrect={false} autoCapitalize="none"
+            accessibilityLabel={t('参数模板', 'Arguments')} placeholder="{input} -o {output}"
+            onChange={e => { args.set(e.value); problem.set('') }} onSubmit={saveDraft} class={box}
+            style={{ fontFamily: mono }} />
+          <Text class={hint}>{t('占位符：{input} 临时 Markdown · {output} 输出文件 · {title} 标题 · {dir} 文稿目录',
+            'Placeholders: {input} temp Markdown · {output} output file · {title} title · {dir} document folder')}</Text>
+        </View>
+        <If when={problem()}>
+          <Text testID="exporter-problem" role="alert" class="text-xs text-destructive">{problem()}</Text>
+        </If>
+        <View class="flex-row justify-end gap-2 pt-1">
+          <Action id="exporter-cancel" label={t('取消', 'Cancel')} onPress={() => editing.set(null)} />
+          <Action id="exporter-save" primary label={t('保存', 'Save')} onPress={saveDraft} />
+        </View>
+      </View>
+    </If>
+    <View testID="exporter-add-bar" class="flex-row flex-wrap gap-2 pt-3">
+      {EXTERNAL_PRESETS.map(p => <Action compact id={'exporter-preset-' + p.id}
+        disabled={hasPreset(p) || prefs().exporters.length >= 24} onPress={() => addPreset(p)}
+        label={`+ ${EXTERNAL_TOOLS[p.tool].label} · ${p.extension.toUpperCase()}`} />)}
+      <Action compact id="exporter-add" disabled={prefs().exporters.length >= 24}
+        label={t('+ 自定义…', '+ Custom…')} onPress={openNew} />
+    </View>
+  </Group>]
+}
+const pages: Record<Section, () => JSX.Element> = { general: General, appearance: Appearance, export: ExportPage,
   shortcuts: Shortcuts, about: About }
 export function Preferences() { const section = () => w.settings() ?? 'general'
   const title = () => { const [, , zh, en] = sections.find(([id]) => id === section())!; return t(zh, en) }

@@ -711,11 +711,11 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.type('id:rich', '湖水')
   await app.keyboard.press('mod+,')
   await app.waitFor('id:preferences')
-  // Four pages: no essay on writing and privacy, no page of exports.
-  const pages = ['general', 'appearance', 'shortcuts', 'about']
-  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.label)).toEqual(['通用', '外观', '快捷键', '关于'])
-  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.selected)).toEqual([true, false, false, false])
-  expect(['writing', 'export'].map(id => app.shows('id:prefs-' + id))).toEqual([false, false])
+  // Five pages: General, Appearance, Export (external tools), Shortcuts and About; no essay on writing and privacy.
+  const pages = ['general', 'appearance', 'export', 'shortcuts', 'about']
+  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.label)).toEqual(['通用', '外观', '导出', '快捷键', '关于'])
+  expect(pages.map(id => app.accessibility('id:prefs-' + id)?.selected)).toEqual([true, false, false, false, false])
+  expect(app.shows('id:prefs-writing')).toBe(false)
   // They cover the whole window, the sidebar too, and the way back is at the top left.
   const whole = box(app, 'shell'), cover = box(app, 'preferences'), back = box(app, 'prefs-back')
   expect([cover.x, cover.y, cover.width, cover.height]).toEqual([whole.x, whole.y, whole.width, whole.height])
@@ -851,3 +851,78 @@ test('the system’s frame stays on macOS and a current Windows: no buttons or e
   const own = await framedApp('macos', 'custom')
   await own.waitFor('id:window-close')
 }, 120000)
+
+test('Preferences → Export adds, edits and removes external exporters and exposes them in the File menu', async () => {
+  const app = await launch()
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-export')
+  await app.waitFor('id:export-tools')
+  for (const id of ['tool-status-pandoc', 'tool-status-weavon', 'export-recheck', 'exporters-empty',
+    'exporter-preset-pandoc-docx', 'exporter-add']) expect(app.shows('id:' + id)).toBe(true)
+
+  // One press adds a preset and shows it in the list and the ≡ File menu.
+  await app.press('id:exporter-preset-pandoc-docx')
+  await app.waitFor('id:exporter-row-pandoc-docx')
+  expect(app.shows('id:exporters-empty')).toBe(false)
+  expect(app.accessibility('id:exporter-preset-pandoc-docx')?.disabled).toBe(true)
+
+  // Custom exporter form validates required fields and saves cleanly.
+  await app.press('id:exporter-add')
+  await app.waitFor('id:exporter-form')
+  await app.press('id:exporter-save')
+  await app.waitFor('id:exporter-problem')
+  await app.type('id:exporter-name', '自定 PDF')
+  await app.press('id:exporter-tool-weavon')
+  await app.clear('id:exporter-args')
+  await app.type('id:exporter-args', '{input}')
+  await app.press('id:exporter-save')
+  await app.waitFor('id:exporter-problem')
+  await app.clear('id:exporter-args')
+  await app.type('id:exporter-args', '{input} -t pdf -o {output}')
+  await app.press('id:exporter-save')
+  await app.waitFor('id:exporter-form', { state: 'gone' })
+  await app.waitFor('id:exporter-row-weavon-pdf')
+
+  // Editing updates the entry in place, and preferences persist both entries.
+  await app.press('id:exporter-edit-weavon-pdf')
+  await app.waitFor('id:exporter-form')
+  await app.clear('id:exporter-name')
+  await app.type('id:exporter-name', '矢量 PDF')
+  await app.press('id:exporter-save')
+  await app.waitFor('id:exporter-form', { state: 'gone' })
+  await app.waitUntil(() => /"exporters":\[.*"矢量 PDF"/.test(app.storage().preferences ?? ''))
+
+  // External entries appear in ≡ → File after Export Plain Text, and rest when no document is open.
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  await app.press('id:menu-tab-file')
+  await app.waitFor('id:menu-ext-pandoc-docx')
+  expect(app.shows('id:menu-ext-weavon-pdf')).toBe(true)
+  expect(box(app, 'menu-ext-pandoc-docx').y).toBeGreaterThan(box(app, 'menu-exportText').y)
+  expect(app.accessibility('id:menu-ext-pandoc-docx')?.disabled).toBe(false)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+
+  await app.keyboard.press('mod+w')
+  await app.waitFor('id:vacant')
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  await app.press('id:menu-tab-file')
+  await app.waitFor('id:menu-ext-pandoc-docx')
+  expect(app.accessibility('id:menu-ext-pandoc-docx')?.disabled).toBe(true)
+  expect(app.accessibility('id:menu-ext-weavon-pdf')?.disabled).toBe(true)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+
+  // Removing an entry clears it from the list and storage.
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-export')
+  await app.waitFor('id:exporter-delete-pandoc-docx')
+  await app.press('id:exporter-delete-pandoc-docx')
+  await app.waitFor('id:exporter-row-pandoc-docx', { state: 'gone' })
+  expect(app.accessibility('id:exporter-preset-pandoc-docx')?.disabled).toBeFalsy()
+}, 60000)
