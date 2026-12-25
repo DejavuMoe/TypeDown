@@ -1,6 +1,21 @@
-# TypeDown 0.2.1 功能与验证清单
+# TypeDown 0.2.2 功能与验证清单
 
-这是 `0.2.1`（build 30）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.2`（build 31）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.2 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 克制的状态圆点与自动清理（[#79](https://github.com/DejavuMoe/TypeDown/issues/79)） | 移除顶部标题栏的未保存圆点与侧栏已打开干净文稿的蓝色圆点，仅在侧栏保留琥珀色（未保存）与红色（冲突）提示；在已打开的文件夹内切换离开干净文稿时自动关闭并释放其会话，草稿、文件夹外文稿与前进/后退历史均照常保留 |
+| 所见即所得行内编辑（[#84](https://github.com/DejavuMoe/TypeDown/issues/84)） | 光标进入各级标题时在行首就地显出 `# ` 至 `###### ` 标记（移除页边 `H1`–`H6` 指示）并与行内样式标记共存，编辑 `#` 数可一步撤销地升降级别或转为正文；点按图片改为在图片正上方文档流内展开单行等宽 Markdown 编辑条；移除链接悬停气泡；有元数据或任意内容块时不再显示空文档占位提示 |
+| 脚注稳定与点击体验（[#85](https://github.com/DejavuMoe/TypeDown/issues/85)） | 编辑脚注定义时通过 `pageHooks.holdOutline` 锁定大纲高亮并暂停滚动采样，防止大纲跳回上方章节；上标脚注引用改用布局 `marginBottom` 与更宽的胶囊命中区，悬停可靠显示手形指针 |
+| 代码块留白与悬停复制（[#86](https://github.com/DejavuMoe/TypeDown/issues/86)） | 代码块上下内边距收紧为 12 点（左右 16 点）；右上角仅图标的复制按钮默认隐藏，悬停在代码块任意区域、聚焦或复制后才平滑显现 |
+| 菜单动效与模式胶囊（[#87](https://github.com/DejavuMoe/TypeDown/issues/87)） | 菜单与斜杠列表改用统一的合成层缩放、位移与透明度动画（220 毫秒打开 / 150 毫秒收起，遵循减少动态效果）；阅读模式与源码模式互斥切换（专注与打字机仍可自由组合）；底部胶囊增加分组细竖线与柔和的圆角主色激活底 |
+| 偏好设置「快捷键」与「导出」焕新（[#88](https://github.com/DejavuMoe/TypeDown/issues/88)） | 「快捷键」增加横向分组筛选标签（全部、各菜单分组、已自定义）、拆分按键帽徽标与按需显示的逐行恢复按钮；「导出」改为并排的 Pandoc / Weavon 状态卡片、等宽格式徽标与带 `✓` 标记的快捷预设，Weavon 默认开启 `-f markdown+mark` 以正确转换 `==高亮==` |
+| 独立「更新」标签与精简「关于」页（[#89](https://github.com/DejavuMoe/TypeDown/issues/89)） | 偏好设置左侧扩为六个分类，将检查更新、格式化更新说明（圆点、加粗引导词、等宽行内代码药丸，无原始反引号）、进度条与自动更新开关迁入「更新」页；「关于」页精简为纯信息展示（`v0.2.2 (31)`、`Made with ❤️ by Dejavu Moe`、独立信息行与致谢行，不带外链箭头） |
+| 性能、内存与运行器瘦身（[#90](https://github.com/DejavuMoe/TypeDown/issues/90)） | 优化文稿内查找（`33.55 → 2.92 ms`）、400 篇并发文件夹搜索（`312.41 → 85.8 ms`）与 AI 上下文收集（`78.86 → 12.56 ms`）、中西文间距（`327.11 → 102.43 ms`）与保存快照（`299.03 → 28.84 ms`）、带样式 Markdown 解析（`319.86 → 199.94 ms`）与成批写出（`332.32 → 163.01 ms`）、代码着色（`173.77 → 115.36 ms`）和大文稿预检；按需导入 `export.ts`、收紧空闲会话与缓存上限；Windows 与 macOS 运行器同时裁去未使用的 `media`、`highlight`、`math` 并为 Windows 启用 `/OPT:REF`、`/OPT:ICF`（保留 `panic=unwind`），Windows `TypeDown.exe` 降至 31,119,872 字节（`-230.5 KiB`），便携 ZIP 降至 12,821,849 字节（`-58.4 KiB`） |
+| macOS 菜单快捷键拦截（[#81](https://github.com/DejavuMoe/TypeDown/issues/81) / [#83](https://github.com/DejavuMoe/TypeDown/pull/83)，由 volkan-creator 提交） | 打开模态面板、菜单、确认卡片、快捷键录制或偏好设置时，暂停应用菜单栏快捷键与动作 |
+| 验证范围 | 无界面测试 36 组全部通过（0 类型错误、61/61 Lucide 图标与减少动态效果检查通过），Windows 原生界面测试 9/9 文件（116/116 项）通过，发布模式基准 5/5 通过，官网 21/21 与 `--preview` 构建通过，Windows 打包与权限/卸载/精简运行器校验通过；macOS 与 Linux 待 CI 验证 |
 
 ## 0.2.1 新增
 

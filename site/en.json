@@ -32,7 +32,7 @@
     "Go on writing from here."
   ],
   "steps": [
-    ["Marks show up only where you are", "Step into bold or code and its marks appear, ready to edit. Step out and they fold away."],
+    ["Marks show up only where you are", "Step into a heading, bold or code and its marks appear, ready to edit. Step out and they fold away."],
     ["Formulas and diagrams, on the same page", "Set where they stand. A click opens the source, so there is no second pane to watch."],
     ["Underneath, always a plain .md", "Switch to the source at any time. What you did not touch keeps its line endings and spaces."],
     ["Files and outline, when you ask", "Most of the time there is one sheet of paper. The rest comes in from the sides."],
@@ -63,7 +63,7 @@
   "docAgain": "Measure again",
   "image": "en",
   "facts": [
-    ["No browser inside", "TypeDown draws with the system's own controls and carries no WebView. The Windows program is 31.3 MB."],
+    ["No browser inside", "TypeDown draws with the system's own controls and carries no WebView. The Windows program is 31.1 MB."],
     ["100,000 words, no lag", "In a document that long, half of all keystrokes are handled within 0.176 ms and 95 in 100 within 0.358 ms. Medians of nine runs of 0.2.0 on a Windows 11 workstation."],
     ["What you leave alone stays as it was", "Byte for byte, line endings and trailing spaces included. When another program changes the file, the page follows. With unsaved edits of your own, TypeDown asks before it saves."],
     ["Your words stay on your computer", "No account, no telemetry, no cloud. Only web pictures, links you open and update checks go online, and you can do without all three."],
