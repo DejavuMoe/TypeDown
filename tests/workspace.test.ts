@@ -1777,10 +1777,19 @@ test('#79 clean in-tree tabs auto-close on switch, only dirty/conflict tabs mark
     await w.open(b)
     const tabB2 = w.active()
     expect([tabC.closed, w.tabs().includes(tabC)]).toEqual([false, true])
-    tabB2.conflict.set(true)
-    expect([w.standings().get(b), w.standings().get(sub)]).toEqual([3, 3])
-    await w.open(a)
-    expect([tabB2.closed, w.tabs().includes(tabB2)]).toEqual([false, true])
+    // Trigger a genuine external conflict on disk (emptying the file) so concurrent checkDisk stays conflicted.
+    const { after } = SETTLES
+    try {
+      SETTLES.after = 0
+      await writeFile(b, '')
+      await w.checkDisk(tabB2)
+      expect([tabB2.conflict(), w.standings().get(b), w.standings().get(sub)]).toEqual([true, 3, 3])
+      await w.open(a)
+      expect([tabB2.closed, w.tabs().includes(tabB2)]).toEqual([false, true])
+    } finally { SETTLES.after = after }
+    await writeFile(b, '# B\n\nBody')
+    await w.checkDisk(tabB2)
+    await w.close(tabB2)
     // Composing tab cannot switch away; saving tab stays open on switch.
     const tabA2 = w.active()
     tabA2.saving.set(true)

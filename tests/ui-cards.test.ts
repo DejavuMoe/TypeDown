@@ -430,7 +430,13 @@ test('placeholder shows only on a truly empty document and hides whenever front 
   await app.paste('id:rich', { text: '---\ntitle: 札记\n---' })
   await app.waitFor('id:frontmatter-input')
   await app.waitUntil(() => !app.texts().some(text => text.includes('开始写作')))
-  // Typing a heading in a fresh note also hides it, and clearing back to empty restores it.
+  // A lone inline formula or picture also suppresses the placeholder, and clearing back restores it.
+  await app.keyboard.press('mod+n')
+  await app.waitUntil(() => app.texts().some(text => text.includes('开始写作')))
+  await app.paste('id:rich', { text: '$x^2$' })
+  await app.waitFor('id:math-inline')
+  await app.waitUntil(() => !app.texts().some(text => text.includes('开始写作')))
+  // Typing plain text in a fresh note hides it without prop churn, and clearing back to empty restores it.
   await app.keyboard.press('mod+n')
   await app.waitUntil(() => app.texts().some(text => text.includes('开始写作')))
   await app.type('id:rich', 'Hello')

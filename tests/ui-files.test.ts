@@ -517,18 +517,23 @@ test('a page without edits follows its file, with the caret and the lines being 
   await writeFile(file, before)
   const app = await launch(), rows = () => app.texts()
   await openPath(app, file)
-  await app.waitFor('id:heading-20')
-  await app.press('id:heading-20')
-  const line20 = 'text:' + '第 20 节的正文，写到一行放不下为止。'.repeat(6)
-  await app.waitUntil(() => !!app.layout(line20))
+  await app.waitFor('id:heading-15')
+  await app.press('id:heading-15')
+  const line15 = 'text:' + '第 15 节的正文，写到一行放不下为止。'.repeat(6)
+  // Wait until the jump to section 15 actually moves the caret and brings section 15 into the visible page viewport.
+  await app.waitUntil(() => {
+    const page = box(app, 'rich'), row = app.layout(line15)
+    return app.accessibility('id:heading-15')?.selected === true && app.texts().includes('## 第 15 节') &&
+      !!row && row.y >= page.y && row.y < page.y + page.height
+  })
   await app.wait(1500)
-  const at = app.layout(line20)!.y
+  const at = app.layout(line15)!.y
   // Written above, changed on the way, and written below: the line with the caret does not move in the window.
   const after = all(i => i === 3 ? '新的一段\n\n'.repeat(4) + part(i) : part(i, i === 12 || i === 25 ? '（改过）' : ''))
   await writeFile(file, after)
   await app.waitUntil(() => rows().includes('第 12 节（改过）'), { timeout: 8000 })
   await app.wait(600)
-  expect(Math.abs(app.layout(line20)!.y - at)).toBeLessThan(2)
+  expect(Math.abs(app.layout(line15)!.y - at)).toBeLessThan(2)
   expect([app.shows('id:conflict'), app.shows('id:doc-dot-0')]).toEqual([false, false])
   // Typing goes on where it was. From then on the file is not followed, and the bar says that it changed.
   await app.type('id:rich', '湖')
@@ -537,7 +542,7 @@ test('a page without edits follows its file, with the caret and the lines being 
   await app.waitFor('id:conflict', { timeout: 8000 })
   const text = await source(app)
   expect(text!.replace('湖', '')).toBe(after)
-  expect(text).toMatch(/## 湖?第 20 节湖?\n/)
+  expect(text).toMatch(/## 湖?第 15 节湖?\n/)
 }), 40000)
 
 test('a row of the tree is dragged onto a folder, which lights up and opens, and the message puts it back', () =>

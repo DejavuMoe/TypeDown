@@ -526,19 +526,27 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // Whether the mouse holds the page, as its moves and its release over the page tell it.
   function hold(on: boolean) { if (on) { held = true; if (!rested()) rest(HELD_REST) }
     else if (held) { held = false; inspect(); if (selected() && !rested()) rest(RELEASE_REST) } }
-  const isBlank = () => {
-    if (!alive(editor) || contentSize(editor) !== 2) return false
-    const first = editor.nodeAt(0)
-    return first?.type === 'paragraph' && !first.content?.length
+  // Allow the placeholder only while the document is a single plain paragraph (never when front matter, a heading,
+  // another block, or a lone inline atom like a picture or formula is present). Keeping it steady while typing text
+  // in a single paragraph avoids mutating `<RichEditor placeholder>` on the first keystroke — NSH already hides the
+  // placeholder natively once the paragraph has content.
+  const canHoldPlaceholder = () => {
+    if (!alive(editor)) return false
+    const size = contentSize(editor); if (size < 2) return false
+    try {
+      const at = editor.resolve(1) as { depth: number; parent: string; end: number }
+      if (at.depth !== 1 || at.parent !== 'paragraph' || at.end + 1 !== size) return false
+      return at.end === 1 || editor.nodeAt(1)?.text != null
+    } catch { return false }
   }
-  const blank = signal(isBlank())
+  const blank = signal(canHoldPlaceholder())
   // Showing the Markdown at the caret and putting it away again is no edit: the document stays as clean as it was,
   // and only what is counted and listed from it is read again.
   cleanup(editor.on('transaction', value => { const change = value as { origin?: string; docChanged?: boolean }
     quietly = change.origin === QUIET || change.origin === OUTSIDE; if (change.docChanged && !quietly) written = true }))
   cleanup(editor.on('update', () => { calm = true; wrote = Date.now()
     if (written) w.changed(tab, view); else tab.shifted(); written = false
-    blank.set(isBlank()); inspect() }))
+    const allow = canHoldPlaceholder(); if (allow !== untracked(blank)) blank.set(allow); inspect() }))
   effect(() => { f.visible(); inspect() })
   effect(() => { if (w.typewriter()) inspect() })
   // Text selected is counted at the window's foot, that of a page that comes back with its selection as well.

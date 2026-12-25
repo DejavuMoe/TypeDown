@@ -235,6 +235,7 @@ test('the line being read keeps its place as the text grows and as Typewriter Mo
 
 test('a typed formula stands on its line, and typewriter scrolling leaves the Markdown editable', async () => {
   const app = await launch()
+  await app.waitFor('id:rich')
   await app.type('id:rich', 'Area $r^2$')
   await app.waitFor('id:math-inline')
   expect(app.count('id:math-inline')).toBe(1)
