@@ -45,8 +45,13 @@ export const local = (s: string) => isAbsolute(s) && !/^[/\\]{2}|\0|(?:^|[/\\])\
 const check = (s: string) => local(s) ? s : fail(s ? 'EINVAL' : 'ERR_UNSAVED', 'Select a local file.')
 const valid = (text: string) => text.length > max ? fail('ERR_OUT_OF_RANGE', 'File exceeds 8 MiB.') :
   /[\0-\x08\x0b\x0e-\x1f\x7f]|[\ud800-\udfff]/u.test(text) ? fail('ERR_BINARY', 'Expected plain text.') : text
+const control = /[\0-\x08\x0b\x0e-\x1f\x7f]/
 function decode(bytes: Uint8Array) {
-  try { return valid(decoder.decode(bytes)) } catch { return fail('EILSEQ', 'Expected UTF-8 text.') }
+  try {
+    const text = decoder.decode(bytes)
+    return text.length > max ? fail('ERR_OUT_OF_RANGE', 'File exceeds 8 MiB.') :
+      control.test(text) ? fail('ERR_BINARY', 'Expected plain text.') : text
+  } catch { return fail('EILSEQ', 'Expected UTF-8 text.') }
 }; const kinds = ['md', 'markdown', 'mdown', 'mkd'], hiddenFolders = new Set([
   'appdata', 'saved games', 'searches', 'contacts', 'links', 'favorites', '$recycle.bin',
   'system volume information', ])
@@ -183,17 +188,22 @@ export async function moveVersions(from: string, to: string, base = process.data
 // session) show while still empty. Hidden entries and build folders show only with `all`; the system's own folders
 // never do. The look into each folder for Markdown reads a bounded number of entries for the whole listing, and a
 // folder not settled within it is shown.
-export async function listFolder(dir: string, limit = 1000, all = false, every = false,
-  keep?: ReadonlySet<string>): Promise<Entry[]> {
+async function listEntries(dir: string, limit = 1000, all = false, every = false,
+  keep?: ReadonlySet<string>): Promise<(Entry & { size: number })[]> {
   const kept = (name: string, directory: boolean) => directory ? folderShown(name, all) : all || !name.startsWith('.')
   const listed = (await readdir(check(dir), { withFileTypes: true }))
     .filter(e => entryShown(e.name, e.isDirectory(), all, every)).slice(0, 4096)
   const budget = { left: MARKDOWN_SCAN }
   const entries = await Promise.all(listed.map(async ({ name }) => {
     const path = join(dir, name), info = await lstat(path).catch(() => null), directory = !!info?.isDirectory()
-    const real = directory ? every || !!keep?.has(path) || await holdsMarkdown(path, kept, budget) : info?.isFile()
-    return { path, name, directory, real }
-  })); return entries.filter(e => e.real).sort(inOrder).slice(0, limit) }
+    const real = directory ? every || !!keep?.has(path) || await holdsMarkdown(path, kept, budget) : !!info?.isFile()
+    return { path, name, directory, size: info?.size ?? Infinity, real }
+  })); return entries.filter(e => e.real).sort(inOrder).slice(0, limit)
+}
+export async function listFolder(dir: string, limit = 1000, all = false, every = false,
+  keep?: ReadonlySet<string>): Promise<Entry[]> {
+  return (await listEntries(dir, limit, all, every, keep)).map(({ path, name, directory }) => ({ path, name, directory }))
+}
 // How many entries one listing reads to learn which of its folders hold Markdown, and how deep it looks.
 export const MARKDOWN_SCAN = 4000, MARKDOWN_DEPTH = 6
 // Whether a folder holds a Markdown file within `MARKDOWN_DEPTH` levels, breadth first, through folders the tree
@@ -256,45 +266,201 @@ export async function listFolders(root: string, all = false, limit = 2000): Prom
   const rows: Place[] = [], walk = (path: string, depth: number) => { rows.push({ path, name: nameOf(path), depth })
     for (const child of inside.get(path) ?? []) walk(child, depth + 1) }
   walk(root, 0); return rows
-} // Markdown under a folder for one clipboard bundle, nearest files first. Hidden, linked and dependency
+} const IO_CONCURRENCY = 48
+function utf8Bytes(s: string) {
+  let n = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x80) n++
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff) { n += 4; i++ }
+    else n += 3
+  }
+  return n
+}
+async function mapBounded<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length)
+  let next = 0
+  const workers = Math.min(limit, items.length)
+  await Promise.all(Array.from({ length: workers }, async () => {
+    for (;;) { const idx = next++; if (idx >= items.length) return; out[idx] = await fn(items[idx]) }
+  }))
+  return out
+}
+// Lists a folder's candidate Markdown entries sorted in tree order without stat'ing files upfront.
+async function scanDir(dir: string) {
+  const listed = (await readdir(check(dir), { withFileTypes: true }))
+    .filter(e => entryShown(e.name, e.isDirectory(), false, false)).slice(0, 4096)
+  const dirs: Entry[] = [], files: Entry[] = []
+  for (const e of listed) {
+    const entry = { path: join(dir, e.name), name: e.name, directory: e.isDirectory() }
+    if (entry.directory) dirs.push(entry); else files.push(entry)
+  }
+  dirs.sort(inOrder); files.sort(inOrder)
+  return { dirs, files }
+}
+// Markdown under a folder for one clipboard bundle, nearest files first. Hidden, linked and dependency
 // folders stay out, and so does whatever passes the file count or the byte budget.
 export async function collectMarkdown(root: string, open = new Map<string, string>(), limit = 32,
   budget = 512 << 10) {
   const found: { path: string; text: string }[] & { partial?: boolean } = [], queue = [check(root)]
-  for (let folders = 0; queue.length && folders < 256; folders++)
-    for (const { path, name, directory } of await listFolder(queue.shift()!).catch((): Entry[] => [])) {
-      if (directory) { if (!noise.has(name.toLowerCase())) queue.push(path); continue }
-      if (found.length >= limit) return Object.assign(found, { partial: true })
-      const size = open.has(path) ? 0 : (await lstat(path).catch(() => null))?.size ?? Infinity
-      const read = () => readFile(path).then(decode).catch(() => null)
-      const text = size > budget ? undefined : open.get(path) ?? await read()
-      if (text === null || text?.trim() === '') continue
-      const bytes = text === undefined ? Infinity : utf8.encode(text).length
-      if (bytes > budget) found.partial = true; else { budget -= bytes; found.push({ path, text: text! }) }
-    }; return Object.assign(found, { partial: found.partial || queue.length > 0 })
+  for (let folders = 0; queue.length && folders < 256; folders++) {
+    const scanned = await scanDir(queue.shift()!).catch(() => null)
+    if (!scanned) continue
+    const { dirs, files } = scanned
+    if (dirs.length) {
+      const checked = await mapBounded(dirs, IO_CONCURRENCY, async d =>
+        !noise.has(d.name.toLowerCase()) && !!(await lstat(d.path).catch(() => null))?.isDirectory() ? d.path : null)
+      for (const p of checked) if (p) queue.push(p)
+    }
+    const maxFiles = Math.max(0, 1000 - dirs.length)
+    const cap = Math.min(files.length, maxFiles)
+    for (let offset = 0; offset < cap;) {
+      const need = limit - found.length
+      if (need <= 0) {
+        // Confirm at least one remaining entry is a real file before marking partial.
+        const rem = files.slice(offset, cap)
+        const any = await mapBounded(rem.slice(0, 8), 8, async f => !!(await lstat(f.path).catch(() => null))?.isFile())
+        if (any.some(Boolean)) return Object.assign(found, { partial: true })
+        offset += 8; continue
+      }
+      const chunkSize = Math.min(IO_CONCURRENCY, need)
+      const chunk = files.slice(offset, Math.min(cap, offset + chunkSize)), budgetNow = budget
+      offset += chunk.length
+      const loaded = await mapBounded(chunk, IO_CONCURRENCY, async ({ path }) => {
+        const info = await lstat(path).catch(() => null)
+        if (!info?.isFile()) return { path, skip: true as const }
+        if (open.has(path)) return { path, openText: open.get(path)!, size: 0 }
+        const size = info.size
+        if (size > budgetNow) return { path, size, bytes: null as Uint8Array | null }
+        return { path, size, bytes: await readFile(path).catch(() => null) }
+      })
+      for (const item of loaded) {
+        if ('skip' in item) continue
+        if (found.length >= limit) return Object.assign(found, { partial: true })
+        if ('openText' in item && item.openText !== undefined) {
+          if (item.openText.trim() === '') continue
+          const bytes = utf8Bytes(item.openText)
+          if (bytes > budget) found.partial = true; else { budget -= bytes; found.push({ path: item.path, text: item.openText }) }
+          continue
+        }
+        if (item.size > budget) { found.partial = true; continue }
+        if (!item.bytes) continue
+        let text: string
+        try { text = decode(item.bytes) } catch { continue }
+        if (text.trim() === '') continue
+        const bytes = item.bytes.length
+        if (bytes > budget) found.partial = true; else { budget -= bytes; found.push({ path: item.path, text }) }
+      }
+    }
+  }
+  return Object.assign(found, { partial: found.partial || queue.length > 0 })
+}
+function collectHits(hits: Hits, path: string, text: string, lower: string, needle: string, each: number) {
+  const before = hits.length; let all = 0
+  if (lower.length === text.length && !needle.includes('\n') && !needle.includes('\r')) {
+    let scanPos = 0, lineNum = 0, pos = 0
+    for (let matchAt = lower.indexOf(needle, pos); matchAt >= 0; matchAt = lower.indexOf(needle, pos)) {
+      let lineStart = matchAt
+      while (lineStart > 0) { const c = text.charCodeAt(lineStart - 1); if (c === 10 || c === 13) break; lineStart-- }
+      let lineEnd = matchAt + needle.length
+      while (lineEnd < text.length) { const c = text.charCodeAt(lineEnd); if (c === 10 || c === 13) break; lineEnd++ }
+      while (scanPos < lineStart) {
+        const c = text.charCodeAt(scanPos++)
+        if (c === 10) lineNum++
+        else if (c === 13) { lineNum++; if (text.charCodeAt(scanPos) === 10) scanPos++ }
+      }
+      if (++all <= each && hits.length < 200) {
+        const at = matchAt - lineStart, from = at > 80 ? at - 40 : 0
+        hits.push({ path, line: lineNum,
+          text: (from ? '…' : '') + text.slice(lineStart + from, Math.min(lineEnd, lineStart + from + 160)).trim() })
+      }
+      pos = lineEnd + (text.charCodeAt(lineEnd) === 13 && text.charCodeAt(lineEnd + 1) === 10 ? 2 : 1)
+      if (pos > text.length) break
+    }
+  } else {
+    text.split(/\r\n?|\n/).forEach((line, i) => {
+      const at = line.toLowerCase().indexOf(needle), from = at > 80 ? at - 40 : 0
+      if (at >= 0 && ++all <= each && hits.length < 200)
+        hits.push({ path, line: i, text: (from ? '…' : '') + line.slice(from, from + 160).trim() })
+    })
+  }
+  if (all > each && hits.length > before) hits.at(-1)!.of = all
 }
 // The lines of the notes under `root` that hold the query, at most `each` of one note, and the notes whose names do.
 export async function searchFolder(root: string, query: string, alive = () => true,
   open = new Map<string, string>(), each = 200) {
   const names: string[] = [], hits: Hits = Object.assign([], { names }), queue: [string, number][] = [[check(root), 0]]
   const needle = query.toLowerCase(); let folders = 0, files = 0, budget = 32 << 20
-  if (!needle.trim() || query.length > 256) return hits; while (queue.length && folders++ < 128) {
-    const [dir, depth] = queue.shift()!, list = await listFolder(dir).catch((): Entry[] => [])
-    hits.partial ||= list.length >= 1000; for (const { path, name, directory } of list) {
-      if (!directory && names.length < 50 && name.toLowerCase().includes(needle)) names.push(path)
-      const size = directory ? 0 : (await lstat(path).catch(() => null))?.size ?? Infinity
-      if (!alive() || hits.length >= 200 || files >= 512) return Object.assign(hits, { partial: true })
-      if (directory && depth < 11) queue.push([path, depth + 1])
-      else hits.partial ||= directory || size > 2 << 20 || size > budget
-      if (directory || size > 2 << 20 || size > budget) continue
-      const text = open.get(path) ?? await readFile(path).then(decode).catch(() => ''); files++
-      budget -= size; if (!text.toLowerCase().includes(needle)) continue
-      const before = hits.length; let all = 0; text.split(/\r\n?|\n/).forEach((line, i) => {
-        const at = line.toLowerCase().indexOf(needle), from = at > 80 ? at - 40 : 0
-        if (at >= 0 && ++all <= each && hits.length < 200)
-          hits.push({ path, line: i, text: (from ? '…' : '') + line.slice(from, from + 160).trim() }) })
-      if (all > each && hits.length > before) hits.at(-1)!.of = all
-    } }; return Object.assign(hits, { partial: hits.partial || queue.length > 0 || hits.length >= 200 })
+  if (!needle.trim() || query.length > 256) return hits
+  const kept = (name: string, directory: boolean) => directory ? folderShown(name, false) : !name.startsWith('.')
+  while (queue.length && folders++ < 128) {
+    const [dir, depth] = queue.shift()!, scanned = await scanDir(dir).catch(() => null)
+    if (!scanned) continue
+    const { dirs, files: fileEntries } = scanned
+    let listedCount = 0
+    if (dirs.length) {
+      const mdBudget = { left: MARKDOWN_SCAN }
+      const checked = await mapBounded(dirs, IO_CONCURRENCY, async d => {
+        const info = await lstat(d.path).catch(() => null)
+        if (!info?.isDirectory()) return false
+        return depth < 11 ? true : await holdsMarkdown(d.path, kept, mdBudget)
+      })
+      for (let i = 0; i < dirs.length; i++) {
+        if (!checked[i]) continue
+        listedCount++
+        if (!alive() || hits.length >= 200 || files >= 512) return Object.assign(hits, { partial: true })
+        if (depth < 11) queue.push([dirs[i].path, depth + 1])
+        else hits.partial = true
+      }
+    }
+    const maxFiles = Math.max(0, 1000 - listedCount)
+    if (listedCount + fileEntries.length >= 1000) hits.partial = true
+    const cap = Math.min(fileEntries.length, maxFiles)
+    for (let offset = 0; offset < cap;) {
+      if (!alive()) return Object.assign(hits, { partial: true })
+      if (hits.length >= 200 || files >= 512) {
+        const entry = fileEntries[offset]
+        if (names.length < 50 && entry.name.toLowerCase().includes(needle)) names.push(entry.path)
+        return Object.assign(hits, { partial: true })
+      }
+      const chunkSize = Math.min(IO_CONCURRENCY, Math.max(8, 200 - hits.length))
+      const chunk = fileEntries.slice(offset, Math.min(cap, offset + chunkSize)), budgetNow = budget
+      offset += chunk.length
+      const loaded = await mapBounded(chunk, IO_CONCURRENCY, async entry => {
+        const { path } = entry
+        const info = await lstat(path).catch(() => null)
+        if (!info?.isFile()) return { entry, notFile: true as const }
+        const size = info.size
+        if (size > 2 << 20 || size > budgetNow) return { entry, size, skip: true as const }
+        if (open.has(path)) return { entry, size, openText: open.get(path)! }
+        const bytes = await readFile(path).catch(() => null)
+        return { entry, size, bytes }
+      })
+      for (const item of loaded) {
+        if ('notFile' in item) continue
+        const { path, name } = item.entry
+        if (names.length < 50 && name.toLowerCase().includes(needle)) names.push(path)
+        if (!alive() || hits.length >= 200 || files >= 512) return Object.assign(hits, { partial: true })
+        if (item.size > 2 << 20 || item.size > budget) { hits.partial = true; continue }
+        files++; budget -= item.size
+        if ('openText' in item && item.openText !== undefined) {
+          const lower = item.openText.toLowerCase()
+          if (lower.indexOf(needle) >= 0) collectHits(hits, path, item.openText, lower, needle, each)
+          continue
+        }
+        if ('skip' in item || !item.bytes) continue
+        let text: string
+        try { text = decoder.decode(item.bytes) } catch { continue }
+        if (text.length > max) continue
+        const lower = text.toLowerCase()
+        if (lower.indexOf(needle) < 0) continue
+        if (control.test(text)) continue
+        collectHits(hits, path, text, lower, needle, each)
+      }
+    }
+  }
+  return Object.assign(hits, { partial: hits.partial || queue.length > 0 || hits.length >= 200 })
 }; const ascii = (bytes: Uint8Array, at: number, text: string) =>
   [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0))
 // What a picture's first bytes say it is, as the extension it is stored under.

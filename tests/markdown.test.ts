@@ -959,3 +959,53 @@ test("whatever is changed among empty lines or beside them, what is written is r
   }
   expect(ran).toBeGreaterThan(150);
 }, 20000);
+
+test("batched serialization matches single-block serialization across mixed block types and styles", () => {
+  const blocks = [
+    "# Heading ==mark== and <u>line</u>",
+    "Plain paragraph with **bold**, *italic*, ~~strike~~, `code`, ==high **in**== and <u>under</u>.",
+    "Inline $E=mc^2$ and [^n1] and [link](https://example.com) and <kbd>Ctrl</kbd>.",
+    "Unpaired a == b and <u>open and \\==escaped\\==.",
+    "- item **one**\n- item ==two==",
+    "1. first\n2. second",
+    "- [ ] todo\n- [x] done",
+    "> quoted ==text== and <u>line</u>",
+    "| A | B |\n| --- | --- |\n| ==1== | <u>2</u> |",
+    "```ts\nconst x = 1\n```",
+    "---",
+  ];
+  // Repeat so serialization exercises multi-batch encodeTogether with varied block types.
+  const source = Array.from({ length: 40 }, (_, i) => blocks[i % blocks.length] + (i % blocks.length < 4 ? ` ${i}` : "")).join("\n\n");
+  const doc = createDocument(source);
+  doc.editor.run(command("selectAll"));
+  doc.editor.run(command("toggleItalic"));
+  const out = doc.snapshot();
+  const back = createDocument(out);
+  expect(back.editor.getText()).toBe(doc.editor.getText());
+  expect(back.snapshot()).toBe(out);
+  doc.dispose();
+  back.dispose();
+});
+
+test("== and <u> in link attrs, image alt, mixed-case img and quoted code fences never leak PUA placeholders", () => {
+  const cases = [
+    "[a](https://example.com/?t=abc==)",
+    '[a](https://example.com "==title==")',
+    "![==alt==](a.png)",
+    "![<u>alt</u>](a.png)",
+    "> ```\n> ==x==\n> <u>y</u>\n> ```",
+    "a == b </u>",
+    '<Img src="pic.png" alt="ok">',
+  ];
+  for (const source of cases) {
+    const doc = createDocument(source, "/docs/note.md");
+    const json = JSON.stringify(doc.editor.doc);
+    expect(/[\ue000-\ue005]/.test(json)).toBe(false);
+    expect(/[\ue000-\ue005]/.test(doc.snapshot())).toBe(false);
+    expect(doc.snapshot()).toBe(source);
+    doc.dispose();
+  }
+  const mixed = createDocument("![a](b.png) <Img src=\"c.png\">", "/docs/note.md");
+  expect(mixed.editor.doc.content?.[0].content?.find(n => n.type === "image")?.attrs?.src).toBe("/docs/b.png");
+  mixed.dispose();
+});

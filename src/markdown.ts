@@ -156,10 +156,12 @@ function splitSource(text: string) {
   const lines = text.includes('\r') ? text.split(/\r\n?|\n/) : text.split('\n'), blocks: Block[] = []
   const skip = (at: number) => at + (text.startsWith('\r\n', at) ? 2 : 1); let offset = 0, end = 0
   for (let i = 0; i < lines.length;) {
-    const line = lines[i], start = offset; let last = i, literal: string | undefined; if (!line || !line.trim()) {
+    const line = lines[i], start = offset; let last = i, literal: string | undefined
+    if (!line || line.charCodeAt(0) <= 32 && !line.trim()) {
       offset = skip(offset + lines[i++].length); continue
-    }; const lone = !lines[i + 1] && !simple.test(line), marker = !lone && fence.exec(line)?.[1]
-    const tag = html.exec(line)?.[1] ?? (lonely.test(line) ? '/' : undefined)
+    }; const c0 = line.charCodeAt(0)
+    const lone = !lines[i + 1] && !simple.test(line), marker = !lone && fence.exec(line)?.[1]
+    const tag = c0 === 60 || c0 === 32 ? html.exec(line)?.[1] ?? (lonely.test(line) ? '/' : undefined) : undefined
     const math = !lone && /^ *\$\$[ \t]*$/.test(line); if (marker || tag) { const kind = tag?.toLowerCase()
       const close = marker ? new RegExp('^ {0,3}' + marker[0] + '{' + marker.length + ',}[ \\t]*$') :
         kind === '!--' ? /-->/ : kind && runsToEnd.test(kind) ? new RegExp('</' + kind + '\\s*>', 'i') : undefined
@@ -204,49 +206,256 @@ const guard = new RegExp(/\\[^\n]|(?<!\x60)(\x60+)(?!\x60)[^\x60\n]*\1(?!\x60)|~
 const guarded = /[\\\x60~=<[$]/
 const spelled: Record<string, string> = { '==': '\ue002', '<u>': '\ue003', '</u>': '\ue004' }
 const literal = Object.fromEntries(Object.entries(spelled).map(([text, mark]) => [mark, text]))
-const styles = [['highlight', '\ue002', '\ue002'], ['underline', '\ue003', '\ue004']].map(([type, open, close]) =>
-  ({ type, open, close, pair: new RegExp(`${open}(?=\\S)[^${open}${close}]+?(?<=\\S)${close}`) }))
+const markOrder: Record<string, number> = { link: 0, italic: 1, bold: 2, strike: 3, underline: 4, highlight: 5, htmlSpan: 6 }
+const styleMarks = [
+  { type: 'highlight', mark: { type: 'highlight', attrs: { color: null } }, open: '\ue002', close: '\ue002',
+    pair: /\ue002(?=\S)[^\ue002]+?(?<=\S)\ue002/g },
+  { type: 'underline', mark: { type: 'underline' }, open: '\ue003', close: '\ue004',
+    pair: /\ue003(?=\S)[^\ue003\ue004]+?(?<=\S)\ue004/g },
+]
+const complexGuard = /[\\\x60~[$]/
+const fastStyleOnly = /==|<\/?u>|<(?![a-z][\w+.-]*:\S|\S+@)\/?[a-z!][^<>\n]*>/gi
+const puaAny = /[\ue000-\ue005]/
+const puaToken = /[\ue000-\ue004]/
 // Text that would read as a formula is written with its dollar escaped, and what follows that dollar is written
 // as the text it is: its closing dollar may open a formula with what comes after it, and is escaped then too.
 function shield(text: string, mask: (s: string) => string, write = false): string {
+  if (!guarded.test(text)) return text
+  if (!complexGuard.test(text)) {
+    return text.replace(fastStyleOnly, (s, at: number, src: string) => {
+      if (s === '==') {
+        const before = at > 0 ? src.charCodeAt(at - 1) : 32
+        const after = at + 2 < src.length ? src.charCodeAt(at + 2) : 32
+        if (before === 61 || after === 61) return s
+        if (before <= 32 && after <= 32) return s
+        return write ? mask('\\==') : '\ue002'
+      }
+      if (s === '<u>') return write ? mask('\\<u>') : '\ue003'
+      if (s === '</u>') return write ? mask('\\</u>') : '\ue004'
+      return mask(s)
+    })
+  }
   const one = (s: string) => write && s === '\\=' ? '\\' + mask(s) : write && s[0] === '\x60' ?
     s[0] + shield(s.slice(1), mask, true) : /^(?:[\\\x60]|~~)/.test(s) ? s : !spelled[s] ? mask(s) :
     write ? mask('\\' + s) : spelled[s]
-  if (!write) return guarded.test(text) ? text.replace(guard, one) : text; let out = '', at = 0
+  if (!write) return text.replace(guard, one); let out = '', at = 0
   for (let m = (guard.lastIndex = 0, guard.exec(text)); m; m = guard.exec(text)) {
     const dollar = m[0][0] === '$' && m[0] !== '$$', piece = dollar ? mask('\\$') : one(m[0])
     out += text.slice(at, m.index) + piece; guard.lastIndex = at = m.index + (dollar ? 1 : m[0].length)
   }; return out + text.slice(at)
 }
 const caretMath = new RegExp('\\\\.|' + mathSpan.source, 'gu')
-const isCode = (n: Node) => !!n.marks?.some(m => m.type === 'code'); function tokens(saved: string[] = []) {
+function hasMarkType(n: Node | undefined, type: string) {
+  const m = n?.marks
+  if (!m) return false
+  for (let i = 0; i < m.length; i++) if (m[i].type === type) return true
+  return false
+}
+const isCode = (n: Node) => hasMarkType(n, 'code')
+const restoreRe = /\ue000(\d+)\ue001|[\ue002-\ue004]/g
+const restoreLiteral = (s: string) => puaToken.test(s) ? s.replace(restoreRe, all => literal[all] ?? all) : s
+function tokens(saved: string[] = []) {
   return { saved, mask: (s: string) => `\ue000${saved.push(s) - 1}\ue001`, restore: (s: string) =>
-    s.replace(/\ue000(\d+)\ue001|[\ue002-\ue004]/g, (all, i) => saved[i] ?? literal[all] ?? all) }
-}; function style(content: Node[]) { const size = (n: Node) => n.text?.length ?? 1
-  const flat = () => content.map(n => n.text == null || isCode(n) ? '\ufffc'.repeat(size(n)) : n.text).join('')
-  function cut(at: number) {
-    let i = 0; while (i < content.length && at >= size(content[i])) at -= size(content[i++])
-    if (at) content.splice(i, 1, { ...content[i], text: content[i].text!.slice(0, at) },
-      { ...content[i], text: content[i].text!.slice(at) }); return i + +!!at
-  }; for (const { type, pair } of styles) for (let m = pair.exec(flat()); m; m = pair.exec(flat())) {
-    const from = m.index + 1, to = m.index + m[0].length - 1
-    for (const at of [to + 1, to, from, from - 1]) cut(at); const first = cut(from), last = cut(to)
-    for (let i = first; i < last; i++) if (content[i].text != null && !isCode(content[i]))
-      content[i] = { ...content[i], marks: [...content[i].marks ?? [], { type }] }
-    content.splice(last, 1); content.splice(first - 1, 1)
-  } }; function spell(content: Node[]) { for (const { type, open, close } of styles) {
-    const on = (n?: Node) => !!n?.marks?.some(m => m.type === type)
-    const solid = (n: Node) => on(n) && /\S/.test(n.text ?? '')
-    for (let i = 0; i < content.length; i++) if (solid(content[i])) {
-      let last = i; for (let j = i; on(content[j]); j++) if (solid(content[j])) last = j
-      const run = content.slice(i, last + 1), a = run[0], b = run[run.length - 1]
-      const marks = a.marks!.filter(m => run.every(n => n.marks?.some(o => sameTree(m, o))))
-      const lead = a.text!.search(/\S/), tail = b.text!.trimEnd().length
-      const part = (n: Node, from: number, to?: number) => ({ ...n, text: n.text!.slice(from, to) })
-      const next = [part(a, 0, lead), { type: 'text', text: open, marks }, ...(a === b ? [part(a, lead, tail)] :
-        [part(a, lead), ...run.slice(1, -1), part(b, 0, tail)]), { type: 'text', text: close, marks },
-        part(b, tail)] .filter(n => n.text !== ''); content.splice(i, run.length, ...next); i += next.length - 1
-    } }; return content
+    puaToken.test(s) ? s.replace(restoreRe, (all, i) => saved[i] ?? literal[all] ?? all) : s }
+}
+function sameMark(a: NonNullable<Node['marks']>[0], b: NonNullable<Node['marks']>[0]) {
+  return a === b || a.type === b.type && (!a.attrs && !b.attrs || sameTree(a.attrs, b.attrs))
+}
+function addMark(marks: Node['marks'], mark: NonNullable<Node['marks']>[0]): NonNullable<Node['marks']> {
+  if (!marks?.length) return [mark]
+  for (let i = 0; i < marks.length; i++) if (marks[i].type === mark.type) return marks
+  const rank = markOrder[mark.type] ?? 99, out = marks.slice()
+  let at = out.length
+  while (at > 0 && (markOrder[out[at - 1].type] ?? 99) > rank) at--
+  out.splice(at, 0, mark)
+  return out
+}
+function sameMarks(a?: Node['marks'], b?: Node['marks']) {
+  if (a === b) return true
+  const al = a?.length ?? 0, bl = b?.length ?? 0
+  if (al !== bl) return false
+  for (let i = 0; i < al; i++) if (!sameMark(a![i], b![i])) return false
+  return true
+}
+function hasPuaAttr(n: Node) {
+  if (n.attrs) for (const k in n.attrs) {
+    const v = n.attrs[k]
+    if (typeof v === 'string' && (v.includes('\ue002') || v.includes('\ue003') || v.includes('\ue004'))) return true
+  }
+  if (n.marks) for (let i = 0; i < n.marks.length; i++) {
+    const attrs = n.marks[i].attrs
+    if (attrs) for (const k in attrs) {
+      const v = attrs[k]
+      if (typeof v === 'string' && (v.includes('\ue002') || v.includes('\ue003') || v.includes('\ue004'))) return true
+    }
+  }
+  return false
+}
+function hasLeftoverPua(content: Node[]) {
+  for (let i = 0; i < content.length; i++) {
+    const n = content[i], t = n.text
+    if (t && (t.includes('\ue002') || t.includes('\ue003') || t.includes('\ue004'))) return true
+    if (hasPuaAttr(n)) return true
+  }
+  return false
+}
+function style(content: Node[]): boolean {
+  let flat = '', hasH = false, hasU = false
+  for (let i = 0; i < content.length; i++) {
+    const n = content[i]
+    if (n.text == null || isCode(n)) flat += '\ufffc'.repeat(n.text?.length ?? 1)
+    else {
+      const t = n.text; flat += t
+      if (!hasH && t.includes('\ue002')) hasH = true
+      if (!hasU && t.includes('\ue003')) hasU = true
+    }
+  }
+  if (!hasH && !hasU) return hasLeftoverPua(content)
+  let changed = false, nodes = content, flatValid = true
+  for (let s = 0; s < styleMarks.length; s++) {
+    if (s === 0 ? !hasH : !hasU) continue
+    const { mark, open, pair } = styleMarks[s]
+    for (;;) {
+      if (!flatValid) {
+        flat = ''
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i]
+          flat += n.text == null || isCode(n) ? '\ufffc'.repeat(n.text?.length ?? 1) : n.text
+        }
+        flatValid = true
+      }
+      if (!flat.includes(open)) break
+      pair.lastIndex = 0
+      const ranges: number[] = []
+      for (let m = pair.exec(flat); m; m = pair.exec(flat)) ranges.push(m.index, m.index + m[0].length - 1)
+      if (!ranges.length) break
+      changed = true; flatValid = false
+      const out: Node[] = []
+      let pos = 0, r = 0
+      const push = (node: Node) => {
+        const prev = out.length ? out[out.length - 1] : undefined
+        if (prev && prev.text != null && node.text != null && sameMarks(prev.marks, node.marks))
+          out[out.length - 1] = { ...prev, text: prev.text + node.text }
+        else out.push(node)
+      }
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i], len = n.text?.length ?? 1, end = pos + len
+        if (r >= ranges.length || end <= ranges[r]) { push(n); pos = end; continue }
+        if (n.text == null || isCode(n)) {
+          while (r < ranges.length && ranges[r + 1] < end) r += 2
+          push(n); pos = end; continue
+        }
+        const text = n.text; let cur = pos
+        while (cur < end) {
+          if (r >= ranges.length || end <= ranges[r]) { push({ ...n, text: text.slice(cur - pos) }); break }
+          const o = ranges[r], c = ranges[r + 1]
+          if (cur < o) { const to = Math.min(end, o); push({ ...n, text: text.slice(cur - pos, to - pos) }); cur = to }
+          else if (cur === o) cur++
+          else if (cur < c) {
+            const to = Math.min(end, c)
+            push({ ...n, text: text.slice(cur - pos, to - pos), marks: addMark(n.marks, mark) })
+            cur = to
+          } else if (cur === c) { cur++; r += 2 }
+          else r += 2
+        }
+        pos = end
+      }
+      nodes = out
+      let again = false
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i]; if (n.text != null && !isCode(n) && n.text.includes(open)) { again = true; break }
+      }
+      if (!again) break
+    }
+  }
+  if (changed) { content.length = 0; for (let i = 0; i < nodes.length; i++) content.push(nodes[i]) }
+  // Return whether any unconsumed PUA style marker remains in text or string attributes.
+  return hasLeftoverPua(content)
+}
+function isSolid(text: string | undefined) {
+  if (!text) return false
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 32) return true
+  return /\S/.test(text)
+}
+function stripMark(marks: Node['marks'], type: string): Node['marks'] {
+  if (!marks?.length) return undefined
+  let count = 0
+  for (let i = 0; i < marks.length; i++) if (marks[i].type !== type) count++
+  if (count === marks.length) return marks
+  if (count === 0) return undefined
+  const out = new Array<NonNullable<Node['marks']>[0]>(count)
+  for (let i = 0, k = 0; i < marks.length; i++) if (marks[i].type !== type) out[k++] = marks[i]
+  return out
+}
+// Spells TypeDown-only marks (`highlight`, `underline`) into placeholder delimiters, strips those marks (which the
+// native Markdown serializer ignores), and merges adjacent text runs with identical remaining marks.
+function spell(content: Node[]) {
+  let nodes = content
+  for (let s = 0; s < styleMarks.length; s++) {
+    const { type, open, close } = styleMarks[s]
+    let any = false
+    for (let i = 0; i < nodes.length; i++) if (hasMarkType(nodes[i], type)) { any = true; break }
+    if (!any) continue
+    const out: Node[] = []
+    const pushText = (text: string, marks: Node['marks']) => {
+      if (!text) return
+      const prev = out.length ? out[out.length - 1] : undefined
+      if (prev && prev.text != null && sameMarks(prev.marks, marks))
+        out[out.length - 1] = marks?.length ? { type: 'text', text: prev.text + text, marks } : { type: 'text', text: prev.text + text }
+      else out.push(marks?.length ? { type: 'text', text, marks } : { type: 'text', text })
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i]
+      if (!hasMarkType(a, type) || !isSolid(a.text)) {
+        if (a.text != null) pushText(a.text, stripMark(a.marks, type))
+        else out.push(a)
+        continue
+      }
+      let last = i
+      for (let j = i; j < nodes.length && hasMarkType(nodes[j], type); j++)
+        if (isSolid(nodes[j].text)) last = j
+      const b = nodes[last], aMarks = stripMark(a.marks, type)
+      let shared: Node['marks']
+      if (i === last || !aMarks?.length) shared = aMarks
+      else {
+        const common: NonNullable<Node['marks']> = []
+        for (let m = 0; m < aMarks.length; m++) {
+          const mk = aMarks[m]; let allHave = true
+          for (let j = i + 1; j <= last; j++) {
+            const jm = nodes[j].marks; let found = false
+            if (jm) for (let k = 0; k < jm.length; k++) if (sameMark(mk, jm[k])) { found = true; break }
+            if (!found) { allHave = false; break }
+          }
+          if (allHave) common.push(mk)
+        }
+        shared = common.length ? common : undefined
+      }
+      const aText = a.text!, bText = b.text!
+      let lead = 0; while (lead < aText.length && aText.charCodeAt(lead) <= 32) lead++
+      if (lead < aText.length && aText.charCodeAt(lead) >= 0x80 && /\s/.test(aText[lead])) lead = aText.search(/\S/)
+      let tail = bText.length; while (tail > 0 && bText.charCodeAt(tail - 1) <= 32) tail--
+      if (tail > 0 && bText.charCodeAt(tail - 1) >= 0x80 && /\s/.test(bText[tail - 1])) tail = bText.trimEnd().length
+      if (lead > 0) pushText(aText.slice(0, lead), aMarks)
+      pushText(open, shared)
+      if (i === last) {
+        if (tail > lead) pushText(aText.slice(lead, tail), aMarks)
+      } else {
+        if (lead < aText.length) pushText(aText.slice(lead), aMarks)
+        for (let j = i + 1; j < last; j++) {
+          const mid = nodes[j]
+          if (mid.text != null) pushText(mid.text, stripMark(mid.marks, type))
+          else out.push(mid)
+        }
+        if (tail > 0) pushText(bText.slice(0, tail), stripMark(b.marks, type))
+      }
+      pushText(close, shared)
+      const bMarks = i === last ? aMarks : stripMark(b.marks, type)
+      if (tail < bText.length) pushText(bText.slice(tail), bMarks)
+      i = last
+    }
+    nodes = out
+  }
+  return nodes
 }; function walk(nodes: Node[], visit: (n: Node) => void) { for (const n of nodes) {
     visit(n); if (n.content) walk(n.content, visit) } }
 // A pair of HTML tags the shield set aside in one line becomes a style on what stands between them, which keeps
@@ -277,7 +486,11 @@ function spans(nodes: Node[], saved: string[]) { let found = false
 const bare = (n: Node): Node[] => !n.marks?.length || !/^\s*\n|\n\s*$|\n[ \t]*\n/.test(n.text ?? '') ? [n] :
   n.text!.split(/(^\s*\n\s*|\s*\n\s*$|[ \t]*\n(?:[ \t]*\n)+[ \t]*)/).filter(Boolean).map(text => text.trim() ?
     { ...n, text } : { type: 'text', text })
-function tags(content: Node[], mask: (s: string) => string): Node[] { const out: Node[] = []
+function tags(content: Node[], mask: (s: string) => string): Node[] {
+  let hasHtml = false
+  for (let i = 0; i < content.length; i++) if (hasMarkType(content[i], HTML)) { hasHtml = true; break }
+  if (!hasHtml) return content
+  const out: Node[] = []
   const own = (n?: Node) => n?.marks?.find(m => m.type === HTML)
   for (let i = 0; i < content.length; i++) { const mark = own(content[i]); if (!mark) { out.push(content[i]); continue }
     let j = i; while (content[j + 1]?.marks?.some(m => sameTree(m, mark))) j++
@@ -308,8 +521,16 @@ function formulas(nodes: Node[], saved: string[]) { walk(nodes, n => {
 const lines = (n: Node): Node[][] => n.content?.some(c => c.content) ? n.content.flatMap(lines) : [n.content ?? []]
 // The texts of a block that its source holds as they are. A note of several lines has the marks of its quote or its
 // list between them and is not one.
-const texts = (nodes: Node[]): string[] => nodes.flatMap(n => n.text != null ? [n.text] : n.type !== 'footnoteDef' ?
-  texts(n.content ?? []) : String(n.attrs?.text ?? '').includes('\n') ? [] : [String(n.attrs?.text ?? '')])
+function collectTexts(nodes: Node[], out: string[]) {
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i]
+    if (n.text != null) out.push(n.text)
+    else if (n.type !== 'footnoteDef') { if (n.content) collectTexts(n.content, out) }
+    else { const t = String(n.attrs?.text ?? ''); if (!t.includes('\n')) out.push(t) }
+  }
+  return out
+}
+const texts = (nodes: Node[]): string[] => collectTexts(nodes, [])
 // The notes inside a list or a quote. The codec reads each as a paragraph that starts with its reference, and what
 // is indented under it as code, so its Markdown is taken from the rows of the source, freed of the quote's marks and
 // the item's indent. Only rows that read as the very paragraph make a note: anything else stays the text it is, and
@@ -341,22 +562,33 @@ function nestedNotes(nodes: Node[], raw: string, parse: (raw: string) => Node[])
 }
 function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) {
   const before = block.original ? texts(block.original) : [block.plainText!], after = texts(nodes)
+  if (before.length !== after.length) return
+  let diff = false
+  for (let i = 0; i < before.length; i++) if (before[i] !== after[i]) { diff = true; break }
+  if (!diff) return
   const source = lf(block.raw)
   let pos = fence.test(source) ? source.indexOf('\n') + 1 : 0, result = source.slice(0, pos)
-  if (before.length !== after.length) return; for (const [i, old] of before.entries()) {
-    const at = source.indexOf(old, pos); if (at < 0) return; result += source.slice(pos, at) + after[i]
+  for (let i = 0; i < before.length; i++) {
+    const old = before[i], at = source.indexOf(old, pos); if (at < 0) return
+    result += source.slice(pos, at) + after[i]
     pos = at + old.length
-  }; result += source.slice(pos); if (result !== source && sameTree(parse(result), nodes)) return result
+  }; result += source.slice(pos)
+  if (result === source) return
+  if (nodes.length === 1 && !puaAny.test(result)) {
+    const plain = plainLine(result, 0)
+    if (plain && sameTree(plain, nodes[0])) return result
+  }
+  if (sameTree(parse(result), nodes)) return result
 }; // A picture is a part of its line of text, as Markdown has it. NSH 0.11.0 knows no other way; the release after it
 // makes a picture a block of its own unless it is told, and `Text ![](a.png) more` would lose its picture.
 const settings = { image: { inline: true }, typography: false, trailingNode: false, codeBlockHighlight: false,
   subscript: false, superscript: false, textStyle: false, codeBlock: { enableTabIndentation: true } }
 // A table spans the text's width, its columns sharing the room. Markdown keeps no column widths, so none are dragged.
 const tables = TableKit.configure({ table: { fullWidth: true, resizable: false } })
-// One editor without a view reads and writes Markdown for every document. Left idle for half a minute, it is let
+// One editor without a view reads and writes Markdown for every document. Left idle for ten seconds, it is let
 // go, and made again when next needed.
 let shared: Editor | undefined, idle: ReturnType<typeof setTimeout> | undefined
-export const CODEC_IDLE = 30_000
+export const CODEC_IDLE = 10_000
 export function codec() { clearTimeout(idle); idle = setTimeout(releaseCodec, CODEC_IDLE)
   return shared ??= createRichEditor({
     extensions: [StarterKit.configure({ ...settings, history: false }), tables, origin, htmlMarks], plugins: [] }) }
@@ -373,6 +605,8 @@ function load(content: string | Node[]): Node[] {
 // open) takes it along, and then each of them is read alone. The time to read grows faster than the text, so what is
 // read together is limited by its length too.
 const SEAM = '\ue005', BATCH = 32, BATCH_TEXT = 4 << 10
+const SEAM_NODE: Node = { type: 'paragraph', content: [{ type: 'text', text: SEAM }] }
+const ENCODE_BATCH = 128, ENCODE_TEXT = 16 << 10
 function readTogether(texts: string[]): Node[][] {
   // The parser gives up on a few texts, such as a list with an open comment before a list of another kind. Such a
   // block is nothing it can read, and is kept as its source. What it leaves behind is not read with again.
@@ -387,6 +621,42 @@ function readTogether(texts: string[]): Node[][] {
 const alone = (raw: string) => /\]:|\ue005|<(?:[!?]|pre|script|style|textarea)/i.test(raw)
 function encodeMarkdown(nodes: Node[]) { load(nodes)
   return spaces(codec().getMarkdown().replace(/\n$/, ''))
+}
+function encodeTogether(items: { encoded: Node[]; restore: (s: string) => string }[]): string[] {
+  const single = (item: { encoded: Node[]; restore: (s: string) => string }) =>
+    item.restore(encodeMarkdown(item.encoded))
+  if (items.length < 2) return items.map(single)
+  const out = new Array<string>(items.length)
+  for (let i = 0; i < items.length;) {
+    let end = i, size = 0, hasEmptyHeading = false, allLiteral = true
+    const combined: Node[] = []
+    while (end < items.length && end - i < ENCODE_BATCH && (end === i || size < ENCODE_TEXT)) {
+      const item = items[end], enc = item.encoded
+      if (item.restore !== restoreLiteral) allLiteral = false
+      if (end > i) combined.push(SEAM_NODE)
+      for (let k = 0; k < enc.length; k++) {
+        const n = enc[k]
+        if (n.type === 'heading' && !n.content?.length) hasEmptyHeading = true
+        combined.push(n); size += sizeOf(n)
+      }
+      end++
+    }
+    if (end - i < 2) { out[i] = single(items[i]); i = end; continue }
+    const c = codec()
+    c.setContent(combined)
+    if (hasEmptyHeading) c.setContent(combined)
+    let md = spaces(c.getMarkdown().replace(/\n$/, ''))
+    if (allLiteral) md = restoreLiteral(md)
+    const parts = md.split(`\n\n${SEAM}\n\n`)
+    if (parts.length === end - i && parts.every(p => !p.includes(SEAM))) {
+      if (allLiteral) for (let j = i; j < end; j++) out[j] = parts[j - i]
+      else for (let j = i; j < end; j++) out[j] = items[j].restore(parts[j - i])
+    } else {
+      for (let j = i; j < end; j++) out[j] = single(items[j])
+    }
+    i = end
+  }
+  return out
 } // NSH writes the space at the edge of a line as an entity, so that reading keeps it. A file is not to say `word&#32;`
 // because it was saved between two words: what ends a line is written as it is, and so are up to three spaces that
 // start one. A tab or more spaces would open code there, a mark after the space a list or a heading, and a space
@@ -398,9 +668,18 @@ function spaces(text: string) { if (!text.includes('&#')) return text
   return text.replace(/(?<!\\)((?:\\\\)*)&#(32|9);(?=$| \|)/gm, raw).replace(/(^(?:> )*#{1,6} |\| )&#(32|9);/gm, raw)
     .replace(/^((?:> )*)&#32;( {0,2})(?=[^\0-/:-@[-\x60{-\x7f\ue000-\ue004]|\*\*?[^\s*])(?!\d{1,9}[.)])/gm, '$1 $2')
 } function sameTree(a: any, b: any): boolean {
-  if (a === b || !a || !b || typeof a !== 'object' || typeof b !== 'object') return a === b
-  if (Object.keys(a).length !== Object.keys(b).length) return false
-  for (const key in a) if (key !== 'sourceIndex' && !sameTree(a[key], b[key])) return false; return true
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (!sameTree(a[i], b[i])) return false
+    return true
+  }
+  if (Array.isArray(b)) return false
+  let na = 0, nb = 0
+  for (const key in a) { na++; if (key !== 'sourceIndex' && !sameTree(a[key], b[key])) return false }
+  for (const _ in b) nb++
+  return na === nb
 }; const inlineSyntax = /[*_~^\x60[\]!<$\\=&\n\r@]|:\/\/|www\.|  $/i
 const blockSyntax = /^(?:[\s>]|[+_-](?:\s|$)|-{3,}$|\d{1,9}[.)](?:\s|$))/
 function plainLine(raw: string, sourceIndex: number): Node | undefined {
@@ -448,36 +727,91 @@ export function createDocument(source: string, path = '', readOnly = false, lock
         (size += raws[end].length) < BATCH_TEXT) end++
       out.push(...parseBatch(raws.slice(i, end))) } return out
   } function parseBatch(raws: string[]): Node[][] {
-    const pieces = raws.map(raw => ({ raw, code: fence.test(raw) || indented.test(raw), ...tokens() }))
-    const read = readTogether(pieces.map(({ raw, code, mask }) => code ? raw : shield(raw, mask)))
-    // The blocks a style is put in are given the editor's own form again: runs of text joined, marks in its order.
-    const restyle = (change: (piece: typeof pieces[0], nodes: Node[]) => boolean) => {
-      const which = pieces.flatMap((piece, i) => !piece.code && change(piece, read[i]) ? [i] : [])
-      if (!which.length) return; let at = 0
-      const nodes = load(which.flatMap(i => read[i])); for (const i of which) read[i] = nodes.slice(at, at += read[i].length) }
-    restyle(({ raw }, nodes) => { if (!/==|<u>/.test(raw)) return false; walk(nodes, n => {
-      if (n.type !== 'codeBlock' && n.content?.some(c => c.text)) style(n.content) }); return true })
-    restyle(({ saved }, nodes) => saved.some(s => s[0] === '<') && spans(nodes, saved))
-    for (const [i, { raw, code, saved, restore }] of pieces.entries()) { const nodes = read[i]
+    let anySaved = false
+    const pieces = raws.map(raw => {
+      const c0 = raw.charCodeAt(0)
+      const code = (c0 === 96 || c0 === 126 || c0 === 32 || c0 === 9) && (fence.test(raw) || indented.test(raw))
+      const tok = tokens()
+      return { raw, code, ...tok }
+    })
+    const shielded = new Array<string>(pieces.length)
+    for (let i = 0; i < pieces.length; i++) {
+      const p = pieces[i]
+      shielded[i] = p.code ? p.raw : shield(p.raw, p.mask)
+      if (p.saved.length) anySaved = true
+    }
+    const read = readTogether(shielded)
+    // Style marks are normalized in place (schema mark order & merged text runs) to avoid a second codec round-trip.
+    const leftover = new Uint8Array(pieces.length)
+    for (let i = 0; i < pieces.length; i++) {
+      const { raw, code } = pieces[i]
+      if (!code && (raw.includes('==') || raw.includes('<u>'))) {
+        const nodes = read[i]
+        if (nodes.length === 1 && (nodes[0].type === 'paragraph' || nodes[0].type === 'heading') && nodes[0].content) {
+          if (style(nodes[0].content) || hasPuaAttr(nodes[0])) leftover[i] = 1
+        } else {
+          let rem = false
+          walk(nodes, n => {
+            if (n.type === 'codeBlock') { rem = true; return }
+            if (hasPuaAttr(n)) rem = true
+            if (n.content && style(n.content)) rem = true
+          })
+          if (rem) leftover[i] = 1
+        }
+      } else if (!code && (raw.includes('</u>') || raw.includes('<U>') || raw.includes('</U>'))) leftover[i] = 1
+    }
+    if (anySaved) {
+      const which: number[] = []
+      for (let i = 0; i < pieces.length; i++) {
+        const p = pieces[i]
+        if (!p.code && p.saved.some(s => s[0] === '<') && spans(read[i], p.saved)) which.push(i)
+      }
+      if (which.length) {
+        let at = 0
+        const nodes = load(which.flatMap(i => read[i]))
+        for (const i of which) read[i] = nodes.slice(at, at += read[i].length)
+      }
+    }
+    for (let i = 0; i < pieces.length; i++) {
+      const { raw, code, saved, restore } = pieces[i], nodes = read[i]
       if (!code && saved.length) formulas(nodes, saved)
       // Only a block something was set aside in has it to put back, and few hold a picture.
-      if (saved.length || !code && /==|<\/?u>/i.test(raw)) walk(nodes, n => { if (n.text) n.text = restore(n.text)
-        for (const { attrs } of [n, ...n.marks ?? []])
-          for (const k in attrs) if (typeof attrs[k] === 'string') attrs[k] = restore(attrs[k]) })
-      if (/!\[|<img/i.test(raw)) walk(nodes, n => {
+      if (saved.length || leftover[i]) {
+        const restoreNode = (n: Node) => {
+          if (n.text && puaToken.test(n.text)) n.text = restore(n.text)
+          if (n.attrs) for (const k in n.attrs) { const v = n.attrs[k]; if (typeof v === 'string' && puaToken.test(v)) n.attrs[k] = restore(v) }
+          if (n.marks) for (let j = 0; j < n.marks.length; j++) {
+            const attrs = n.marks[j].attrs
+            if (attrs) for (const k in attrs) { const v = attrs[k]; if (typeof v === 'string' && puaToken.test(v)) attrs[k] = restore(v) }
+          }
+          if (n.content) for (let j = 0; j < n.content.length; j++) restoreNode(n.content[j])
+        }
+        for (let j = 0; j < nodes.length; j++) restoreNode(nodes[j])
+      }
+      if (raw.includes('![') || raw.includes('<') && /<img/i.test(raw)) walk(nodes, n => {
         if (n.type === 'image') Object.assign(n.attrs!, imageAttrs(String(n.attrs!.src ?? ''))) })
       if (!code && raw.includes(']:')) nestedNotes(nodes, raw, parse)
-      if (fence.test(raw)) for (const n of nodes) if (n.type === 'codeBlock') n.attrs!.fenced = true
+      if (code && fence.test(raw)) for (const n of nodes) if (n.type === 'codeBlock') n.attrs!.fenced = true
     } return read
   } // The nodes of a run of blocks. A line without any marks is told apart here, and the codec reads the rest.
   function readAll(list: Block[], from = 0): Node[] { const waiting: number[] = [], raws: string[] = []
-    const ready = list.map((block, i) => { const raw = lf(block.raw), nodes = readLine(block, raw, from + i)
-      if (!nodes && !block.literal && !/[\ue000-\ue004]/.test(raw)) { waiting.push(i); raws.push(raw) }
-      return nodes }); const parsed = new Map(parseAll(raws).map((nodes, i) => [waiting[i], nodes]))
-    return list.flatMap((block, i) => ready[i] ?? readBlock(block, from + i, parsed.get(i) ?? []))
+    const ready: (Node[] | undefined)[] = new Array(list.length)
+    for (let i = 0; i < list.length; i++) {
+      const block = list[i], raw = lf(block.raw), nodes = readLine(block, raw, from + i)
+      ready[i] = nodes
+      if (!nodes && !block.literal && !puaToken.test(raw)) { waiting.push(i); raws.push(raw) }
+    }
+    const parsed = new Map(parseAll(raws).map((nodes, i) => [waiting[i], nodes]))
+    const out: Node[] = []
+    for (let i = 0; i < list.length; i++) {
+      const nodes = ready[i] ?? readBlock(list[i], from + i, parsed.get(i) ?? [])
+      for (let j = 0; j < nodes.length; j++) out.push(nodes[j])
+    }
+    return out
   } function readLine(block: Block, raw: string, index: number): Node[] | undefined {
     if (block.blank) return block.original = [{ type: 'paragraph', attrs: { sourceIndex: index } }]
-    if (toc.test(raw))
+    const c0 = raw.charCodeAt(0)
+    if ((c0 === 91 || c0 === 32) && toc.test(raw))
       return block.original = [{ type: 'toc', attrs: { source: raw, sourceIndex: index } }]
     const plain = !block.literal && plainLine(raw, index); if (plain) {
       block.plainText = plain.content![0].text
@@ -505,7 +839,81 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       block.literal ||= 'markdown'; const text = [{ type: 'text', text: raw }]
       nodes = [{ type: 'codeBlock', attrs: { language: block.literal, fenced: null }, content: text }]
     }; for (const n of nodes) n.attrs!.sourceIndex = index; return block.original = nodes
-  }; function write(nodes: Node[], block?: Block): string { if (nodes.some(n => literalCode(n, block)))
+  }; function encodeNode(n: Node, mask: (s: string) => string, table = false): Node {
+    const text = table ? n.text?.replace(/\n/g, ' ') : n.text
+    if (text != null) {
+      const next = isCode(n) ? (n.text!.includes('&#') ? n.text!.replace(edge, mask) : n.text!) : shield(text, mask, true)
+      return next === n.text ? n : { ...n, text: next }
+    }
+    const t = n.type
+    if (t === 'paragraph' || t === 'heading') {
+      const src = n.content; if (!src) return n
+      const encoded: Node[] = []
+      for (let i = 0; i < src.length; i++) {
+        const c = src[i]
+        if (c.type === 'mathInline' && !String(c.attrs?.tex ?? '').trim()) continue
+        if (c.marks?.length && c.text != null && c.text.includes('\n')) {
+          const split = bare(c)
+          for (let j = 0; j < split.length; j++) encoded.push(encodeNode(split[j], mask, table))
+        } else encoded.push(encodeNode(c, mask, table))
+      }
+      return { ...n, content: spell(tags(encoded, mask)) }
+    }
+    // A formula is set aside whole, so nothing in its TeX is escaped as Markdown.
+    if (t === 'mathInline') return { type: 'text', text: mask(`$${String(n.attrs?.tex ?? '')
+      .replace(/\s*\n\s*/g, ' ')}$`), ...(n.marks?.length ? { marks: n.marks } : {}) }
+    if (t === 'footnoteRef') return { type: 'text', text: mask(`[^${String(n.attrs?.label ?? '')}]`),
+      ...(n.marks?.length ? { marks: n.marks } : {}) }
+    // A note in a list or a quote is written line by line, each behind the marks of what it is in. Front matter
+    // moved into one is written as the text it is made of.
+    if (t === 'footnoteDef') return { type: 'paragraph', content: noteSource(n).split('\n').map((line, i) =>
+      ({ type: 'text', text: (i ? '\n' : '') + (line && mask(line)) })) }
+    if (t === 'frontmatter' || t === 'htmlBlock' || t === 'toc') return { type: 'paragraph',
+      content: [{ type: 'text', text: mask(String(n.attrs?.source)) }] }
+    // Inside a list or a quote a diagram or a formula is written as the code it is made of.
+    if (t === 'diagram' || t === 'mathBlock') { const value = String(n.attrs?.source ?? n.attrs?.tex ?? '')
+      const ownLang = String(n.attrs?.language ?? ''), language = t === 'mathBlock' ? 'latex' :
+        diagramFence.test(ownLang) ? ownLang : 'mermaid'
+      return { type: 'codeBlock', attrs: { language },
+        ...(value ? { content: [{ type: 'text', text: value.replace(edge, mask) }] } : {}) } }
+    if (t === 'hardBreak' && table) return { type: 'text', text: mask('<br>') }
+    if ((t === 'tableCell' || t === 'tableHeader') && (n.content!.length > 1 || n.content![0].type !== 'paragraph')) {
+      const content = lines(n).flatMap((line, i) => i ? [{ type: 'hardBreak' }, ...line] : line)
+      return encodeNode({ ...n, content: [{ type: 'paragraph', content }] }, mask, true)
+    }; if (t === 'codeBlock') return !n.content ? n : { ...n, content: n.content.map(c => ({ ...c,
+      text: c.text?.replace(edge, mask) })) }
+    if (!n.content && t !== 'image') return n
+    if (t === 'table') n = { ...n, content: n.content!.map((row, i) => ({ ...row,
+      content: row.content!.map(cell => ({ ...cell, type: i ? 'tableCell' : 'tableHeader' })) })) }
+    // A formula with no TeX yet is still being written, and is nothing to write.
+    if (t !== 'image') {
+      const src = n.content!, inTable = table || t === 'table', encoded: Node[] = []
+      for (let i = 0; i < src.length; i++) {
+        const c = src[i]
+        if (c.type === 'mathInline' && !String(c.attrs?.tex ?? '').trim()) continue
+        if (c.marks?.length && c.text != null && c.text.includes('\n')) {
+          const split = bare(c)
+          for (let j = 0; j < split.length; j++) encoded.push(encodeNode(split[j], mask, inTable))
+        } else encoded.push(encodeNode(c, mask, inTable))
+      }
+      return { ...n, content: spell(tags(encoded, mask)) }
+    }
+    const image = { ...n, attrs: { ...n.attrs, src: n.attrs?.markdownSrc ?? n.attrs?.src } }
+    return !table ? image : { type: 'text',
+      text: mask(encodeMarkdown([{ type: 'paragraph', content: [image] }]).replace(/(?<!\\)\|/g, '\\|')) }
+  }
+  function prepareWrite(nodes: Node[]) {
+    let saved: string[] | undefined
+    const mask = (s: string) => `\ue000${(saved ??= []).push(s) - 1}\ue001`
+    const encoded = new Array<Node>(nodes.length)
+    for (let i = 0; i < nodes.length; i++) encoded[i] = encodeNode(nodes[i], mask)
+    const restore = saved ? (s: string) => puaToken.test(s) ?
+      s.replace(restoreRe, (all, i) => saved![i] ?? literal[all] ?? all) : s : restoreLiteral
+    return { encoded, restore }
+  }
+  function write(nodes: Node[], block?: Block): string {
+    if (nodes.length === 1 && nodes[0].type === 'paragraph' && !nodes[0].content?.length) return ''
+    if (nodes.some(n => literalCode(n, block)))
       return nodes.map(n => literalCode(n, block) ? n.content?.[0]?.text ?? '' : write([n], block)).join('\n\n')
     if (nodes.some(n => own.test(n.type))) return nodes.map(n => n.type === 'diagram' ?
       fenced(String(n.attrs?.source ?? '').replace(/\s+$/, ''), String(n.attrs?.fence || '```'),
@@ -514,43 +922,8 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       n.type === 'footnoteDef' ? noteSource(n) :
       /^(?:frontmatter|htmlBlock|toc)$/.test(n.type) ? String(n.attrs?.source ?? '') : write([n], block))
       .join('\n\n')
-    const { mask, restore } = tokens(); function encode(n: Node, table = false): Node {
-      const text = table ? n.text?.replace(/\n/g, ' ') : n.text
-      if (text != null)
-        return { ...n, text: isCode(n) ? n.text!.replace(edge, mask) : shield(text, mask, true) }
-      // A formula is set aside whole, so nothing in its TeX is escaped as Markdown.
-      if (n.type === 'mathInline') return { type: 'text', text: mask(`$${String(n.attrs?.tex ?? '')
-        .replace(/\s*\n\s*/g, ' ')}$`), ...(n.marks?.length ? { marks: n.marks } : {}) }
-      if (n.type === 'footnoteRef') return { type: 'text', text: mask(`[^${String(n.attrs?.label ?? '')}]`),
-        ...(n.marks?.length ? { marks: n.marks } : {}) }
-      // A note in a list or a quote is written line by line, each behind the marks of what it is in. Front matter
-      // moved into one is written as the text it is made of.
-      if (n.type === 'footnoteDef') return { type: 'paragraph', content: noteSource(n).split('\n').map((line, i) =>
-        ({ type: 'text', text: (i ? '\n' : '') + (line && mask(line)) })) }
-      if (/^(?:frontmatter|htmlBlock|toc)$/.test(n.type)) return { type: 'paragraph',
-        content: [{ type: 'text', text: mask(String(n.attrs?.source)) }] }
-      // Inside a list or a quote a diagram or a formula is written as the code it is made of.
-      if (n.type === 'diagram' || n.type === 'mathBlock') { const value = String(n.attrs?.source ?? n.attrs?.tex ?? '')
-        const own = String(n.attrs?.language ?? ''), language = n.type === 'mathBlock' ? 'latex' :
-          diagramFence.test(own) ? own : 'mermaid'
-        return { type: 'codeBlock', attrs: { language },
-          ...(value ? { content: [{ type: 'text', text: value.replace(edge, mask) }] } : {}) } }
-      if (n.type === 'hardBreak' && table) return { type: 'text', text: mask('<br>') }
-      if (/^table(?:Cell|Header)$/.test(n.type) && (n.content!.length > 1 || n.content![0].type !== 'paragraph')) {
-        const content = lines(n).flatMap((line, i) => i ? [{ type: 'hardBreak' }, ...line] : line)
-        return encode({ ...n, content: [{ type: 'paragraph', content }] }, true)
-      }; if (n.type === 'codeBlock') return !n.content ? n : { ...n, content: n.content.map(c => ({ ...c,
-        text: c.text?.replace(edge, mask) })) }
-      if (!n.content && n.type !== 'image') return n
-      if (n.type === 'table') n = { ...n, content: n.content!.map((row, i) => ({ ...row,
-        content: row.content!.map(cell => ({ ...cell, type: i ? 'tableCell' : 'tableHeader' })) })) }
-      // A formula with no TeX yet is still being written, and is nothing to write.
-      if (n.type !== 'image') return { ...n, content: spell(tags(n.content!.filter(c => c.type !== 'mathInline' ||
-        String(c.attrs?.tex ?? '').trim()).flatMap(bare).map(c => encode(c, table || n.type === 'table')), mask)) }
-      const image = { ...n, attrs: { ...n.attrs, src: n.attrs?.markdownSrc ?? n.attrs?.src } }
-      return !table ? image : { type: 'text',
-        text: mask(encodeMarkdown([{ type: 'paragraph', content: [image] }]).replace(/(?<!\\)\|/g, '\\|')) }
-    }; return restore(encodeMarkdown(nodes.map(n => encode(n))))
+    const { encoded, restore } = prepareWrite(nodes)
+    return restore(encodeMarkdown(encoded))
   }; const paste = new RichEditorPlugin('markdown-paste').handlePaste((_slice, { text, html }) => {
     if (!text || html || editor.isActive('codeBlock') || editor.isActive('table')) return false
     const parts = splitSource(text.replace(/^\ufeff?(?:[ \t]*(?:\r\n?|\n))*/, '')).blocks
@@ -691,7 +1064,10 @@ export function createDocument(source: string, path = '', readOnly = false, lock
   } function serialize(content: Node[], whole = true, runs?: Run[]) {
     const added = content[0]?.attrs?.sourceIndex == null &&
       (content[0]?.type === 'frontmatter' || content[0]?.attrs?.language === 'yaml')
-    let output = whole ? bom + (added ? '' : lead) : '', previous = -1, previousChanged = false, filled = false
+    const head = whole ? bom + (added ? '' : lead) : ''
+    type Piece = { from: number; to: number; sep: string; value?: string; block?: Block; group?: Node[]; pending?: number }
+    const pieces: Piece[] = [], pending: { encoded: Node[]; restore: (s: string) => string }[] = []
+    let previous = -1, previousChanged = false, filled = false, atBom = head === bom
     for (let i = 0; i < content.length;) {
       const first = i, node = content[i++], id = node.attrs?.sourceIndex, text = node.content?.[0]
       const block = typeof id === 'number' ? blocks[id] : undefined, fixed = !block || !!block.literal || !!block.blank
@@ -700,18 +1076,74 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       while (!fixed && content[i]?.attrs?.sourceIndex === id) i++; const group = content.slice(first, i)
       // The spaces of an empty line that was typed in would end that line with a break.
       const gap = filled ? block?.gap.replace(/^[ \t]+/, '') : block?.gap
-      if (first && block && previous === (block.after ?? (id as number) - 1) && (gap || output === bom))
-        output += (previousChanged || filled || kind !== node.type) && /^(?:\r\n?|\n)$/.test(gap!) ? gap + eol : gap
-      else if (first) output += eol + eol; filled = !!block?.blank && !!node.content?.length
-      previousChanged = (block?.original?.at(-1)?.type ?? kind) !== content[i - 1].type; const start = output.length
+      let sep = ''
+      if (first && block && previous === (block.after ?? (id as number) - 1) && (gap || atBom))
+        sep = (previousChanged || filled || kind !== node.type) && /^(?:\r\n?|\n)$/.test(gap!) ? gap! + eol : gap!
+      else if (first) sep = eol + eol
+      if (sep) atBom = false
+      filled = !!block?.blank && !!node.content?.length
+      previousChanged = (block?.original?.at(-1)?.type ?? kind) !== content[i - 1].type
       previous = block ? id as number : -2
-      if (block?.plainText != null && i === first + 1 && node.type === kind && !node.attrs?.textAlign &&
-          node.attrs?.level === block.level && node.content?.length === 1 && text?.text === block.plainText &&
-          !text.marks?.length || block?.original && sameTree(group, block.original)) output += block!.raw
-      else if (block?.last && sameTree(group, block.last.nodes)) output += block.last.value; else {
-        const value = (!fixed && patchText(block!, group, parse) || write(group, block)).replace(/\n/g, eol)
-        if (block) block.last = { nodes: group, value }; output += value
-      } runs?.push({ from: first, to: i, start, end: output.length }) }; return whole ? output + tail : output
+      const samePlain = block?.plainText != null && i === first + 1 && node.type === kind && !node.attrs?.textAlign &&
+        node.attrs?.level === block.level && node.content?.length === 1 && !text?.marks?.length
+      if (samePlain && text?.text === block!.plainText || block?.original && sameTree(group, block.original)) {
+        if (block!.raw) atBom = false
+        pieces.push({ from: first, to: i, sep, value: block!.raw })
+      } else if (block?.last && sameTree(group, block.last.nodes)) {
+        if (block.last.value) atBom = false
+        pieces.push({ from: first, to: i, sep, value: block.last.value })
+      } else if (samePlain && node.type === 'paragraph' && block!.raw === block!.plainText && text?.text &&
+          text.text.charCodeAt(0) !== 35 && text.text.charCodeAt(text.text.length - 1) > 32 &&
+          !inlineSyntax.test(text.text) && !blockSyntax.test(text.text) && !puaAny.test(text.text)) {
+        const value = text.text
+        block!.last = { nodes: group, value }
+        atBom = false
+        pieces.push({ from: first, to: i, sep, value })
+      } else {
+        const patched = !fixed ? patchText(block!, group, parse) : undefined
+        if (patched !== undefined) {
+          const value = eol === '\n' ? patched : patched.replace(/\n/g, eol)
+          if (block) block.last = { nodes: group, value }
+          if (value) atBom = false
+          pieces.push({ from: first, to: i, sep, value })
+        } else if (group.length === 1 && group[0].type === 'paragraph' && !group[0].content?.length) {
+          if (block) block.last = { nodes: group, value: '' }
+          pieces.push({ from: first, to: i, sep, value: '' })
+        } else if (!(group.length === 1 && (node.type === 'paragraph' || node.type === 'heading')) &&
+            group.some(n => literalCode(n, block) || own.test(n.type))) {
+          const rawOut = write(group, block), value = eol === '\n' ? rawOut : rawOut.replace(/\n/g, eol)
+          if (block) block.last = { nodes: group, value }
+          if (value) atBom = false
+          pieces.push({ from: first, to: i, sep, value })
+        } else {
+          const prepared = prepareWrite(group)
+          if (prepared.encoded.length === 1 && prepared.encoded[0].type === 'paragraph' && !prepared.encoded[0].content?.length) {
+            if (block) block.last = { nodes: group, value: '' }
+            pieces.push({ from: first, to: i, sep, value: '' })
+          } else {
+            const idx = pending.push(prepared) - 1
+            atBom = false
+            pieces.push({ from: first, to: i, sep, block, group, pending: idx })
+          }
+        }
+      }
+    }
+    const encoded = pending.length ? encodeTogether(pending) : undefined
+    let output = head
+    for (let k = 0; k < pieces.length; k++) {
+      const piece = pieces[k]
+      output += piece.sep
+      const start = output.length
+      if (piece.pending !== undefined) {
+        const rawOut = encoded![piece.pending], value = eol === '\n' ? rawOut : rawOut.replace(/\n/g, eol)
+        if (piece.block) piece.block.last = { nodes: piece.group!, value }
+        output += value
+      } else {
+        output += piece.value!
+      }
+      runs?.push({ from: piece.from, to: piece.to, start, end: output.length })
+    }
+    return whole ? output + tail : output
   }; function slice(from: number, to: number) {
     flushTask(); flushDrafts(editor); const cut = (nodes: Node[], pos: number): Node[] => nodes.flatMap(n => {
       const start = pos, end = pos += sizeOf(n); if (end <= from || start >= to) return []

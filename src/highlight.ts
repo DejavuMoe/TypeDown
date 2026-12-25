@@ -138,23 +138,42 @@ export const languageMatches = (query: string, limit = 6) => { const q = query.t
 export const languageOf = (name: unknown) => languages.get(String(name ?? '').trim().toLowerCase())
 // The name a code block shows on its badge: the language's own, or what its fence says.
 export const languageLabel = (name: unknown) => languageOf(name)?.label ?? (String(name ?? '').trim() || 'Text')
-const ident = /[A-Za-z_$\u00c0-\uffff][\w$\u00c0-\uffff]*/y
 const number = new RegExp(String.raw`(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|` +
   String.raw`(?:\d[\d_]*(?:\.\d[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)[a-zA-Z\d_]*`, 'y')
 // The spans of a line of Markdown: code, strong text, a link and an autolink.
 const inline = /(`+)[^`]+?\1|\*\*[^*\n]+\*\*|__[^_\n]+__|\[[^\]\n]*\]\([^)\n]*\)|<https?:[^>\s]+>/g
+const xmlTag = /<\/?([!?]?[A-Za-z][\w:.-]*)/y
+const xmlAttr = /[^\s=>"'/]+/y
+const rustChar = /'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F]{1,6}\}|.)|[^\\'\n])'/y
+const rustRaw = /b?r(#*)"/y
+const shellVar = /\$(?:[\w:]+|[@*#?$!0-9-])/y
+const cssHex = /#[\da-fA-F]{3,8}\b/y
+const cssWord = /[-@][\w-]+/y
+const pwshCmdlet = /^[a-z]+-[a-z]+$/i
+const opRegex = /(?:===|!==|\*\*=|<<=|>>=|>>>|\.\.\.|=>|->|::|\+\+|--|&&|\|\||\?\?|[-+*/%=!<>&|^~?:]=?)/y
 const space = (c: number) => c === 32 || c === 9 || c === 13
-// The tokens of `code` in `language` (by its fence name), in order. Unknown languages have none.
-export function tokenize(code: string, language: unknown): Token[] {
-  const lang = languageOf(language); if (!lang || code.length > BLOCK_LIMIT) return []
+const isSpaceOrNl = (c: number) => c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12
+const isHex = (c: number) => c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102
+const isAlpha = (c: number) => c >= 65 && c <= 90 || c >= 97 && c <= 122
+const isWord = (c: number) => c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c === 95
+const isWordDollar = (c: number) => isWord(c) || c === 36
+const isIdentStart = (c: number) => c >= 97 && c <= 122 || c >= 65 && c <= 90 || c === 95 || c === 36 || c >= 0xc0
+const isIdentPart = (c: number) => c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c === 95 || c === 36 || c >= 0xc0
+const isPrefix = (c: number) => c === 114 || c === 82 || c === 98 || c === 66 || c === 102 || c === 70 || c === 117 || c === 85 || c === 64 || c === 36
+function tokenizeFor(code: string, lang: Language, keepPunct: boolean): Token[] {
   switch (lang.family) {
     case 'diff': return lines(code, line => line.startsWith('+++') || line.startsWith('---') ||
       /^(?:diff|index|similarity|rename|new file|deleted file) /.test(line) ? 'comment' : line[0] === '+' ? 'added' :
       line[0] === '-' ? 'removed' : line.startsWith('@@') ? 'keyword' : undefined)
     case 'md': return markdown(code)
     case 'xml': return markup(code)
-    default: return scan(code, lang)
+    default: return scan(code, lang, keepPunct)
   }
+}
+// The tokens of `code` in `language` (by its fence name), in order. Unknown languages have none.
+export function tokenize(code: string, language: unknown): Token[] {
+  const lang = languageOf(language); if (!lang || code.length > BLOCK_LIMIT) return []
+  return tokenizeFor(code, lang, true)
 }
 function lines(code: string, kind: (line: string) => Kind | undefined): Token[] {
   const out: Token[] = []; for (let at = 0; at <= code.length;) { let end = code.indexOf('\n', at)
@@ -187,139 +206,275 @@ function markup(code: string): Token[] {
       out.push([i, to, 'comment']); i = to; continue }
     if (code.startsWith('<![CDATA[', i)) { const end = code.indexOf(']]>', i), to = end < 0 ? n : end + 3
       out.push([i, to, 'string']); i = to; continue }
-    const name = /<\/?([!?]?[A-Za-z][\w:.-]*)/y; name.lastIndex = i; const m = name.exec(code)
+    xmlTag.lastIndex = i; const m = xmlTag.exec(code)
     if (!m) { i++; continue }; out.push([i, i + m[0].length, 'keyword']); i += m[0].length
-    for (;;) { while (i < n && /\s/.test(code[i])) i++; if (i >= n) break
-      if (code[i] === '>' || code.startsWith('/>', i) || code.startsWith('?>', i)) {
-        const w = code[i] === '>' ? 1 : 2; out.push([i, i + w, 'keyword']); i += w; break }
-      const attr = /[^\s=>"'/]+/y; attr.lastIndex = i; const a = attr.exec(code)
+    for (;;) { while (i < n && isSpaceOrNl(code.charCodeAt(i))) i++; if (i >= n) break
+      const c = code.charCodeAt(i)
+      if (c === 62 || (c === 47 || c === 63) && code.charCodeAt(i + 1) === 62) {
+        const w = c === 62 ? 1 : 2; out.push([i, i + w, 'keyword']); i += w; break }
+      xmlAttr.lastIndex = i; const a = xmlAttr.exec(code)
       if (a) { out.push([i, i + a[0].length, 'property']); i += a[0].length; continue }
-      if (code[i] === '=') { out.push([i, i + 1, 'operator']); i++; continue }
-      if (code[i] === '"' || code[i] === "'") { const end = code.indexOf(code[i], i + 1), to = end < 0 ? n : end + 1
+      if (c === 61) { out.push([i, i + 1, 'operator']); i++; continue }
+      if (c === 34 || c === 39) { const end = code.indexOf(c === 34 ? '"' : "'", i + 1), to = end < 0 ? n : end + 1
         out.push([i, to, 'string']); i = to; continue }; i++ }
   }; return out
 }
-const closers: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
-function scan(code: string, lang: Language): Token[] {
+function scan(code: string, lang: Language, keepPunct: boolean): Token[] {
   const out: Token[] = [], n = code.length, family = lang.family, c = family === 'c', css = family === 'css'
   const sharp = family === 'py' || family === 'sh' || family === 'pwsh' || family === 'yaml' || family === 'toml'
   const slashes = c || css || family === 'json', blocks = c || css || family === 'json' || family === 'sql'
+  const lineSlashes = slashes && (c || family === 'json' || lang.id === 'scss')
+  const tripleLang = !!lang.triple || family === 'py' || family === 'toml'
+  const sql = family === 'sql', sh = family === 'sh', pwsh = family === 'pwsh', yaml = family === 'yaml', toml = family === 'toml', json = family === 'json'
   let i = 0, depth = 0, lineStart = true, command = true
-  const push = (from: number, to: number, kind: Kind) => { if (to > from) out.push([from, to, kind]) }
   const until = (from: number, end: string) => {
     const at = code.indexOf(end, from); return at < 0 ? n : at + end.length }
-  function quoted(from: number, quote: string, escapes = true, multi = quote.length === 3) {
-    let j = from + quote.length; while (j < n) { const ch = code[j]
-      if (escapes && ch === '\\') { j += 2; continue }
-      if (code.startsWith(quote, j)) { j += quote.length; if (quote === "'" && family === 'sql' && code[j] === "'") {
-        j++; continue }; return j }
-      if (ch === '\n' && !multi && quote !== '`') return j; j++ }; return n
+  function quoted(from: number, qch: number, triple: boolean, escapes = true) {
+    let j = from + (triple ? 3 : 1)
+    if (!triple) {
+      while (j < n) {
+        const ch = code.charCodeAt(j)
+        if (escapes && ch === 92) { j += 2; continue }
+        if (ch === qch) {
+          j++
+          if (qch === 39 && sql && code.charCodeAt(j) === 39) { j++; continue }
+          return j
+        }
+        if (ch === 10 && qch !== 96) return j
+        j++
+      }
+      return n
+    }
+    while (j < n) {
+      const ch = code.charCodeAt(j)
+      if (escapes && ch === 92) { j += 2; continue }
+      if (ch === qch && code.charCodeAt(j + 1) === qch && code.charCodeAt(j + 2) === qch) return j + 3
+      j++
+    }
+    return n
   }
-  while (i < n) { const ch = code[i], cc = code.charCodeAt(i)
-    if (ch === '\n') { i++; lineStart = true; command = true; continue }
-    if (space(cc)) { i++; continue }
+  while (i < n) {
+    const cc = code.charCodeAt(i)
+    if (cc === 32 || cc === 9 || cc === 13) { i++; continue }
+    if (cc === 10) { i++; lineStart = true; command = true; continue }
     const start = i, wasLineStart = lineStart; lineStart = false
-    // Comments.
-    if (slashes && ch === '/' && code[i + 1] === '/' && (c || family === 'json' || lang.id === 'scss')) {
-      i = until(i, '\n') - (code.indexOf('\n', i) < 0 ? 0 : 1); push(start, i, 'comment'); continue }
-    if (blocks && ch === '/' && code[i + 1] === '*') { i = until(i + 2, '*/'); push(start, i, 'comment'); continue }
-    if (family === 'sql' && ch === '-' && code[i + 1] === '-') {
-      const end = code.indexOf('\n', i); i = end < 0 ? n : end
-      push(start, i, 'comment'); continue }
-    if (family === 'pwsh' && ch === '<' && code[i + 1] === '#') { i = until(i + 2, '#>'); push(start, i, 'comment')
-      continue }
-    if (sharp && ch === '#' && (family !== 'sh' || wasLineStart || space(code.charCodeAt(i - 1))) &&
-      !(family === 'yaml' && i > 0 && !space(code.charCodeAt(i - 1)) && code[i - 1] !== '\n')) {
-      const end = code.indexOf('\n', i); i = end < 0 ? n : end; push(start, i, 'comment'); continue }
-    if (c && ch === '#' && wasLineStart) { // a preprocessor line or a Rust attribute
-      ident.lastIndex = i + 1; const m = ident.exec(code)
-      if (m && lang.keywords.has('#' + m[0])) { i = ident.lastIndex; push(start, i, 'keyword'); continue }
-      if (lang.rust && code[i + 1] === '[' || lang.rust && code[i + 1] === '!') { let level = 0, j = i + 1
-        for (; j < n; j++) { if (code[j] === '[') level++; else if (code[j] === ']' && !--level) { j++; break } }
-        i = j; push(start, i, 'comment'); continue } }
-    // Strings.
-    if (ch === '"' || ch === "'" || ch === '`') {
-      if (ch === "'" && lang.rust) { // a char literal, or a lifetime
-        const lit = /'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F]{1,6}\}|.)|[^\\'\n])'/y; lit.lastIndex = i
-        if (lit.exec(code)) { i = lit.lastIndex; push(start, i, 'string'); continue }
-        ident.lastIndex = i + 1; if (ident.exec(code)) { i = ident.lastIndex; push(start, i, 'type'); continue } }
-      if (ch === '`' && !lang.backtick) { if (family === 'sql') { i = quoted(i, '`', false); push(start, i, 'property')
-          continue }; i++; push(start, i, 'punctuation'); continue }
-      const triple = (lang.triple || family === 'py' || family === 'toml') && code.startsWith(ch.repeat(3), i)
-      const quote = triple ? ch.repeat(3) : ch, raw = ch === '`' && lang.backtick === 'raw' ||
-        family === 'sh' && ch === "'" || family === 'toml' && ch === "'" || family === 'pwsh' && ch === "'"
-      i = quoted(i, quote, !raw)
-      if (family === 'json' || family === 'yaml') { let j = i; while (j < n && space(code.charCodeAt(j))) j++
-        if (code[j] === ':') { push(start, i, 'property'); continue } }
-      push(start, i, family === 'sql' && ch === '"' ? 'property' : 'string'); continue }
-    // Prefixed strings: r"..", b'..', f"..", @"..", $"..", r#".."#.
-    if (/[rRbBfFuU@$]/.test(ch) && (code[i + 1] === '"' || code[i + 1] === "'" || /[rRbBfF#]/.test(code[i + 1] ?? '') &&
-        (code[i + 2] === '"' || code[i + 2] === "'" || code[i + 2] === '#')) && (family === 'py' || c && ch !== 'f')) {
-      if (lang.rust && /r/i.test(ch) || lang.rust && ch === 'b' && code[i + 1] === 'r') {
-        const hashes = /b?r(#*)"/y; hashes.lastIndex = i; const m = hashes.exec(code)
-        if (m) { i = until(hashes.lastIndex, '"' + m[1]); push(start, i, 'string'); continue } }
-      if (family === 'py' || ch === '@' || ch === '$' || ch === 'b' || ch === 'L' || ch === 'u') {
-        let j = i; while (/[rRbBfFuU@$]/.test(code[j])) j++; if (code[j] === '"' || code[j] === "'") {
-          const triple = family === 'py' && code.startsWith(code[j].repeat(3), j)
-          i = quoted(j, triple ? code[j].repeat(3) : code[j], !/[rR@]/.test(code.slice(i, j)))
-          push(start, i, 'string'); continue } } }
-    // Variables of shells and SCSS.
-    if (ch === '$' && (family === 'sh' || family === 'pwsh' || css)) {
-      if (code[i + 1] === '{') i = until(i + 2, '}'); else if (code[i + 1] === '(') { i += 2; push(start, i, 'operator')
-        command = true; continue } else { const v = /\$(?:[\w:]+|[@*#?$!0-9-])/y; v.lastIndex = i
-        i = v.exec(code) ? v.lastIndex : i + 1 }
-      const name = code.slice(start, i).toLowerCase(); push(start, i, lang.literals.has(name) ? 'keyword' : 'property')
-      command = false; continue }
-    // Numbers.
-    if (cc >= 48 && cc <= 57 || ch === '.' && /\d/.test(code[i + 1] ?? '')) {
-      if (!/[\w$]/.test(code[i - 1] ?? '')) { number.lastIndex = i; if (number.exec(code)) {
-        i = number.lastIndex; if (css && code[i] === '%') i++; push(start, i, 'number'); continue } } }
-    if (css && ch === '#' && /[\da-fA-F]/.test(code[i + 1] ?? '') && depth > 0) {
-      const hexColor = /#[\da-fA-F]{3,8}\b/y; hexColor.lastIndex = i
-      if (hexColor.exec(code)) { i = hexColor.lastIndex; push(start, i, 'number'); continue } }
-    // Words.
-    ident.lastIndex = i; const word = ident.exec(code)
-    if (word || css && (ch === '-' || ch === '@') ||
-        family === 'pwsh' && ch === '-' && /[a-z]/i.test(code[i + 1] ?? '')) {
-      if (!word) { const w = /[-@][\w-]+/y; w.lastIndex = i; w.exec(code); i = w.lastIndex || i + 1 }
-      else i = ident.lastIndex
-      if (family === 'sh' || family === 'pwsh' || css) while (i < n && /[\w-]/.test(code[i])) i++
+    const c1 = i + 1 < n ? code.charCodeAt(i + 1) : 0
+    // Fast-path identifiers (the most common token kind); prefixed strings checked inside only when followed by quote/#.
+    if (cc >= 97 && cc <= 122 || cc >= 65 && cc <= 90 || cc === 95 || cc >= 0xc0) {
+      if ((family === 'py' || c && cc !== 102) && (c1 === 34 || c1 === 39 || c1 === 35 ||
+          (c1 === 114 || c1 === 82 || c1 === 98 || c1 === 66 || c1 === 102 || c1 === 70) &&
+          (i + 2 < n && (code.charCodeAt(i + 2) === 34 || code.charCodeAt(i + 2) === 39 || code.charCodeAt(i + 2) === 35))) &&
+          isPrefix(cc)) {
+        if (lang.rust && (cc === 114 || cc === 82 || cc === 98 && c1 === 114)) {
+          rustRaw.lastIndex = i; const m = rustRaw.exec(code)
+          if (m) { i = until(rustRaw.lastIndex, '"' + m[1]); out.push([start, i, 'string']); continue }
+        }
+        if (family === 'py' || cc === 98 || cc === 117) {
+          let j = i, isRaw = false
+          while (j < n && isPrefix(code.charCodeAt(j))) {
+            const pc = code.charCodeAt(j); if (pc === 114 || pc === 82 || pc === 64) isRaw = true; j++
+          }
+          const qch = code.charCodeAt(j)
+          if (qch === 34 || qch === 39) {
+            const triple = family === 'py' && code.charCodeAt(j + 1) === qch && code.charCodeAt(j + 2) === qch
+            i = quoted(j, qch, triple, !isRaw)
+            out.push([start, i, 'string']); continue
+          }
+        }
+      }
+      i++
+      while (i < n) {
+        const ch = code.charCodeAt(i)
+        if (ch >= 97 && ch <= 122 || ch >= 65 && ch <= 90 || ch >= 48 && ch <= 57 || ch === 95 || ch === 36 || ch >= 0xc0) i++
+        else break
+      }
+      if (sh || pwsh || css) {
+        while (i < n) {
+          const ch = code.charCodeAt(i)
+          if (ch >= 97 && ch <= 122 || ch >= 65 && ch <= 90 || ch >= 48 && ch <= 57 || ch === 95 || ch === 45) i++
+          else break
+        }
+      }
       const text = code.slice(start, i), key = lang.nocase ? text.toLowerCase() : text
-      let j = i; while (j < n && space(code.charCodeAt(j))) j++; const next = code[j]
-      const after = code[start - 1], dotted = after === '.' && code[start - 2] !== '.'
+      let j = i; while (j < n) { const ch = code.charCodeAt(j); if (ch === 32 || ch === 9 || ch === 13) j++; else break }
+      const next = j < n ? code.charCodeAt(j) : 0
+      const after = start > 0 ? code.charCodeAt(start - 1) : 0
+      const dotted = after === 46 && (start < 2 || code.charCodeAt(start - 2) !== 46)
       let kind: Kind | undefined
-      if (family === 'json') kind = lang.literals.has(text) ? 'keyword' : undefined
-      else if (family === 'yaml' || family === 'toml') kind = (next === ':' && family === 'yaml' || next === '=' &&
-        family === 'toml') ? 'property' : lang.literals.has(text.toLowerCase()) ? 'keyword' : undefined
-      else if (css) kind = text[0] === '@' ? 'keyword' : next === '(' ? 'function' : depth > 0 && next === ':' &&
-        !/^:/.test(code.slice(j + 1, j + 2)) ? 'property' : depth === 0 && (after === '.' || after === '#') ? 'type' :
-        after === ':' ? 'keyword' : undefined
-      else if (family === 'pwsh' && text[0] === '-') kind = 'operator'
-      else if (family === 'pwsh' && /^[a-z]+-[a-z]+$/i.test(text)) kind = 'function'
-      else if (lang.keywords.has(key) && !dotted) kind = 'keyword'
+      if (json) kind = lang.literals.has(text) ? 'keyword' : undefined
+      else if (yaml || toml) kind = (next === 58 && yaml || next === 61 && toml) ? 'property' :
+        lang.literals.has(text.toLowerCase()) ? 'keyword' : undefined
+      else if (css) kind = next === 40 ? 'function' : depth > 0 && next === 58 &&
+        code.charCodeAt(j + 1) !== 58 ? 'property' : depth === 0 && (after === 46 || after === 35) ? 'type' :
+        after === 58 ? 'keyword' : undefined
+      else if (pwsh && pwshCmdlet.test(text)) kind = 'function'
+      else if (!dotted && lang.keywords.has(key)) kind = 'keyword'
       else if (lang.literals.has(key)) kind = 'keyword'
       else if (lang.types.has(key)) kind = 'type'
-      else if (family === 'sh' && command) kind = 'function'
-      else if (next === '(' || lang.rust && next === '!' && code[j + 1] !== '=') kind = 'function'
-      else if (lang.capitalTypes && /^[A-Z][a-z0-9]/.test(text) && !dotted) kind = 'type'
+      else if (sh && command) kind = 'function'
+      else if (next === 40 || lang.rust && next === 33 && code.charCodeAt(j + 1) !== 61) kind = 'function'
+      else if (lang.capitalTypes && !dotted && cc >= 65 && cc <= 90 && i - start >= 2 &&
+        (code.charCodeAt(start + 1) >= 97 && code.charCodeAt(start + 1) <= 122 ||
+          code.charCodeAt(start + 1) >= 48 && code.charCodeAt(start + 1) <= 57))
+        kind = 'type'
       else if (dotted) kind = 'property'
-      else if (lang.jsx && after === '<' || lang.jsx && after === '/' && code[start - 2] === '<') kind = 'keyword'
-      else if (c && next === ':' && code[j + 1] !== ':' && /[{,]\s*$/.test(code.slice(Math.max(0, start - 40), start)))
-        kind = 'property'
-      if (lang.rust && kind === 'function' && next === '!') { i = j + 1 }
-      if (kind) push(start, i, kind); if (family === 'sh') command = false; continue
+      else if (lang.jsx && (after === 60 || after === 47 && start >= 2 && code.charCodeAt(start - 2) === 60))
+        kind = 'keyword'
+      else if (c && next === 58 && code.charCodeAt(j + 1) !== 58) {
+        let b = start - 1; const minB = start > 40 ? start - 40 : 0
+        while (b >= minB && isSpaceOrNl(code.charCodeAt(b))) b--
+        if (b >= minB && (code.charCodeAt(b) === 123 || code.charCodeAt(b) === 44)) kind = 'property'
+      }
+      if (lang.rust && kind === 'function' && next === 33) i = j + 1
+      if (kind) out.push([start, i, kind])
+      if (sh) command = false
+      continue
+    }
+    // Fast-path pure punctuation (never matches opRegex or comments/strings).
+    if (cc === 40 || cc === 91 || cc === 123) {
+      depth++; if (sh && (cc === 40 || cc === 123)) command = true
+      i++; if (keepPunct) out.push([start, i, 'punctuation']); continue
+    }
+    if (cc === 41 || cc === 93 || cc === 125) {
+      if (depth > 0) depth--
+      i++; if (keepPunct) out.push([start, i, 'punctuation']); continue
+    }
+    if (cc === 59 || cc === 44) {
+      if (sh && cc === 59) command = true
+      i++; if (keepPunct) out.push([start, i, 'punctuation']); continue
+    }
+    // Comments.
+    if (cc === 47) {
+      if (lineSlashes && c1 === 47) {
+        const end = code.indexOf('\n', i + 2); i = end < 0 ? n : end
+        out.push([start, i, 'comment']); continue
+      }
+      if (blocks && c1 === 42) { i = until(i + 2, '*/'); out.push([start, i, 'comment']); continue }
+    }
+    if (sql && cc === 45 && c1 === 45) {
+      const end = code.indexOf('\n', i + 2); i = end < 0 ? n : end
+      out.push([start, i, 'comment']); continue
+    }
+    if (pwsh && cc === 60 && c1 === 35) { i = until(i + 2, '#>'); out.push([start, i, 'comment']); continue }
+    if (cc === 35) {
+      if (sharp && (!sh || wasLineStart || space(code.charCodeAt(i - 1))) &&
+          !(yaml && i > 0 && !space(code.charCodeAt(i - 1)) && code.charCodeAt(i - 1) !== 10)) {
+        const end = code.indexOf('\n', i + 1); i = end < 0 ? n : end
+        out.push([start, i, 'comment']); continue
+      }
+      if (c && wasLineStart) {
+        if (isIdentStart(c1)) {
+          let j = i + 2; while (j < n && isIdentPart(code.charCodeAt(j))) j++
+          if (lang.keywords.has(code.slice(i, j))) { i = j; out.push([start, i, 'keyword']); continue }
+        }
+        if (lang.rust && (c1 === 91 || c1 === 33)) {
+          let level = 0, j = i + 1
+          for (; j < n; j++) { const ch = code.charCodeAt(j); if (ch === 91) level++; else if (ch === 93 && !--level) { j++; break } }
+          i = j; out.push([start, i, 'comment']); continue
+        }
+      }
+      if (css && isHex(c1) && depth > 0) {
+        cssHex.lastIndex = i
+        if (cssHex.exec(code)) { i = cssHex.lastIndex; out.push([start, i, 'number']); continue }
+      }
+    }
+    // Strings.
+    if (cc === 34 || cc === 39 || cc === 96) {
+      if (cc === 39 && lang.rust) {
+        rustChar.lastIndex = i
+        if (rustChar.exec(code)) { i = rustChar.lastIndex; out.push([start, i, 'string']); continue }
+        if (isIdentStart(c1)) {
+          let j = i + 2; while (j < n && isIdentPart(code.charCodeAt(j))) j++
+          i = j; out.push([start, i, 'type']); continue
+        }
+      }
+      if (cc === 96 && !lang.backtick) {
+        if (sql) { i = quoted(i, 96, false, false); out.push([start, i, 'property']); continue }
+        i++; if (keepPunct) out.push([start, i, 'punctuation']); continue
+      }
+      const triple = tripleLang && c1 === cc && code.charCodeAt(i + 2) === cc
+      const raw = cc === 96 && lang.backtick === 'raw' || (sh || toml || pwsh) && cc === 39
+      i = quoted(i, cc, triple, !raw)
+      if (json || yaml) {
+        let j = i; while (j < n && space(code.charCodeAt(j))) j++
+        if (code.charCodeAt(j) === 58) { out.push([start, i, 'property']); continue }
+      }
+      out.push([start, i, sql && cc === 34 ? 'property' : 'string']); continue
+    }
+    // Prefixed strings starting with @ or $ (@"...", $"...").
+    if ((cc === 64 || cc === 36) && c && (c1 === 34 || c1 === 39 || (c1 === 64 || c1 === 36) &&
+        i + 2 < n && (code.charCodeAt(i + 2) === 34 || code.charCodeAt(i + 2) === 39))) {
+      let j = i, isRaw = false
+      while (j < n && isPrefix(code.charCodeAt(j))) {
+        const pc = code.charCodeAt(j); if (pc === 114 || pc === 82 || pc === 64) isRaw = true; j++
+      }
+      const qch = code.charCodeAt(j)
+      if (qch === 34 || qch === 39) {
+        i = quoted(j, qch, false, !isRaw)
+        out.push([start, i, 'string']); continue
+      }
+    }
+    // Variables of shells and SCSS.
+    if (cc === 36 && (sh || pwsh || css)) {
+      if (c1 === 123) i = until(i + 2, '}')
+      else if (c1 === 40) { i += 2; out.push([start, i, 'operator']); command = true; continue }
+      else { shellVar.lastIndex = i; i = shellVar.exec(code) ? shellVar.lastIndex : i + 1 }
+      const name = code.slice(start, i).toLowerCase()
+      out.push([start, i, lang.literals.has(name) ? 'keyword' : 'property'])
+      command = false; continue
+    }
+    // Numbers.
+    if (cc >= 48 && cc <= 57 || cc === 46 && c1 >= 48 && c1 <= 57) {
+      if (i === 0 || !isWordDollar(code.charCodeAt(i - 1))) {
+        number.lastIndex = i
+        if (number.exec(code)) {
+          i = number.lastIndex; if (css && code.charCodeAt(i) === 37) i++
+          out.push([start, i, 'number']); continue
+        }
+      }
+    }
+    // `$`-prefixed identifiers, CSS -/@ words, and PowerShell -Parameter flags.
+    if (cc === 36 || css && (cc === 45 || cc === 64) || pwsh && cc === 45 && isAlpha(c1)) {
+      if (cc === 36) { i++; while (i < n && isIdentPart(code.charCodeAt(i))) i++ }
+      else { cssWord.lastIndex = i; cssWord.exec(code); i = cssWord.lastIndex || i + 1 }
+      if (sh || pwsh || css) while (i < n && (isWord(code.charCodeAt(i)) || code.charCodeAt(i) === 45)) i++
+      const text = code.slice(start, i), key = lang.nocase ? text.toLowerCase() : text
+      let j = i; while (j < n && space(code.charCodeAt(j))) j++
+      const next = j < n ? code.charCodeAt(j) : 0
+      const after = start > 0 ? code.charCodeAt(start - 1) : 0
+      const dotted = after === 46 && (start < 2 || code.charCodeAt(start - 2) !== 46)
+      let kind: Kind | undefined
+      if (css) kind = cc === 64 ? 'keyword' : next === 40 ? 'function' : depth > 0 && next === 58 &&
+        code.charCodeAt(j + 1) !== 58 ? 'property' : depth === 0 && (after === 46 || after === 35) ? 'type' :
+        after === 58 ? 'keyword' : undefined
+      else if (pwsh && cc === 45) kind = 'operator'
+      else if (!dotted && lang.keywords.has(key)) kind = 'keyword'
+      else if (lang.literals.has(key)) kind = 'keyword'
+      else if (lang.types.has(key)) kind = 'type'
+      else if (next === 40) kind = 'function'
+      else if (dotted) kind = 'property'
+      if (kind) out.push([start, i, kind])
+      if (sh) command = false
+      continue
     }
     // Decorators and annotations.
-    if (ch === '@' && (family === 'py' || c)) { ident.lastIndex = i + 1; if (ident.exec(code)) {
-      i = ident.lastIndex; push(start, i, 'keyword'); continue } }
-    // Operators and punctuation.
-    if (closers[ch]) depth++; else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1)
-    const op = /(?:===|!==|\*\*=|<<=|>>=|>>>|\.\.\.|=>|->|::|\+\+|--|&&|\|\||\?\?|[-+*/%=!<>&|^~?:]=?)/y
-    op.lastIndex = i; if (op.exec(code)) { i = op.lastIndex; push(start, i, 'operator')
-      if (family === 'sh' && /[|&;]/.test(code.slice(start, i))) command = true; continue }
-    if (family === 'sh' && (ch === ';' || ch === '(' || ch === '{')) command = true
-    i++; push(start, i, 'punctuation')
-  }; return out
+    if (cc === 64 && (family === 'py' || c) && isIdentStart(c1)) {
+      let j = i + 2; while (j < n && isIdentPart(code.charCodeAt(j))) j++
+      i = j; out.push([start, i, 'keyword']); continue
+    }
+    if (cc === 46 && !(c1 === 46 && code.charCodeAt(i + 2) === 46)) {
+      i++; if (keepPunct) out.push([start, i, 'punctuation']); continue
+    }
+    // Operators and remaining punctuation.
+    opRegex.lastIndex = i
+    if (opRegex.exec(code)) {
+      i = opRegex.lastIndex; out.push([start, i, 'operator'])
+      if (sh && (cc === 124 || cc === 38)) command = true
+      continue
+    }
+    i++; if (keepPunct) out.push([start, i, 'punctuation'])
+  }
+  return out
 }
 // A code block to color, or the part of it from `from` to `to` (offsets in its text).
 export type Part = { pos: number; text: string; language?: unknown; from?: number; to?: number }
@@ -332,20 +487,22 @@ export const TOKEN_LIMIT = 600
 // `scans` counts the blocks it had to scan, for a check that the same blocks again are not scanned again.
 export function createHighlighter(limit = TOKEN_LIMIT, kami: () => boolean = () => false) {
   const kept = new Map<string, Token[]>()
-  function tokensOf(part: Part) { const key = String(part.language).toLowerCase() + '\n' + part.text
+  function tokensOf(part: Part, lang: Language) { const key = lang.id + '\n' + part.text
     let tokens = kept.get(key); if (tokens) kept.delete(key)
-    else { decorate.scans++; tokens = tokenize(part.text, part.language).filter(token => token[2] !== 'punctuation') }
+    else { decorate.scans++; tokens = tokenizeFor(part.text, lang, false) }
     kept.set(key, tokens); if (kept.size > 256) kept.delete(kept.keys().next().value!); return tokens }
   function decorate(parts: Part[]): RichDecoration[] {
-    const out: RichDecoration[] = []; let budget = DOCUMENT_LIMIT, room = limit
-    for (const part of parts) { if (part.text.length > BLOCK_LIMIT || !languageOf(part.language)) continue
+    const out: RichDecoration[] = [], classMap = kami() ? kamiClasses : classes
+    let budget = DOCUMENT_LIMIT, room = limit
+    for (const part of parts) {
+      if (part.text.length > BLOCK_LIMIT) continue
+      const lang = languageOf(part.language); if (!lang) continue
       budget -= part.text.length; if (budget < 0 || room <= 0) break
       const start = part.from ?? 0, end = part.to ?? part.text.length
-      for (const [from, to, kind] of tokensOf(part)) { if (to > end || room <= 0) break
+      for (const [from, to, kind] of tokensOf(part, lang)) { if (to > end || room <= 0) break
         if (from < start) continue
         room--
-        out.push({ from: part.pos + from, to: part.pos + to, kind: 'inline',
-          attrs: { class: (kami() ? kamiClasses : classes)[kind] } })
+        out.push({ from: part.pos + from, to: part.pos + to, kind: 'inline', attrs: { class: classMap[kind] } })
       }
     }; return out.sort((a, b) => a.from! - b.from!)
   }; decorate.scans = 0; return decorate

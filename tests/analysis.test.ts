@@ -423,3 +423,25 @@ test('spacing keeps to a selection, and leaves a read-only copy and text without
   for (const plain of ['', 'Latin only, 123.', '只有中文，没有西文。', '中文 English 已有 123 空格', '100%完成（English）', '한글Latin'])
     expect(spaceCjk(createDocument(plain).editor)).toBe(0)
 })
+
+test('richIndex strips inline MARKER nodes from heading titles so revealed # prefixes never pollute the outline', () => {
+  const doc = createDocument('## **Bold** title\n\n### Plain')
+  doc.editor.dispatch({
+    steps: [{ stepType: 'replace', from: 1, to: 1, slice: { content: [{ type: 'text', text: '## ', marks: [{ type: 'mdMarker' }] }] } }],
+    meta: { addToHistory: false },
+  } as never)
+  const index = buildIndex(doc.editor)
+  expect(index.headings.map(h => [h.level, h.title])).toEqual([[2, 'Bold title'], [3, 'Plain']])
+  doc.dispose()
+})
+
+test('findMatches wholeWord handles surrogate pairs and monotonic multi-run jumps accurately', () => {
+  const doc = createDocument('😀word😀 word a\\_word\\_b word😀\n\n' + Array.from({ length: 80 }, (_, i) => `para ${i} word`).join('\n\n'))
+  const index = buildIndex(doc.editor)
+  const all = findMatches(index, 'word')
+  const whole = findMatches(index, 'word', { wholeWord: true })
+  expect(all.length).toBe(84)
+  expect(whole.length).toBe(83)
+  expect(whole.every(h => doc.editor.textBetween(h.from, h.to) === 'word')).toBe(true)
+  doc.dispose()
+})

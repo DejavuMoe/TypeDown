@@ -17,7 +17,8 @@ const windowsTar = resolve(process.env.SystemRoot || 'C:/Windows', 'System32/tar
 const tar = windows && existsSync(windowsTar) ? windowsTar : 'tar'
 // NSH stops a computation whose view went while it ran by unwinding out of it, and carries on: a runner built to
 // abort on a panic, as TypeDown's was until 0.1.21, closes the app there (a tree's rows while its folders change).
-const runnerFlags = '-C opt-level=z -C panic=unwind -C debuginfo=0 -C strip=symbols' +
+const runnerFlags = platform => '-C opt-level=z -C panic=unwind -C debuginfo=0 -C strip=symbols' +
+  (windows && platform === 'windows' ? ' -C link-arg=/OPT:REF -C link-arg=/OPT:ICF' : '') +
   // The runner names the source files it was built from, which on a Mac of our own lie in someone's home folder.
   (target === 'macos' && !/\s/.test(homedir()) ? ` --remap-path-prefix=${homedir()}=~` : '')
 const dir = resolve('.tools/nsh')
@@ -81,12 +82,17 @@ function environment() {
 function run(...args) {
   const env = environment()
   const packaging = args[0] === 'package' && !args.includes('--help')
+  const platform = packaging ? args[2] : undefined
   if (packaging) Object.assign(env, {
-    NO_COLOR: '1', RUSTFLAGS: runnerFlags, CARGO_PROFILE_RUNNER_OPT_LEVEL: 'z', CARGO_PROFILE_RUNNER_PANIC: 'unwind',
+    NO_COLOR: '1', RUSTFLAGS: runnerFlags(platform), CARGO_PROFILE_RUNNER_OPT_LEVEL: 'z', CARGO_PROFILE_RUNNER_PANIC: 'unwind',
     CARGO_PROFILE_RUNNER_STRIP: 'symbols', CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '1',
   })
-  const lean = packaging && windows && args[2] === 'windows' && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
-  const kept = lean && leanRunner(env)
+  const archEq = args.find(arg => arg.startsWith('--arch='))
+  const arch = archEq ? archEq.slice(7) : args.includes('--arch') ? args[args.indexOf('--arch') + 1] : undefined
+  const lean = packaging && (
+    windows && platform === 'windows' && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg)) ||
+    target === 'macos' && platform === 'macos' && !args.some(arg => /^--format(?:=|$)/.test(arg)))
+  const kept = lean && leanRunner(env, platform, arch)
   // With no cargo NSH links the runner from its kit, which linuxStart() adds to, on every machine alike.
   if (packaging && target === 'linux' && args[2] === 'linux') env.CARGO = 'false'
   const result = spawnSync(binary, args, { stdio: packaging ? ['inherit', 'pipe', 'pipe'] : 'inherit', env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
@@ -100,36 +106,74 @@ function run(...args) {
       throw Error('NSH fell back to a generic runtime. Check the target linker before distributing this package.')
     }
     if (lean) {
+      const label = platform === 'macos' ? 'macOS' : 'Windows'
       const built = existsSync(resolve('.tools/cargo-runner.txt'))
-      if (!built && !kept) throw Error('NSH did not build the Windows runner through scripts/cargo.mjs.')
-      writeFileSync(LEAN, leanMark())
-      console.log(built ? 'Built the Windows runner' : 'The Windows runner is the one built before')
+      if (!built && !kept) throw Error(`NSH did not build the ${label} runner through scripts/cargo.mjs.`)
+      const mark = leanMark(platform, arch)
+      if (!mark) throw Error(`Built ${label} runner binary was not found for lean verification.`)
+      mkdirSync(resolve('.nsh/rust/.built'), { recursive: true })
+      writeFileSync(leanStamp(arch), mark)
+      console.log(built ? `Built the ${label} runner` : `The ${label} runner is the one built before`)
     }
   }
 }
 
-// NSH builds the Windows runner with code highlighting for Editor and math for RichEditor, which TypeDown
-// does itself. NSH runs cargo through $CARGO, so its one build of the runner leaves them out (scripts/cargo.mjs)
-// and keeps NSH's icon, version resource and manifest.
+// NSH builds the Windows and macOS runners with code highlighting for Editor, math for RichEditor, and media, which
+// TypeDown either does itself in TypeScript or never uses. NSH runs cargo through $CARGO, so its one build of the
+// runner leaves them out (scripts/cargo.mjs) and keeps NSH's icon, version resource and manifest.
 // NSH takes the runner it built before while nothing that goes into it changes, but it does not know what cargo.mjs
 // leaves out. The mark beside its record says that this very runner was built by this very cargo.mjs: without it the
 // record goes, and the runner is built again. CI keeps the record, the mark and the runner between its runs.
-const LEAN = resolve('.nsh/rust/.built/lean.txt')
-function leanMark() {
-  const runner = resolve('target/runner/nsh-app--windows-app.exe')
-  return existsSync(runner) ? [resolve('scripts/cargo.mjs'), runner].map(file =>
-    createHash('sha256').update(readFileSync(file)).digest('hex')).join('\n') : ''
+const leanStamp = arch => resolve('.nsh/rust/.built', arch ? `lean-${arch}.txt` : 'lean.txt')
+function leanRunners(platform, arch) {
+  if (platform === 'windows') return [[resolve('target/runner/nsh-app--windows-app.exe')]]
+  const host = process.arch === 'arm64' ? 'arm64' : 'x86_64'
+  const arches = arch === 'universal' ? ['arm64', 'x86_64'] : [arch ?? host]
+  return arches.map(a => {
+    const norm = a === 'aarch64' ? 'arm64' : a
+    const triple = norm === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
+    const paths = [resolve(`target/${triple}/runner/nsh-app--macos-app`)]
+    if (norm === host) paths.unshift(resolve('target/runner/nsh-app--macos-app'))
+    return paths
+  })
 }
-function leanRunner(env) {
+function leanMark(platform, arch) {
+  const groups = leanRunners(platform, arch), found = []
+  for (const paths of groups) {
+    const existing = paths.filter(existsSync)
+    if (!existing.length) return ''
+    found.push(...existing)
+  }
+  return [resolve('scripts/cargo.mjs'), ...found].map(file =>
+    createHash('sha256').update(readFileSync(file)).digest('hex')).join('\n')
+}
+function leanRunner(env, platform, arch) {
   mkdirSync(resolve('.tools'), { recursive: true })
-  const shim = resolve('.tools/cargo.cmd')
-  writeFileSync(shim, `@"${process.execPath}" "${resolve('scripts/cargo.mjs')}" %*\r\n@exit /b %errorlevel%\r\n`)
-  env.CARGO = shim
+  if (windows) {
+    const shim = resolve('.tools/cargo.cmd')
+    writeFileSync(shim, `@"${process.execPath}" "${resolve('scripts/cargo.mjs')}" %*\r\n@exit /b %errorlevel%\r\n`)
+    env.CARGO = shim
+  } else {
+    const quoted = path => `'${path.replaceAll("'", "'\\''")}'`, shim = resolve('.tools/cargo-shim')
+    writeFileSync(shim, `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(resolve('scripts/cargo.mjs'))} "$@"\n`)
+    chmodSync(shim, 0o755)
+    env.CARGO = shim
+  }
   rmSync(resolve('.tools/cargo-runner.txt'), { force: true })
-  const mark = leanMark(), kept = !!mark && existsSync(LEAN) && readFileSync(LEAN, 'utf8') === mark
-  if (!kept) for (const stamp of globSync('.nsh/rust/.built/*windows-app*')) rmSync(stamp, { force: true })
+  const stampFile = leanStamp(arch), mark = leanMark(platform, arch)
+  const kept = !!mark && existsSync(stampFile) && readFileSync(stampFile, 'utf8') === mark
+  if (!kept) {
+    const paths = new Set(leanRunners(platform, arch).flat())
+    for (const stamp of globSync(`.nsh/rust/.built/*${platform}-app*`)) {
+      try {
+        const data = JSON.parse(readFileSync(stamp, 'utf8'))
+        if (data.binary && !paths.has(resolve(data.binary))) continue
+      } catch {}
+      rmSync(stamp, { force: true })
+    }
+  }
   // Earlier runners NSH moved aside, and the offline runner of 0.1.7, stay out of the Cargo cache.
-  for (const old of globSync('target/runner/nsh-app--windows-app.old*.exe')) rmSync(old, { force: true })
+  for (const old of globSync(`target/runner/nsh-app--${platform}-app.old*`)) rmSync(old, { force: true })
   rmSync(resolve('target/lean'), { recursive: true, force: true })
   return kept
 }
@@ -482,6 +526,11 @@ function verifyRunner() {
   for (const [ok, what] of checks) if (!ok) throw Error(`TypeDown.exe no longer ${what}`)
   console.log(`TypeDown.exe: ${exe.length} bytes; ${checks.map(([, what]) => what).join(', ')}`)
 }
+function verifyMacRunner(folder) {
+  const exe = readFileSync(resolve(`dist/${folder}/TypeDown.app/Contents/MacOS/TypeDown`))
+  if (exe.includes('syntect')) throw Error('TypeDown.app still includes syntect')
+  console.log(`TypeDown.app: ${exe.length} bytes; leaves out syntect`)
+}
 const [task, ...args] = process.argv.slice(2), cores = availableParallelism()
 // Runs the test files whose names start with `prefix`, `jobs` at a time, each with an NSH of its own. What one says is
 // shown when it ends, so the results stay apart. Every file runs, whatever another one did, and the largest go first,
@@ -564,8 +613,10 @@ switch (task) {
       const built = execFileSync('lipo', ['-archs', `dist/${folder}/TypeDown.app/Contents/MacOS/TypeDown`], { encoding: 'utf8' })
       if (built.trim() !== arch) throw Error(`The app for ${arch} runs on ${built.trim()}`)
     }
-    const lean = windows && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg))
+    const lean = platform === 'windows' && windows && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg)) ||
+      platform === 'macos' && target === 'macos' && !args.some(arg => /^--format(?:=|$)/.test(arg))
     if (platform === 'windows') { stripWindows(); if (lean) verifyRunner(); zipWindows() }
+    if (platform === 'macos' && lean) verifyMacRunner(folder)
     if (platform === 'linux') verifyLinux()
     updateArchive(platform, folder)
     if (image) appImage()

@@ -84,7 +84,7 @@ function measurer(): TextMeasurer | undefined {
     // Measured sixteen times as large: the text engine answers in whole points.
     if (known != null) return known; ctx.font = `${style & 2 ? 'italic ' : ''}${style & 1 ? '700 ' : ''}${z * 16}px ` +
       quoted(style & 4 ? svgMono : svgFamily()); const width = ctx.measureText(text).width / 16
-    if (widths.size > 8192) widths.clear(); widths.set(key, width); return width
+    if (widths.size > 2048) widths.clear(); widths.set(key, width); return width
   } } : undefined
 }
 const bytes = (s: string) => { let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i)
@@ -213,6 +213,7 @@ export const keyOf = (props: RichNodeViewProps) => String((props.extension.optio
 // It also tells whether the page is only read, and nothing on it opens to be written.
 export const pageHooks = { reading: () => false, jump: (_key: string, _pos: number, _select?: boolean) => {},
   openLink: (_href: string) => {}, toHeading: (_key: string, _index: number) => {},
+  holdOutline: (_key: string, _pos: number | null) => {},
   headings: (_key: string): { level: number; title: string; pos: number }[] => [] }
 // What is typed in an open card goes into the document a moment later. A snapshot (saving, switching to the
 // source, exporting) takes what was typed since in first, and so does a card that goes away while it is open,

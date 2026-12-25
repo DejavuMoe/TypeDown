@@ -2,6 +2,7 @@ import { reduceMotion, signal, type InputRef } from 'nsh'
 import type { EditorRef, EditorSearchResult, RichEditorRef, RichEditorSession as Editor, RichNodeJSON as Node,
   RichRange as Range, RichStepJSON } from 'nsh/base'
 import { alive, blocksOf, codec, contentSize, createDocument, decorate, richTree, sizeOf } from './markdown'
+import { MARKER } from './syntax'
 import { weigh } from './weight'; import type { Tab } from './workspace'
 type Heading = { level: number; title: string; pos: number }
 type Matches = Range[] & { index?: DocumentIndex; truncated?: boolean }
@@ -49,7 +50,8 @@ function richIndex(editor: Editor): DocumentIndex {
         formula(content[i]))
       if (content[i]?.type === 'mathInline') atom(content[i].attrs?.tex)
       from = i + 1; if (content[i]) pos++
-    }; const title = type === 'heading' && content && titleOf(content.map(n => n.text ?? ' ').join(''))
+    }; const title = type === 'heading' && content &&
+      titleOf(content.filter(n => !n.marks?.some(m => m.type === MARKER)).map(n => n.text ?? ' ').join(''))
     if (title) headings.push({ level: Number(attrs?.level ?? 1), title, pos: start }); pos++
   } richTree(editor).content?.forEach(visit); const flat = runs.map(r => r.text).join('\n')
   const extra = sources(atoms.map(a => a.text))
@@ -113,23 +115,66 @@ export function wordsIn(index: DocumentIndex, from: number, to: number) {
 }; export const activeHeading = (list: Heading[], pos: number) => bound(list.length, i => list[i].pos <= pos) - 1
 function fold(s: string) { const lower = s.toLowerCase()
   return lower.length === s.length ? lower : s.replace(/[A-Z]+/g, c => c.toLowerCase())
-}; const wordBoundary = (text: string, from: number, to: number) => {
-  const value = Array.from(text.slice(0, from)).at(-1) ?? '', next = Array.from(text.slice(to)).at(0) ?? ''
-  return /[\p{L}\p{N}_]/u.test(value) || /[\p{L}\p{N}_]/u.test(next)
-}; export function findMatches(index: DocumentIndex, query: string, options: FindOptions = {}): Matches {
+}
+const wordChar = /[\p{L}\p{N}_]/u
+function isWordAt(text: string, i: number, back: boolean) {
+  if (i < 0 || i >= text.length) return false
+  const c = text.charCodeAt(i)
+  if (c < 128) return c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c === 95
+  if (back && c >= 0xdc00 && c <= 0xdfff && i > 0) {
+    const hi = text.charCodeAt(i - 1)
+    if (hi >= 0xd800 && hi <= 0xdbff) return wordChar.test(text.slice(i - 1, i + 1))
+  } else if (!back && c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+    const lo = text.charCodeAt(i + 1)
+    if (lo >= 0xdc00 && lo <= 0xdfff) return wordChar.test(text.slice(i, i + 2))
+  }
+  return wordChar.test(text[i])
+}
+const wordBoundary = (text: string, from: number, to: number) =>
+  isWordAt(text, from - 1, true) || isWordAt(text, to, false)
+function advanceRun(offsets: number[], i: number, at: number) {
+  const len = offsets.length
+  if (i + 1 >= len || offsets[i + 1] > at) return i
+  let step = 1, hi = i + 1
+  while (hi < len && offsets[hi] <= at) { i = hi; step <<= 1; hi = i + step }
+  if (hi > len) hi = len
+  let lo = i
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >>> 1
+    if (offsets[mid] <= at) lo = mid; else hi = mid
+  }
+  return lo
+}
+export function findMatches(index: DocumentIndex, query: string, options: FindOptions = {}): Matches {
   const hits: Matches = Object.assign([], { index }), { runs, offsets } = index
   if (!query || query.length > 1024 || /[\ud800-\udfff]/u.test(query)) return hits
+  const { wholeWord, scope } = options
   const folded = !options.caseSensitive && !options.regex, needle = folded ? fold(query) : query
-  const text = folded ? index.lower ??= fold(index.flat) : index.flat; let matcher: RegExp
-  try { matcher = options.regex ? new RegExp(query, 'gu' + (options.caseSensitive ? '' : 'i')) :
-    new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g') } catch { return hits }
+  const text = folded ? index.lower ??= fold(index.flat) : index.flat
+  let i = 0
+  if (!options.regex) {
+    const nlen = needle.length
+    for (let at = text.indexOf(needle); at >= 0 && !hits.truncated; at = text.indexOf(needle, at + nlen)) {
+      const end = at + nlen
+      i = advanceRun(offsets, i, at)
+      const run = runs[i], shift = run.pos - offsets[i], from = at + shift, to = end + shift
+      if (end > offsets[i] + run.text.length || wholeWord && wordBoundary(text, at, end) ||
+        scope && (from < scope.from || to > scope.to)) continue
+      if (hits.length === 10000) hits.truncated = true; else hits.push({ from, to })
+    }
+    return hits
+  }
+  let matcher: RegExp
+  try { matcher = new RegExp(query, 'gu' + (options.caseSensitive ? '' : 'i')) } catch { return hits }
   for (let match = matcher.exec(text); match && !hits.truncated; match = matcher.exec(text)) {
-    const at = match.index, end = at + match[0].length; if (!match[0].length) { matcher.lastIndex++ ; continue }
-    let i = 0; while (offsets[i + 1] <= at) i++
-    const shift = runs[i].pos - offsets[i], from = at + shift, to = end + shift
-    if (end > offsets[i] + runs[i].text.length || options.wholeWord && wordBoundary(text, at, end) ||
-      options.scope && (from < options.scope.from || to > options.scope.to)) continue
-    if (hits.length === 10000) hits.truncated = true; else hits.push({ from, to }) }; return hits
+    const at = match.index, end = at + match[0].length; if (!match[0].length) { matcher.lastIndex++; continue }
+    i = advanceRun(offsets, i, at)
+    const run = runs[i], shift = run.pos - offsets[i], from = at + shift, to = end + shift
+    if (end > offsets[i] + run.text.length || wholeWord && wordBoundary(text, at, end) ||
+      scope && (from < scope.from || to > scope.to)) continue
+    if (hits.length === 10000) hits.truncated = true; else hits.push({ from, to })
+  }
+  return hits
 }; export function highlightMatches(editor: Editor, hits: Range[], current = -1) {
   const start = Math.max(0, Math.min(current - 250, hits.length - 500))
   const paint = (r: Range, i: number) => ({ ...r, kind: 'inline' as const,
@@ -235,42 +280,223 @@ export function jumpTo(input: Editor | DocumentIndex, from: number, to = from, r
     steps.push({ stepType: 'replace', from, to, slice: { content } })
   }; editor.dispatch({ steps: steps.reverse(), selection: { type: 'text', anchor: pos, head: pos },
     meta: { 'closeHistory$': true } }); return { count: editor.revision === revision ? 0 : list.length, pos }
-}; const cjk = String.raw`[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]`
-const latin = String.raw`[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff]`
-const seam = new RegExp(`(?<=${cjk})(?=${latin})|(?<=${latin})(?=${cjk})`, 'gu')
+}; const cjkOne = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u
 const spared = new RegExp(String.raw`\$[^$\n]+\$|(?:[A-Za-z][\w+.-]*:\/\/|[Ww]{3}\.)\S+|[\w.+-]+@[\w.-]+|` +
   String.raw`<[^<>\n]+>|!?\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])|\[\^[^\]\n]+\]`, 'g')
+const maybeSpared = /[$:.@<\[]/
+function sameAttr(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  const ao = a as Record<string, unknown>, bo = b as Record<string, unknown>
+  let na = 0, nb = 0
+  for (const k in ao) { na++; if (!(k in bo) || !sameAttr(ao[k], bo[k])) return false }
+  for (const _ in bo) nb++
+  return na === nb
+}
+const sameMark = (a: NonNullable<Node['marks']>[0], b: NonNullable<Node['marks']>[0]) =>
+  a === b || a.type === b.type && sameAttr(a.attrs, b.attrs)
+function sameMarks(a?: Node['marks'], b?: Node['marks']) {
+  if (a === b) return true
+  const al = a?.length ?? 0, bl = b?.length ?? 0
+  if (al !== bl) return false
+  for (let i = 0; i < al; i++) if (!sameMark(a![i], b![i])) return false
+  return true
+}
+const maskSpared = (text: string) => maybeSpared.test(text) ?
+  text.replace(spared, s => (s.charCodeAt(0) === 60 || s.charCodeAt(0) === 33 || s.charCodeAt(0) === 91 ? ' ' : 'a')
+    .repeat(s.length)) : text
 // Code and a formula read as Latin text, so a seam beside either is spaced, and none inside them.
 export function spaceCjk(editor: Editor, scope?: Range) {
-  const seams: [number, Node['marks']][] = [], blocks = richTree(editor).content ?? []
+  const blocks = richTree(editor).content ?? []
   const size = (n: Node) => n.text?.length ?? 1
-  for (const run of richIndex(editor).runs) if (!run.code) {
-    const nodes = [...run.before ? [run.before] : [], ...run.nodes ?? [{ type: 'text', text: run.text }],
-      ...run.after ? [run.after] : []], lead = run.before ? 1 : 0
-    const text = nodes.map(n => n.text == null || n.marks?.some(m => m.type === 'code') ? 'a'.repeat(size(n)) :
-      n.text).join(''); let i = 0, end = size(nodes[0])
-    for (const { index: at } of text.replace(spared, s => (/^[<![]/.test(s) ? ' ' : 'a').repeat(s.length))
-      .matchAll(seam)) { while (at > end) end += size(nodes[++i])
-      const pos = run.pos - lead + at, marks = nodes[i].marks?.filter(m => at < end ||
-        nodes[i + 1].marks?.some(o => JSON.stringify(o) === JSON.stringify(m)))
-      if (!scope || pos > scope.from && pos < scope.to) seams.push([pos, marks])
-    } }; if (!seams.length || !editor.isEditable || editor.composing) return 0
-  let k = 0, pos = 0, from = 0, to = 0, first = -1, last = 0; const fill = (n: Node, start: number): Node[] => {
-    const end = start + sizeOf(n), parts: Node[] = []; if (!(seams[k]?.[0] < end)) return [n]
+  const formula = (n?: Node) => n?.type === 'mathInline' ? n : undefined
+  const seamPos: number[] = []
+  const richSeams: [number, Node['marks']][] = []
+  const nextBlocks: Node[] = new Array(blocks.length)
+  let first = -1, last = 0, from = 0, to = 0, blockPos = 0
+
+  function scanRich(runPos: number, content: Node[], fromIdx: number, toIdx: number, before?: Node, after?: Node) {
+    const nodes: Node[] = []
+    if (before) nodes.push(before)
+    let hasHigh = false, raw = before ? 'a' : ''
+    for (let k = fromIdx; k < toIdx; k++) {
+      const n = content[k]; nodes.push(n)
+      if (n.marks?.some(m => m.type === 'code')) raw += 'a'.repeat(n.text!.length)
+      else {
+        const t = n.text!; raw += t
+        if (!hasHigh) for (let j = 0; j < t.length; j++) if (t.charCodeAt(j) >= 0x2e80) { hasHigh = true; break }
+      }
+    }
+    if (after) { nodes.push(after); raw += 'a' }
+    if (!hasHigh) return
+    const text = maskSpared(raw), len = text.length, lead = before ? 1 : 0
+    let prev = 0, ni = 0, end = size(nodes[0])
+    for (let at = 0; at < len;) {
+      const c = text.charCodeAt(at)
+      let cur: number, step = 1
+      if (c < 0x80) cur = c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 ? 1 : 0
+      else if (c < 0x2e80) cur = c >= 0x00c0 && c <= 0x024f || c >= 0x0370 && c <= 0x04ff ? 1 : 0
+      else if (c >= 0x4e00 && c <= 0x9fef || c >= 0x3400 && c <= 0x4db5 ||
+          c >= 0x3041 && c <= 0x3096 || c >= 0x30a1 && c <= 0x30fa) cur = 2
+      else if (c >= 0xac00 && c <= 0xd7af || c >= 0xff00 && c <= 0xff65 ||
+          c >= 0x3000 && c <= 0x3004 || c === 0x3006 || c >= 0x3008 && c <= 0x3020) cur = 0
+      else if (c >= 0xd800 && c <= 0xdbff && at + 1 < len) {
+        const lo = text.charCodeAt(at + 1)
+        if (lo >= 0xdc00 && lo <= 0xdfff) { step = 2; cur = cjkOne.test(text.slice(at, at + 2)) ? 2 : 0 }
+        else cur = 0
+      } else cur = cjkOne.test(text[at]) ? 2 : 0
+      if (prev && cur && prev !== cur) {
+        while (at > end) end += size(nodes[++ni])
+        const pos = runPos - lead + at
+        if (!scope || pos > scope.from && pos < scope.to) {
+          const curMarks = nodes[ni].marks
+          let marks: Node['marks']
+          if (curMarks?.length) {
+            if (at < end) marks = curMarks
+            else {
+              const nextMarks = nodes[ni + 1]?.marks
+              marks = nextMarks?.length ? curMarks.filter(m => nextMarks.some(o => sameMark(o, m))) : []
+            }
+          }
+          seamPos.push(pos)
+          richSeams.push([pos, marks])
+        }
+      }
+      prev = cur; at += step
+    }
+  }
+
+  let walkPos = 0
+  function visitNode({ type, content }: Node) {
+    walkPos++
+    if (type !== 'paragraph' && type !== 'heading' && type !== 'codeBlock') {
+      if (content) { for (let i = 0; i < content.length; i++) visitNode(content[i]); walkPos++ }
+      return
+    }
+    if (type === 'codeBlock') {
+      if (content) for (let i = 0; i < content.length; i++) walkPos += size(content[i])
+      walkPos++; return
+    }
+    if (content) {
+      for (let i = 0, start = 0; i <= content.length; i++) {
+        if (content[i]?.text != null) continue
+        if (i > start) {
+          const before = formula(content[start - 1]), after = formula(content[i])
+          let runLen = 0
+          for (let k = start; k < i; k++) runLen += content[k].text!.length
+          scanRich(walkPos, content, start, i, before, after)
+          walkPos += runLen
+        }
+        start = i + 1; if (content[i]) walkPos++
+      }
+    }
+    walkPos++
+  }
+
+  let rk = 0
+  const fillRich = (n: Node, start: number): Node[] => {
+    const end = start + sizeOf(n)
+    if (!(richSeams[rk]?.[0] < end)) return [n]
     // Only a seam before it can fall on a formula: the one after it opens the text that follows.
-    if (n.text == null && !n.content) return [{ type: 'text', text: ' ', marks: seams[k++][1] }, n]
-    if (n.text == null) return [{ ...n, content: n.content!.flatMap(c =>
-      fill(c, (start += sizeOf(c)) - sizeOf(c) + 1)) }]; for (let cut = 0; cut < n.text.length; k++) {
-      const next = seams[k]?.[0] < end ? seams[k][0] - start : n.text.length
-      parts.push({ ...n, text: n.text.slice(cut, next) }, { type: 'text', text: ' ', marks: seams[k]?.[1] })
-      cut = next
-    } k--; return parts.slice(0, -1).filter(part => part.text) }; const content = blocks.map((n, i) => {
-    const next = fill(n, pos)[0]; if (next !== n && first < 0) [first, from] = [i, pos]
-    pos += sizeOf(n); if (next !== n) [last, to] = [i, pos]; return next
-  }); const selection = { ...editor.selection }; for (const end of ['anchor', 'head'] as const)
-    if (selection[end] != null) selection[end]! += seams.filter(s => s[0] < selection[end]!).length
-  editor.dispatch({ steps: [{ stepType: 'replace', from, to, slice: { content: content.slice(first, last + 1) } }],
-    selection, meta: { 'closeHistory$': true } }); return seams.length
+    if (n.text == null && !n.content) return [{ type: 'text', text: ' ', marks: richSeams[rk++][1] }, n]
+    if (n.text == null) {
+      let childStart = start + 1
+      return [{ ...n, content: n.content!.flatMap(c => {
+        const res = fillRich(c, childStart); childStart += sizeOf(c); return res
+      }) }]
+    }
+    const text = n.text, parts: Node[] = []
+    let cut = 0, buf = ''
+    while (rk < richSeams.length && richSeams[rk][0] < end) {
+      const local = richSeams[rk][0] - start, marks = richSeams[rk++][1]
+      if (sameMarks(marks, n.marks)) {
+        buf += text.slice(cut, local) + ' '
+        cut = local
+      } else {
+        const chunk = buf + text.slice(cut, local); buf = ''; cut = local
+        if (chunk) parts.push({ ...n, text: chunk })
+        parts.push({ type: 'text', text: ' ', marks })
+      }
+    }
+    const tail = buf + text.slice(cut)
+    if (tail) parts.push({ ...n, text: tail })
+    return parts
+  }
+
+  for (let bi = 0; bi < blocks.length; bi++) {
+    const b = blocks[bi], content = b.content
+    // Fast single-pass path for plain single-text paragraphs and headings (common prose).
+    if ((b.type === 'paragraph' || b.type === 'heading') && content?.length === 1 &&
+        content[0].text != null && !content[0].marks?.length) {
+      const raw = content[0].text, len = raw.length, runPos = blockPos + 1, bSize = len + 2
+      let hasHigh = false, hasMaybeSpared = false
+      for (let j = 0; j < len; j++) {
+        const c = raw.charCodeAt(j)
+        if (c >= 0x2e80) hasHigh = true
+        else if (c === 36 || c === 58 || c === 46 || c === 64 || c === 60 || c === 91) hasMaybeSpared = true
+      }
+      if (hasHigh) {
+        const text = hasMaybeSpared ? maskSpared(raw) : raw
+        let prev = 0, cut = 0, out = ''
+        for (let at = 0; at < len;) {
+          const c = text.charCodeAt(at)
+          let cur: number, step = 1
+          if (c < 0x80) cur = c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 ? 1 : 0
+          else if (c < 0x2e80) cur = c >= 0x00c0 && c <= 0x024f || c >= 0x0370 && c <= 0x04ff ? 1 : 0
+          else if (c >= 0x4e00 && c <= 0x9fef || c >= 0x3400 && c <= 0x4db5 ||
+              c >= 0x3041 && c <= 0x3096 || c >= 0x30a1 && c <= 0x30fa) cur = 2
+          else if (c >= 0xac00 && c <= 0xd7af || c >= 0xff00 && c <= 0xff65 ||
+              c >= 0x3000 && c <= 0x3004 || c === 0x3006 || c >= 0x3008 && c <= 0x3020) cur = 0
+          else if (c >= 0xd800 && c <= 0xdbff && at + 1 < len) {
+            const lo = text.charCodeAt(at + 1)
+            if (lo >= 0xdc00 && lo <= 0xdfff) { step = 2; cur = cjkOne.test(text.slice(at, at + 2)) ? 2 : 0 }
+            else cur = 0
+          } else cur = cjkOne.test(text[at]) ? 2 : 0
+          if (prev && cur && prev !== cur) {
+            const pos = runPos + at
+            if (!scope || pos > scope.from && pos < scope.to) {
+              seamPos.push(pos)
+              out += raw.slice(cut, at) + ' '
+              cut = at
+            }
+          }
+          prev = cur; at += step
+        }
+        if (cut > 0) {
+          if (first < 0) [first, from] = [bi, blockPos]
+          nextBlocks[bi] = { ...b, content: [{ ...content[0], text: out + raw.slice(cut) }] }
+          blockPos += bSize
+          ;[last, to] = [bi, blockPos]
+          continue
+        }
+      }
+      nextBlocks[bi] = b
+      blockPos += bSize
+      continue
+    }
+    const beforeRich = richSeams.length
+    walkPos = blockPos
+    visitNode(b)
+    const bSize = walkPos - blockPos
+    if (richSeams.length > beforeRich) {
+      const next = fillRich(b, blockPos)[0]
+      if (next !== b && first < 0) [first, from] = [bi, blockPos]
+      nextBlocks[bi] = next
+      blockPos += bSize
+      if (next !== b) [last, to] = [bi, blockPos]
+    } else {
+      nextBlocks[bi] = b
+      blockPos += bSize
+    }
+  }
+
+  if (!seamPos.length || !editor.isEditable || editor.composing) return 0
+  const selection = { ...editor.selection }
+  for (const end of ['anchor', 'head'] as const)
+    if (selection[end] != null) selection[end]! += bound(seamPos.length, i => seamPos[i] < selection[end]!)
+  editor.dispatch({ steps: [{ stepType: 'replace', from, to, slice: { content: nextBlocks.slice(first, last + 1) } }],
+    selection, meta: { 'closeHistory$': true } })
+  return seamPos.length
 }; const HELD = 120
 export function createFinder(tab: () => Tab, changed: (tab: Tab) => void,
   leaving = () => () => {}) {

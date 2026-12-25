@@ -38,5 +38,7 @@ test('what stands in a block of code is text, and Windows and old Mac line ends 
   expect(measure('````\n```\n' + times('- x\n', 100), false)).toEqual({ entries: 10, ...plain })
   expect(measure('One *two* `three`.\n\n[a](b)\n', false)).toEqual({ entries: 50, ...plain })
   expect([weigh(times('- item\r\n', 16_000), false), weigh(times('- item\r', 16_000), false)]).toEqual(['heavy', 'heavy'])
+  expect(weigh('first line\n' + times('- item\r', 16_000), false)).toBe('heavy')
+  expect(weigh(times('plain prose line here.\n', 4000) + times('- item\r\n', 16_000), false)).toBe('heavy')
   expect(weigh('', false)).toBe('light')
 })

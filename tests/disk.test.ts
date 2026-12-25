@@ -595,3 +595,15 @@ test('the folders to move to are those of the tree in its order, empty ones too,
     '1 vendor'])
   expect(await names(false, 4)).toEqual(['0 ' + basename(root), '1 A', '1 b', '1 vendor'])
 })
+
+test('concurrent folder search preserves deterministic order and skips binary files containing the query', async () => {
+  await Promise.all(Array.from({ length: 60 }, (_, i) =>
+    writeFile(join(root, `n${String(i).padStart(2, '0')}.md`), `line0\nmatch-${i} needle\n`)))
+  await writeFile(join(root, 'n25-bin.md'), new Uint8Array([0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x00, 0x61]))
+  await writeFile(join(root, 'n30-tr.md'), 'İstanbul kelvin Kelvin\n')
+  const hits = await searchFolder(root, 'NEEDLE')
+  expect(hits.length).toBe(60)
+  expect(hits.map(h => h.text)).toEqual(Array.from({ length: 60 }, (_, i) => `match-${i} needle`))
+  expect(hits.every(h => h.line === 1)).toBe(true)
+  expect((await searchFolder(root, 'kelvin')).map(h => h.line)).toEqual([0])
+})
