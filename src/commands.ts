@@ -371,15 +371,23 @@ export function run(w: Workspace, id: string) {
   // A command works on the text as it is written, not on the Markdown shown around the caret.
   const shown = w.active().mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
   if (row[0] !== 'paragraph' || !w.active().editor()?.isActive('table')) w.invoke(() => row[5](w))
-}; export function menu(w: Workspace, group: string): MenuItem[] {
+}; const blocked = (w: Workspace, id: string) =>
+  !!(w.panel() || w.menuState() || w.confirmDialog() || recording() || w.settings() && id !== 'settings')
+export function menu(w: Workspace, group: string): MenuItem[] {
   const list = commands.filter(row => row[0] === group)
-  const rows: MenuItem[] = list.map(row => ({ label: t(row[2], row[3]), when: 'always',
-    shortcut: held(w, row) ? keysOf(row)[0] : undefined, checked: row[6]?.(w), disabled: resting(w, row),
-    onSelect: () => run(w, row[1]) }))
+  const rows: MenuItem[] = list.map(row => {
+    const off = blocked(w, row[1])
+    return { label: t(row[2], row[3]), when: 'always',
+      shortcut: !off && held(w, row) ? keysOf(row)[0] : undefined, checked: row[6]?.(w),
+      disabled: off || resting(w, row), onSelect: () => { if (!blocked(w, row[1])) run(w, row[1]) } }
+  })
   if (group !== 'file' || !prefs().exporters.length) return rows
   const at = list.findIndex(row => row[1] === 'exportText')
-  const extra: MenuItem[] = prefs().exporters.map(item => ({ label: exporterLabel(item, t), when: 'always',
-    disabled: w.vacant(), onSelect: () => run(w, externalCommandId(item.id)) }))
+  const extra: MenuItem[] = prefs().exporters.map(item => {
+    const id = externalCommandId(item.id)
+    return { label: exporterLabel(item, t), when: 'always',
+      disabled: blocked(w, id) || w.vacant(), onSelect: () => { if (!blocked(w, id)) run(w, id) } }
+  })
   return at < 0 ? [...rows, ...extra] : [...rows.slice(0, at + 1), ...extra, ...rows.slice(at + 1)]
 }; export function menus(w: Workspace, application = false): MenuItem[] {
   const edit = roles('undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', '')
