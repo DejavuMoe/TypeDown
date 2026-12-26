@@ -1,6 +1,6 @@
 import { basename, extname } from 'path'
 import { Image, Overlay, Scroll, Text, View, batch, cleanup, computed, createMotion, effect, keymap,
-  signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
+  reduceMotion, signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
 import { Editor, Input, RichEditor, chain, deleteTable, setMeta, setNodeAttribute, setSuggestionOpen,
   setTextSelection, undo as undoCommand, type RichDecoration, type RichEditorSession as Session,
   type RichEditorStyles, type RichNodeJSON } from 'nsh/base'
@@ -15,7 +15,7 @@ import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, bar, Do, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
-import { Grow, through } from './grow'; import { LEAVES, SHUTS, lingers, pageTurn } from './motion'
+import { Grow, through } from './grow'; import { LEAVES, POPOVER_EXIT, SHUTS, lingers, pageTurn, steady } from './motion'
 import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
@@ -90,11 +90,12 @@ function pageStyles(pane: Size): RichEditorStyles {
       paragraph: { ...base, marginBottom: 10 }, heading: heading(1.12), 'heading[level=1]': heading(2, true),
       'heading[level=2]': heading(1.48, true), 'heading[level=3]': heading(1.23), 'heading[level=5]': heading(1),
       'heading[level=6]': heading(0.94),
-      // The last paragraph of a quote keeps its margin inside the box, so the rule would run on below the words: as
-      // much room above them centres the words on the rule.
-      blockquote: { paddingLeft: 16, borderLeftWidth: 3, borderColor: accent.slice(0, 7) + (kami ? 'CC' : '66'),
+      // A quiet stone rail distinct from the 2pt accent caret beside it; the last paragraph keeps its bottom
+      // margin inside the box, so balanced top/bottom padding centres single-line quotes visually.
+      blockquote: { paddingLeft: 16, borderLeftWidth: 2.5,
+        borderColor: kami ? '#BDB8AA' : quiet.slice(0, 7) + '59',
         paddingTop: 6, marginTop: 4, marginBottom: 12, ...(dim ? {} : { color: quiet }),
-        ...(kami ? { backgroundColor: accent.slice(0, 7) + '0F', paddingTop: 14, paddingBottom: 4, paddingRight: 12,
+        ...(kami ? { backgroundColor: '#E8E5DA78', paddingTop: 10, paddingBottom: 2, paddingRight: 12,
           borderTopRightRadius: 6, borderBottomRightRadius: 6 } : {}) },
       // Compact code padding; the copy button reveals on hover in the upper right corner.
       codeBlock: { ...fixed, paddingTop: 12, paddingBottom: 12, paddingHorizontal: 16, marginTop: 10, marginBottom: 14,
@@ -136,7 +137,10 @@ type Badge = Box & { pos: number; end: number; height: number; label: string; la
 function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => number | undefined,
   refocus: () => void) {
   const paint = createHighlighter(undefined, () => look() === 'kami'), badges = signal<Badge[]>([]), copied = signal(-1)
-  const hovered = signal(-1), overBadge = signal(-1)
+  const hovered = signal(-1), overBadge = signal(-1), overLang = signal(-1)
+  const typingPos = signal(-1), focusedPos = signal(-1), autoFocusPos = signal(-1)
+  holdKeys(() => focusedPos() !== -1)
+  effect(() => { if (w.focus() || w.reading()) { typingPos.set(-1); focusedPos.set(-1); autoFocusPos.set(-1) } })
   let frame = 0, hoverFrame = 0, timer: ReturnType<typeof setTimeout> | undefined, rest: ReturnType<typeof setTimeout> | undefined
   let last: Run[] = [], behind = false, view = { top: 0, height: 900 }, shown: RichDecoration[] = [], gone = false
   let found: Run[] | undefined, pointer: Point | undefined
@@ -214,108 +218,177 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
       if (at.parent === 'codeBlock') code = editor.textBetween(at.start, at.end) } catch { /* Gone. */ }
     if (code == null) return; await w.copy(code); copied.set(pos); clearTimeout(timer)
     timer = setTimeout(() => copied.set(-1), 1500)
-  } // The block the caret is in wears its language at its foot, to be typed over; so does the block whose
-  // language is being typed while the field has the focus.
-  const typing = signal<Badge | undefined>()
-  const current = computed(() => { const head = caret(); if (w.reading()) return
-    if (head == null) return typing()
-    return badges().find(b => b.pos <= head && head <= b.end) ?? typing() })
+  } // Top-right copy buttons reveal smoothly on hover/copy; bottom-right language chips show a quiet passive label
+  // at rest for tagged blocks and smoothly transition into the interactive editable chip on hover or caret entry.
+  // Compact single-line blocks (height < 60) align copy and language side-by-side vertically centered so they never
+  // overlap; multi-line blocks keep copy at top-right and language at bottom-right.
   const layer = <If when={!w.focus() || w.reading()}>
-    <Each of={badges()}>{(b, i) => <View class="flex-row justify-end pr-1.5"
-      style={{ position: 'absolute', left: b().x, top: b().y + 6, width: b().width, pointerEvents: 'box-none' }}>
-      <View testID={`code-badge-${i()}`} onMouseEnter={() => overBadge.set(b().pos)}
-        onMouseLeave={() => { if (overBadge() === b().pos) overBadge.set(-1) }}
-        class={`h-6 flex-row items-center rounded-lg bg-muted/90 transition duration-150
-          motion-reduce:transition-none focus-within:opacity-100 ${hovered() === b().pos || overBadge() === b().pos ||
-          copied() === b().pos ? 'opacity-100' : 'opacity-0'}`}>
-        <View testID={`code-copy-${i()}`} role="button" accessibilityLabel={copied() === b().pos ?
-          t('已复制', 'Copied') : t('复制代码', 'Copy code')} tooltip={tip(copied() === b().pos ? t('已复制', 'Copied') :
-          t('复制代码', 'Copy code'))} onPress={() => w.invoke(() => copy(b().pos))}
-          class={`group h-6 cursor-pointer flex-row items-center justify-center rounded-lg px-1.5 hover:bg-accent ${ring}`}>
-          {/* The copy icon gives way to a check as one fades and shrinks while the other grows in. */}
-          <View class="size-3.5">
-            <Image src={icons.copy} class={`absolute size-3.5 tint-muted-foreground group-hover:tint-foreground
-              transition duration-[150ms] motion-reduce:transition-none ${copied() === b().pos ?
-              'scale-50 opacity-0' : 'scale-100 opacity-100'}`} />
-            <Image src={icons.check} class={`absolute size-3.5 tint-foreground transition duration-[150ms]
-              motion-reduce:transition-none ${copied() === b().pos ? 'scale-100 opacity-100' :
-              'scale-50 opacity-0'}`} />
+    <Each of={badges()} key="index">{(b, i) => {
+      const compact = () => b().height < 60
+      const showCopy = () => hovered() === b().pos || overBadge() === b().pos || overLang() === b().pos || copied() === b().pos
+      return <View style={{ position: 'absolute', left: b().x, top: b().y, width: b().width, height: b().height,
+        pointerEvents: 'box-none' }}
+        class={compact() ? 'flex-row items-center justify-end gap-1.5 pr-2' : 'flex-col items-end justify-between py-1.5 pr-2'}>
+        <View testID={`code-badge-${i()}`} onMouseEnter={() => overBadge.set(b().pos)}
+          onMouseLeave={() => { if (overBadge() === b().pos) overBadge.set(-1) }}
+          style={{ backdropFilter: 'blur(10px)' }}
+          class={`h-6 flex-row items-center rounded-lg border border-border/50 bg-background/80 shadow-sm
+            transition duration-[180ms] motion-reduce:transition-none focus-within:opacity-100
+            focus-within:scale-100 focus-within:translate-y-0 ${showCopy() ?
+            'opacity-100 scale-100 translate-y-0' : 'opacity-0 scale-95 -translate-y-0.5'}`}>
+          <View testID={`code-copy-${i()}`} role="button" accessibilityLabel={copied() === b().pos ?
+            t('已复制', 'Copied') : t('复制代码', 'Copy code')} tooltip={tip(copied() === b().pos ? t('已复制', 'Copied') :
+            t('复制代码', 'Copy code'))} onPress={() => w.invoke(() => copy(b().pos))}
+            class={`group h-6 cursor-pointer flex-row items-center justify-center rounded-lg px-1.5
+              transition duration-[130ms] motion-reduce:transition-none hover:bg-accent active:scale-[0.94] ${ring}`}>
+            {/* The copy icon gives way to a check as one fades and shrinks while the other grows in. */}
+            <View class="size-3.5">
+              <Image src={icons.copy} class={`absolute size-3.5 tint-muted-foreground group-hover:tint-foreground
+                transition duration-[180ms] motion-reduce:transition-none ${copied() === b().pos ?
+                'scale-50 opacity-0' : 'scale-100 opacity-100'}`} />
+              <Image src={icons.check} class={`absolute size-3.5 tint-primary transition duration-[180ms]
+                motion-reduce:transition-none ${copied() === b().pos ? 'scale-100 opacity-100' :
+                'scale-50 opacity-0'}`} />
+            </View>
           </View>
         </View>
+        <If when={!w.reading()}>
+          <CodeLanguage badge={b} index={i} editor={editor} caret={caret} hovered={hovered} overLang={overLang}
+            typingPos={typingPos} focusedPos={focusedPos} autoFocusPos={autoFocusPos} refocus={refocus} />
+        </If>
       </View>
-    </View>}</Each>
-    <If when={current()}>{b => <LanguagePill badge={b} editor={editor} typing={typing} refocus={refocus} />}</If>
+    }}</Each>
   </If>; return { layer, measure, scrolled, move, leave }
-} // The language of the code block the caret is in, at the block's foot as Typora has it: typed over or picked
-// from the languages that start with what is typed, it goes into the block as one change and colors it anew. A
-// pause commits only a language it knows, so half a name typed leaves the colors alone until Return or leaving.
-function LanguagePill(p: { badge: () => Badge; editor: Session; typing: Signal<Badge | undefined>
-  refocus: () => void }) {
-  const value = signal(p.badge().language), focused = signal(false), active = signal(0)
-  const chip = signal<ViewRef | undefined>(undefined)
+}
+function langWidth(text: string, focused: boolean) {
+  const shown = text || t('语言', 'language')
+  const measured = Math.ceil(measure(shown, { size: 11, mono: true }))
+  if (focused) return Math.max(96, Math.min(132, measured + 16))
+  return Math.max(20, Math.min(112, measured + (text ? 6 : 8)))
+}
+// The language of a code block at its lower right corner: at rest a tagged block wears a quiet low-contrast label;
+// hovering or moving the caret into the block transitions smoothly into the interactive chip (keeping
+// `testID="code-language"` mounted only while caret is in the block or input is focused, and absent in Focus/Reading
+// modes). Focusing animates the chip smoothly to editing width and opens matches in `Grow` (`menuMotion` + `lingers`).
+function CodeLanguage(p: { badge: () => Badge; index: () => number; editor: Session; caret: () => number | undefined
+  hovered: () => number; overLang: Signal<number>; typingPos: Signal<number>; focusedPos: Signal<number>
+  autoFocusPos: Signal<number>; refocus: () => void }) {
+  const value = signal(untracked(p.badge).language), focused = signal(false), activeIdx = signal(0)
+  const chip = signal<ViewRef | undefined>(undefined), listUp = signal(true)
   let timer: ReturnType<typeof setTimeout> | undefined, leave: ReturnType<typeof setTimeout> | undefined
-  let pos = p.badge().pos, initial = p.badge().language; cleanup(() => { clearTimeout(timer); clearTimeout(leave) })
-  holdKeys(focused)
-  effect(() => { const b = p.badge(); untracked(() => { if (b.pos !== pos || !focused()) {
-    pos = b.pos; initial = b.language; value.set(b.language) } }) })
+  let pos = untracked(p.badge).pos, initial = untracked(p.badge).language
+  const caretIn = () => { const head = p.caret(), b = p.badge(); return head != null && b.pos <= head && head <= b.end }
+  const active = () => caretIn() || p.typingPos() === p.badge().pos
+  const hot = () => p.hovered() === p.badge().pos || p.overLang() === p.badge().pos
+  const hasLang = () => !!p.badge().language.trim()
+  const visible = () => hasLang() || active() || hot()
+  cleanup(() => { clearTimeout(timer); clearTimeout(leave)
+    if (untracked(p.focusedPos) === pos) p.focusedPos.set(-1)
+    if (untracked(p.typingPos) === pos) p.typingPos.set(-1)
+    if (untracked(p.overLang) === pos) p.overLang.set(-1) })
+  effect(() => { const b = p.badge(); untracked(() => {
+    if (b.pos !== pos || !focused()) {
+      const old = pos; pos = b.pos; initial = b.language; value.set(b.language)
+      if (old !== pos && p.focusedPos() === old) p.focusedPos.set(-1)
+    } }) })
+  { let wasFocused = false
+    effect(() => { const now = focused(); if (now === wasFocused) return; wasFocused = now
+      if (!untracked(reduceMotion)) chip()?.animateLayout(steady) }) }
   const matches = computed(() => focused() ? languageMatches(value()) : [])
-  effect(() => { matches(); active.set(0) })
+  const openList = () => matches().length > 0
+  const keptList = lingers(() => openList() ? matches() : undefined, SHUTS)
+  const lastList = signal<string[]>([])
+  effect(() => { const now = keptList(); if (now) lastList.set(now) })
+  effect(() => { matches(); activeIdx.set(0) })
+  function commit(next = value()) { clearTimeout(timer); const lang = next.trim(), at = p.badge().pos - 1
+    if (!alive(p.editor) || at < 0) return
+    try { const node = p.editor.nodeAt(at)
+      if (node?.type === 'codeBlock' && String(node.attrs?.language ?? '') !== lang)
+        p.editor.run(setNodeAttribute(at, 'language', lang)) } catch { /* The block is gone. */ } }
   function close(save = true, picked?: string) {
     clearTimeout(leave); clearTimeout(timer)
     if (save) commit(picked ?? value())
     else { value.set(initial); commit(initial) }
-    focused.set(false); p.typing.set(undefined); p.refocus()
+    focused.set(false)
+    if (untracked(p.focusedPos) === pos) p.focusedPos.set(-1)
+    if (untracked(p.typingPos) === pos) p.typingPos.set(-1)
+    p.refocus()
   }
   effect(() => {
     if (!focused()) return
     const opts = { scope: 'app' as const, when: 'always' as const, overFocused: true }
     return keymap.bind({
       escape: () => close(false),
-      down: () => { const list = matches(); if (list.length) active.update(i => (i + 1) % list.length) },
-      up: () => { const list = matches(); if (list.length) active.update(i => (i - 1 + list.length) % list.length) },
+      down: () => { const list = matches(); if (list.length) activeIdx.update(i => (i + 1) % list.length) },
+      up: () => { const list = matches(); if (list.length) activeIdx.update(i => (i - 1 + list.length) % list.length) },
     }, opts)
   })
-  function commit(next = value()) { clearTimeout(timer); const lang = next.trim(), at = p.badge().pos - 1
-    if (!alive(p.editor) || at < 0) return
-    try { const node = p.editor.nodeAt(at)
-      if (node?.type === 'codeBlock' && String(node.attrs?.language ?? '') !== lang)
-        p.editor.run(setNodeAttribute(at, 'language', lang)) } catch { /* The block is gone. */ } }
-  const place = () => p.badge()
-  const chipW = () => focused() ? 96 : Math.max(44, Math.min(112, Math.max(4, value().length) * 7 + 12))
-  // A small chip inside the block's lower right corner, on the paper of the page, that grows as it is typed in.
-  // The suggestion list opens in an Overlay so it flips below when a code block sits near the top of the viewport.
-  return <View class="items-end" style={{ position: 'absolute', left: place().x,
-    top: place().y + Math.max(4, place().height - 28), width: place().width - 8, pointerEvents: 'box-none' }}>
-    <If when={matches().length && chip()}>
-      <Overlay anchor={chip()!} placement="top" align="end" offset={4} margin={8} onCancel={() => close(false)}>
-        <View testID="code-language-list" role="listbox" class={card + ' w-[148px] p-1'}>
-          <Each of={matches()}>{(id, i) => <View testID={'code-language-' + id()} role="option" focusable={false}
-            accessibilityLabel={id()} accessibilityState={{ selected: active() === i() }}
-            onMouseEnter={() => active.set(i())}
-            onTouchStart={() => clearTimeout(leave)}
-            onPress={() => { value.set(id()); close(true, id()) }}
-            class={`h-6 cursor-pointer flex-row items-center justify-between rounded-md px-2
-              ${active() === i() ? 'bg-accent' : 'hover:bg-accent'}`}>
-            <Text class="text-[12px] text-foreground" style={{ fontFamily: mono }}>{id()}</Text>
-          </View>}</Each>
-        </View>
+  const tall = () => lastList().length * 24 + 10
+  return <View style={{ pointerEvents: 'box-none' }}>
+    <If when={keptList() && chip()}>
+      <Overlay anchor={chip()!} placement="top" align="end" offset={4} margin={8} closing={!openList()}
+        style={through(() => !openList())} onPosition={({ placement }) => listUp.set(placement === 'top')}
+        onCancel={() => close(false)}>
+        <Grow id="code-language-list" class={card} wide={148} tall={tall} rows={lastList} up={listUp}
+          right={() => true} leaving={() => !openList()}>
+          <View role="listbox" class="p-1">
+            <View class={`absolute left-1 right-1 top-1 h-6 rounded-md bg-accent ${glide}`}
+              style={{ translate: [0, activeIdx() * 24], pointerEvents: 'none' }} />
+            <Each of={lastList()}>{(id, i) => <View testID={'code-language-' + id()} role="option"
+              focusable={false} accessibilityLabel={id()} accessibilityState={{ selected: activeIdx() === i() }}
+              onMouseEnter={() => activeIdx.set(i())}
+              onTouchStart={() => clearTimeout(leave)}
+              onPress={() => { value.set(id()); close(true, id()) }}
+              class="h-6 cursor-pointer flex-row items-center justify-between rounded-md px-2">
+              <Text class="text-[12px] text-foreground" style={{ fontFamily: mono }}>{id()}</Text>
+            </View>}</Each>
+          </View>
+        </Grow>
       </Overlay>
     </If>
-    <View ref={node => chip.set(node)} style={{ backdropFilter: 'blur(10px)' }} class={`h-[22px] min-w-[48px] flex-row
-      items-center rounded-md border px-1.5 transition duration-[130ms] motion-reduce:transition-none ${focused() ?
-      'border-border bg-background/95' : 'border-border/50 bg-background/70 hover:border-border'}`}>
-      <Input testID="code-language" value={value()} placeholder={t('语言', 'language')} autoCorrect={false}
-        autoCapitalize="none" accessibilityLabel={t('代码语言', 'Code language')}
-        onFocus={() => { clearTimeout(leave); if (!focused()) initial = p.badge().language; focused.set(true); p.typing.set(p.badge()) }}
-        onBlur={() => { if (!focused()) return; clearTimeout(leave)
-          leave = setTimeout(() => { if (!focused()) return; commit(); focused.set(false); p.typing.set(undefined) }, 120) }}
-        onChange={e => { value.set(e.value); clearTimeout(timer)
-          if (languageKnown(e.value)) timer = setTimeout(() => commit(e.value), 400) }}
-        onSubmit={() => { const list = matches(), picked = list[active()]
-          close(true, picked && (active() > 0 || value() && !languageKnown(value())) ? picked : value()) }}
-        style={{ width: chipW(), fontFamily: mono }}
-        class={`h-5 ${focused() ? 'text-foreground' : 'text-muted-foreground'} bg-transparent
-          text-left text-[11px] focus:ring-0 focus:border-transparent`} />
+    <View ref={node => chip.set(node)}
+      onMouseEnter={() => p.overLang.set(p.badge().pos)}
+      onMouseLeave={() => { if (p.overLang() === p.badge().pos) p.overLang.set(-1) }}
+      style={{ ...(active() || hot() ? { backdropFilter: 'blur(10px)' } : {}),
+        pointerEvents: visible() ? 'auto' : 'none' }}
+      class={`h-[22px] flex-row items-center rounded-md border px-1.5 transition duration-[180ms]
+        motion-reduce:transition-none ${!visible() ? 'opacity-0 translate-y-0.5 border-transparent bg-transparent' :
+        focused() ? 'opacity-100 translate-y-0 border-primary/45 bg-background/95 shadow-sm' :
+        active() ? 'opacity-100 translate-y-0 border-border/60 bg-background/80 hover:border-border' :
+        hot() ? 'opacity-100 translate-y-0 border-border/55 bg-background/80 hover:border-border' :
+        'opacity-100 translate-y-0 border-transparent bg-transparent'}`}>
+      <If when={active()} else={<View role="button" focusable={false}
+        accessibilityLabel={p.badge().language ? t('代码语言：', 'Code language: ') + p.badge().language :
+          t('设置代码语言', 'Set code language')}
+        onPress={() => { if (visible()) { const at = p.badge().pos; p.autoFocusPos.set(at); p.typingPos.set(at) } }}
+        class="h-5 cursor-pointer flex-row items-center">
+        <Text testID={`code-lang-label-${p.index()}`} style={{ fontFamily: mono }}
+          class={`text-[11px] leading-5 transition duration-[180ms] motion-reduce:transition-none ${hot() ?
+            hasLang() ? 'text-muted-foreground' : 'text-muted-foreground/70' : 'text-muted-foreground/55'}`}>
+          {p.badge().language || (hot() ? t('语言', 'language') : '')}</Text>
+      </View>}>{() => {
+        const auto = untracked(p.autoFocusPos) === untracked(p.badge).pos
+        if (auto) p.autoFocusPos.set(-1)
+        cleanup(() => { clearTimeout(leave); clearTimeout(timer)
+          if (untracked(focused)) focused.set(false)
+          if (untracked(p.focusedPos) === pos) p.focusedPos.set(-1) })
+        return <Input testID="code-language" autoFocus={auto} value={value()} placeholder={t('语言', 'language')}
+          autoCorrect={false} autoCapitalize="none" accessibilityLabel={t('代码语言', 'Code language')}
+          onFocus={() => { clearTimeout(leave); const b = p.badge()
+            if (!focused()) { initial = b.language; value.set(b.language) }
+            focused.set(true); p.focusedPos.set(b.pos); p.typingPos.set(b.pos) }}
+          onBlur={() => { if (!focused()) return; clearTimeout(leave)
+            leave = setTimeout(() => { if (!focused()) return; commit(); focused.set(false)
+              if (untracked(p.focusedPos) === pos) p.focusedPos.set(-1)
+              if (untracked(p.typingPos) === pos) p.typingPos.set(-1) }, 120) }}
+          onChange={e => { value.set(e.value); clearTimeout(timer)
+            if (languageKnown(e.value)) timer = setTimeout(() => commit(e.value), 400) }}
+          onSubmit={() => { const list = matches(), picked = list[activeIdx()]
+            close(true, picked && (activeIdx() > 0 || value() && !languageKnown(value())) ? picked : value()) }}
+          style={{ width: langWidth(value(), focused()), fontFamily: mono }}
+          class={`h-5 ${focused() ? 'text-foreground' : 'text-muted-foreground'} bg-transparent
+            text-left text-[11px] focus:ring-0 focus:border-transparent`} />
+      }}</If>
     </View>
   </View>
 } // A `/` at the start of a line offers blocks under the caret, filtered by what follows it. The arrows walk
@@ -367,7 +440,7 @@ function useSlash(tab: Doc, view: Mode & { kind: 'rich' }, quiet: () => boolean)
         style={through(() => !shown())} onPosition={e => up.set(e.placement === 'top')}>
         <Grow id="slash-menu" role="menu" label={t('插入块', 'Insert Block')} class={card} wide={248} tall={tall}
           rows={last} up={up} from={{ width: 248, height: 42 }} leaving={() => !shown()}>
-          <Scroll class="flex-1" contentClass="p-1">
+          <Scroll class="flex-1" contentClass="p-1" smoothWheel>
             <View class={`absolute left-1 right-1 top-1 h-8 rounded-lg bg-accent ${glide}`}
               style={{ translate: [0, at() * 32], pointerEvents: 'none' }} />
             <Each of={last()}>{(b, i) => <View testID={'slash-' + b().id} ref={node => { refs.set(b().id, node) }}
@@ -727,10 +800,18 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const caret = signal<number | undefined>(editor.selection.head ?? undefined), refocus = () => view.ref?.focus()
   const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus)
   const quiet = () => !w.reading() && !f.visible() && !w.panel() && !w.menuState() && !w.settings()
+  const bubbleShown = () => quiet() && selected() && rested() && !inCode()
+  const bubbleKept = lingers(() => bubbleShown() || undefined, POPOVER_EXIT)
   const slash = useSlash(tab, view, quiet), table = useTableBar(editor, refocus, scrollTop)
   const placeOver = () => { table.place(); slash.place() }
   // The layer over the text: the code blocks' buttons, the bar of the table the caret is in, and the blocks a slash offers.
-  const layer = [code.layer, table.bar, slash.layer]
+  // Wrapped in a single zero-size box rather than a bare array so RichEditor's contentLayer slot holder stays a
+  // single-child through-layout container from mount (avoiding an NSH 0.11.1 content-culling bug that leaves lazily
+  // added absolute overlays at 0x0 on fresh file opens) while keeping the unstyled slot holder itself 0x0 so it
+  // never intercepts pointer hits meant for document cards/controls below.
+  const layer = <View style={{ position: 'absolute', left: 0, top: 0, width: 0, height: 0, pointerEvents: 'box-none' }}>
+    {code.layer}{table.bar}{slash.layer}
+  </View>
   // A sidebar opening or closing changes the width of the page without always changing its height: the code
   // blocks' buttons and the table bar are measured again once the text has settled into its new width.
   let settle: ReturnType<typeof setTimeout> | undefined, again = 0
@@ -773,10 +854,12 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         const { paddingTop, paddingBottom } = ends(p.pane()), content = e.contentSize.height
         if (view.extent) view.extent = { ...view.extent, content: content + paddingTop + paddingBottom } }}
       bubbleMenuPlacement={selPlace()} bubbleMenuOffset={8}
-      bubbleMenu={<If when={quiet() && selected() && rested() && !inCode()}>
-        <View style={{ pointerEvents: 'box-none', ...(selShift() > 0 ? { paddingLeft: selShift() * 2 } :
+      bubbleMenu={<If when={bubbleKept()}>
+        <View style={{ pointerEvents: bubbleShown() ? 'box-none' : 'none',
+          ...(selShift() > 0 ? { paddingLeft: selShift() * 2 } :
           selShift() < 0 ? { paddingRight: -selShift() * 2 } : {}) }}>
-          <Rise id="selection-bar" class={card + ' flex-row gap-0.5 p-1'}>
+          <Rise id="selection-bar" up={() => selPlace() === 'top'} leaving={() => !bubbleShown()}
+            class={card + ' flex-row gap-0.5 p-1'}>
             {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
           </Rise>
         </View>
@@ -983,6 +1066,7 @@ function Vacant() {
   const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const shutting = lingers(w.menuState, SHUTS), menu = computed(() => [shutting()].filter(Boolean))
+  const toastShown = lingers(w.toast, POPOVER_EXIT), busyShown = lingers(w.busyTask, POPOVER_EXIT)
   effect(() => { const state = windowState(); if (state) chrome.mode.set(state.mode) })
   // A frame the app draws has a soft border all round; rounded corners stay on Linux's transparent frame, while
   // Windows 10's opaque custom frame keeps crisp square corners so DWM can paint its native drop shadow.
@@ -1059,10 +1143,10 @@ function Vacant() {
     </If>
     <Dock /><Status pane={() => pane().width} /><Faces />
     <If when={w.settings()}><Preferences /></If>
-    <If when={w.toast() || w.busyTask()}>
+    <If when={toastShown() || busyShown()}>
       <View testID="toast-stack" class="absolute bottom-3 right-3 z-30 items-end gap-2"
         style={{ pointerEvents: 'box-none' }}>
-        <If when={w.toast()}>{toast => <Rise id="toast"
+        <If when={toastShown()}>{toast => <Rise id="toast" leaving={() => !w.toast()}
           class="min-h-8 flex-row items-center gap-2 rounded-lg border border-foreground/12 bg-card px-3.5 py-1.5
             shadow-md">
           <If when={!toast().warning}><Image src={icons.check} class="size-4 shrink-0 tint-muted-foreground" /></If>
@@ -1079,7 +1163,7 @@ function Vacant() {
             <Tool icon="x" id="toast-close" small label={t('关闭', 'Close')} onPress={() => w.toast.set(undefined)} />
           </View></If>
         </Rise>}</If>
-        <If when={w.busyTask()}>{task => <Rise id="toast-busy-card"
+        <If when={busyShown()}>{task => <Rise id="toast-busy-card" leaving={() => !w.busyTask()}
           class="relative min-h-8 justify-center overflow-hidden rounded-lg border border-foreground/12 bg-card
             shadow-md">
           <View class={`flex-row items-center gap-2 px-3.5 ${task().progress != null ? 'pb-2 pt-1.5' : 'py-1.5'}`}>

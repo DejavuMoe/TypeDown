@@ -1033,3 +1033,110 @@ test("== and <u> in link attrs, image alt, mixed-case img and quoted code fences
   expect(mixed.editor.doc.content?.[0].content?.find(n => n.type === "image")?.attrs?.src).toBe("/docs/b.png");
   mixed.dispose();
 });
+
+test("standalone template shortcodes sit outside adjacent list items and round-trip with single newlines", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    const ordered = [
+      '{{< details summary="部署步骤" >}}',
+      "1. 运行 `hugo`。",
+      "2. 检查输出。",
+      "3. 部署 `public/` 目录。",
+      "{{< /details >}}",
+      "",
+    ].join(eol);
+    const doc = createDocument(ordered);
+    const nodes = doc.editor.doc.content!;
+    expect(nodes.map(n => n.type)).toEqual(["paragraph", "orderedList", "paragraph"]);
+    expect(nodes[0].content?.map(n => n.text).join("")).toBe('{{< details summary="部署步骤" >}}');
+    expect(nodes[1].content?.length).toBe(3);
+    expect(JSON.stringify(nodes[1])).not.toContain("{{< /details >}}");
+    expect(nodes[2].content?.map(n => n.text).join("")).toBe("{{< /details >}}");
+    expect(doc.snapshot()).toBe(ordered);
+
+    // Editing an item inside the list keeps single-newline boundaries and top-level shortcodes.
+    const match = findMatches(buildIndex(doc.editor), "public/")[0];
+    doc.editor.run(setTextSelection(match.from, match.to));
+    doc.editor.run(insertText("dist/"));
+    const edited = ordered.replace("public/", "dist/");
+    expect(doc.snapshot()).toBe(edited);
+    const reopened = createDocument(edited);
+    expect(reopened.editor.doc.content!.map(n => n.type)).toEqual(["paragraph", "orderedList", "paragraph"]);
+    expect(reopened.snapshot()).toBe(edited);
+    reopened.dispose();
+
+    doc.editor.run(undo());
+    expect(doc.snapshot()).toBe(ordered);
+
+    // Editing the opening shortcode into another shortcode keeps the single newline.
+    const label = findMatches(buildIndex(doc.editor), "部署步骤")[0];
+    doc.editor.run(setTextSelection(label.from, label.to));
+    doc.editor.run(insertText("发布步骤"));
+    expect(doc.snapshot()).toBe(ordered.replace("部署步骤", "发布步骤"));
+    doc.editor.run(undo());
+    expect(doc.snapshot()).toBe(ordered);
+
+    // External file edits adopt cleanly without inserting extra blank lines.
+    expect(doc.adopt(edited)).toBeTruthy();
+    expect(doc.editor.doc.content!.map(n => n.type)).toEqual(["paragraph", "orderedList", "paragraph"]);
+    expect(doc.snapshot()).toBe(edited);
+    doc.dispose();
+  }
+
+  // Unordered lists, percent shortcodes, nested lists and paragraph-wrapped shortcodes.
+  const unordered = "{{% notice tip %}}\n- 第一项\n  - 子项\n- 第二项\n{{% /notice %}}\n";
+  const udoc = createDocument(unordered);
+  expect(udoc.editor.doc.content!.map(n => n.type)).toEqual(["paragraph", "bulletList", "paragraph"]);
+  expect(JSON.stringify(udoc.editor.doc.content![1])).not.toContain("/notice");
+  expect(udoc.snapshot()).toBe(unordered);
+  udoc.dispose();
+
+  const paraWrap = "{{< details >}}\n一段正文。\n{{< /details >}}\n";
+  const pdoc = createDocument(paraWrap);
+  expect(pdoc.editor.doc.content!.map(n => n.type)).toEqual(["paragraph", "paragraph", "paragraph"]);
+  expect(pdoc.snapshot()).toBe(paraWrap);
+  pdoc.dispose();
+
+  // Indented shortcodes inside list items and shortcodes inside code fences remain inside their containers.
+  const nested = "- 第一项\n  {{< tip >}}\n- 第二项\n";
+  const ndoc = createDocument(nested);
+  expect(ndoc.editor.doc.content!.map(n => n.type)).toEqual(["bulletList"]);
+  expect(ndoc.snapshot()).toBe(nested);
+  ndoc.dispose();
+
+  const fenced = "```md\n1. item\n{{< /details >}}\n```\n";
+  const fdoc = createDocument(fenced);
+  expect(fdoc.editor.doc.content!.map(n => n.type)).toEqual(["codeBlock"]);
+  expect(fdoc.snapshot()).toBe(fenced);
+  fdoc.dispose();
+
+  // Normal CommonMark lazy continuation, multiple inline shortcodes, and mismatched delimiters stay untouched.
+  for (const lazy of [
+    "1. 第一步\n普通延续行\n",
+    '1. 第一步\n请参考 {{< ref "guide.md" >}} 文档。\n',
+    '1. 第一步\n{{< ref "a" >}} and {{< ref "b" >}}\n',
+    '1. 第一步\n{{% ref "a" %}} and {{% ref "b" %}}\n',
+    "1. 第一步\n{{< foo %}}\n",
+    "1. 第一步\n{{% foo >}}\n",
+  ]) {
+    const ldoc = createDocument(lazy);
+    expect(ldoc.editor.doc.content!.map(n => n.type)).toEqual(["orderedList"]);
+    expect(ldoc.snapshot()).toBe(lazy);
+    ldoc.dispose();
+  }
+
+  // Two inline shortcodes on a line also stay inside a single paragraph when following prose.
+  const multiInline = '第一行\n{{< ref "a" >}} and {{< ref "b" >}}\n';
+  const mdoc = createDocument(multiInline);
+  expect(mdoc.editor.doc.content!.map(n => n.type)).toEqual(["paragraph"]);
+  expect(mdoc.snapshot()).toBe(multiInline);
+  mdoc.dispose();
+
+  // Turning a closing shortcode line into ordinary prose inserts a blank line so reopening keeps it outside the list.
+  const demote = createDocument("1. 第一步\n{{< /details >}}\n");
+  const closeMatch = findMatches(buildIndex(demote.editor), "{{< /details >}}")[0];
+  demote.editor.run(setTextSelection(closeMatch.from, closeMatch.to));
+  demote.editor.run(insertText("普通段落"));
+  expect(demote.snapshot()).toBe("1. 第一步\n\n普通段落\n");
+  expect(createDocument(demote.snapshot()).editor.doc.content!.map(n => n.type)).toEqual(["orderedList", "paragraph"]);
+  demote.dispose();
+});

@@ -22,9 +22,11 @@ export function lingers<T>(now: () => T | undefined, time: number) {
 }
 // A bar that comes down from the upper edge of the page and goes back up to it, turning round where it is when it is
 // asked for again on its way.
-export const LEAVES = 120, SHUTS = 150
+export const LEAVES = 120, SHUTS = 150, POPOVER_EXIT = 110
 export const MENU_OPEN = { duration: 220, easing: [0.22, 1, 0.36, 1] as [number, number, number, number] } as const
 export const MENU_CLOSE = { duration: 150, easing: 'easeIn' as const } as const
+export const POPOVER_OPEN = { duration: 180, easing: [0.22, 1, 0.36, 1] as [number, number, number, number] } as const
+export const POPOVER_CLOSE = { duration: POPOVER_EXIT, easing: 'easeIn' as const } as const
 // A menu enters and leaves on a single composite layer (scale, vertical shift and opacity together), reversing cleanly
 // if interrupted, and jumping at once where the system asks for less motion.
 export function menuMotion(leaving: () => boolean, up: () => boolean = () => false) {
@@ -35,6 +37,19 @@ export function menuMotion(leaving: () => boolean, up: () => boolean = () => fal
   effect(() => { const goes = leaving(), still = reduceMotion()
     untracked(() => { if (still) { progress.set(goes ? 0 : 1); return }
       progress.timing(goes ? 0 : 1, goes ? MENU_CLOSE : MENU_OPEN) }) })
+  return { progress, style: () => ({ opacity: progress, transform: [{ translateY: up() ? lift : down }, { scale }] }) }
+}
+// A floating bar, card or toast enters and leaves on a single composite layer with a subtle 5pt directional drift
+// (`up`: rising from +5pt above its anchor or the window foot; otherwise dropping from -5pt below), paired with a
+// gentle scale and opacity fade, reversing cleanly if interrupted and snapping under reduced motion.
+export function popoverMotion(leaving: () => boolean = () => false, up: () => boolean = () => true) {
+  const calm = untracked(reduceMotion), progress = new AnimatedValue(calm ? 1 : 0)
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] })
+  const down = progress.interpolate({ inputRange: [0, 1], outputRange: [-5, 0] })
+  const lift = progress.interpolate({ inputRange: [0, 1], outputRange: [5, 0] })
+  effect(() => { const goes = leaving(), still = reduceMotion()
+    untracked(() => { if (still) { progress.set(goes ? 0 : 1); return }
+      progress.timing(goes ? 0 : 1, goes ? POPOVER_CLOSE : POPOVER_OPEN) }) })
   return { progress, style: () => ({ opacity: progress, transform: [{ translateY: up() ? lift : down }, { scale }] }) }
 }
 export function hangs(leaving: () => boolean) {

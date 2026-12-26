@@ -148,7 +148,7 @@ export function ExportOtherSheet(): JSX.Element {
             'No custom exporters configured yet. Export directly with a quick preset or add more in Export Settings:')}
         </Text>
       </If>
-      <Scroll testID="export-other-list" role="radiogroup"
+      <Scroll testID="export-other-list" role="radiogroup" smoothWheel
         accessibilityLabel={t('选择导出格式', 'Choose export format')}
         class="max-h-[248px]" contentClass="gap-1.5">
         <Each of={items()}>{item => {

@@ -5,7 +5,8 @@ import { join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import project from '../nsh.json'
 import { SERIF } from '../src/fonts'
-import { palettes } from '../src/themes'
+import { formatToolVersion } from '../src/preferences'
+import { palettes, socialPalettes } from '../src/themes'
 import { box, inFolder, launch, menu, openPath, source, taken, undo } from './kit'
 
 test('source edits, focus mode, Preferences and quick open use native controls', async () => {
@@ -56,6 +57,12 @@ test('source edits, focus mode, Preferences and quick open use native controls',
   await app.press('id:prefs-general')
   await app.press('id:lang-en')
   await app.waitFor('text:Back to Writing')
+  await app.press('id:prefs-about')
+  await app.waitFor('id:about-license')
+  expect([app.accessibility('id:about-license')?.label, app.accessibility('id:about-website')?.label,
+    app.accessibility('id:about-link')?.label, app.accessibility('id:about-notices')?.label])
+    .toEqual(['MIT License', 'Website', 'Open Source', 'Third-Party Notices'])
+  expect(app.texts()).toContain(' · Under ')
   await app.keyboard.press('escape')
   await app.waitFor('id:preferences', { state: 'gone' })
   await app.waitUntil(() => {
@@ -84,11 +91,12 @@ test('the theme gallery offers four papers, and each paints its own ground on th
   await app.press('id:theme-kami')
   expect(app.accessibility('id:theme-kami')?.checked).toBe('true')
   await app.waitUntil(() => kamiHex.test(ground()))
-  // Quiet unboxed hint clarifies that Appearance themes only affect the editor window (#118).
+  // Quiet unboxed hint clarifies that Appearance themes only affect the editor window (#118, #124).
   expect(app.shows('id:theme-export-hint')).toBe(true)
   expect(app.texts()).toContain('外观主题仅影响写作界面，导出成品版式请在「导出」中设置。')
   expect([app.viewStyle('id:theme-export-hint')?.backgroundColor,
     app.viewStyle('id:theme-export-hint')?.borderWidths].flat().filter(Boolean)).toEqual([])
+  expect(box(app, 'theme-export-hint').y).toBeGreaterThan(box(app, 'theme-light').y + box(app, 'theme-light').height)
   await app.press('id:theme-dark')
   await app.waitUntil(() => /^#16181cff$/i.test(ground()))
   await app.press('id:theme-light')
@@ -130,9 +138,10 @@ test('a font list typed in comes back with Custom after a preset, as it was left
   await app.press('id:font-body-custom')
   await app.waitUntil(() => saved().bodyFont === 'Lora, serif, Charter')
   expect(app.value('id:font-body-input')).toBe('Lora, serif, Charter')
-  // Font presets display clear local fallback notes and legible specimen copy (#97).
+  // Font presets display clear local fallback notes without redundant preview boxes (#97, #124).
+  expect(['ui', 'body', 'mono'].map(k => app.shows('id:font-' + k + '-sample'))).toEqual([false, false, false])
+  expect(app.texts().some(text => text.includes('1lI') || text.includes('文字落在纸面上'))).toBe(false)
   expect(app.texts()).toContain('按顺序匹配本机已安装字体，用逗号分隔')
-  expect(app.texts().some(text => text.includes('1lI') && text.includes('0O'))).toBe(true)
   expect(app.texts()).toContain('本机等宽：JetBrains Mono · Cascadia · SF Mono · Consolas')
   await app.press('id:font-mono-system')
   await app.waitUntil(() => app.texts().includes('系统默认等宽字体（ui-monospace）'))
@@ -184,6 +193,8 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
   const right = (id: string) => { const b = box(app, id); return Math.round((b.x + b.width) * 2) / 2 }
+  // Unified Preferences sidebar scale (#124).
+  expect(box(app, 'prefs-general').height).toBe(34)
   // General: the segmented control (inside its 3 point rail), the action and the switches end on one line.
   const edge = right('lang-en') + 3
   expect([right('prefs-versions'), right('autosave'), right('remote-images'), right('open-links')])
@@ -240,23 +251,35 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.press('id:shortcut-filter-all')
   await app.waitFor('id:shortcut-row-bold')
   expect(app.shows('id:shortcut-row-exportPdf')).toBe(false)
-  // About: info-only, with icon, version, author link, one clean link/meta row (including Third-Party Notices) and a concise tagline.
+  // About: info-only, clickable version release tag, author + MIT license row, balanced 3-link footer, no NSH runtime (#126).
   await app.press('id:prefs-about')
   await app.waitFor('id:about-link')
   expect(app.texts()).toContain('TypeDown')
   expect(app.texts()).toContain(`v${project.version} (${project.build})`)
   expect(app.texts()).toContain('本地优先，没有账号、遥测或云同步')
   expect(app.texts().some(text => /图标 Lucide|图表 pele|排版 Kami|tw93\/Kami/.test(text))).toBe(false)
-  expect([app.shows('id:update'), app.shows('id:update-check'), app.shows('id:about-author'),
-    app.shows('id:about-notices')]).toEqual([false, false, true, true])
+  expect(app.texts().some(text => /^NSH \d+\.\d+\.\d+$/.test(text))).toBe(false)
+  expect([app.shows('id:update'), app.shows('id:update-check'), app.shows('id:about-runtime'),
+    app.shows('id:about-version'), app.shows('id:about-author'), app.shows('id:about-license'),
+    app.shows('id:about-website'), app.shows('id:about-link'), app.shows('id:about-notices')])
+    .toEqual([false, false, false, true, true, true, true, true, true])
+  expect(app.accessibility('id:about-version')?.role).toBe('link')
+  expect(app.accessibility('id:about-license')?.label).toBe('基于 MIT 许可开源')
+  expect(app.accessibility('id:about-website')?.label).toBe('官方网站')
+  expect(app.accessibility('id:about-link')?.label).toBe('开放源码')
   expect(app.accessibility('id:about-notices')?.label).toBe('第三方开源许可')
   expect(app.texts().some(text => text.includes('↗'))).toBe(false)
-  expect(Math.abs(box(app, 'about-link').y - box(app, 'about-runtime').y)).toBeLessThan(4)
+  expect(Math.abs(box(app, 'about-website').y - box(app, 'about-link').y)).toBeLessThan(4)
   expect(Math.abs(box(app, 'about-notices').y - box(app, 'about-link').y)).toBeLessThan(4)
   expect(box(app, 'about-credit').y).toBeGreaterThan(box(app, 'about-link').y + box(app, 'about-link').height - 1)
+  await app.press('id:about-version')
+  await app.waitUntil(() => app.openedUrls().includes(`https://github.com/DejavuMoe/TypeDown/releases/tag/v${project.version}`))
   await app.press('id:about-author')
   await app.waitUntil(() => app.openedUrls().includes('https://blog.dejavu.moe'))
-  expect(app.accessibility('id:about-link')?.label).toBe('GitHub')
+  await app.press('id:about-license')
+  await app.waitUntil(() => app.openedUrls().includes('https://github.com/DejavuMoe/TypeDown/blob/master/LICENSE'))
+  await app.press('id:about-website')
+  await app.waitUntil(() => app.openedUrls().includes('https://typedown.wz.io'))
   await app.press('id:about-link')
   await app.waitUntil(() => app.openedUrls().includes('https://github.com/DejavuMoe/TypeDown'))
   await app.press('id:about-notices')
@@ -814,10 +837,11 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   expect(app.texts()).toContain(`v${project.version} (${project.build})`)
   expect(app.texts()).toContain('本地优先，没有账号、遥测或云同步')
   expect(app.texts().some(text => /图标 Lucide|图表 pele|排版 Kami|tw93\/Kami/.test(text))).toBe(false)
-  expect(app.texts().some(text => /^NSH \d+\.\d+\.\d+$/.test(text))).toBe(true)
-  expect([app.shows('id:about-link'), app.shows('id:about-notices'), app.shows('id:about-author'),
-    app.shows('id:update')]).toEqual([true, true, true, false])
-  expect(app.accessibility('id:about-link')?.label).toBe('GitHub')
+  expect(app.texts().some(text => /^NSH \d+\.\d+\.\d+$/.test(text))).toBe(false)
+  expect([app.shows('id:about-runtime'), app.shows('id:about-website'), app.shows('id:about-link'),
+    app.shows('id:about-notices'), app.shows('id:about-author'), app.shows('id:about-license'),
+    app.shows('id:update')]).toEqual([false, true, true, true, true, true, false])
+  expect(app.accessibility('id:about-link')?.label).toBe('开放源码')
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
   // Keys are split into platform keycaps, and per-row reset stays hidden until customized.
@@ -983,10 +1007,27 @@ test('Preferences → Export adds, edits and removes external exporters and expo
   const pandocCard = box(app, 'tool-card-pandoc'), weavonCard = box(app, 'tool-card-weavon')
   expect([Math.abs(pandocCard.y - weavonCard.y) < 1, weavonCard.x > pandocCard.x + pandocCard.width]).toEqual([true, true])
 
-  // One press adds a preset, marks the chip with ✓, and shows it with its format badge in the list and ≡ File menu.
+  // Concise tool version formatting strips verbose banners like Weavon's Pandoc compatibility suffix (#125).
+  expect(formatToolVersion('pandoc 3.15')).toBe('v3.15')
+  expect(formatToolVersion('pandoc.exe 3.1.11')).toBe('v3.1.11')
+  expect(formatToolVersion('weavon 0.3.2 (compatible with Pandoc 3.1.9)')).toBe('v0.3.2')
+  expect(formatToolVersion('weavon v0.3.2-rc.1 (compatible with Pandoc)')).toBe('v0.3.2-rc.1')
+  expect(formatToolVersion('custom-build')).toBe('custom-build')
+  expect(formatToolVersion('')).toBe('')
+  await app.waitUntil(() => !app.texts().includes('检测中'))
+  const missingAny = app.texts().includes('未找到')
+  expect(app.shows('id:export-tools-hint')).toBe(missingAny)
+  if (missingAny) {
+    expect([app.viewStyle('id:export-tools-hint')?.backgroundColor,
+      app.viewStyle('id:export-tools-hint')?.borderWidths].flat().filter(Boolean)).toEqual([])
+  }
+  expect(app.texts().some(text => text.includes('compatible with Pandoc'))).toBe(false)
+
+  // One press adds a preset, marks the chip with ✓, and shows it with its format & engine badges in the list and ≡ File menu.
   await app.press('id:exporter-preset-pandoc-docx')
   await app.waitFor('id:exporter-row-pandoc-docx')
   expect(app.shows('id:exporters-empty')).toBe(false)
+  expect(app.shows('id:exporter-engine-pandoc-docx')).toBe(true)
   expect(app.accessibility('id:exporter-preset-pandoc-docx')?.disabled).toBe(true)
   expect(app.accessibility('id:exporter-preset-pandoc-docx')?.label).toBe('✓ Pandoc · DOCX')
   expect(app.texts()).toContain('DOCX')
@@ -1063,23 +1104,45 @@ test('#64/#100 Preferences expose backup actions and built-in export quality con
   await app.waitFor('id:preferences')
   // General page exposes Settings Backup export/import buttons.
   expect([app.shows('id:prefs-backup-export'), app.shows('id:prefs-backup-import')]).toEqual([true, true])
-  // Export page exposes Built-in Export settings above External Tools.
+  // Export page exposes visual Default Template cards, contextual template options and Page & Quality above External Tools (#125).
   await app.press('id:prefs-export')
   await app.waitFor('id:export-builtin')
-  for (const id of ['export-default-template-editorial', 'export-default-template-tech', 'export-default-template-social',
-    'export-default-template-minimal', 'export-default-template-report', 'export-font-mode-template',
-    'export-font-mode-editor', 'export-editorial-ground-parchment', 'export-editorial-ground-white',
-    'export-social-layout-long', 'export-social-layout-cards', 'export-social-palette-parchment',
-    'export-social-palette-ink', 'export-dpi-144', 'export-dpi-216', 'export-dpi-300', 'export-page-size-a4',
-    'export-page-size-letter', 'export-long-scale-2', 'export-long-scale-3', 'export-header-footer'])
+  for (const id of ['export-default-template', 'export-default-template-editorial', 'export-default-template-tech',
+    'export-default-template-social', 'export-default-template-minimal', 'export-default-template-report',
+    'export-default-template-editorial-page', 'export-default-template-social-page', 'export-template-about',
+    'export-quality', 'export-font-mode-template', 'export-font-mode-editor', 'export-dpi-144', 'export-dpi-216',
+    'export-dpi-300', 'export-page-size-a4', 'export-page-size-letter', 'export-long-scale-2', 'export-long-scale-3',
+    'export-header-footer'])
     expect([id, app.shows('id:' + id)]).toEqual([id, true])
-  expect(box(app, 'export-builtin').y).toBeLessThan(box(app, 'export-tools').y)
-  // Changing template, font mode, paper ground, social options, resolution, page size, long-image scale and header/footer persists.
-  await app.press('id:export-default-template-report')
-  await app.press('id:export-font-mode-editor')
+  expect([app.viewStyle('id:export-template-about')?.backgroundColor,
+    app.viewStyle('id:export-template-about')?.borderWidths].flat().filter(Boolean)).toEqual([])
+  expect(box(app, 'export-builtin').y).toBeLessThan(box(app, 'export-quality').y)
+  expect(box(app, 'export-quality').y).toBeLessThan(box(app, 'export-tools').y)
+  // Default template is Editorial: Editorial Ground is shown and live-updates the Editorial miniature; Social options stay hidden.
+  expect([app.shows('id:export-editorial-options'), app.shows('id:export-editorial-ground-parchment'),
+    app.shows('id:export-editorial-ground-white'), app.shows('id:export-social-options'),
+    app.shows('id:export-social-layout-long'), app.shows('id:export-social-palette-parchment')])
+    .toEqual([true, true, true, false, false, false])
+  expect(String(app.viewStyle('id:export-default-template-editorial-page')?.backgroundColor)).toMatch(/^#f5f4edff$/i)
   await app.press('id:export-editorial-ground-white')
+  await app.waitUntil(() => /^#ffffffff$/i.test(String(app.viewStyle('id:export-default-template-editorial-page')?.backgroundColor)))
+  // Switching to Social Card swaps Editorial Ground for Social Layout + 8 circular swatches that live-update the Social miniature.
+  await app.press('id:export-default-template-social')
+  await app.waitFor('id:export-social-options')
+  expect([app.shows('id:export-editorial-options'), app.shows('id:export-editorial-ground-white'),
+    app.shows('id:export-social-layout-long'), app.shows('id:export-social-layout-cards'),
+    app.shows('id:export-social-palette-parchment'), app.shows('id:export-social-palette-ink')])
+    .toEqual([false, false, true, true, true, true])
   await app.press('id:export-social-layout-cards')
   await app.press('id:export-social-palette-ink')
+  const inkHex = new RegExp('^' + socialPalettes.ink.paper + 'ff$', 'i')
+  await app.waitUntil(() => inkHex.test(String(app.viewStyle('id:export-default-template-social-page')?.backgroundColor)))
+  // Switching to Tech / Minimal / Report hides both Editorial and Social contextual cards so there is zero noise.
+  for (const id of ['tech', 'minimal', 'report'] as const) {
+    await app.press('id:export-default-template-' + id)
+    await app.waitUntil(() => !app.shows('id:export-editorial-options') && !app.shows('id:export-social-options'))
+  }
+  await app.press('id:export-font-mode-editor')
   await app.press('id:export-dpi-300')
   await app.press('id:export-page-size-letter')
   await app.press('id:export-long-scale-3')

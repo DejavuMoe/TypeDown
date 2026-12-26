@@ -1,10 +1,12 @@
 // Writing in the page: shortcuts, styles, tables, code, selections, links and the blocks a slash offers.
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { readFile, writeFile } from 'fs/promises'
-import { join } from 'path'
+import { join, resolve } from 'path'
+import { AnimatedValue, signal } from 'nsh'
 import { expect, test } from 'nsh/test'
 import { inflateSync } from 'zlib'
 import { codeColors } from '../src/highlight'
+import { POPOVER_CLOSE, POPOVER_EXIT, POPOVER_OPEN, popoverMotion } from '../src/motion'
 import { readPng } from '../src/pdf'
 import { box, inFolder, launch, menu, openPath, source, taken, undo, type App } from './kit'
 
@@ -845,3 +847,167 @@ test('#103/#104 contextual floating bars stay clamped/sticky, LanguagePill suppo
   const bar = box(app, 'table-bar'), view = box(app, 'rich')
   expect([bar.y >= view.y - 2, bar.y + bar.height <= view.y + view.height + 2]).toEqual([true, true])
 }, 45000)
+
+test('#121 popoverMotion uses composite directional ±5pt drift, 0.96->1 scale, and clean enter/exit timing', async () => {
+  expect(POPOVER_OPEN).toEqual({ duration: 180, easing: [0.22, 1, 0.36, 1] })
+  expect(POPOVER_CLOSE).toEqual({ duration: 110, easing: 'easeIn' })
+  expect(POPOVER_EXIT).toBe(110)
+
+  const realInterp = AnimatedValue.prototype.interpolate
+  const realTiming = AnimatedValue.prototype.timing
+  const calls: { to: number; options?: unknown }[] = []
+  AnimatedValue.prototype.interpolate = ((range: unknown) => range) as unknown as typeof realInterp
+  AnimatedValue.prototype.timing = (function (to: number, options?: unknown) {
+    calls.push({ to, options }); return Promise.resolve({ finished: true })
+  }) as unknown as typeof realTiming
+  try {
+    const leaving = signal(false), up = signal(true)
+    const m = popoverMotion(leaving, up)
+    expect(calls).toEqual([{ to: 1, options: POPOVER_OPEN }])
+    expect(m.style()).toEqual({
+      opacity: m.progress,
+      transform: [
+        { translateY: { inputRange: [0, 1], outputRange: [5, 0] } },
+        { scale: { inputRange: [0, 1], outputRange: [0.96, 1] } },
+      ],
+    })
+    // Placed below selection/anchor flips drift to -5 -> 0.
+    up.set(false)
+    expect(m.style().transform[0]).toEqual({ translateY: { inputRange: [0, 1], outputRange: [-5, 0] } })
+    leaving.set(true)
+    expect(calls.at(-1)).toEqual({ to: 0, options: POPOVER_CLOSE })
+    leaving.set(false)
+    expect(calls.at(-1)).toEqual({ to: 1, options: POPOVER_OPEN })
+  } finally {
+    AnimatedValue.prototype.interpolate = realInterp
+    AnimatedValue.prototype.timing = realTiming
+  }
+
+  // Rise must use composite popoverMotion rather than 24px fadeInUp; #120/#129 configs stay intact.
+  const [panelsSrc, appSrc, shellSrc] = await Promise.all([
+    readFile(resolve('src/panels.tsx'), 'utf8'),
+    readFile(resolve('App.tsx'), 'utf8'),
+    readFile(resolve('src/shell.tsx'), 'utf8'),
+  ])
+  expect(panelsSrc).not.toContain('fadeInUp')
+  expect(panelsSrc).toContain('popoverMotion(')
+  expect(appSrc).toContain("entrance: 'slideAndFade'")
+  expect(shellSrc).toContain('borderLeftWidth: 2.5')
+  expect(shellSrc).toContain("kami ? '#BDB8AA'")
+  expect(shellSrc).toContain("backgroundColor: '#E8E5DA78'")
+})
+
+test('#122 code block shows quiet passive language indicator at rest, avoids 1-line overlap, expands smoothly on focus, and hides in Focus/Reading modes', () =>
+  inFolder({
+    'code.md': 'Intro\n\n```go\nfmt.Println("hi")\n```\n\n```\nplain\n```\n\n```ts\nconst x = 1\nconst y = 2\nconst z = 3\n```\n\nEnd\n',
+    'second.md': '# Second\n\n```python\nprint("hi")\n```\n',
+  }, async root => {
+    const app = await launch({ reducedMotion: false })
+    await openPath(app, join(root, 'code.md'))
+    await app.waitFor('id:code-badge-2')
+    await app.wait(300)
+
+    const disjoint = (a: { x: number; y: number; width: number; height: number },
+      b: { x: number; y: number; width: number; height: number }) =>
+      a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 ||
+      a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5
+
+    // At rest (caret outside all blocks): quiet passive mono language labels appear with real bounds,
+    // no interactive `code-language` input is mounted yet, and 1-line + multi-line blocks never overlap copy & language.
+    expect(app.shows('id:code-language')).toBe(false)
+    expect(app.shows('id:code-lang-label-0')).toBe(true)
+    expect(app.shows('id:code-lang-label-2')).toBe(true)
+    expect(app.texts()).toContain('go')
+    expect(app.texts()).toContain('ts')
+    expect(app.texts()).not.toContain('Go')
+    expect(app.texts()).not.toContain('语言')
+
+    const b0 = box(app, 'code-badge-0'), l0 = box(app, 'code-lang-label-0')
+    const b2 = box(app, 'code-badge-2'), l2 = box(app, 'code-lang-label-2')
+    expect(b0.width).toBeGreaterThan(0); expect(b0.height).toBeGreaterThan(0)
+    expect(l0.width).toBeGreaterThan(0); expect(l0.height).toBeGreaterThan(0)
+    expect(b2.width).toBeGreaterThan(0); expect(b2.height).toBeGreaterThan(0)
+    expect(l2.width).toBeGreaterThan(0); expect(l2.height).toBeGreaterThan(0)
+    // 1-line block places copy cleanly to the left of the language chip (zero overlap).
+    expect(disjoint(b0, l0)).toBe(true)
+    expect(b0.x + b0.width).toBeLessThanOrEqual(l0.x + 0.5)
+    // Multi-line block keeps copy at top-right and language at bottom-right (zero overlap).
+    expect(disjoint(b2, l2)).toBe(true)
+    expect(b2.y + b2.height).toBeLessThanOrEqual(l2.y + 0.5)
+
+    // Hovering the 1-line tagged block reveals copy beside the language chip without overlap.
+    await app.hover('text:fmt.Println("hi")')
+    await app.waitUntil(() => app.viewStyle('id:code-badge-0')?.opacity === 1)
+    expect(disjoint(box(app, 'code-badge-0'), box(app, 'code-lang-label-0'))).toBe(true)
+    expect(box(app, 'code-badge-0').x + box(app, 'code-badge-0').width).toBeLessThanOrEqual(box(app, 'code-lang-label-0').x + 0.5)
+    await app.hover('text:const x = 1\nconst y = 2\nconst z = 3')
+    await app.waitUntil(() => app.viewStyle('id:code-badge-2')?.opacity === 1)
+    expect(disjoint(box(app, 'code-badge-2'), box(app, 'code-lang-label-2'))).toBe(true)
+    await app.hover('text:Intro')
+    await app.waitUntil(() => app.viewStyle('id:code-badge-2')?.opacity === 0)
+
+    // Clicking the quiet passive label opens and focuses `code-language`, expands to editing width (>= 96),
+    // and still keeps the 1-line copy button disjoint from the expanded chip.
+    await app.press('id:code-lang-label-0')
+    await app.waitFor('id:code-language')
+    await app.wait(260)
+    expect(app.value('id:code-language')).toBe('go')
+    const focusedBox = box(app, 'code-language')
+    expect(focusedBox.width).toBeGreaterThanOrEqual(96)
+    expect(disjoint(box(app, 'code-badge-0'), focusedBox)).toBe(true)
+
+    // Escape discards and returns to the passive indicator.
+    await app.keyboard.press('escape')
+    await app.waitFor('id:code-lang-label-0')
+    expect(app.shows('id:code-language')).toBe(false)
+
+    // Moving caret into the `go` block shows the snug unfocused `code-language` chip (< 44pt wide for short "go").
+    await app.press('text:fmt.Println("hi")')
+    await app.waitFor('id:code-language')
+    await app.wait(220)
+    expect(box(app, 'code-language').width).toBeLessThan(44)
+    expect(disjoint(box(app, 'code-badge-0'), box(app, 'code-language'))).toBe(true)
+
+    // Focusing `code-language` and typing "ru" opens the Grow-wrapped suggestion list and commits "rust".
+    await app.clear('id:code-language')
+    await app.waitUntil(() => box(app, 'code-language').width >= 96)
+    expect(disjoint(box(app, 'code-badge-0'), box(app, 'code-language'))).toBe(true)
+    await app.type('id:code-language', 'ru')
+    await app.waitFor('id:code-language-rust')
+    await app.press('id:code-language-rust')
+    await app.waitFor('id:code-language-list', { state: 'gone' })
+    await app.wait(220)
+    expect(await source(app)).toContain('```rust\nfmt.Println("hi")\n```')
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:rich')
+
+    // Move caret back out of the code block and verify Focus (F8) and Reading (F7) modes hide both indicators.
+    await app.press('text:Intro')
+    await app.waitFor('id:code-lang-label-0')
+    expect(app.texts()).toContain('rust')
+
+    await app.keyboard.press('f8')
+    await app.wait(180)
+    expect(app.shows('id:code-lang-label-0')).toBe(false)
+    expect(app.shows('id:code-language')).toBe(false)
+    await app.keyboard.press('f8')
+    await app.waitFor('id:code-lang-label-0')
+
+    await app.keyboard.press('f7')
+    await app.wait(180)
+    expect(app.shows('id:code-lang-label-0')).toBe(false)
+    expect(app.shows('id:code-language')).toBe(false)
+    await app.keyboard.press('f7')
+    await app.waitFor('id:code-lang-label-0')
+    expect(app.texts()).toContain('rust')
+
+    // Opening a second saved file in the running window also lays out passive language labels at rest (scrollTop 0).
+    await openPath(app, join(root, 'second.md'))
+    await app.waitFor('id:code-badge-0')
+    await app.wait(300)
+    const sb0 = box(app, 'code-badge-0'), sl0 = box(app, 'code-lang-label-0')
+    expect(sb0.width).toBeGreaterThan(0); expect(sb0.height).toBeGreaterThan(0)
+    expect(sl0.width).toBeGreaterThan(0); expect(sl0.height).toBeGreaterThan(0)
+    expect(disjoint(sb0, sl0)).toBe(true)
+    expect(app.texts()).toContain('python')
+  }), 35000)

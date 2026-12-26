@@ -238,19 +238,25 @@ async function updatesTab(app: App) { await app.press('id:do-settings'); await a
 test('nothing is asked of the network until Check for Updates is pressed, and an app up to date says so', async () => {
   const { calls, modules } = feed(null), app = await updating(modules)
   await updatesTab(app)
-  expect([calls.check.length, app.shows('id:do-settings-mark'), app.shows('id:update-current')])
-    .toEqual([0, false, false])
+  expect([calls.check.length, app.shows('id:do-settings-mark'), app.shows('id:update-current'),
+    app.shows('id:update-release-notes')]).toEqual([0, false, false, false])
   expect(app.accessibility('id:update-check')?.label).toBe('检查更新')
   await app.press('id:update-check')
   await app.waitFor('id:update-current')
   // The notes are asked for in the language of the interface.
   expect(calls.check).toEqual([{ locale: 'zh', channel: 'mirror' }])
-  expect([app.texts().includes('已是最新版本'), app.shows('id:update-version'), app.shows('id:prefs-updates-mark')])
-    .toEqual([true, false, false])
-  // About stays info-only, with no updater controls.
+  expect([app.texts().includes('已是最新版本'), app.shows('id:update-version'), app.shows('id:prefs-updates-mark'),
+    app.shows('id:update-release-notes')]).toEqual([true, false, false, true])
+  // Up-to-date status includes a quiet pure-text Release Notes link opening the current tag (#126).
+  expect([app.accessibility('id:update-release-notes')?.role, app.accessibility('id:update-release-notes')?.label])
+    .toEqual(['link', '查看发行说明'])
+  await app.press('id:update-release-notes')
+  await app.waitUntil(() => app.openedUrls().includes(`https://github.com/DejavuMoe/TypeDown/releases/tag/v${project.version}`))
+  // About stays info-only, with no updater controls or NSH runtime row (#126).
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
-  for (const id of ['update', 'update-check', 'check-updates', 'prefs-about-mark']) expect(app.shows('id:' + id)).toBe(false)
+  for (const id of ['update', 'update-check', 'check-updates', 'prefs-about-mark', 'about-runtime'])
+    expect(app.shows('id:' + id)).toBe(false)
 })
 
 test('a newer version shows formatted notes and version progression; installed on quit it waits, and restart takes it', async () => {
@@ -387,4 +393,14 @@ test('parseReleaseNotes formats emphasis, strike, code, auto-bolded plain leads 
       { kind: 'text', text: '：自动加粗段首标题且不含原始标记' },
     ],
   })
+})
+
+test('#126 Updates release notes expand naturally without a nested scroll cap', async () => {
+  const longNotes = Array.from({ length: 20 }, (_, i) => `- **改动 ${i + 1}**：更清晰的偏好设置排版与导出卡片体验。`).join('\n')
+  const app = await updating(feed({ ...newer, notes: longNotes }).modules)
+  await updatesTab(app)
+  await app.press('id:update-check')
+  await app.waitFor('id:update-notes')
+  // Without the old `max-h-[264px]` nested Scroll, a 20-item changelog expands naturally past 264pt inside the outer Scroll.
+  expect(box(app, 'update-notes').height).toBeGreaterThan(360)
 })

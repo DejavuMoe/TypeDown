@@ -12,11 +12,14 @@ import './resources/lucide/LICENSE?url'; import './resources/pele/LICENSE?url'
 // The files, the page and the outline lie on one opaque paper, so the window asks for no system material.
 // The scroll bars are a thin line of ink that comes with a scroll and goes soon after: the outline already says
 // where the page is, so nothing stands beside the text at rest.
-const bar = { class: 'absolute inset-y-0 right-[3px] w-2.5 p-[3px]',
-  thumbClass: 'w-full rounded-full bg-foreground/25 hover:bg-foreground/40' }
-Scrollbar.setTheme({ mode: 'scrolling', motion: { idle: 900, enter: 120, exit: 160, entrance: 'fade' },
-  minThumbLength: 36, vertical: bar, horizontal: { class: 'absolute inset-x-0 bottom-0 h-2.5 p-[3px]',
-    thumbClass: 'h-full rounded-full bg-foreground/25' } })
+const bar = { class: 'group absolute inset-y-0 right-[2px] w-3 items-end px-[3px] py-1',
+  thumbClass: 'w-1 rounded-full bg-foreground/25 transition-all duration-150 motion-reduce:transition-none ' +
+    'group-hover:w-1.5 group-hover:bg-foreground/45 active:w-1.5 active:bg-foreground/55' }
+Scrollbar.setTheme({ mode: 'scrolling', motion: { idle: 950, enter: 160, exit: 260, entrance: 'slideAndFade' },
+  minThumbLength: 36, vertical: bar,
+  horizontal: { class: 'group absolute inset-x-0 bottom-[2px] h-3 items-end px-1 py-[3px]',
+    thumbClass: 'h-1 rounded-full bg-foreground/25 transition-all duration-150 motion-reduce:transition-none ' +
+      'group-hover:h-1.5 group-hover:bg-foreground/45 active:h-1.5 active:bg-foreground/55' } })
 startChrome().then(() => mount(() => { const started = w.start(), launch = Application.launch()
   // On Windows, NSH 0.11.0 leaks `nsh-windows-host` flags (including `--data-dir <dir>`) into `Application.launch().args`
   // and `linking::start` forwards `--data-dir` into `openFiles` when `fileTypes` includes folders.

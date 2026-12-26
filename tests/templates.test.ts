@@ -292,7 +292,7 @@ test('each of the five templates exports offline, escaped HTML with Kami typogra
   // Diagrams follow each template's look (Minimal stays strictly monochrome gray).
   const svg = (id: TemplateId) => renderHtml(snapshotNodes(figure('flowchart LR\n  A --> B')), 'T', new Map(), id)
   expect(svg('editorial').slice(svg('editorial').indexOf('<figure'))).toContain('#141413')
-  expect(svg('editorial').slice(svg('editorial').indexOf('<figure'))).toContain('#E8E6DC')
+  expect(svg('editorial').slice(svg('editorial').indexOf('<figure'))).toContain('#BDB8AA')
   expect(svg('tech')).toContain('#25282D')
   expect(svg('minimal')).toContain('#111111')
   expect(/#(?!([0-9A-Fa-f]{2})\1\1\b)[0-9A-Fa-f]{6}\b/.test(svg('minimal').slice(svg('minimal').indexOf('<figure')))).toBe(false)

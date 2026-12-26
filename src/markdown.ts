@@ -99,6 +99,7 @@ const slash = defineExtension({ name: 'slashCommand', priority: 1000, addProseMi
   [suggestion({ key: 'slash', char: '/', startOfLine: true, allowedPrefixes: ['\n'],
     captureKeys: ['ArrowUp', 'ArrowDown', 'Enter', 'Escape'], decorationClass: 'text-muted-foreground' })] })
 const fence = /^ {0,3}(\x60{3,}|~{3,})/, heading = /^ {0,3}#{1,6}(?:[ \t]|$)/, toc = /^ {0,3}\[toc\][ \t]*$/i
+const shortcode = /^ {0,3}\{\{(?:<[ \t]*\/?[a-zA-Z][\w:-]*(?:(?![\w:-])(?:(?!>\}\})[^\n])*)?>|%[ \t]*\/?[a-zA-Z][\w:-]*(?:(?![\w:-])(?:(?!%\}\})[^\n])*)?%)\}\}[ \t]*$/
 const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/, noteStart = /^ {0,3}\[\^([^\]\r\n]+)\]:[ \t]*/
 const indented = /^(?: {4}|\t)/, rule = /^ {0,3}([-_*])(?: *\1){2,}\s*$/
 // HTML blocks as CommonMark reads them: a comment, or an element whose content runs to its end tag (scripts,
@@ -176,7 +177,7 @@ function splitSource(text: string) {
       const loose = !math && !lines[1]?.trim() && lines.slice(1, close).some(s => /^#{1,6}\s/.test(s))
       literal = close < 0 || loose ? undefined : math ? 'latex' : open === '---' ? 'yaml' : 'toml'
       last = literal ? close : i
-    } else if (!lone && !toc.test(line) && !heading.test(line) && !rule.test(line)) {
+    } else if (!lone && !toc.test(line) && !heading.test(line) && !rule.test(line) && !shortcode.test(line)) {
       const note = noteStart.test(line), items = list.test(line), code = indented.test(line)
       literal = note ? 'markdown' : undefined; while (last + 1 < lines.length) {
         let j = last + 1; while (j < lines.length && !lines[j].trim()) j++
@@ -184,7 +185,7 @@ function splitSource(text: string) {
         const setext = !gap && !note && !items && /^ {0,3}(=+|-+)[ \t]*$/.test(next)
         if (!next || setext || (note ? !indent || noteStart.test(next) :
             gap ? !(items && (indent || list.test(next)) || code && indented.test(next)) :
-            !(items && indent) && starts.test(next))) { last += +setext
+            !(items && indent) && (starts.test(next) || shortcode.test(next)))) { last += +setext
           break
         } last = j
       } }; for (; i < last; i++) offset = skip(offset + lines[i].length); offset += lines[i++].length
@@ -1071,19 +1072,23 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       if (block?.spare && !node.content?.length && i === content.length) break
       const kind = block?.original?.[0]?.type ?? (block?.level ? 'heading' : 'paragraph')
       while (!fixed && content[i]?.attrs?.sourceIndex === id) i++; const group = content.slice(first, i)
+      const samePlain = block?.plainText != null && i === first + 1 && node.type === kind && !node.attrs?.textAlign &&
+        node.attrs?.level === block.level && node.content?.length === 1 && !text?.marks?.length
+      const same = samePlain && text?.text === block!.plainText || !!(block?.original && sameTree(group, block.original))
+      const droppedShortcode = !same && !!block && shortcode.test(block.raw) && !(i === first + 1 &&
+        node.type === 'paragraph' && !node.content?.some(c => c.text == null) &&
+        shortcode.test((node.content ?? []).map(c => c.text).join('')))
       // The spaces of an empty line that was typed in would end that line with a break.
       const gap = filled ? block?.gap.replace(/^[ \t]+/, '') : block?.gap
       let sep = ''
       if (first && block && previous === (block.after ?? (id as number) - 1) && (gap || atBom))
-        sep = (previousChanged || filled || kind !== node.type) && /^(?:\r\n?|\n)$/.test(gap!) ? gap! + eol : gap!
+        sep = (previousChanged || filled || kind !== node.type || droppedShortcode) && /^(?:\r\n?|\n)$/.test(gap!) ? gap! + eol : gap!
       else if (first) sep = eol + eol
       if (sep) atBom = false
       filled = !!block?.blank && !!node.content?.length
-      previousChanged = (block?.original?.at(-1)?.type ?? kind) !== content[i - 1].type
+      previousChanged = (block?.original?.at(-1)?.type ?? kind) !== content[i - 1].type || droppedShortcode
       previous = block ? id as number : -2
-      const samePlain = block?.plainText != null && i === first + 1 && node.type === kind && !node.attrs?.textAlign &&
-        node.attrs?.level === block.level && node.content?.length === 1 && !text?.marks?.length
-      if (samePlain && text?.text === block!.plainText || block?.original && sameTree(group, block.original)) {
+      if (same) {
         if (block!.raw) atBom = false
         pieces.push({ from: first, to: i, sep, value: block!.raw })
       } else if (block?.last && sameTree(group, block.last.nodes)) {

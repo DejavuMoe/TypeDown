@@ -118,7 +118,7 @@ const thin = t => Object.entries({ 'primary-14': t.primary + '24', 'primary-25':
 const papers = Object.entries(palettes).map(([name, tokens]) => `${name === 'light' ? ':root, ' : ''}[data-paper=${name}] { color-scheme: ${
   name === 'dark' ? 'dark' : 'light'}; --page: ${shades[name]}; ${thin(tokens)} ${Object.entries(tokens).map(([key, color]) => `--${key}: ${color};`).join(' ')} }`).join('\n')
 // The Mac app is not notarized: this takes off the mark that keeps macOS from opening a downloaded copy.
-const quarantine = say => `<div class="command"><p>${say.macRun}</p><div><code>xattr -dr com.apple.quarantine /Applications/TypeDown.app</code><button type="button" data-copied="${say.copied}" title="${say.copy}" aria-label="${say.copy}">${icon('clipboard-copy')}${icon('check')}</button></div></div>`
+const quarantine = say => `<div class="command"><p>${say.macRun}</p><div><code>xattr -dr com.apple.quarantine /Applications/TypeDown.app</code><button type="button" data-copied="${say.copied}" title="${say.copy}" aria-label="${say.copy}">${icon('copy')}${icon('check')}</button></div></div>`
 // What search engines read about the program. Nothing here that the page does not say.
 const facts = (say, url, lang) => ({ '@context': 'https://schema.org', '@graph': [
   { '@type': 'WebSite', '@id': `${SITE}/#site`, name: 'TypeDown', url: `${SITE}/` },

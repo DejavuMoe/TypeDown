@@ -1,39 +1,42 @@
 import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, type JSX } from 'nsh'
 import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
-import { NSH_VERSION, TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
+import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type ExportDpi, type ExportLongScale, type ExportPageSize,
   type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
 import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probeTool, validateExporter,
   type ExporterError, type ExternalExporter, type ExternalPreset, type ExternalTool, type ToolProbe } from './external'
 import { chrome } from './chrome'
-import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
-import { Paper } from './templates'; import { socialPaletteIds, socialPalettes, templateIds, templates,
-  type EditorialGround, type ExportFontMode, type SocialLayout, type TemplateId } from './themes'
+import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle, tip } from './panels'
+import { Paper, TemplatePicker } from './templates'; import { socialPaletteIds, socialPalettes, templates,
+  type EditorialGround, type ExportFontMode, type SocialLayout } from './themes'
 import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
-import { stays } from './tray'; import { updates, type NotePart } from './updates'; import { w, type Section } from './workspace'
+import { stays } from './tray'; import { RELEASES, updates, type NotePart } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
 // returns to the document as it was left. Six pages, and no switch that does not earn its place.
 const sections: [Section, IconName, string, string][] = [['general', 'sliders', '通用', 'General'],
-  ['appearance', 'palette', '外观', 'Appearance'], ['export', 'externalLink', '导出', 'Export'],
-  ['shortcuts', 'keyboard', '快捷键', 'Shortcuts'], ['updates', 'arrowUp', '更新', 'Updates'],
+  ['appearance', 'palette', '外观', 'Appearance'], ['export', 'fileOutput', '导出', 'Export'],
+  ['shortcuts', 'keyboard', '快捷键', 'Shortcuts'], ['updates', 'circleArrowUp', '更新', 'Updates'],
   ['about', 'info', '关于', 'About']]
 const hint = 'text-xs leading-[18px] text-muted-foreground'
+const sectionTitle = 'px-0.5 text-[12.5px] font-semibold text-muted-foreground'
+const paperCard = 'rounded-xl border border-border/75 bg-card'
 // Every control at the right of a line shares one height and one corner, and the segmented controls and steppers
 // one width, so the right edges of the rows stand on one line.
 const column = 'w-[196px]'
-function Group(p: { title: string; id?: string; children: JSX.Element }) {
+function Group(p: { title: string; id?: string; bodyClass?: string; footer?: JSX.Element; children: JSX.Element }) {
   return <View testID={p.id} class="gap-2">
-    <Text class="text-xs font-semibold text-muted-foreground">{p.title}</Text>
-    <View>{p.children}</View>
+    <Text class={sectionTitle}>{p.title}</Text>
+    <View class={`${paperCard} ${p.bodyClass ?? 'px-4'}`}>{p.children}</View>
+    {p.footer}
   </View>
 } // A line of a group: its name and what it means at the left, its control at the right.
 function Line(p: { label: string; note?: string; first?: boolean; children?: JSX.Element }) {
-  return <View class={`min-h-[52px] flex-row items-center gap-6 py-3 ${p.first ? '' : 'border-t border-border'}`}>
+  return <View class={`min-h-[52px] flex-row items-center gap-6 py-3 ${p.first ? '' : 'border-t border-border/70'}`}>
     <View class="flex-1 gap-1">
-      <Text class="text-[13px] text-foreground">{p.label}</Text>
+      <Text class="text-[14px] font-medium text-foreground">{p.label}</Text>
       <If when={p.note}><Text class={hint}>{p.note}</Text></If>
     </View>
     {p.children}
@@ -81,7 +84,7 @@ function Stepper(p: { id: string; label: string; value: number; min: number; max
       e.key === 'ArrowLeft' ? -p.by : 0)}
     class={`h-[30px] w-[124px] flex-row items-center rounded-[7px] border border-border bg-background px-0.5 ${ring}`}>
     {button('minus', '−', -p.by, p.value <= p.min)}
-    <Text testID={p.id + '-value'} class="flex-1 text-center text-[13px] tabular-nums text-foreground">
+    <Text testID={p.id + '-value'} class="flex-1 text-center text-[12.5px] tabular-nums text-foreground">
       {`${p.value} ${p.unit}`}</Text>
     {button('plus', '+', p.by, p.value >= p.max)}
   </View>
@@ -159,7 +162,7 @@ function General() { const versions = signal<number>(), path = w.active().path()
     </Line>
   </Group>]
 } // A face of the interface or document: a preset, or a family list typed in, which goes in once Return is pressed or
-// the field is left. A line in that face shows what it looks like.
+// the field is left.
 const fontKeys = { ui: 'uiFont', body: 'bodyFont', mono: 'monoFont' } as const
 const ownKey = { ui: 'ownUi', body: 'ownBody', mono: 'ownMono' } as const
 function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
@@ -174,7 +177,7 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
     return preset ? t(preset.noteZh, preset.noteEn) :
       t('按顺序匹配本机已安装字体，用逗号分隔', 'Matches installed local fonts in order, comma-separated')
   }
-  return <View class={p.first ? '' : 'border-t border-border'}>
+  return <View class={p.first ? '' : 'border-t border-border/70'}>
     <Line first label={p.label} note={note()}>
       <View class={column}><Segments id={'font-' + p.kind} value={chosen()} options={options} change={id => {
         if (id === chosen()) return
@@ -187,21 +190,9 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
       <Input testID={'font-' + p.kind + '-input'} value={draft()} autoCorrect={false} autoCapitalize="none"
         accessibilityLabel={p.label} placeholder={'Inter, "PingFang SC", sans-serif'}
         onChange={e => draft.set(e.value)} onSubmit={commit} onBlur={commit}
-        class="mb-2.5 h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12px] text-foreground"
+        class="mb-3 h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground"
         style={{ fontFamily: mono }} />
     </If>
-    <View class={`mb-3.5 rounded-lg border border-border/50 px-3.5 py-2.5 ${p.kind === 'mono' ? 'bg-muted/55' : 'bg-muted/35'}`}>
-      <Text testID={'font-' + p.kind + '-sample'} class={`${p.kind === 'mono' ? 'text-[13.5px] leading-[21px]' :
-        p.kind === 'ui' ? 'text-[13.5px] leading-[21px]' : 'text-[15px] leading-[24px]'} text-foreground line-clamp-2`}
-        style={{ fontFamily: fontFor(p.kind, prefs()) }}>
-        {p.kind === 'mono'
-          ? 'const check = (n: number) => n !== 0 ? "1lI" : "0O" // {} []'
-          : p.kind === 'ui'
-            ? t('文件侧栏 · 大纲 · 偏好设置 · TypeDown 0123456789',
-                'Sidebar · Outline · Preferences · TypeDown 0123456789')
-            : t('文字落在纸面上，清晰从容。Markdown 中英混排 0123456789',
-                'Words rest cleanly on paper. Markdown & typography 0123456789')}</Text>
-    </View>
   </View>
 } function Appearance() {
   // The papers the page can be written on, each as a small sheet of itself. System pairs the light paper chosen
@@ -215,8 +206,10 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
   const width = () => prefs().followWindow ? 'window' :
     Object.entries(TEXT).find(([, value]) => value === prefs().width)?.[0] ?? ''
   const height = () => heights.find(([, value]) => Math.abs(value - prefs().lineHeight) < 0.005)?.[0] ?? ''
-  return [<Group title={t('主题', 'Theme')}>
-    <View class="flex-row flex-wrap gap-3 pb-2.5 pt-4" role="radiogroup" accessibilityLabel={t('主题', 'Theme')}>
+  return [<Group title={t('主题', 'Theme')} footer={<Text testID="theme-export-hint" class={hint + ' px-0.5'}>{t(
+    '外观主题仅影响写作界面，导出成品版式请在「导出」中设置。',
+    'Appearance themes style the editor only; exported document layouts are configured in Export.')}</Text>}>
+    <View class="flex-row flex-wrap gap-3 py-3.5" role="radiogroup" accessibilityLabel={t('主题', 'Theme')}>
       {themes.map(([id, name]) => { const on = () => prefs().appearance === id
         return <View testID={'theme-' + id} role="radio" accessibilityLabel={name}
           accessibilityState={{ checked: on() }} onPress={() => configure({ appearance: id })}
@@ -231,9 +224,6 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
             {name}</Text>
         </View> })}
     </View>
-    <Text testID="theme-export-hint" class={hint + ' pb-3'}>{t(
-      '外观主题仅影响写作界面，导出成品版式请在「导出」中设置。',
-      'Appearance themes style the editor only; exported document layouts are configured in Export.')}</Text>
     <If when={prefs().appearance === 'system'}>
       <Line label={t('跟随系统时的浅色纸张', 'Light Paper for System')}>
         <View class={column}><Segments id="system-light" value={prefs().systemLight}
@@ -307,19 +297,19 @@ function Shortcuts() {
   const line = (row: Command, first: boolean) => {
     const id = row[1], keys = () => keysOf(row), own = () => id in prefs().keymap
     return <View testID={'shortcut-row-' + id} class={first ? '' : 'border-t border-border/60'}>
-      <View class={`min-h-[42px] flex-row items-center gap-2.5 px-3 py-1.5 ${glide} hover:bg-accent/45`}>
-        <Text class="flex-1 text-[13px] text-foreground line-clamp-1">{name(row)}</Text>
+      <View class={`min-h-[44px] flex-row items-center gap-2.5 px-4 py-1.5 ${glide} hover:bg-accent/45`}>
+        <Text class="flex-1 text-[14px] font-medium text-foreground line-clamp-1">{name(row)}</Text>
         <If when={recording() === id} else={<View testID={'shortcut-keys-' + id} role="button"
           accessibilityLabel={t(`修改「${name(row)}」的快捷键`, `Change the shortcut of ${name(row)}`)}
           onPress={() => start(id)} class={`min-h-7 cursor-pointer flex-row items-center justify-end
             gap-2 rounded-[7px] px-1.5 py-0.5 ${glide} hover:bg-accent ${ring}`}>
-          <If when={keys().length} else={<Text class="px-1.5 text-xs text-muted-foreground">{t('未设置', 'None')}</Text>}>
+          <If when={keys().length} else={<Text class="px-1.5 text-[12.5px] text-muted-foreground">{t('未设置', 'None')}</Text>}>
             <Each of={keys()}>{key => <Keys keys={key()} />}</Each>
           </If>
         </View>}>
           <View class="flex-row items-center gap-1.5">
             <View testID="shortcut-recording" class="h-[30px] justify-center rounded-[7px] border border-primary/60
-              bg-primary/10 px-2.5"><Text class="text-xs text-primary">{t('请按下快捷键…', 'Press a shortcut…')}</Text></View>
+              bg-primary/10 px-2.5"><Text class="text-[12.5px] text-primary">{t('请按下快捷键…', 'Press a shortcut…')}</Text></View>
             <Action id="shortcut-clear" label={t('清除', 'Clear')} onPress={() => { stop(); setShortcut(id, '') }} />
             <Action id="shortcut-stop" label={t('取消', 'Cancel')} onPress={stop} />
           </View>
@@ -330,10 +320,10 @@ function Shortcuts() {
         </If>
       </View>
       <If when={recording() === id && note()}>
-        <Text testID="shortcut-note" role="alert" class="px-3 pb-2 text-right text-xs text-warning">{note()}</Text>
+        <Text testID="shortcut-note" role="alert" class="px-4 pb-2 text-right text-xs text-warning">{note()}</Text>
       </If>
       <If when={clash()?.id === id}>
-        <View testID="shortcut-conflict" class="mx-3 mb-2.5 flex-row items-center gap-2 rounded-lg bg-warning/10 px-3 py-2">
+        <View testID="shortcut-conflict" class="mx-4 mb-2.5 flex-row items-center gap-2 rounded-lg bg-warning/10 px-3 py-2">
           <Text role="alert" class="flex-1 text-xs leading-[18px] text-foreground">{t(`${keymap.label(clash()!.key)} ` +
             `已被「${clash()!.label}」使用。替换后，它将不再有这个快捷键。`, `${keymap.label(clash()!.key)} belongs to ` +
             `${clash()!.label}, which loses it if you replace.`)}</Text>
@@ -346,12 +336,12 @@ function Shortcuts() {
   }
   return [<View class="gap-2.5">
     <View class="flex-row items-center gap-2">
-      <View class="h-[30px] flex-1 flex-row items-center gap-2 rounded-[7px] border border-border bg-background pl-2.5">
+      <View class="h-[30px] flex-1 flex-row items-center gap-2 rounded-[7px] border border-border bg-card pl-2.5">
         <Image src={icons.search} class="size-4 tint-muted-foreground" />
         <Input testID="shortcut-search" value={query()} onChange={e => query.set(e.value)} autoCorrect={false}
           autoCapitalize="none" placeholder={t('搜索命令或按键', 'Search commands or keys')}
           accessibilityLabel={t('搜索快捷键', 'Search shortcuts')}
-          class="h-[30px] flex-1 pr-2.5 text-[13px] text-foreground" />
+          class="h-[30px] flex-1 pr-2.5 text-[12.5px] text-foreground" />
       </View>
       <Action id="shortcuts-reset-all" label={t('恢复默认', 'Restore Defaults')}
         disabled={!customCount()}
@@ -363,8 +353,8 @@ function Shortcuts() {
         return <View testID={'shortcut-filter-' + chip.id} role="tab" accessibilityLabel={chip.label}
           accessibilityState={{ selected: on() }} onPress={() => { filter.set(chip.id); if (query()) query.set('') }}
           class={`h-[26px] cursor-pointer flex-row items-center gap-1 rounded-full border px-2.5 ${glide} ${ring}
-            ${on() ? 'border-foreground bg-foreground' : 'border-border bg-background hover:bg-accent/50'}`}>
-          <Text class={`text-xs ${on() ? 'font-medium text-background' : 'text-muted-foreground'}`}>{chip.label}</Text>
+            ${on() ? 'border-foreground bg-foreground' : 'border-border bg-card hover:bg-accent/50'}`}>
+          <Text class={`text-[12.5px] ${on() ? 'font-medium text-background' : 'text-muted-foreground'}`}>{chip.label}</Text>
           <If when={chip.id === 'custom' && customCount() > 0}>
             <Text class={`text-[11px] tabular-nums ${on() ? 'text-background/80' : 'text-muted-foreground/80'}`}>
               {String(customCount())}</Text>
@@ -375,9 +365,9 @@ function Shortcuts() {
       'Click to record · Esc cancels · Backspace clears')}</Text>
   </View>, ...menuGroups().map(group => { const rows = () => commands.filter(row => row[0] === group.id && found(row))
     return <If when={rows().length}>
-      <View testID={'shortcut-group-' + group.id} class="gap-1.5">
-        <Text class="px-0.5 text-xs font-semibold text-muted-foreground">{group.label}</Text>
-        <View class="overflow-hidden rounded-lg border border-border/75 bg-background">
+      <View testID={'shortcut-group-' + group.id} class="gap-2">
+        <Text class={sectionTitle}>{group.label}</Text>
+        <View class={`overflow-hidden ${paperCard}`}>
           <Each of={rows()}>{(row, i) => line(row(), i() === 0)}</Each>
         </View>
       </View>
@@ -387,10 +377,15 @@ function Shortcuts() {
         t('没有匹配的命令', 'No matching commands')}</Text>
   </If>]
 }
-// The project's repository, notices and author site linked from About.
+// The project's site, repository, license, notices and author site linked from About and Updates.
+const WEBSITE = 'https://typedown.wz.io'
 const REPO = 'https://github.com/DejavuMoe/TypeDown'
-const NOTICES = 'https://github.com/DejavuMoe/TypeDown/blob/master/THIRD_PARTY_NOTICES.md'
+const RELEASES_LIST = `${REPO}/releases`
+const LICENSE = `${REPO}/blob/master/LICENSE`
+const NOTICES = `${REPO}/blob/master/THIRD_PARTY_NOTICES.md`
 const AUTHOR = 'https://blog.dejavu.moe'
+const releaseTagUrl = (version: string, fallback = RELEASES_LIST) =>
+  version ? `${REPO}/releases/tag/v${version}` : fallback
 const noteSpans = (parts: NotePart[]) => parts.map(part =>
   part.kind === 'code' ? <Text class="rounded bg-muted text-[12px] text-foreground"
     style={{ fontFamily: mono }}>{part.text}</Text> :
@@ -398,34 +393,43 @@ const noteSpans = (parts: NotePart[]) => parts.map(part =>
   part.kind === 'italic' ? <Text class="italic text-foreground/90">{part.text}</Text> :
   part.kind === 'strike' ? <Text class="line-through text-muted-foreground/80">{part.text}</Text> : part.text)
 // Check for updates, formatted release notes, download progress and installation controls.
-function Update() { const u = updates, info = appInfo(), current = info.version ?? ''
+function Update() { const u = updates, info = appInfo(), current = (info.version ?? '').trim()
   const version = () => u.found()?.version ?? ''
   const percent = () => `${Math.round(u.share() * 100)}%` as const
+  const notesUrl = releaseTagUrl(current, RELEASES)
   return <View testID="update" class="gap-2.5">
-    <If when={u.found()} else={<View class="flex-row items-center gap-4 rounded-lg border border-border/75
-      bg-background px-4 py-3.5">
+    <If when={u.found()} else={<View class={`flex-row items-center gap-4 px-4 py-3.5 ${paperCard}`}>
       <View class="flex-1 gap-0.5">
-        <Text class="text-[13px] font-medium tabular-nums text-foreground">
+        <Text class="text-[14px] font-medium tabular-nums text-foreground">
           {current ? `TypeDown v${current}` : 'TypeDown'}</Text>
         <If when={u.phase() === 'current'} else={<Text class={hint}>
           {u.phase() === 'checking' ? t('正在检查新版本…', 'Checking for a newer version…') :
             t('手动检查或开启上方的自动检查', 'Check manually or enable automatic checks above')}</Text>}>
-          <Text testID="update-current" class={hint}>{t('已是最新版本', 'TypeDown is up to date')}</Text>
+          <View class="flex-row flex-wrap items-center gap-1.5">
+            <Text testID="update-current" class={hint}>{t('已是最新版本', 'TypeDown is up to date')}</Text>
+            <Text class="text-xs text-muted-foreground/60">·</Text>
+            <View testID="update-release-notes" role="link" accessibilityLabel={t('查看发行说明', 'Release Notes')}
+              onPress={() => w.invoke(() => w.openLink(notesUrl))}
+              class={`group cursor-pointer rounded px-1 py-0.5 ${glide} hover:bg-accent/60 ${ring}`}>
+              <Text class="text-xs text-muted-foreground group-hover:text-primary">
+                {t('查看发行说明', 'Release Notes')}</Text>
+            </View>
+          </View>
         </If>
       </View>
       <Action id="update-check" disabled={u.phase() === 'checking'} onPress={() => u.check()}
         label={u.phase() === 'checking' ? t('正在检查…', 'Checking…') : t('检查更新', 'Check for Updates')} />
     </View>}>
-      <View class="gap-3.5 rounded-lg border border-border/80 bg-background p-4">
+      <View class={`gap-3.5 p-4 ${paperCard}`}>
         <View class="gap-0.5">
           <Text class="text-xs font-medium text-primary">{t('发现新版本', 'Update Available')}</Text>
           <Text testID="update-version" class="text-[15px] font-semibold tabular-nums text-foreground">
             {current ? `v${current} → v${version()}` : `v${version()}`}</Text>
         </View>
         <If when={u.noteItems().length}>
-          <Scroll testID="update-notes" class="max-h-[264px]" contentClass="gap-2.5 pb-1 pr-1">
+          <View testID="update-notes" class="gap-2.5">
             <Each of={u.noteItems()}>{item => item().heading ?
-              <Text class="text-xs font-semibold text-foreground">{noteSpans(item().parts)}</Text> :
+              <Text class="text-[12.5px] font-semibold text-foreground">{noteSpans(item().parts)}</Text> :
               item().bullet ? <View class="flex-row items-start gap-2">
                 <View class="mt-[7px] size-1.5 shrink-0 rounded-full bg-muted-foreground/65" />
                 <Text class="flex-1 text-[13px] leading-[20px] text-muted-foreground">
@@ -433,7 +437,7 @@ function Update() { const u = updates, info = appInfo(), current = info.version 
               </View> :
               <Text class="text-[13px] leading-[20px] text-muted-foreground">{noteSpans(item().parts)}</Text>}
             </Each>
-          </Scroll>
+          </View>
         </If>
         <If when={u.phase() === 'loading'}>
           <View class="gap-2 pt-0.5">
@@ -469,7 +473,7 @@ function Update() { const u = updates, info = appInfo(), current = info.version 
       </View>
     </If>
     <If when={u.problem()}>
-      <Text testID="update-problem" role="alert" class="text-xs text-warning">{u.problem()}</Text>
+      <Text testID="update-problem" role="alert" class="px-0.5 text-xs text-warning">{u.problem()}</Text>
     </If>
   </View>
 }
@@ -493,42 +497,62 @@ function UpdatesPage() {
     </Line>
   </Group>, <Update />]
 }
-function About() { const info = appInfo(), version = info.version ?? '—'
+function About() { const info = appInfo(), rawVersion = (info.version ?? '').trim(), version = rawVersion || '—'
+  const versionText = `v${version}` + (info.build ? ` (${info.build})` : '')
   const linkClass = `group cursor-pointer rounded px-1 py-0.5 ${glide} hover:bg-accent/60 ${ring}`
   return [<View class="items-center gap-2 pb-4 pt-8">
     <Image src={mark} accessibilityLabel="TypeDown" class="size-[72px]" />
     <Text class="mt-1 text-[22px] font-semibold text-foreground">TypeDown</Text>
-    <Text testID="about-version" class="text-[13px] tabular-nums text-muted-foreground">
-      {`v${version}` + (info.build ? ` (${info.build})` : '')}</Text>
+    <View testID="about-version" role="link" accessibilityLabel={versionText}
+      onPress={() => w.invoke(() => w.openLink(releaseTagUrl(rawVersion)))} class={linkClass}>
+      <Text class="text-[13px] tabular-nums text-muted-foreground group-hover:text-primary">{versionText}</Text>
+    </View>
   </View>, <View class="items-center gap-3 border-t border-border/60 pt-5">
-    <View class="flex-row items-center justify-center">
+    <View class="flex-row flex-wrap items-center justify-center">
       <Text class="text-[13px] text-muted-foreground">Made with ❤️ by </Text>
       <View testID="about-author" role="link" accessibilityLabel="Dejavu Moe"
         onPress={() => w.invoke(() => w.openLink(AUTHOR))} class={linkClass}>
         <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">Dejavu Moe</Text>
       </View>
+      <Text class="text-[13px] text-muted-foreground">{t(' · ', ' · Under ')}</Text>
+      <View testID="about-license" role="link" accessibilityLabel={t('基于 MIT 许可开源', 'MIT License')}
+        onPress={() => w.invoke(() => w.openLink(LICENSE))} class={linkClass}>
+        <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">
+          {t('基于 MIT 许可开源', 'MIT License')}</Text>
+      </View>
     </View>
     <View class="flex-row flex-wrap items-center justify-center gap-2">
-      <View testID="about-link" role="link" accessibilityLabel="GitHub"
-        onPress={() => w.invoke(() => w.openLink(REPO))} class={linkClass}>
-        <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">GitHub</Text>
+      <View testID="about-website" role="link" accessibilityLabel={t('官方网站', 'Website')}
+        onPress={() => w.invoke(() => w.openLink(WEBSITE))} class={linkClass}>
+        <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">
+          {t('官方网站', 'Website')}</Text>
       </View>
       <Text class="text-xs text-muted-foreground/60">·</Text>
-      <Text class="text-[13px] text-muted-foreground">{t('MIT 许可', 'MIT License')}</Text>
+      <View testID="about-link" role="link" accessibilityLabel={t('开放源码', 'Open Source')}
+        onPress={() => w.invoke(() => w.openLink(REPO))} class={linkClass}>
+        <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">
+          {t('开放源码', 'Open Source')}</Text>
+      </View>
       <Text class="text-xs text-muted-foreground/60">·</Text>
       <View testID="about-notices" role="link" accessibilityLabel={t('第三方开源许可', 'Third-Party Notices')}
         onPress={() => w.invoke(() => w.openLink(NOTICES))} class={linkClass}>
         <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">
           {t('第三方开源许可', 'Third-Party Notices')}</Text>
       </View>
-      <Text class="text-xs text-muted-foreground/60">·</Text>
-      <Text testID="about-runtime" class="text-[13px] tabular-nums text-muted-foreground">{`NSH ${NSH_VERSION}`}</Text>
     </View>
     <Text testID="about-credit" class="text-center text-xs leading-5 text-muted-foreground/85">{t(
       '本地优先，没有账号、遥测或云同步',
       'Local-first, no account, telemetry or cloud sync')}</Text>
   </View>]
-} const exporterError = (code: ExporterError) => code === 'name' ?
+}
+// Extracts a clean semver tag (e.g. `v3.15`, `v0.3.2`) from tool `--version` output so verbose banners never clip.
+export function formatToolVersion(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const match = /\bv?(\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)\b/.exec(trimmed)
+  return match ? `v${match[1]}` : trimmed
+}
+const exporterError = (code: ExporterError) => code === 'name' ?
   t('请输入 1–60 个字符的名称', 'Enter a name up to 60 characters') : code === 'extension' ?
   t('扩展名仅支持字母和数字，例如 docx 或 pdf', 'Use letters and digits for the extension, e.g. docx or pdf') :
   code === 'quote' ? t('参数模板中有未闭合的引号', 'There is an unclosed quote in the arguments') :
@@ -550,13 +574,17 @@ function ExportPage() {
   detect(false)
   const noteOf = (id: ExternalTool) => { const p = probes()[id]
     if (!p && checking()) return t('正在检测…', 'Checking…')
-    if (p?.ok) return p.version
+    if (p?.ok) return formatToolVersion(p.version)
     if (p?.reason === 'denied') return t('未获得运行权限', 'Permission denied')
     if (p?.reason === 'error') return p.message || t('无法检测', 'Unavailable')
     return t('未在系统 PATH 中找到', 'Not found in PATH') }
   const statusOf = (id: ExternalTool) => { const p = probes()[id]
     if (!p && checking()) return t('检测中', 'Checking')
     return p?.ok ? t('可用', 'Ready') : t('未找到', 'Not Found') }
+  const anyMissing = () => (['pandoc', 'weavon'] as ExternalTool[]).some(id => {
+    const p = probes()[id]
+    return !!p && !p.ok
+  })
   const hasPreset = (p: ExternalPreset) => prefs().exporters.some(item =>
     item.tool === p.tool && item.extension === p.extension && item.args === p.args)
   function addPreset(p: ExternalPreset) {
@@ -596,27 +624,65 @@ function ExportPage() {
     const next = prefs().exporters.filter(item => item.id !== id)
     configure(prefs().lastExporter === id ? { exporters: next, lastExporter: '' } : { exporters: next })
   }
-  const box = 'h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[13px] text-foreground'
-  return [<Group id="export-builtin" title={t('内置导出', 'Built-in Export')}>
-    <View class="gap-2.5 py-3">
-      <View class="gap-1">
-        <Text class="text-[13px] text-foreground">{t('默认版式', 'Default Template')}</Text>
-        <Text class={hint}>{t(templates[prefs().exportTemplate].aboutZh, templates[prefs().exportTemplate].aboutEn)}</Text>
+  const box = 'h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground'
+  return [<View testID="export-builtin" class="gap-3">
+    <Group title={t('默认版式', 'Default Template')} bodyClass="p-3"
+      footer={<Text testID="export-template-about" class={hint + ' px-0.5'}>
+        {t(templates[prefs().exportTemplate].aboutZh, templates[prefs().exportTemplate].aboutEn)}</Text>}>
+      <TemplatePicker id="export-default-template" itemPrefix="export-default-template-"
+        label={t('默认版式', 'Default Template')} value={prefs().exportTemplate}
+        editorialGround={prefs().exportEditorialGround} socialPalette={prefs().exportSocialPalette}
+        change={exportTemplate => configure({ exportTemplate })} />
+    </Group>
+    <If when={prefs().exportTemplate === 'editorial'}>
+      <View testID="export-editorial-options" class={`${paperCard} px-4`}>
+        <Line first label={t('纸墨长文底色', 'Editorial Ground')} note={t(
+          '默认使用温润和纸底色；打印为主时可切换为纯白底色。',
+          'Warm Kami parchment by default; switch to pure white for printing.')}>
+          <View class={column}><Segments id="export-editorial-ground" value={prefs().exportEditorialGround}
+            change={v => configure({ exportEditorialGround: v as EditorialGround })}
+            options={[['parchment', t('温润纸面', 'Parchment')], ['white', t('纯白打印', 'Pure White')]]} /></View>
+        </Line>
       </View>
-      <View testID="export-default-template" role="radiogroup" accessibilityLabel={t('默认版式', 'Default Template')}
-        class="flex-row flex-wrap gap-1.5">
-        {templateIds.map(id => { const on = () => prefs().exportTemplate === id
-          return <View testID={'export-default-template-' + id} role="radio"
-            accessibilityLabel={t(templates[id].zh, templates[id].en)} accessibilityState={{ checked: on() }}
-            onPress={() => configure({ exportTemplate: id as TemplateId })}
-            class={`h-[28px] cursor-pointer flex-row items-center justify-center rounded-[7px] border px-3 ${glide} ${ring}
-              ${on() ? 'border-foreground bg-foreground' : 'border-border bg-background hover:bg-accent/50'}`}>
-            <Text class={`text-xs ${on() ? 'font-medium text-background' : 'text-muted-foreground'}`}>
-              {t(templates[id].zh, templates[id].en)}</Text>
-          </View> })}
+    </If>
+    <If when={prefs().exportTemplate === 'social'}>
+      <View testID="export-social-options" class={`${paperCard} px-4`}>
+        <Line first label={t('社媒卡片版式', 'Social Card Layout')} note={t(
+          '长图适合单图分享；3:4 卡片适合多图轮播。',
+          'Long image for single-sheet sharing; 3:4 cards for multi-slide posts.')}>
+          <View class={column}><Segments id="export-social-layout" value={prefs().exportSocialLayout}
+            change={v => configure({ exportSocialLayout: v as SocialLayout })}
+            options={[['long', t('长图', 'Long Image')], ['cards', t('3:4 卡片', '3:4 Cards')]]} /></View>
+        </Line>
+        <View class="gap-2.5 border-t border-border/70 py-3">
+          <View class="flex-row items-center justify-between gap-4">
+            <View class="flex-1 gap-1">
+              <Text class="text-[14px] font-medium text-foreground">{t('社媒卡片默认配色', 'Social Card Palette')}</Text>
+              <Text class={hint}>{t('八种高对比纸面色板，导出社媒卡片时可随时临时切换。',
+                'Eight high-contrast paper palettes; also switchable directly in the Export sheet.')}</Text>
+            </View>
+            <Text testID="export-social-palette-name" class="text-[12.5px] font-medium text-muted-foreground">
+              {t(socialPalettes[prefs().exportSocialPalette].zh, socialPalettes[prefs().exportSocialPalette].en)}</Text>
+          </View>
+          <View testID="export-social-palette" role="radiogroup"
+            accessibilityLabel={t('社媒卡片默认配色', 'Social Card Palette')}
+            class="flex-row flex-wrap items-center gap-2.5 pt-0.5">
+            {socialPaletteIds.map(id => { const pal = socialPalettes[id], on = () => prefs().exportSocialPalette === id
+              return <View testID={'export-social-palette-' + id} role="radio"
+                accessibilityLabel={t(pal.zh, pal.en)} accessibilityState={{ checked: on() }}
+                tooltip={tip(t(pal.zh, pal.en))}
+                onPress={() => configure({ exportSocialPalette: id })}
+                class={`size-7 cursor-pointer items-center justify-center rounded-full border ${glide} ${ring} ${on() ?
+                  'scale-110 border-[1.5px] border-foreground' : 'border-border/80 hover:scale-105'}`}
+                style={{ backgroundColor: pal.paper }}>
+                <View class="size-2.5 rounded-full" style={{ backgroundColor: pal.accent }} />
+              </View> })}
+          </View>
+        </View>
       </View>
-    </View>
-    <Line label={t('导出字体', 'Export Fonts')} note={prefs().exportFontMode === 'template' ?
+    </If>
+  </View>, <Group id="export-quality" title={t('页面与画质', 'Page & Quality')}>
+    <Line first label={t('导出字体', 'Export Fonts')} note={prefs().exportFontMode === 'template' ?
       t('使用各版式推荐的衬线/无衬线字体搭配，代码沿用编辑器等宽字体。',
         'Uses each template’s curated serif/sans pairing; code follows Appearance → Code.') :
       t('正文、标题、代码与图表字体全部跟随「外观 → 字体」设置。',
@@ -625,40 +691,6 @@ function ExportPage() {
         change={v => configure({ exportFontMode: v as ExportFontMode })}
         options={[['template', t('模板推荐', 'Template')], ['editor', t('跟随编辑器字体', 'Editor Fonts')]]} /></View>
     </Line>
-    <Line label={t('纸墨长文底色', 'Editorial Ground')} note={t(
-      '默认使用温润和纸底色；打印为主时可切换为纯白底色。',
-      'Warm Kami parchment by default; switch to pure white for printing.')}>
-      <View class={column}><Segments id="export-editorial-ground" value={prefs().exportEditorialGround}
-        change={v => configure({ exportEditorialGround: v as EditorialGround })}
-        options={[['parchment', t('温润纸面', 'Parchment')], ['white', t('纯白打印', 'Pure White')]]} /></View>
-    </Line>
-    <Line label={t('社媒卡片版式', 'Social Card Layout')} note={t(
-      '长图适合单图分享；3:4 卡片适合多图轮播。',
-      'Long image for single-sheet sharing; 3:4 cards for multi-slide posts.')}>
-      <View class={column}><Segments id="export-social-layout" value={prefs().exportSocialLayout}
-        change={v => configure({ exportSocialLayout: v as SocialLayout })}
-        options={[['long', t('长图', 'Long Image')], ['cards', t('3:4 卡片', '3:4 Cards')]]} /></View>
-    </Line>
-    <View class="gap-2.5 border-t border-border py-3">
-      <View class="gap-1">
-        <Text class="text-[13px] text-foreground">{t('社媒卡片默认配色', 'Social Card Palette')}</Text>
-        <Text class={hint}>{t('八种高对比纸面色板，导出社媒卡片时可随时临时切换。',
-          'Eight high-contrast paper palettes; also switchable directly in the Export sheet.')}</Text>
-      </View>
-      <View testID="export-social-palette" role="radiogroup" accessibilityLabel={t('社媒卡片默认配色', 'Social Card Palette')}
-        class="flex-row flex-wrap gap-1.5">
-        {socialPaletteIds.map(id => { const pal = socialPalettes[id], on = () => prefs().exportSocialPalette === id
-          return <View testID={'export-social-palette-' + id} role="radio"
-            accessibilityLabel={t(pal.zh, pal.en)} accessibilityState={{ checked: on() }}
-            onPress={() => configure({ exportSocialPalette: id })}
-            class={`h-[28px] cursor-pointer flex-row items-center gap-1.5 rounded-[7px] border px-2.5 ${glide} ${ring}
-              ${on() ? 'border-foreground bg-accent' : 'border-border bg-background hover:bg-accent/50'}`}>
-            <View class="size-3 rounded-full border border-border/80" style={{ backgroundColor: pal.paper }} />
-            <Text class={`text-xs ${on() ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>
-              {t(pal.zh, pal.en)}</Text>
-          </View> })}
-      </View>
-    </View>
     <Line label={t('PDF 清晰度', 'PDF Resolution')} note={t(
       '216 DPI 兼顾高分屏清晰度与体积；300 DPI 适合放大阅读、图表细节与打印。',
       '216 DPI balances crisp HiDPI viewing and size; 300 DPI gives sharp zoom, diagrams and print.')}>
@@ -682,47 +714,66 @@ function ExportPage() {
       <Toggle id="export-header-footer" label={t('页眉与页码', 'Header & Page Numbers')}
         on={prefs().exportHeaderFooter} change={() => configure({ exportHeaderFooter: !prefs().exportHeaderFooter })} />
     </Line>
-  </Group>, <View testID="export-tools" class="gap-2.5">
+  </Group>, <View testID="export-tools" class="gap-2">
     <View class="flex-row items-center justify-between">
-      <Text class="text-xs font-semibold text-muted-foreground">{t('外部工具', 'External Tools')}</Text>
+      <Text class={sectionTitle}>{t('外部工具', 'External Tools')}</Text>
       <Action compact id="export-recheck" disabled={checking()} onPress={() => detect(true)}
         label={checking() ? t('正在检测…', 'Checking…') : t('重新检测', 'Recheck')} />
     </View>
     <View class="flex-row gap-3">
       {(['pandoc', 'weavon'] as ExternalTool[]).map(id => { const ok = () => !!probes()[id]?.ok
-        return <View testID={'tool-card-' + id} class="flex-1 gap-1.5 rounded-lg border border-border/80 bg-muted/35 px-3.5 py-3">
+        return <View testID={'tool-card-' + id} class={`flex-1 gap-1.5 px-4 py-3 ${paperCard}`}>
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-[13px] font-semibold text-foreground">{EXTERNAL_TOOLS[id].label}</Text>
+            <Text class="text-[14px] font-medium text-foreground">{EXTERNAL_TOOLS[id].label}</Text>
             <View class={`flex-row items-center gap-1.5 rounded-full px-2 py-0.5 ${ok() ? 'bg-primary/12' : 'bg-muted'}`}>
               <View class={`size-1.5 rounded-full ${ok() ? 'bg-primary' : 'bg-muted-foreground/50'}`} />
               <Text testID={'tool-status-' + id} class={`text-[11px] ${ok() ? 'font-medium text-primary' :
                 'text-muted-foreground'}`}>{statusOf(id)}</Text>
             </View>
           </View>
-          <Text class="text-xs text-muted-foreground line-clamp-1" style={ok() ? { fontFamily: mono } : undefined}>
-            {noteOf(id)}</Text>
+          <Text testID={'tool-note-' + id} class="text-xs text-muted-foreground line-clamp-1"
+            style={ok() ? { fontFamily: mono } : undefined}>{noteOf(id)}</Text>
         </View> })}
     </View>
-    <Text class={hint}>{t(
-      '仅调用本机已安装的 Pandoc 与 Weavon，传入当前文稿的临时 Markdown 快照，不修改原文。未找到工具时，请确认已安装并在系统 PATH 中（Windows 可用 Scoop / winget，macOS 可用 Homebrew）。',
-      'Runs locally installed Pandoc or Weavon on a temp Markdown snapshot without modifying your document. If a tool is missing, install it into your system PATH (Scoop / winget on Windows, Homebrew on macOS).')}</Text>
-  </View>, <Group id="export-presets" title={t('自定义导出', 'External Exports')}>
-    <If when={prefs().exporters.length > 0} else={<Text testID="exporters-empty" class={hint + ' py-3'}>
+    <If when={anyMissing()}>
+      <Text testID="export-tools-hint" class={hint + ' px-0.5'}>{t(
+        '仅调用本机已安装的 Pandoc 与 Weavon，传入当前文稿的临时 Markdown 快照，不修改原文。未找到工具时，请确认已安装并在系统 PATH 中（Windows 可用 Scoop / winget，macOS 可用 Homebrew）。',
+        'Runs locally installed Pandoc or Weavon on a temp Markdown snapshot without modifying your document. If a tool is missing, install it into your system PATH (Scoop / winget on Windows, Homebrew on macOS).')}</Text>
+    </If>
+  </View>, <View testID="export-presets" class="gap-2.5">
+    <View class="flex-row items-center justify-between gap-2">
+      <Text class={sectionTitle}>{t('自定义导出', 'Custom Exports')}</Text>
+      <Action compact id="exporter-add" disabled={prefs().exporters.length >= 24}
+        label={t('+ 自定义…', '+ Custom…')} onPress={openNew} />
+    </View>
+    <View testID="exporter-add-bar" class="flex-row flex-wrap items-center gap-2">
+      {EXTERNAL_PRESETS.map(p => <Action compact id={'exporter-preset-' + p.id}
+        disabled={hasPreset(p) || prefs().exporters.length >= 24} onPress={() => addPreset(p)}
+        label={`${hasPreset(p) ? '✓' : '+'} ${EXTERNAL_TOOLS[p.tool].label} · ${p.extension.toUpperCase()}`} />)}
+    </View>
+    <If when={prefs().exporters.length > 0} else={<Text testID="exporters-empty" class={hint + ' px-0.5 py-1'}>
       {t('尚未添加外部导出。添加后可通过「≡ → 文件 → 导出其他格式…」或命令面板使用。',
         'No external exports yet. Added entries are available via ≡ File → Export Other… or the Command Palette.')}</Text>}>
-      <View class="overflow-hidden rounded-lg border border-border/75 bg-background">
+      <View class={`overflow-hidden ${paperCard}`}>
         <Each of={prefs().exporters}>{(item, i) => <View testID={'exporter-row-' + item().id}
-          class={`min-h-[54px] flex-row items-center gap-3 px-3 py-2.5 ${glide} hover:bg-accent/40
+          class={`min-h-[54px] flex-row items-center gap-3 px-4 py-2.5 ${glide} hover:bg-accent/40
             ${i() === 0 ? '' : 'border-t border-border/60'}`}>
           <View class="min-w-[50px] shrink-0 items-center justify-center rounded-[5px] border border-border
             bg-muted px-2 py-1">
             <Text class="text-[11px] font-semibold text-foreground/85" style={{ fontFamily: mono }}>
               {item().extension.toUpperCase()}</Text>
           </View>
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-[13px] font-medium text-foreground line-clamp-1">{item().name}</Text>
+          <View class="min-w-0 flex-1 gap-1">
+            <View class="flex-row items-center gap-2">
+              <Text class="shrink text-[14px] font-medium text-foreground line-clamp-1">{item().name}</Text>
+              <View testID={'exporter-engine-' + item().id}
+                class="shrink-0 rounded-[5px] border border-border/75 bg-muted/70 px-1.5 py-0.5">
+                <Text class="text-[11px] font-medium leading-[14px] text-muted-foreground">
+                  {EXTERNAL_TOOLS[item().tool].label}</Text>
+              </View>
+            </View>
             <Text class="text-xs text-muted-foreground line-clamp-1" style={{ fontFamily: mono }}>
-              {`${EXTERNAL_TOOLS[item().tool].label} · ${item().args}`}</Text>
+              {item().args}</Text>
           </View>
           <View class="flex-row items-center gap-1">
             <Tool small icon="pencil" id={'exporter-edit-' + item().id} label={t('编辑', 'Edit')}
@@ -734,7 +785,7 @@ function ExportPage() {
       </View>
     </If>
     <If when={editing() !== null}>
-      <View testID="exporter-form" class="mt-2.5 gap-3 rounded-lg border border-border/80 bg-background p-4">
+      <View testID="exporter-form" class={`gap-3 p-4 ${paperCard}`}>
         <View class="flex-row items-center gap-3">
           <View class="flex-1 gap-1">
             <Text class="text-xs text-muted-foreground">{t('名称', 'Name')}</Text>
@@ -773,19 +824,12 @@ function ExportPage() {
         </View>
       </View>
     </If>
-    <View testID="exporter-add-bar" class="flex-row flex-wrap items-center gap-2 pt-3">
-      {EXTERNAL_PRESETS.map(p => <Action compact id={'exporter-preset-' + p.id}
-        disabled={hasPreset(p) || prefs().exporters.length >= 24} onPress={() => addPreset(p)}
-        label={`${hasPreset(p) ? '✓' : '+'} ${EXTERNAL_TOOLS[p.tool].label} · ${p.extension.toUpperCase()}`} />)}
-      <Action compact id="exporter-add" disabled={prefs().exporters.length >= 24}
-        label={t('+ 自定义…', '+ Custom…')} onPress={openNew} />
-    </View>
     <If when={prefs().exporters.length > 0}>
-      <Text class={hint + ' pt-2'}>{t(
+      <Text class={hint + ' px-0.5'}>{t(
         '已添加的外部导出可通过「≡ → 文件 → 导出其他格式…」或命令面板快速调用。',
         'Run configured exporters from ≡ File → Export Other… or directly from the Command Palette.')}</Text>
     </If>
-  </Group>]
+  </View>]
 }
 const pages: Record<Section, () => JSX.Element> = { general: General, appearance: Appearance, export: ExportPage,
   shortcuts: Shortcuts, updates: UpdatesPage, about: About }
@@ -800,7 +844,7 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
             class={`group h-7 cursor-pointer flex-row items-center gap-1.5 rounded-lg px-2 transition
               duration-[130ms] motion-reduce:transition-none hover:bg-sidebar-accent active:scale-[0.97] ${ring}`}>
             <Image src={icons.arrowLeft} class="size-4 tint-muted-foreground group-hover:tint-foreground" />
-            <Text class="text-xs text-muted-foreground group-hover:text-foreground">
+            <Text class="text-[12.5px] text-muted-foreground group-hover:text-foreground">
               {t('返回写作', 'Back to Writing')}</Text>
           </View>
         </View>
@@ -810,9 +854,9 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
         indicatorClass="left-2.5 right-2.5 rounded-lg bg-sidebar-accent">
         {sections.map(([id, icon, zh, en]) => <Tab testID={'prefs-' + id} accessibilityLabel={t(zh, en)}
           selected={section() === id} onPress={() => w.showSettings(id)}
-          class={`group h-8 cursor-pointer flex-row items-center gap-2.5 rounded-lg px-2.5 ${ring}`}>
+          class={`group h-[34px] cursor-pointer flex-row items-center gap-2.5 rounded-lg px-2.5 ${ring}`}>
           <Image src={icons[icon]} class="size-4 tint-muted-foreground group-selected:tint-foreground" />
-          <Text class="flex-1 text-[13px] text-sidebar-foreground group-selected:font-medium
+          <Text class="flex-1 text-[13.5px] text-sidebar-foreground group-selected:font-medium
             group-selected:text-foreground">{t(zh, en)}</Text>
           <If when={id === 'updates' && updates.pending()}>
             <View testID="prefs-updates-mark" class="size-1.5 rounded-full bg-primary" />
@@ -822,10 +866,10 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
     </View>
     <View class="flex-1">
       <ChromeBar><View class="flex-1" /><If when={chrome.custom()}><WindowControls /></If></ChromeBar>
-      <Each of={[section()]}>{page => <Scroll testID="preferences-content" class="flex-1"
+      <Each of={[section()]}>{page => <Scroll testID="preferences-content" smoothWheel class="flex-1"
         contentClass="items-center px-8 pb-16 pt-2">
         <View class="w-full max-w-[620px] gap-6">
-          <Text testID="preferences-title" role="header" class="text-[22px] font-semibold text-foreground">
+          <Text testID="preferences-title" role="header" class="text-[20px] font-semibold tracking-[-0.01em] text-foreground">
             {title()}</Text>
           {pages[page()]()}
         </View>

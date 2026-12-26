@@ -1,7 +1,8 @@
 import { setNodeAttribute, undo } from 'nsh/base'
 import { expect, test } from 'nsh/test'
 import { DIAGRAM_CACHE, DIAGRAM_CACHE_BYTES, DIAGRAM_SOURCE_LIMIT, DIAGRAMS_PER_DOCUMENT, FORMULA_CACHE, Recent,
-  concreteSvg, drawings, formula, formulas, kindLabel, loadPele, renderMermaidSvg, svgUrl } from '../src/diagram'
+  cardLook, concreteSvg, diagramPalettes, drawings, formula, formulas, kindLabel, loadPele, pageHooks,
+  renderMermaidSvg, svgUrl } from '../src/diagram'
 import { createDocument, sizeOf, type MarkdownDocument } from '../src/markdown'
 
 // One source of each kind of diagram people write most, and the kind pele reports for it.
@@ -201,4 +202,29 @@ test('drawings and formulas kept for reuse stay within their count and their byt
   expect([small.size, small.bytes, small.get('a'), small.get('c')?.length]).toEqual([2, 80, undefined, 40])
   small.set('huge', 'h'.repeat(500))
   expect([small.get('huge'), small.size]).toEqual([undefined, 2])
+})
+
+test('diagram palettes and card borders stay legible across kami, light and dark papers', async () => {
+  await loadPele()
+  expect(diagramPalettes.kami).toMatchObject({ '--pele-surface': '#FCFBF7', '--pele-border': '#BDB8AA', '--pele-line': '#45433E' })
+  expect(diagramPalettes.light).toMatchObject({ '--pele-surface': '#FFFFFF', '--pele-border': '#C4BFB3', '--pele-line': '#4E5560' })
+  expect(diagramPalettes.dark).toMatchObject({ '--pele-surface': '#1F2329', '--pele-border': '#464D5B', '--pele-line': '#A6AEBA' })
+  for (const paper of ['kami', 'light', 'dark'] as const) {
+    const drawn = renderMermaidSvg(kinds.flowchart, paper)
+    if (!drawn.ok) throw Error(`${paper}: ${drawn.error}`)
+    expect(drawn.svg.toUpperCase()).toContain(diagramPalettes[paper]['--pele-border'].toUpperCase())
+    expect(drawn.svg.toUpperCase()).toContain(diagramPalettes[paper]['--pele-line'].toUpperCase())
+  }
+  const prevReading = pageHooks.reading
+  try {
+    pageHooks.reading = () => false
+    expect(cardLook(true, false)).toBe('border-foreground/15 bg-card/70')
+    expect(cardLook(false, true)).toBe('border-foreground/15 bg-card/45')
+    expect(cardLook(false, false)).toBe('border-transparent hover:bg-muted/25')
+    pageHooks.reading = () => true
+    expect(cardLook(false, true)).toBe('border-transparent')
+    expect(cardLook(true, true)).toBe('border-foreground/15 bg-card/70')
+  } finally {
+    pageHooks.reading = prevReading
+  }
 })

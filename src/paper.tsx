@@ -210,7 +210,7 @@ export function PaperMenu() {
           </Tab>)}
         </Tabs>
       </If>
-      <Scroll testID="menu-rows" role="menu" style={{ height: Math.min(tall(), room()) }} contentClass="p-1.5">
+      <Scroll testID="menu-rows" role="menu" smoothWheel style={{ height: Math.min(tall(), room()) }} contentClass="p-1.5">
         <View testID="menu-tile" class={`absolute left-1.5 right-1.5 top-1.5 h-7 rounded-lg bg-accent ${glide}
           ${tiled() ? '' : 'opacity-0'}`} style={{ translate: [0, tops()[at()] ?? 0] }} />
         <Each of={rows()}>{(row, i) => row()?.segment ? null : row() ? line(row()!, i) :

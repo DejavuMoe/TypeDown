@@ -47,20 +47,20 @@ const weights = { '--pele-title-weight': '600', '--pele-heading-weight': '600', 
 // Paper and ink of the two themes, with muted hues for the series a chart cycles through.
 export const diagramPalettes = {
   light: { ...weights, '--pele-bg': '#FAF9F5', '--pele-fg': '#25282D', '--pele-muted': '#676C75',
-    '--pele-line': '#5C626B', '--pele-surface': '#F1EFE9', '--pele-surface-alt': '#E8E5DC',
-    '--pele-border': '#E4E1D8', '--pele-accent': '#4A6FA5', '--pele-critical': '#C0533F', '--pele-error': '#C0533F',
+    '--pele-line': '#4E5560', '--pele-surface': '#FFFFFF', '--pele-surface-alt': '#E8E5DC',
+    '--pele-border': '#C4BFB3', '--pele-accent': '#4A6FA5', '--pele-critical': '#C0533F', '--pele-error': '#C0533F',
     '--pele-fg-on-light': '#25282D', '--pele-fg-on-dark': '#FFFFFF', ...series(['#5B7FB0', '#C98B4A', '#6A9F72',
       '#C46A6A', '#8C74B8', '#4E9AA3', '#B08A63', '#8E9196']) },
   dark: { ...weights, '--pele-bg': '#16181C', '--pele-fg': '#E3E5E8', '--pele-muted': '#9AA1AB',
-    '--pele-line': '#9AA1AB', '--pele-surface': '#1E2126', '--pele-surface-alt': '#262A31',
-    '--pele-border': '#2C3038', '--pele-accent': '#7AA2F7', '--pele-critical': '#E07A66', '--pele-error': '#E07A66',
+    '--pele-line': '#A6AEBA', '--pele-surface': '#1F2329', '--pele-surface-alt': '#262A31',
+    '--pele-border': '#464D5B', '--pele-accent': '#7AA2F7', '--pele-critical': '#E07A66', '--pele-error': '#E07A66',
     '--pele-fg-on-light': '#16181C', '--pele-fg-on-dark': '#F4F5F7', ...series(['#7FA3D6', '#E0A869', '#86BC8E',
       '#E08A8A', '#A994D6', '#6FBAC2', '#CBA67F', '#A9ACB2']) },
   // Kami Editorial's drawings sit on warm parchment (#F5F4ED) in deep ink (#141413), with one ink-blue accent (#1B365D)
   // and ivory/sand surfaces harmonized with built-in parchment exports; Minimal keeps to black, white and grays.
   kami: { ...weights, '--pele-bg': '#F5F4ED', '--pele-fg': '#141413', '--pele-muted': '#5E5D57',
-    '--pele-line': '#504E49', '--pele-surface': '#FAF9F5', '--pele-surface-alt': '#ECEAE0',
-    '--pele-border': '#E8E6DC', '--pele-accent': '#1B365D', '--pele-critical': '#B83A2E', '--pele-error': '#B83A2E',
+    '--pele-line': '#45433E', '--pele-surface': '#FCFBF7', '--pele-surface-alt': '#ECEAE0',
+    '--pele-border': '#BDB8AA', '--pele-accent': '#1B365D', '--pele-critical': '#B83A2E', '--pele-error': '#B83A2E',
     '--pele-fg-on-light': '#141413', '--pele-fg-on-dark': '#FFFFFF', ...series(['#4F6D9C', '#B98544', '#6E9A78',
       '#B96A62', '#8672A8', '#4E8D96', '#A38662', '#8A8C90']) },
   mono: { ...weights, '--pele-bg': '#FFFFFF', '--pele-fg': '#111111', '--pele-muted': '#555555',
@@ -340,8 +340,8 @@ function Figure(p: { picture: Picture; room: number; id: string; dim?: boolean }
   </If>
 }
 // A card that can be opened answers the pointer and wears an edge while it is chosen. One that is only read does neither.
-export const cardLook = (open: boolean, selected: boolean) => open ? 'border-border/60 bg-muted/35' :
-  pageHooks.reading() ? 'border-transparent' : selected ? 'border-border/60 bg-muted/25' :
+export const cardLook = (open: boolean, selected: boolean) => open ? 'border-foreground/15 bg-card/70' :
+  pageHooks.reading() ? 'border-transparent' : selected ? 'border-foreground/15 bg-card/45' :
   'border-transparent hover:bg-muted/25'
 // A diagram or a display formula as a quiet figure of the page. Pressing it, or reaching it with the arrows,
 // opens its source over it and moves it down, where it follows the typing. It is one picture all the way.
@@ -372,7 +372,7 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
         autoCapitalize="none" value={live.draft()} placeholder={card.empty()} accessibilityLabel={card.title()}
         onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
         onBlur={() => live.blurred(() => input?.focus())}
-        class="min-h-[88px] rounded-md border border-border/50 bg-muted/50 px-3 py-2 text-[13px] text-foreground"
+        class="min-h-[88px] rounded-md border border-foreground/18 bg-muted/55 px-3 py-2 text-[13px] text-foreground focus:border-primary/50"
         style={{ fontFamily: mono, lineHeight: 20 }} />
       <If when={!preview().ok && live.draft().trim()}>
         <Text testID={card.id + '-problem'} role="alert"
@@ -440,7 +440,7 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
       autoCapitalize="none" value={live.draft()} accessibilityLabel={t('行内公式', 'Inline formula')}
       placeholder={t('TeX 公式', 'TeX formula')} onChange={e => live.draft.set(e.value)}
       onSubmit={() => live.done('after')} onBlur={() => live.blurred(() => input?.focus())}
-      class="h-8 rounded-md border border-border/50 bg-muted/50 px-2.5 text-[13px] text-foreground"
+      class="h-8 rounded-md border border-foreground/18 bg-muted/55 px-2.5 text-[13px] text-foreground focus:border-primary/50"
       style={{ fontFamily: mono }} />
     <View class="min-h-[44px] items-center justify-center rounded-lg bg-muted/60 px-2 py-2">
       <If when={preview().ok} else={<Text testID="math-inline-problem" class="text-xs text-warning">

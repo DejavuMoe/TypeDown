@@ -1,5 +1,5 @@
 import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } from 'path'
-import { Image, List, Overlay, Text, View, batch, cleanup, computed, createMotion, effect, keymap, signal, token,
+import { Image, List, Overlay, Text, View, batch, cleanup, computed, effect, keymap, signal, token,
   untracked, windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'
@@ -8,7 +8,7 @@ import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Targe
 import { isMarkdownFile, isOpenable, isTextFile, listFolders, nameOf, parentPath, searchFolder, type Hits,
   type Place } from './disk'
 import { ExportOtherSheet } from './external-sheet'
-import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, quick, steady } from './motion'
+import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, popoverMotion, quick, steady } from './motion'
 import { measure } from './pages'; import { createSlides, type Slide } from './slide'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
@@ -150,9 +150,13 @@ export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean
       class="group h-6 flex-1 cursor-pointer items-center justify-center rounded-[5px] px-1">
       <Text class="text-xs font-medium text-muted-foreground group-selected:text-foreground">{name}</Text>
     </Tab>)}
-  </Tabs> }; export function Rise(p: { id?: string; class: string; children: JSX.Element }) {
-  const motion = createMotion({ enter: 'fadeInUp', duration: 160 })
-  return <View testID={p.id} class={p.class} style={motion.style}>{p.children}</View>
+  </Tabs> }; export function Rise(p: { id?: string; class: string; leaving?: () => boolean; up?: () => boolean
+  children: JSX.Element }) {
+  const leaving = p.leaving ?? (() => false), up = p.up ?? (() => true)
+  const motion = popoverMotion(leaving, up)
+  return <View testID={p.id} class={p.class} accessibilityElementsHidden={leaving()}
+    style={{ transformOrigin: up() ? 'bottom center' : 'top center', ...motion.style(),
+      pointerEvents: leaving() ? 'none' : 'auto' }}>{p.children}</View>
 } // Which sections of each document's outline are folded, by level, title and the how-manieth such heading
 // they are, so a fold stays on its heading while the text around it changes.
 const folds = new WeakMap<Doc, Signal<string[]>>()
@@ -201,7 +205,7 @@ export function Outline() {
     if (ready() && first <= last && row >= 0 && (row < first || row > last))
       ref?.scrollToIndex({ index: row, viewPosition: 0.5, animated: false })
   }); return <View class="flex-1" onContextMenu={e => { if (rows().some(row => row.parent))
-    w.showMenu({ kind: 'outline', at: e.pagePosition }) }}><List testID="outline" ref={node => { ref = node }} onLayout={() => ready.set(true)}
+    w.showMenu({ kind: 'outline', at: e.pagePosition }) }}><List testID="outline" smoothWheel ref={node => { ref = node }} onLayout={() => ready.set(true)}
     header={<View class="h-0"><Each of={[doc()]}>{() => <View testID="outline-pill" class={`absolute left-3 right-2 top-0
       h-[30px] rounded-lg bg-accent/65 transition duration-200 motion-reduce:transition-none ${marked() < 0 ? 'opacity-0' :
       ''}`} style={{ translate: [0, Math.max(0, marked()) * PITCH] }} />}</Each></View>}
@@ -622,7 +626,8 @@ export function LinkCard() {
       return { origin: { x, y: start.y }, size: { width, height: Math.max(18, start.height ?? 20) } }
     } catch { return null }
   })()
-  const content = <Rise id="link-card" class={card + ' w-[440px] max-w-[94%] flex-row items-center gap-1 p-1.5'}>
+  const up = signal(false)
+  const content = <Rise id="link-card" up={up} class={card + ' w-[440px] max-w-[94%] flex-row items-center gap-1 p-1.5'}>
     <Image src={icons.link} class="mx-1 size-4 tint-muted-foreground" />
     <Input testID="url" class={field} autoFocus selectTextOnFocus autoCorrect={false} autoCapitalize="none"
       placeholder="https://" value={url()} onChange={e => url.set(e.value)} onSubmit={apply}
@@ -643,14 +648,17 @@ export function LinkCard() {
   </Rise>
   if (!anchor) return <View class="absolute inset-x-0 top-2 items-center" style={{ pointerEvents: 'box-none' }}>{content}</View>
   return <Overlay anchor={anchor} placement="bottom" align="start" offset={8} margin={12}
+    onPosition={({ placement }) => up.set(placement === 'top')}
     onCancel={close} onPressOutside={() => { if (armed) close() }}>{content}</Overlay>
 } // A link followed with ⌘ or Ctrl that is not opened at once: its address, to copy, and the browser when
 // Preferences allow it. Escape or a press beside it puts it away.
 export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPeek.set(undefined)
   const outward = web(peek.href), open = () => { close(); w.invoke(() => w.openLink(peek.href)) }
-  return <Overlay anchor={peek.at ?? null} placement="bottom" align="start" offset={10} margin={8} onCancel={close}
+  const up = signal(false)
+  return <Overlay anchor={peek.at ?? null} placement="bottom" align="start" offset={10} margin={8}
+    onPosition={({ placement }) => up.set(placement === 'top')} onCancel={close}
     onPressOutside={close}>
-    <Rise id="link-peek" class={card + ' w-[360px] gap-2 p-2.5'}>
+    <Rise id="link-peek" up={up} class={card + ' w-[360px] gap-2 p-2.5'}>
       <View class="flex-row items-start gap-2">
         <Image src={icons.link} class="mt-0.5 size-4 tint-muted-foreground" />
         <Text testID="link-peek-url" class="flex-1 text-xs leading-5 text-foreground line-clamp-3">{peek.href}</Text>
