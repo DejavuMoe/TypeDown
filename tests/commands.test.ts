@@ -190,6 +190,25 @@ test('marks wrap the selection, and a link is checked before it is set', () => {
   expect(tab.snapshot()).toBe('文档[notes/next.md](notes/next.md)')
 })
 
+test('a link edited while its Markdown is showing keeps the new address and undoes in one step', () => {
+  const original = '前文 [**TypeDown**](https://old.example) 后文'
+  const { w, tab, editor, press } = editing(original, 7)
+  const view = tab.view(); if (view.kind !== 'rich') throw Error('Expected the page')
+  const { syntax } = view.doc
+  syntax.sync()
+  press('link')
+  // A selection update can show the old address again while the card is open.
+  syntax.sync()
+  expect(syntax.shown()).toBe(true)
+  w.link('https://new.example')
+  editor.run(setTextSelection(1))
+  syntax.sync()
+  expect(tab.snapshot()).toBe('前文 [**TypeDown**](https://new.example) 后文')
+  expect(editor.undoDepth).toBe(1)
+  editor.run(undo())
+  expect(tab.snapshot()).toBe(original)
+})
+
 test('inline math turns the selection into a formula, and clearing takes every mark off it in one step', () => {
   const { tab, editor, press } = editing('文档 x^2 尾', 7, 4)
   press('math')
