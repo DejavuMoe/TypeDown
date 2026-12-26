@@ -1,6 +1,17 @@
-# TypeDown 0.2.5 功能与验证清单
+# TypeDown 0.2.6 功能与验证清单
 
-这是 `0.2.5`（build 34）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.6`（build 35）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.6 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 升级至 NSH 0.11.1 与上游绕行清理（[#119](https://github.com/DejavuMoe/TypeDown/issues/119)、[#26](https://github.com/DejavuMoe/TypeDown/issues/26)、[#40](https://github.com/DejavuMoe/TypeDown/issues/40)、[#45](https://github.com/DejavuMoe/TypeDown/issues/45)、[#67](https://github.com/DejavuMoe/TypeDown/issues/67)、[#68](https://github.com/DejavuMoe/TypeDown/issues/68)） | 六大平台架构固定运行时升级至稳定版 NSH `0.11.1`（同步校验官方 SHA-256）；移除 Linux `scripts/linux-start.c` 中已原生修复的透明圆角外底色（`#26` / 上游 `#7534`）与用户 `gtk.css` 覆盖输入框/光标（`#45` / 上游 `#7718`）绕行；移除 `src/analysis.ts` / `src/shell.tsx` 中 `Ctrl+End` 的 `followCaret` 绕行（`#40` / 上游 `#7631`，打包应用 60 段与 400 段实测直达文末且空闲 CPU 归零）；移除 `src/markdown.ts` 分隔线后空标题双重 `setContent` 重试（`#68` / 上游 `#7822`）；验证列表内未闭合 HTML 注释不再崩溃并保留其他异常语法兜底（`#67` / 上游 `#7821`）；修复 `src/diagram.tsx` 图表/公式卡片挂载 100 毫秒内首击竞态；合入社区 PR [#113](https://github.com/DejavuMoe/TypeDown/pull/113)（由 `catouse` 提交的链接地址持久化回归测试）。另实测 [#32](https://github.com/DejavuMoe/TypeDown/issues/32)（macOS 测试宿主双击仍选词）与 [#61](https://github.com/DejavuMoe/TypeDown/issues/61)（空闲 CPU 归零但大量短段落首次排版仍 O(n²)）尚未完全关闭，退回 `Backlog` 留存实测数据 |
+| 右下角双槽通知卡片与精细导出进度条（[#116](https://github.com/DejavuMoe/TypeDown/issues/116)） | 全局通知与后台任务锚定窗口右下角（`bottom-3 right-3`，与左下角工具胶囊水平齐平），不受侧栏、大纲或偏好设置开关影响，出现时平滑淡出右下角字数并在结束后恢复；微抬升纸面卡片（`bg-card`）将瞬态通知（`w.toast`）与后台任务（`w.busyTask`）拆为双槽堆叠互不覆盖；PDF 与分页社媒卡片导出在底缘呈现 `2.5px` 主色进度条并保留内联取消按钮 |
+| 衬线导出数字基线对齐与本机中文衬线自动回退（[#117](https://github.com/DejavuMoe/TypeDown/issues/117)） | 移除导出 `TEMPLATE_SERIF` 与编辑器 `SERIF` 预设首位的 `Georgia`（彻底消除旧式下沉数字导致 `1. 浏览网页` 等编号标题错位），改以齐线数字的本机中日韩与西文衬线栈优先（`Source Han Serif SC`、`Noto Serif CJK SC`、`Source Serif 4`、`Cambria`，零内置字体、严禁点阵宋体）；新增零权限 `hasLocalCjkSerif()` 检测，未安装高质量中文衬线时自动将整套衬线模板回退至统一无衬线本机栈，并放宽五套模板标题行高（`1.28`）与段下呼吸留白 |
+| 「和纸・印刷」主题与导出和纸色系统一（[#118](https://github.com/DejavuMoe/TypeDown/issues/118)） | 将 `palettes.kami`（以及 `diagramPalettes.kami`、`inks.kami` 与 `kamiColors.function`）统一至内置导出的温润和纸与墨蓝色系（`#F5F4ED` / `#FAF9F5` / `#141413` / `#1B365D` / `#E8E6DC`），保持写作主题与导出模板解耦并尊重「外观 → 字体」，在外观主题下增加一行无框边界说明 |
+| 精简更新下载进度条与「关于」页（[#114](https://github.com/DejavuMoe/TypeDown/issues/114)、[#115](https://github.com/DejavuMoe/TypeDown/issues/115)） | 移除「偏好设置 → 更新」下载进度条右侧的「取消」按钮，使进度条全宽与百分比右缘对齐；「关于」页去掉行内第三方项目罗列，在信息行加入标准干净的「第三方开源许可」链接（指向 `THIRD_PARTY_NOTICES.md`，无外链箭头），底部隐私说明独立成行 |
+| 验证范围 | 无界面全量测试 36/36 通过（0 类型错误，含本机 Pandoc / Weavon 实测与文档/链接/孤图/快捷键校验），Windows 原生界面测试 9/9 文件（127/127 项）全部通过，发布模式基准 5/5 通过，官网 21/21 与 `--preview` 构建通过，`mise run shots` 刷新全部文档截图，Windows 打包与隔离实机视觉验证（`#116`、`#114`、`#115`、`#117`、`#118`、`#40`）全部通过；macOS 与 Linux 由 CI 验证 |
 
 ## 0.2.5 新增
 

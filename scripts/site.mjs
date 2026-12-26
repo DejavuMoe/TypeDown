@@ -110,7 +110,7 @@ ${'```'}`, `<div class="h2">${say.docTitle}</div><p>${say.docText}</p>
 const drawing = name => [`resources/lucide/${name}.svg`, `site/lucide/${name}.svg`].find(existsSync)
 const icon = name => readFileSync(drawing(name), 'utf8').trim().replace(/^<svg[^>]*>/, '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">')
 // The papers of the application as CSS, and round the window a page a shade off the paper, so its edge is seen.
-const shades = { light: '#F3F1EB', dark: '#101215', kami: '#F1EBDC' }
+const shades = { light: '#F3F1EB', dark: '#101215', kami: '#ECEAE0' }
 // Colors seen through, written out for the browsers without `color-mix`.
 const thin = t => Object.entries({ 'primary-14': t.primary + '24', 'primary-25': t.primary + '40', 'primary-40': t.primary + '66',
   'accent-70': t.accent + 'B3', 'quiet-60': t['muted-foreground'] + '99',

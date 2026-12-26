@@ -18,14 +18,14 @@ const LAKE_ZH = `# 湖水与纸
 
 | 元素 | 取值 | 备注 |
 | --- | :---: | :---: |
-| 纸色 | \`#FBF8F1\` | 暖白 |
-| 墨色 | \`#1F2430\` | 近黑 |
-| 强调 | \`#2B4C7E\` | 墨蓝 |
+| 纸色 | \`#F5F4ED\` | 温润和纸 |
+| 墨色 | \`#141413\` | 深墨 |
+| 强调 | \`#1B365D\` | 墨蓝 |
 
 \`\`\`ts
 export function ink(paper: string): string {
-  // 暖纸上用近黑的墨，深色纸上用浅灰
-  return paper === '#FBF8F1' ? '#1F2430' : '#E3E5E8'
+  // 和纸上用深墨，深色纸上用浅灰
+  return paper === '#F5F4ED' ? '#141413' : '#E3E5E8'
 }
 \`\`\`
 
@@ -45,14 +45,14 @@ Calm body copy pairs with **editorial headings**, inline math $E = mc^2$, and re
 
 | Token | Value | Note |
 | --- | :---: | :---: |
-| Paper | \`#FBF8F1\` | Warm parchment |
-| Ink | \`#1F2430\` | Deep charcoal |
-| Accent | \`#2B4C7E\` | Editorial blue |
+| Paper | \`#F5F4ED\` | Warm parchment |
+| Ink | \`#141413\` | Deep charcoal |
+| Accent | \`#1B365D\` | Editorial blue |
 
 \`\`\`ts
 export function ink(paper: string): string {
   // Deep charcoal on paper, calm silver on dark ground
-  return paper === '#FBF8F1' ? '#1F2430' : '#E3E5E8'
+  return paper === '#F5F4ED' ? '#141413' : '#E3E5E8'
 }
 \`\`\`
 
