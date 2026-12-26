@@ -1930,3 +1930,90 @@ test('#93 Source Mode pauses Typewriter Mode, keeps Focus combinable, and locks 
   expect([w.active().plain(), w.inSource(), resting(w, rowOf('source')), resting(w, rowOf('typewriter'))])
     .toEqual([true, true, true, true])
 })
+
+test('#98 showAllFiles reveals non-Markdown assets, prunes stale folder cache entries on rescan, and supersedes rapid toggles', async () => {
+  const assets = join(root, 'assets'), sub = join(root, 'sub')
+  await Promise.all([mkdir(assets), mkdir(sub)])
+  await Promise.all([
+    writeFile(file, '# Home'),
+    writeFile(join(sub, 'child.md'), '# Child'),
+    writeFile(join(assets, 'cover.png'), png(1)),
+    writeFile(join(root, 'spec.pdf'), new Uint8Array([0x25, 0x50, 0x44, 0x46])),
+    writeFile(join(root, 'notes.txt'), 'plain'),
+  ])
+  await w.start()
+  await w.showFolder(root)
+  await until(() => w.tree().length >= 2)
+  // Default mode shows only Markdown files and directories containing Markdown.
+  expect(w.tree().map(i => i.label)).toEqual(['sub', '山湖.md'])
+  // Wait for background ahead() prefetch to populate sub, then verify rescan prunes unexpanded stale cache.
+  await until(() => w.folders().has(sub))
+  expect(w.folders().has(sub)).toBe(true)
+  // Toggle showAllFiles on: asset folder, PDF, and txt join the tree, and stale unexpanded caches are pruned.
+  w.toggleAllFiles()
+  await until(() => w.tree().some(i => i.label === 'spec.pdf'))
+  expect(w.tree().map(i => i.label)).toEqual(['assets', 'sub', 'notes.txt', 'spec.pdf', '山湖.md'])
+  await w.browse(assets)
+  w.expand([assets])
+  expect(w.tree().find(i => i.label === 'assets')?.children?.map(c => c.label)).toEqual(['cover.png'])
+  // Rapid toggle back and forth settles deterministically on the final mode (off) and removes collapsed asset folder.
+  w.toggleAllFiles(); w.toggleAllFiles(); w.toggleAllFiles()
+  await until(() => !prefs().showAllFiles && !w.tree().some(i => i.label === 'spec.pdf'))
+  expect(w.tree().map(i => i.label)).toEqual(['sub', '山湖.md'])
+  expect(w.expanded().includes(assets)).toBe(false)
+})
+
+test('#64 importPreferences validates JSON before confirming, applies portable settings, preserves machine-local log, and rescans when needed', async () => {
+  const { answers } = fake()
+  await writeFile(file, '# Doc')
+  await writeFile(join(root, 'readme.txt'), 'hello')
+  await w.start()
+  await w.showFolder(root)
+  await until(() => w.tree().length === 1)
+  configure({ log: true, appearance: 'light', exportDpi: 216, showAllFiles: false }, false)
+  // Valid preferences JSON file with machine-local log=false attempted.
+  const goodFile = join(root, 'prefs.json')
+  await writeFile(goodFile, JSON.stringify({
+    app: 'TypeDown', schema: 1,
+    preferences: { appearance: 'kami', fontSize: 20, exportDpi: 300, exportPageSize: 'letter',
+      showAllFiles: true, log: false },
+  }))
+  answers.push([goodFile])
+  const importing = w.importPreferences()
+  await until(() => w.confirmDialog())
+  expect(w.confirmDialog()!.title).toMatch(/导入偏好设置|Import preferences/)
+  await w.answer('primary')
+  await importing
+  expect([prefs().appearance, prefs().fontSize, prefs().exportDpi, prefs().exportPageSize, prefs().showAllFiles, prefs().log])
+    .toEqual(['kami', 20, 300, 'letter', true, true])
+  await until(() => w.tree().some(i => i.label === 'readme.txt'))
+  // Malformed file rejects before showing a confirm dialog.
+  const badFile = join(root, 'broken.json')
+  await writeFile(badFile, '{"app":"Wrong","schema":1,"preferences":{}}')
+  answers.push([badFile])
+  await expect(w.importPreferences()).rejects.toThrow()
+  expect(w.confirmDialog()).toBeUndefined()
+})
+
+test('#102/#104 LinkCard, TitleInput rename, and codeBlock are mutually exclusive', async () => {
+  await writeFile(file, 'Hello world\n\n```js\nconst x = 1\n```')
+  await w.start()
+  await w.open(file)
+  const editor = w.active().editor()!
+  editor.run(setTextSelection(1, 6))
+  w.showPanel('link')
+  expect([w.panel(), w.renaming()]).toEqual(['link', false])
+  // Starting inline rename closes LinkCard and any open menu.
+  w.startRename()
+  expect([w.panel(), w.renaming()]).toEqual([null, true])
+  // Opening LinkCard cancels inline rename.
+  w.showPanel('link')
+  expect([w.panel(), w.renaming()]).toEqual(['link', false])
+  w.showPanel(null)
+  // Inside codeBlock, showPanel('link') is silently refused.
+  const at = editor.textBetween(0, 30).indexOf('const') + 2
+  editor.run(setTextSelection(at, at + 4))
+  expect(editor.isActive('codeBlock')).toBe(true)
+  w.showPanel('link')
+  expect(w.panel()).toBe(null)
+})

@@ -3,7 +3,7 @@ import { Storage, colorScheme, computed, effect, keymap, locale, platform, setCo
   windowSize } from 'nsh'
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, command, deleteColumn, deleteRange,
   deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setNodeSelection, setTextSelection,
-  unsetAllMarks,
+  unsetAllMarks, unsetMark,
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { nameOf, parentPath, type ImageStore } from './disk'
 import { cleanExporters, exporterLabel, type ExternalExporter } from './external'
@@ -31,6 +31,9 @@ export const NSH_VERSION = '0.11.0'
 // and opening links in the browser are on until Preferences turn them off; build and hidden folders stay out of
 // the tree until asked for. The last session always comes back, and the Export sheet always asks.
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
+export type ExportDpi = 144 | 216 | 300
+export type ExportPageSize = 'a4' | 'letter'
+export type ExportLongScale = 2 | 3
 const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 244, railWidth: 232,
   // The text is as wide as the window makes it, or as `width` says.
   followWindow: true, width: 668,
@@ -40,9 +43,12 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   lineHeight: 1.72, remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
   // The light paper System pairs with Charcoal Ink, and the template exports start from: the last one chosen.
   systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId,
+  // Built-in PDF / long-image export parameters.
+  exportDpi: 216 as ExportDpi, exportPageSize: 'a4' as ExportPageSize, exportLongScale: 2 as ExportLongScale,
+  exportHeaderFooter: true,
   // The faces of the body and the code, empty for the defaults (headings follow the body); and whether the files
-  // sidebar lists text files other than Markdown, and folders without any Markdown. The last list typed in for each
-  // face is kept beside the choice, so a look at a preset does not cost it.
+  // sidebar lists non-Markdown files and folders without any Markdown. The last list typed in for each face is kept
+  // beside the choice, so a look at a preset does not cost it.
   bodyFont: '', monoFont: '', ownBody: '', ownMono: '', showAllFiles: false,
   // Where the pictures of a note in the open folder go: `assets/` beside it, a folder of its name, or where they lie.
   imageStore: 'assets' as ImageStore,
@@ -57,6 +63,8 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   // External Markdown converters configured in Preferences → Export (allowlisted CLI tools only).
   exporters: [] as ExternalExporter[] }
 export type Preferences = typeof defaults
+export const PREFERENCES_SCHEMA = 1, PREFERENCES_IMPORT_LIMIT = 256 << 10
+const MACHINE_LOCAL = new Set<keyof Preferences>(['updateChecked', 'skippedUpdate', 'log'])
 export const prefs = signal(defaults)
 // How wide the text is where the page has room for it: half the window, no less than TEXT.standard and no more than
 // TEXT.wide, or the width chosen in Preferences. It is the window that counts and not the page, so the files and the
@@ -87,24 +95,36 @@ function dress(p: Preferences) { const next = paperOf(p.appearance, p.systemLigh
 let timer: ReturnType<typeof setTimeout> | undefined
 export function persistPreferences() {
   clearTimeout(timer); return Storage.setItem('preferences', JSON.stringify(prefs()))
-}; export function configure(patch: Partial<Preferences>, persist = true) { const p = { ...prefs(), ...patch }
+}; function sanitize(p: Preferences, normalizeLists = true) {
   if (!['system', 'light', 'dark', 'kami'].includes(p.appearance)) p.appearance = 'system'
   if (!['system', 'zh', 'en'].includes(p.language)) p.language = 'system'
   if (!['light', 'kami'].includes(p.systemLight)) p.systemLight = 'light'
   if (!isTemplate(p.exportTemplate)) p.exportTemplate = 'editorial'
+  if (![144, 216, 300].includes(p.exportDpi)) p.exportDpi = 216
+  if (!['a4', 'letter'].includes(p.exportPageSize)) p.exportPageSize = 'a4'
+  if (![2, 3].includes(p.exportLongScale)) p.exportLongScale = 2
+  if (typeof p.exportHeaderFooter !== 'boolean') p.exportHeaderFooter = true
   if (!['assets', 'sibling', 'original', 'temp'].includes(p.imageStore)) p.imageStore = 'assets'
   if (!['paragraph', 'line'].includes(p.returnKey)) p.returnKey = 'paragraph'
   if (!['quit', 'tray'].includes(p.whenClosed)) p.whenClosed = 'quit'
   if (!['start', 'day', 'week', 'month'].includes(p.updateEvery)) p.updateEvery = 'week'
   if (!['mirror', 'github'].includes(p.updateSource)) p.updateSource = 'mirror'
-  // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
-  if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
-  if ('exporters' in patch) p.exporters = cleanExporters(p.exporters)
+  if (normalizeLists) {
+    p.keymap = ownKeys(p.keymap)
+    p.exporters = cleanExporters(p.exporters)
+  }
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
     sideWidth: clamp(p.sideWidth, 224, 390), railWidth: clamp(p.railWidth, 200, 480),
     lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
   for (const [kind, key, own] of [['body', 'bodyFont', 'ownBody'], ['mono', 'monoFont', 'ownMono']] as const) {
     p[key] = cleanFont(p[key]); p[own] = presetOf(kind, p[key]) === 'custom' ? p[key] : cleanFont(p[own]) }
+  return p
+}
+export function configure(patch: Partial<Preferences>, persist = true) { const p = { ...prefs(), ...patch }
+  // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
+  if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
+  if ('exporters' in patch) p.exporters = cleanExporters(p.exporters)
+  sanitize(p, false)
   dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance)); setLogging(p.log)
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
 }; export function loadPreferences(raw: string | null) {
@@ -117,6 +137,45 @@ export function persistPreferences() {
     saved.followWindow = saved.width === defaults.width
   for (const key in p) if (typeof saved[key] === typeof p[key]) p[key] = saved[key]
   configure(p as typeof defaults, false)
+}
+// Portable preferences serialized as a versioned JSON snapshot (excluding machine-local runtime state).
+export function exportPreferencesJson(current: Preferences = prefs()) {
+  const portable: Record<string, unknown> = {}
+  for (const key of Object.keys(defaults) as (keyof Preferences)[]) {
+    if (!MACHINE_LOCAL.has(key)) portable[key] = current[key]
+  }
+  return JSON.stringify({ app: 'TypeDown', schema: PREFERENCES_SCHEMA, preferences: portable }, null, 2) + '\n'
+}
+// Parses and validates a preferences JSON file without applying it yet; unknown keys are ignored, omitted portable
+// keys fall back to defaults, and machine-local state is never overwritten.
+export function parsePreferencesJson(raw: string): Partial<Preferences> {
+  if (new TextEncoder().encode(raw).length > PREFERENCES_IMPORT_LIMIT)
+    throw Error(t('配置文件过大，无法导入', 'The preferences file is too large to import'))
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch {
+    throw Error(t('配置文件不是有效的 JSON', 'The preferences file is not valid JSON'))
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw Error(t('配置文件格式不正确', 'Invalid preferences file format'))
+  const root = parsed as Record<string, unknown>
+  if (root.app !== 'TypeDown')
+    throw Error(t('这不是 TypeDown 的配置文件', 'This is not a TypeDown preferences file'))
+  if (!Number.isInteger(root.schema) || (root.schema as number) < 1 || (root.schema as number) > PREFERENCES_SCHEMA)
+    throw Error(t('此配置文件版本较新，当前版本无法导入', 'This preferences file uses a newer unsupported schema version'))
+  const source = root.preferences
+  if (!source || typeof source !== 'object' || Array.isArray(source))
+    throw Error(t('配置文件缺少 preferences 内容', 'The preferences file is missing its preferences object'))
+  const input = source as Record<string, unknown>, full: Record<string, unknown> = { ...defaults }
+  for (const key of Object.keys(defaults) as (keyof Preferences)[]) {
+    if (MACHINE_LOCAL.has(key)) continue
+    full[key] = typeof input[key] === typeof defaults[key] ? input[key] : defaults[key]
+  }
+  const clean = sanitize(full as Preferences, true)
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(defaults) as (keyof Preferences)[]) {
+    if (!MACHINE_LOCAL.has(key)) out[key] = clean[key]
+  }
+  return out as Partial<Preferences>
 } // System errors arrive in English with a number in them. What is shown says the same in the reader's words.
 const said: [RegExp, string, string][] = [
   [/PNG, JPEG, GIF or WebP/, '仅支持 PNG、JPEG、GIF 或 WebP 图片', 'Only PNG, JPEG, GIF and WebP pictures are supported'],
@@ -196,7 +255,13 @@ const frontMatter: Run = w => { const editor = w.active().editor(); if (!editor 
   openNext(editor, 'frontmatter', source)
   w.edit(alone(chain([insertContentAt(0, { type: 'frontmatter', attrs: { source, format: 'yaml' } }),
     scrollIntoView()])))
-}; const flip = (key: 'focus' | 'typewriter'): Run => w => w[key].update(on => !on)
+}; // Underline and strikethrough are mutually exclusive: GPUI draws one text-decoration line at a time, and toggling
+// one on clears the other in the same history step while keeping untouched legacy Markdown readable.
+const exclusiveMark = (mark: 'underline' | 'strike', other: 'underline' | 'strike', toggle: string): Run => w => {
+  const editor = w.active().editor(); if (!editor) return
+  w.edit(editor.isActive(mark) ? command(toggle) : chain([unsetMark(other), command(toggle)]))
+}
+const flip = (key: 'focus' | 'typewriter'): Run => w => w[key].update(on => !on)
 export const commands: Row[] = [
   ['file', 'new', '新建', 'New', 'mod+n|mod+n mod+t', w => w.newTab()],
   ['file', 'openFile', '打开文稿…', 'Open File…', 'mod+o', w => w.openFile()],
@@ -247,8 +312,8 @@ export const commands: Row[] = [
     native(insertTable({ rows: 3, cols: 3, withHeaderRow: true }))],
   ['format', 'bold', '粗体', 'Bold', 'mod+b', rich('toggleBold')],
   ['format', 'italic', '斜体', 'Italic', 'mod+i', rich('toggleItalic')],
-  ['format', 'underline', '下划线', 'Underline', 'mod+u', rich('toggleUnderline')],
-  ['format', 'strike', '删除线', 'Strikethrough', 'alt+shift+5|ctrl+shift+`', rich('toggleStrike')],
+  ['format', 'underline', '下划线', 'Underline', 'mod+u', exclusiveMark('underline', 'strike', 'toggleUnderline')],
+  ['format', 'strike', '删除线', 'Strikethrough', 'alt+shift+5|ctrl+shift+`', exclusiveMark('strike', 'underline', 'toggleStrike')],
   ['format', 'highlight', '高亮', 'Highlight', 'mod+shift+h', rich('toggleHighlight')],
   ['format', 'code', '行内代码', 'Inline Code', 'mod+shift+`', rich('toggleCode')],
   ['format', 'math', '行内公式', 'Inline Math', '', math],
@@ -284,6 +349,8 @@ const groups: Record<string, [string, string]> = { file: ['文件', 'File'], edi
   paragraph: ['段落', 'Paragraph'], format: ['格式', 'Format'], table: ['表格', 'Table'], view: ['视图', 'View'] }
 export const menuGroups = () => Object.keys(groups).map(id => ({ id, label: t(...groups[id]) }))
 const editing = ['paragraph', 'format', 'table', 'pastePlain'], divider: MenuItem = { type: 'separator' }
+// Inline marks and links do not apply inside fenced code blocks.
+const inlineFormat = new Set(['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'math', 'link', 'clearFormat'])
 // What works with no document open: what makes or opens one, the folder and the window itself. Focus Mode can be left.
 const free = ['new', 'openFile', 'openFolder', 'open', 'closeFolder', 'reopen', 'settings', 'findInFolder', 'palette',
   'sidebar', 'outline', 'back', 'forward', 'zoomIn', 'zoomOut', 'zoomReset']
@@ -374,13 +441,15 @@ export function run(w: Workspace, id: string) {
   if (w.settings() && id !== 'settings') w.showSettings(null)
   // A command works on the text as it is written, not on the Markdown shown around the caret.
   const shown = w.active().mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
-  if (row[0] !== 'paragraph' || !w.active().editor()?.isActive('table')) w.invoke(() => row[5](w))
+  const editor = w.active().editor()
+  if (inlineFormat.has(id) && editor?.isActive('codeBlock')) return
+  if (row[0] !== 'paragraph' || !editor?.isActive('table')) w.invoke(() => row[5](w))
 }; const blocked = (w: Workspace, id: string) =>
   !!(w.panel() || w.menuState() || w.confirmDialog() || recording() || w.settings() && id !== 'settings')
 export function menu(w: Workspace, group: string): MenuItem[] {
-  const list = commands.filter(row => row[0] === group)
+  const list = commands.filter(row => row[0] === group), inCode = !!w.active().editor()?.isActive('codeBlock')
   const rows: MenuItem[] = list.map(row => {
-    const off = blocked(w, row[1])
+    const off = blocked(w, row[1]) || inCode && inlineFormat.has(row[1])
     return { label: t(row[2], row[3]), when: 'always',
       shortcut: !off && held(w, row) ? keysOf(row)[0] : undefined, checked: row[6]?.(w),
       disabled: off || resting(w, row), onSelect: () => { if (!blocked(w, row[1])) run(w, row[1]) } }
@@ -402,9 +471,10 @@ export function menu(w: Workspace, group: string): MenuItem[] {
 } // The rows of one group as TypeDown draws them, those with keys first and the others after a gap, so the
 // column of keys runs unbroken. What cannot act here is dimmed.
 export function paperMenu(w: Workspace, group: string): Item[] {
-  const editor = w.active().editor(), inTable = !!editor?.isActive('table')
+  const editor = w.active().editor(), inTable = !!editor?.isActive('table'), inCode = !!editor?.isActive('codeBlock')
   // Plain paste and a picture work in the source too, where the picture goes in as its Markdown.
   const off = (row: Row) => resting(w, row) || row[1] !== 'pastePlain' && (editing.includes(row[0]) && !editor && row[1] !== 'image' ||
+    inCode && inlineFormat.has(row[1]) ||
     row[0] === (inTable ? 'paragraph' : 'table') || row[1] === 'closeFolder' && !w.folder() ||
     row[1] === 'back' && !w.canGo(-1) || row[1] === 'forward' && !w.canGo(1) ||
     ['versions', 'compare', 'reload'].includes(row[1]) && !w.active().path())

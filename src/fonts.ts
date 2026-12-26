@@ -39,9 +39,49 @@ export function cleanFont(value: unknown) {
     .filter(name => name && !banned.test(name) && /^(["'][^"']+["']|[^"']+)$/.test(name)).slice(0, 16)
   const list = names.join(', '); return list.length > 320 ? '' : list
 }
-// The list for a face, given what Preferences hold: the cleaned choice, or the default.
+// The list for a face, given what Preferences hold: the cleaned choice, or the default. A custom list without a
+// generic family appends the default fallback stack so missing fonts on another computer never leave text unreadable.
+const genericFamily = /(?:^|,)\s*(?:sans-serif|serif|monospace|system-ui|ui-monospace|cursive|fantasy)\s*$/i
 export function fontFor(kind: FontKind, chosen: { bodyFont?: string; monoFont?: string }) {
-  return kind === 'body' ? cleanFont(chosen.bodyFont) || BODY : cleanFont(chosen.monoFont) || MONO
+  const base = kind === 'body' ? BODY : MONO, raw = cleanFont(kind === 'body' ? chosen.bodyFont : chosen.monoFont)
+  if (!raw) return base
+  return genericFamily.test(raw) ? raw : `${raw}, ${base}`
+}
+const genericNames = new Set(['sans-serif', 'serif', 'monospace', 'cursive', 'fantasy'])
+const quoteFamily = (name: string) => {
+  const bare = name.replace(/^["']|["']$/g, '').trim()
+  if (!bare) return ''
+  return genericNames.has(bare.toLowerCase()) ? bare.toLowerCase() : /\s/.test(bare) ? `"${bare}"` : bare
+}
+// Normalizes a CSS font-family list for Canvas2D (`ctx.font`) and SVG renderers: expands `system-ui` / `ui-monospace`
+// to concrete OS faces, quotes multi-word family names, and inserts the platform's CJK (and on Windows/macOS, emoji)
+// fallback right before the trailing generic family. Linux finds color emoji on its own without widening digits.
+export function canvasFontList(list: string, os: string, mono = false, includeEmoji = true) {
+  const sysSans = os === 'windows' ? ['Segoe UI', 'Microsoft YaHei UI'] : os === 'macos' ?
+    ['Helvetica Neue', 'PingFang SC'] : ['Noto Sans CJK SC', 'Noto Sans SC', 'DejaVu Sans']
+  const sysMono = os === 'windows' ? ['Cascadia Mono', 'Consolas', 'Microsoft YaHei UI'] : os === 'macos' ?
+    ['SF Mono', 'Menlo', 'PingFang SC'] : ['DejaVu Sans Mono', 'Noto Sans CJK SC', 'Noto Sans SC']
+  const cjkTail = os === 'windows' ? ['Microsoft YaHei UI', ...(includeEmoji ? ['Segoe UI Emoji', 'Segoe UI Symbol'] : [])] :
+    os === 'macos' ? ['PingFang SC', ...(includeEmoji ? ['Apple Color Emoji'] : [])] :
+    ['Noto Sans CJK SC', 'Noto Sans SC', 'DejaVu Sans']
+  const out: string[] = [], seen = new Set<string>()
+  let trailing = mono ? 'monospace' : 'sans-serif'
+  const add = (raw: string) => {
+    const q = quoteFamily(raw); if (!q) return
+    const key = q.replace(/^"|"$/g, '').toLowerCase()
+    if (genericNames.has(key)) { trailing = key; return }
+    if (!seen.has(key)) { seen.add(key); out.push(q) }
+  }
+  for (const part of list.split(',')) {
+    const bare = part.trim().replace(/^["']|["']$/g, '').trim(), low = bare.toLowerCase()
+    if (!bare) continue
+    if (low === 'system-ui') { for (const f of sysSans) add(f); continue }
+    if (low === 'ui-monospace') { for (const f of sysMono) add(f); continue }
+    add(bare)
+  }
+  for (const f of cjkTail) add(f)
+  out.push(trailing)
+  return out.join(', ')
 }
 // Which preset a stored value is, or `custom`.
 export const presetOf = (kind: FontKind, value: string) =>

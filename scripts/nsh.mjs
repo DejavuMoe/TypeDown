@@ -617,6 +617,10 @@ switch (task) {
     await suite('tests', { prefix: 'ui-', jobs, part }, '--target', target, '--headless', ...args)
     break
   }
+  // On-demand manual screenshot refresh using the native offscreen host (isolated from user APPDATA/registry).
+  case 'shots':
+    run('test', 'scripts/shots.test.ts', '--target', target, '--headless', ...args)
+    break
   case 'package': {
     if (args.includes('--help')) { run('package', '--help'); break }
     const platform = args[0] ?? target

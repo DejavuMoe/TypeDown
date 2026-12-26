@@ -2,13 +2,13 @@ import { lstat, readdir, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
 import { inflateSync } from 'zlib'
 import { expect, test } from 'nsh/test'
-import { loadPele } from '../src/diagram'
+import { loadPele, renderMermaidSvg } from '../src/diagram'
 import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } from '../src/export'
 import { configure } from '../src/commands'
 import { codeColors, codeInk } from '../src/highlight'; import { noteContent } from '../src/notes'
-import { A4, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
-  releaseAssets, type Assets, type Layer } from '../src/pages'
-import { boxFont, buildPdf, readPng } from '../src/pdf'
+import { A4, Cancelled, LETTER, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
+  printOf, releaseAssets, type Assets, type Layer } from '../src/pages'
+import { boxFont, buildPdf, buildPdfAsync, readPng } from '../src/pdf'
 import { plainToc } from '../src/toc'
 import { createTab } from '../src/workspace'
 import { inFolder } from './kit'
@@ -434,4 +434,76 @@ test('an empty line of the page is one in every format', () => {
   expect([2, 3, 4, 6].map(gap => renderText(nodes(gap)))).toEqual(['甲\n乙', '甲\n\n乙', '甲\n\n乙', '甲\n\n\n乙'])
   expect(renderHtml(nodes(4), 't')).toContain('<p>甲</p><p><br></p><p>乙</p>')
   const line = tall(4) - tall(2); expect([line > 20, tall(3) - tall(2), tall(6) - tall(4)]).toEqual([true, line, line])
+})
+
+test('#99 buildPdfAsync produces RGB/Gray PDFs equivalent to buildPdf, yields to timers, and supports cancellation', async () => {
+  const pictures = [png(4, 7, 6, { filtered: true }), png(2, 2, 2), png(3, 1, 0), png(5, 6, 4, { filtered: true })]
+  const meta = { title: 'TypeDown 异步导出', width: A4.width, height: A4.height, date: new Date(Date.UTC(2026, 11, 20, 8, 5, 9)) }
+  const syncBytes = buildPdf(pictures, meta)
+  const progress: [number, number][] = []
+  const asyncBytes = await buildPdfAsync(pictures, meta, undefined, { onProgress: (done, total) => progress.push([done, total]) })
+  const text = latin(asyncBytes)
+  expect(text.startsWith('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n')).toBe(true)
+  expect(text.endsWith('%%EOF\n')).toBe(true)
+  for (const bad of ['/DeviceN', '/SMask', '/Mask', '/Indexed']) expect(text).not.toContain(bad)
+  expect(progress).toEqual([[1, 4], [2, 4], [3, 4], [4, 4]])
+  // Decoded RGB pixels of page 1 match sync buildPdf byte for byte.
+  const extractImg = (bytes: Uint8Array, size: string) => {
+    const s = latin(bytes), head = s.indexOf(`/Width ${size} `), at = s.indexOf('stream\n', head) + 7
+    const length = Number(/\/Length (\d+) >>\nstream\n/.exec(s.slice(head))?.[1])
+    return inflateSync(bytes.subarray(at, at + length))
+  }
+  expect(unfilter(extractImg(asyncBytes, '4 /Height 7'), 4, 7, 3))
+    .toEqual(unfilter(extractImg(syncBytes, '4 /Height 7'), 4, 7, 3))
+  expect(unfilter(extractImg(asyncBytes, '5 /Height 6'), 5, 6, 1))
+    .toEqual(unfilter(extractImg(syncBytes, '5 /Height 6'), 5, 6, 1))
+  // Event loop stays responsive while packing multi-page RGBA images: timer callbacks fire during the build.
+  const large = Array.from({ length: 6 }, () => png(96, 128, 6))
+  let ticks = 0, running = true
+  const pump = () => { if (!running) return; ticks++; setTimeout(pump, 0) }
+  setTimeout(pump, 0)
+  try {
+    const packed = await buildPdfAsync(large, { title: 'Yield', width: A4.width, height: A4.height })
+    expect(latin(packed).includes('/Count 6 >>')).toBe(true)
+  } finally { running = false }
+  expect(ticks).toBeGreaterThanOrEqual(3)
+  // Cancellation midway rejects cleanly with Cancelled.
+  let count = 0, caught: unknown
+  try {
+    await buildPdfAsync(large, { title: 'Cancel', width: A4.width, height: A4.height }, undefined, {
+      alive: () => ++count <= 2,
+    })
+  } catch (e) { caught = e }
+  expect(caught instanceof Cancelled).toBe(true)
+})
+
+test('#100 export settings support Letter size, header/footer toggle, 3x long-image cap, and editor font following in diagrams', async () => {
+  await loadPele()
+  // Letter page size dimensions (612 x 792 pt) and HTML @page rule.
+  const printLetter = printOf('editorial', 'pdf', { title: 'Doc', words: 40, pageSize: 'letter' })
+  expect([printLetter.sheet.width, printLetter.sheet.height]).toEqual([LETTER.width, LETTER.height])
+  const htmlLetter = renderHtml(snapshotNodes('# Heading\n\nBody'), 'Doc', new Map(), 'editorial', 'letter', false)
+  expect(htmlLetter).toContain('@page { size: letter;')
+  // 3x long image caps logical height so pixel height stays <= 16384.
+  const many = snapshotNodes(Array.from({ length: 900 }, (_, i) => `段落 ${i}`).join('\n\n'))
+  const sheet3x = { ...LONG, height: Math.floor(16384 / 3) }
+  const cut3x = column(layout(many, sheet3x, none()).slabs, sheet3x)
+  expect([cut3x.truncated, cut3x.height * 3 <= 16384]).toEqual([true, true])
+  // Diagrams dynamically follow configured editor body/mono fonts and scale SVG raster width/height at high DPI.
+  try {
+    configure({ bodyFont: 'Lora, serif', monoFont: '"Fira Code", monospace' }, false)
+    const low = renderMermaidSvg('flowchart LR\n  A[Alpha] --> B[Beta]', 'light', 'dpi1-', 1)
+    const hi = renderMermaidSvg('flowchart LR\n  A[Alpha] --> B[Beta]', 'light', 'dpi3-', 3)
+    expect([low.ok, hi.ok]).toEqual([true, true])
+    if (low.ok && hi.ok) {
+      expect(low.svg).toContain('font-family="Lora,')
+      expect(low.svg).not.toContain('&quo')
+      const w1 = Number(/<svg[^>]*\bwidth="([\d.]+)"/.exec(low.svg)?.[1])
+      const w3 = Number(/<svg[^>]*\bwidth="([\d.]+)"/.exec(hi.svg)?.[1])
+      expect(w3).toBeGreaterThan(w1 * 2.5)
+      expect(w3).toBeLessThanOrEqual(4096)
+    }
+  } finally {
+    configure({ bodyFont: '', monoFont: '' }, false)
+  }
 })

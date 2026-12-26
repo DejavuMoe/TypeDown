@@ -9,13 +9,13 @@ import { Application, FileDialog, Menu, moveToTrash, revealPath, type OpenFileOp
   type OpenFolderOptions } from 'nsh/desktop'
 import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, gliding, jumpTo, recount, spaceCjk,
   type DocumentIndex, type Extent, type Rest, type Tally } from './analysis'
-import { configure, friendlyError, loadPreferences, mac, persistPreferences, prefs, t, windows,
-  type Target } from './commands'
+import { PREFERENCES_IMPORT_LIMIT, configure, exportPreferencesJson, friendlyError, loadPreferences, mac,
+  parsePreferencesJson, persistPreferences, prefs, t, windows, type Target } from './commands'
 import { basename, collectMarkdown, createEntry, documentStamp, entryName, entryShown, exists, exportStamp, freeName,
   importImage, inOrder, isConflict, isFolder, isMarkdownFile, isMissing, isOpenable, isTaken, linkExisting, linkOf, listFolder,
   listRecoveries, listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureKinds,
-  readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameMeta, sameStamp, saveFile, stashImage,
-  unfitting, uniqueId, writeRecovery,
+  readBoundedText, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameMeta, sameStamp, saveFile,
+  stashImage, unfitting, uniqueId, writeRecovery,
   type Entry, type Hit, type Stamp, type Version } from './disk'
 import type { Format } from './export'
 import { exportExternal, type ExternalExporter } from './external'
@@ -40,14 +40,16 @@ export type Slash = { query: string; from: number; to: number }
 // With `template` it is the Export sheet: the four templates to choose from, the one named marked, and the answer's
 // value the one chosen.
 export type Ask = { title: string; description?: string; primary: string; discard?: string; input?: string
-  placeholder?: string; stem?: number; template?: TemplateId; act?: (value: string) => unknown }
+  placeholder?: string; stem?: number; template?: TemplateId; exportFormat?: 'pdf' | 'png' | 'html'
+  act?: (value: string) => unknown }
 export type MenuState = { kind: 'main' | 'table' | 'file' | 'outline' | 'open'; at: ViewRef | Point | Bounds
   target?: Target }
 // A note or a folder being named in its row of the tree, before it exists, with the name it is offered.
 export type Naming = { dir: string; directory: boolean; name: string }
 // What is said for a moment at the foot of the page, and the one thing that can still be done about it. What must not
 // be missed stays until it is closed.
-export type Toast = { text: string; warning: boolean; action?: { label: string; run: () => unknown }; stay?: boolean }
+export type Toast = { text: string; warning: boolean; busy?: boolean; action?: { label: string; run: () => unknown }
+  stay?: boolean }
 // A link shown under the pointer, to be copied or opened, when it is not followed at once.
 export type Peek = { href: string; at?: Point }
 // Where the reader was before a jump: the caret, the text in the middle of the page and how long the document was.
@@ -386,7 +388,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     }
   }
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
-  let rootRequest = 0, switchRequest = 0, compareRequest = 0, quitting = false, confirming = false
+  let rootRequest = 0, scanRequest = 0, switchRequest = 0, compareRequest = 0, quitting = false, confirming = false
   let settle: ((choice: Choice, value: string) => void) | undefined, answering = false, used: Tab[] = []
   // Last reading positions of clean in-tree files that were auto-closed on switch, kept bounded in memory and session.
   const savedPlaces = new Map<string, Left>()
@@ -395,7 +397,13 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   function linger(ms: number) { clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.set(undefined), ms) }
   function notify(text: string, warning = false, action?: Toast['action'], ms = action ? 7000 : warning ? 6000 : 2400) {
     toast.set({ text, warning, ...action ? { action } : {} }); linger(ms)
-  } // A file that was not opened leaves nothing else on the screen that tells of it: that message stays until it is
+  }
+  function busy(text: string, cancel?: () => void) {
+    clearTimeout(toastTimer)
+    toast.set({ text, warning: false, busy: true, stay: true,
+      ...cancel ? { action: { label: t('取消', 'Cancel'), run: cancel } } : {} })
+  }
+  function clearBusy() { if (toast()?.busy) { clearTimeout(toastTimer); toast.set(undefined) } } // A file that was not opened leaves nothing else on the screen that tells of it: that message stays until it is
   // closed, or for a moment more once another document is shown. `more` were not opened along with it.
   function fail(error: unknown, more = 0) { log('failed', error); const why = friendlyError(error)
     const path = (error as { unopened?: string } | null)?.unopened; if (!path) return notify(why, true)
@@ -426,7 +434,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   function showMenu(next?: MenuState) { const ref = active().view().ref, by = next?.at
     if (by && 'blur' in by) by.blur()
     if (next) ref?.blur(); else if (menuState() && !panel() && !confirmDialog()) ref?.focus()
-    menuState.set(next)
+    batch(() => { if (next) { renaming.set(false); if (panel() === 'link') panel.set(null) }; menuState.set(next) })
+  }
+  function startRename() {
+    batch(() => { menuState.set(undefined); if (panel()) panel.set(null); linkPeek.set(undefined); renaming.set(true) })
   } // Whether a menu, a card, a panel, Preferences, a picture shown whole or a field (the find bar's, a name being
   // typed in the tree or the title bar) has the keyboard. The document leaves it there.
   const held = () => !!(menuState() || confirmDialog() || panel() || settings() || finder.typing || naming() ||
@@ -605,7 +616,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   function follow() { const path = active().path(), root = folder(); if (!inTree(path)) return
     for (let at = parentPath(path); at !== root; at = parentPath(at)) if (!expanded().includes(at)) return
     revealed.set(path) }
-  function closeFolder() { rootRequest++; made.clear(); savedPlaces.clear(); untracked(folders).clear()
+  function closeFolder() { rootRequest++; scanRequest++; made.clear(); savedPlaces.clear(); untracked(folders).clear()
     batch(() => { folder.set(''); folders.set(new Map()); expanded.set([]); chosen.set(null); naming.set(undefined)
       namingProblem.set('') }); remember()
   } // Leaving the folder takes its documents along: those as they are on disk close without a word, and one with
@@ -619,24 +630,24 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   // `also` runs with the change of the rows, or once they are known to be as they were.
   async function browse(dir = folder(), root = false, also = () => {}) { if (!dir) return
     log(root ? 'folder' : 'list', named(dir))
-    const request = root ? ++rootRequest : rootRequest, list = await listFolder(dir, 1000, prefs().showHidden,
-      prefs().showAllFiles, madeFolders)
+    const request = root ? ++rootRequest : rootRequest, scan = root ? ++scanRequest : scanRequest
+    const list = await listFolder(dir, 1000, prefs().showHidden, prefs().showAllFiles, madeFolders)
       .catch(e => { if (isMissing(e)) forget(dir); if (isMissing(e) && dir === folder()) closeFolder(); throw e })
-    if (request !== rootRequest) return
+    if (request !== rootRequest || scan !== scanRequest) return
     // Listed again and found as it was, a folder keeps its rows.
-    const known = folders().get(dir); if (!root && known && sameList(known, list)) { batch(also); return ahead(known, request) }
+    const known = folders().get(dir); if (!root && known && sameList(known, list)) { batch(also); return ahead(known, request, scan) }
     batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list)); also()
       if (root) { naming.set(undefined); expanded.set([]) }
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
-    remember(); ahead(list, request).catch(() => {}) }
+    remember(); ahead(list, request, scan).catch(() => {}) }
   // The folders just listed are read one level on, so a folder shows its rows the moment it is opened and no
   // empty row stands there first: at most 24 of them, one after another, and none that is already known.
-  async function ahead(list: Entry[], request: number) { const found = new Map<string, Entry[]>()
+  async function ahead(list: Entry[], request: number, scan = scanRequest) { const found = new Map<string, Entry[]>()
     for (const e of list.filter(e => e.directory && !folders().has(e.path)).slice(0, 24)) {
-      if (request !== rootRequest) return
+      if (request !== rootRequest || scan !== scanRequest) return
       try { found.set(e.path, await listFolder(e.path, 1000, prefs().showHidden, prefs().showAllFiles, madeFolders))
       } catch { /* Gone or closed to us: it is read when it is opened. */ } }
-    if (request === rootRequest && found.size) folders.set(new Map([...found, ...folders()])) }
+    if (request === rootRequest && scan === scanRequest && found.size) folders.set(new Map([...found, ...folders()])) }
   // The folders that stood open are listed and opened again, a few at a time. One that is gone since, or whose disk is
   // away, stays shut and says nothing, and what the user opened or shut meanwhile is kept.
   async function unfold(list: string[]) { const root = folder(), inside = list.filter(p => p !== root && under(p, root))
@@ -648,23 +659,67 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         expanded.update(all => [...new Set([...all, ...some.filter(dir => found.has(dir))])]) }) }
     remember()
   } function expand(list: string[]) { expanded.set(list); remember() }
-  // The tree lists again what it shows, once Preferences changed which folders it keeps out.
-  function rescan() { for (const dir of folders().keys()) invoke(() => browse(dir)) }
-  // Text files other than Markdown, and folders without Markdown, join the tree or leave it.
+  // Re-lists only the root and currently expanded directories with bounded concurrency, commits once in a single
+  // batch (pruning stale prefetched entries), and cancels any superseded rescan or ahead() sweep.
+  function rescan() {
+    const root = folder(); if (!root) return
+    const request = rootRequest, scan = ++scanRequest
+    const showHidden = prefs().showHidden, showAll = prefs().showAllFiles
+    const visible = new Set<string>([root])
+    for (const dir of expanded()) {
+      if (!under(dir, root)) continue
+      for (let at = dir; at !== root && under(at, root); at = parentPath(at)) visible.add(at)
+    }
+    const targets = [...visible]
+    invoke(async () => {
+      const next = new Map<string, Entry[]>()
+      let cursor = 0
+      const workers = Math.min(6, targets.length)
+      await Promise.all(Array.from({ length: workers }, async () => {
+        while (cursor < targets.length) {
+          if (request !== rootRequest || scan !== scanRequest || folder() !== root) return
+          const dir = targets[cursor++]
+          try {
+            const list = await listFolder(dir, 1000, showHidden, showAll, madeFolders)
+            if (request !== rootRequest || scan !== scanRequest || folder() !== root) return
+            const known = folders().get(dir)
+            next.set(dir, known && sameList(known, list) ? known : list)
+          } catch { /* Gone or inaccessible. */ }
+        }
+      }))
+      if (request !== rootRequest || scan !== scanRequest || folder() !== root) return
+      const kept = expanded().filter(dir => {
+        const parent = next.get(parentPath(dir))
+        return !!parent?.some(e => e.directory && e.path === dir)
+      })
+      batch(() => {
+        folders.set(next)
+        if (kept.length !== expanded().length) expanded.set(kept)
+      })
+      const rootEntries = next.get(root)
+      if (rootEntries) ahead(rootEntries, request, scan).catch(() => {})
+    })
+  }
+  // Non-Markdown files and folders without Markdown join the tree or leave it.
   function toggleAllFiles() { configure({ showAllFiles: !prefs().showAllFiles }); rescan() }
   // A folder opened before leaves the list, or every one but the folder open now does. No folder is touched.
   function clearRecentFolders() { recentFolders.set(folder() ? [folder()] : []); remember() }
   function showPanel(next: Panel) {
-    const tab = active(), path = tab.path(), page = tab.editor(); if (next === 'link' && !page) return
-    // A caret at the very end of a link, where its shown address was, is taken as in the link.
-    if (next === 'link' && page) { const { head, anchor } = page.selection
+    const tab = active(), path = tab.path(), page = tab.editor()
+    if (next === 'link' && (!page || page.isActive('codeBlock'))) return
+    // Collapse revealed inline syntax first so the link mark and caret range reflect settled Markdown (never stale
+    // delimiters), and a caret right after a link is treated as inside it.
+    if (next === 'link' && page) {
+      const shown = tab.mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
+      const { head, anchor } = page.selection
       if (head != null && head === anchor && head > 1 && !page.isActive('link') && page.getMarkRange(head - 1, 'link'))
-        page.run(setTextSelection(head - 1)) }
+        page.run(setTextSelection(head - 1))
+    }
     // With no folder open there is nowhere to look: one is chosen first, and the search comes up in it.
     if (next === 'search' && !folder()) return invoke(async () => {
       if (await openFolder(t('选择要查找的文件夹', 'Choose a Folder to Search'))) showPanel('search') })
     finder.close(false); compareRequest++; if (next !== 'compare') comparison.set(undefined)
-    batch(() => { menuState.set(undefined); panel.set(next); if (next) settings.set(null) })
+    batch(() => { menuState.set(undefined); if (next) renaming.set(false); panel.set(next); if (next) settings.set(null) })
     if (next === 'open') invoke(() => browse())
     if (next === 'versions') invoke(async () => {
       versions.set([]); const list = path ? await listVersions(path) : []
@@ -822,18 +877,47 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const { choice, value } = await ask({ title: t(`导出为 ${zh}`, `Export as ${en}`),
       description: t('选一种版式。PDF、长图和 HTML 共用这四种模板，下次导出会从这里选的开始。',
         'Choose a look. PDF, long image and HTML share these four templates, and the next export starts from ' +
-        'the one chosen here.'), primary: t('选择文件…', 'Choose File…'), template: current })
+        'the one chosen here.'), primary: t('选择文件…', 'Choose File…'), template: current, exportFormat: format })
     if (choice !== 'primary') return undefined; const picked = isTemplate(value) ? value : current
     if (picked !== current) configure({ exportTemplate: picked }); return picked
   } async function exportFile(format: Format) { const dark = colorScheme() === 'dark'
     const { exportDocument } = await import('./export')
-    const done = await exportDocument(active(), format, { overwrite, embed, busy: text => notify(text), dark,
+    const done = await exportDocument(active(), format, { overwrite, embed, busy, clearBusy, dark,
       near: near(active()), template: pickTemplate })
     if (done) notify(done.text, done.warn)
   } async function exportWith(exporter: ExternalExporter) {
-    const done = await exportExternal(active(), exporter, { overwrite, busy: text => notify(text),
-      near: near(active()), folder: folder(), t })
-    if (done) notify(done.text, done.warn)
+    try {
+      const done = await exportExternal(active(), exporter, { overwrite, busy: text => busy(text),
+        near: near(active()), folder: folder(), t })
+      clearBusy()
+      if (done) notify(done.text, done.warn)
+    } catch (e) { clearBusy(); throw e }
+  }
+  async function exportPreferences() {
+    const path = await pick(() => pickSave('typedown-preferences.json', undefined, ['json']))
+    if (!path) return
+    const expected = await exportStamp(path)
+    if (expected && !await overwrite(path)) return
+    await saveFile(path, exportPreferencesJson(), expected)
+    notify(t('已导出偏好设置 ', 'Exported preferences to ') + basename(path))
+  }
+  async function importPreferences() {
+    const files = await pick(() => system.pickFiles({ title: t('导入偏好设置', 'Import Preferences'),
+      filters: [{ name: 'JSON', extensions: ['json'] }] }))
+    const file = files?.[0]; if (!file) return
+    const raw = await readBoundedText(file, PREFERENCES_IMPORT_LIMIT)
+    const next = parsePreferencesJson(raw)
+    const ok = await confirm(
+      t('导入偏好设置？', 'Import preferences?'),
+      t(`将使用「${basename(file)}」替换当前的偏好设置（外观、字体、快捷键、导出与更新策略），运行日志与打开中的文稿不受影响。`,
+        `Replace your current preferences with “${basename(file)}” (appearance, fonts, shortcuts, export and updates)? Logs and open tabs are kept.`),
+      t('导入', 'Import'))
+    if (!ok) return
+    const prevHidden = prefs().showHidden, prevAll = prefs().showAllFiles
+    configure(next, false)
+    await persistPreferences()
+    if (folder() && (prefs().showHidden !== prevHidden || prefs().showAllFiles !== prevAll)) rescan()
+    notify(t('已导入偏好设置', 'Preferences imported'))
   } async function close(tab = active()) { if (tab.closed || tab.composing || confirming || quitting) return
     confirming = true
     try { await tab.saveTask
@@ -898,8 +982,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       start + 1 + current.offset)])) }; const zoomIn = () => configure({ fontSize: prefs().fontSize + 1 })
   const zoomOut = () => configure({ fontSize: prefs().fontSize - 1 })
   const zoomReset = () => configure({ fontSize: 17 }); function link(href: string) {
-    const editor = active().editor(), url = href.trim(), at = editor?.selection, bare = at?.head === at?.anchor
-    if (!editor || editor.composing) return
+    const tab = active(), shown = tab.mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
+    const editor = tab.editor(), url = href.trim(), at = editor?.selection, bare = at?.head === at?.anchor
+    if (!editor || editor.composing || editor.isActive('codeBlock')) return
     if (/[\u0000-\u001F]/.test(url) || /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^(https?:|mailto:)/i.test(url))
       throw Error(t('请输入网页、邮件或本地相对地址', 'Enter a web, email or relative address'))
     const mark = url ? setLink({ href: url }) : unsetLink(), marks = [{ type: 'link', attrs: { href: url } }]
@@ -1184,7 +1269,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, vacant, focus, reading, inSource, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
     tree, treeRows, rowsWith, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
-    problem, menuState, versions, comparison, ready, finder, placing, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
+    problem, menuState, versions, comparison, ready, finder, placing, naming, namingProblem, renaming, linkPeek,
+    notify, busy, clearBusy, fail, invoke, start, startRename, exportPreferences, importPreferences,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,
     back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,

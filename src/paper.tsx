@@ -1,6 +1,6 @@
 import { Image, Overlay, Scroll, Text, View, computed, effect, keymap, signal, windowSize, type ViewRef } from 'nsh'
 import { Dialog, Input, Tab, Tabs } from 'nsh/base'
-import { fileMenu, menuGroups, mono, openMenu, paperMenu, t, tableMenu, type Item } from './commands'
+import { fileMenu, menuGroups, mono, openMenu, paperMenu, prefs, t, tableMenu, type Item } from './commands'
 import { Grow, through } from './grow'; import { icons } from './icons'
 import { Action, card, glide, outlineMenu, tip } from './panels'
 import { TemplatePicker, chooseTemplate } from './templates'
@@ -36,6 +36,20 @@ export function Confirm() {
           {isTemplate(value()) ?
             t(templates[value() as TemplateId].aboutZh, templates[value() as TemplateId].aboutEn) : ''}
         </Text>
+        <View class="flex-row items-center justify-between gap-2 border-t border-border/60 px-1 pt-2">
+          <Text testID="export-summary" class="text-xs text-muted-foreground">{(() => {
+            const p = prefs(), page = p.exportPageSize === 'letter' ? 'Letter' : 'A4'
+            const font = t('跟随编辑器字体', 'Follows editor fonts')
+            if (asked.exportFormat === 'png') return `${p.exportLongScale}× · ${font}`
+            if (asked.exportFormat === 'html') return `${page} · ${font}`
+            return `${page} · ${p.exportDpi} DPI · ${font}`
+          })()}</Text>
+          <View testID="export-open-settings" role="button" accessibilityLabel={t('导出设置', 'Export Settings')}
+            onPress={() => { answer('cancel'); w.showSettings('export') }}
+            class={`cursor-pointer rounded-md px-2 py-0.5 ${glide} hover:bg-accent`}>
+            <Text class="text-xs font-medium text-primary">{t('导出设置…', 'Export Settings…')}</Text>
+          </View>
+        </View>
       </View>
     </If>
     <If when={named}>

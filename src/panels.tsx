@@ -5,7 +5,8 @@ import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'
 import { createCarry, homeOf } from './carry'; import { chrome, framed } from './chrome'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
-import { isMarkdownFile, listFolders, nameOf, parentPath, searchFolder, type Hits, type Place } from './disk'
+import { isMarkdownFile, isOpenable, isTextFile, listFolders, nameOf, parentPath, searchFolder, type Hits,
+  type Place } from './disk'
 import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, quick, steady } from './motion'
 import { measure } from './pages'; import { createSlides, type Slide } from './slide'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
@@ -316,7 +317,9 @@ function Documents(p: { below: () => ViewRef | undefined }) {
   </If>
 }
 const RowIcon = (p: { path: string; folder: boolean }) => <Image class={`size-4 ${p.folder ? 'tint-folder' :
-  'tint-muted-foreground'}`} src={p.folder ? icons.folder : isMarkdownFile(p.path) ? icons.fileText : icons.code} />
+  isOpenable(p.path) ? 'tint-muted-foreground' : 'tint-muted-foreground opacity-60'}`}
+  src={p.folder ? icons.folder : isMarkdownFile(p.path) ? icons.fileText : isTextFile(p.path) ? icons.code :
+    icons.fileText} />
 // The name of a new note or folder, typed in its row. What is typed outlives the row being drawn again.
 let named: Naming | undefined; const typed = signal('')
 function NameRow(p: { depth: number; width: number; style?: object }) { const at = w.naming()!, fresh = named !== at
@@ -382,7 +385,10 @@ function Files() {
   const where = computed(() => new Map(w.treeRows().map((id, i) => [id, i])))
   const opened = computed(() => new Set(w.expanded()))
   const slides = createSlides<Gone>(where, dir => opened().has(dir), under, 30)
-  let head: ViewRef | undefined; const height = signal(0), wide = () => Math.max(0, span() - 16)
+  let head: ViewRef | undefined, folding = false; const height = signal(0), wide = () => Math.max(0, span() - 16)
+  // Clear any in-flight fold slide if the folder cache is replaced externally (e.g. showAllFiles / showHidden rescan),
+  // preventing `tree-fill` or rows from stalling mid-offset.
+  effect(() => { w.folders(); if (!folding) slides.clear() })
   function fold(next: string[]) { const was = w.expanded(), [dir, ...more] = [...was.filter(id => !next.includes(id)),
       ...next.filter(id => !was.includes(id))], opens = !was.includes(dir); if (!dir || more.length) return w.expand(next)
     const fit = () => Math.ceil(height() / 30)
@@ -390,8 +396,9 @@ function Files() {
       const rest = w.expanded().filter(id => id !== dir), now = opens ? [...rest, dir] : rest
       const old = w.treeRows(), to = w.rowsWith(now), left = to.length * 30 + 8 - height()
       const rows = Math.abs(to.length - old.length), gone = !opens ? Math.min(rows, fit()) : rows > fit() ? fit() : 0
-      slides.run(() => w.expand(now), { dir, opens, rows, gone: after(old.indexOf(dir), gone),
-        back: opens ? 0 : Math.max(0, from - Math.max(0, left)) }, fit()) }
+      folding = true
+      try { slides.run(() => w.expand(now), { dir, opens, rows, gone: after(old.indexOf(dir), gone),
+        back: opens ? 0 : Math.max(0, from - Math.max(0, left)) }, fit()) } finally { folding = false } }
     if (opens || w.treeRows().length * 30 + 8 <= height() || !head || !tree) return go()
     w.invoke(async () => { const [a, b] = await Promise.all([tree!.node.measure(), head!.measure()])
       go(a && b ? a.pagePosition.y - b.pagePosition.y : 0) })
@@ -456,7 +463,9 @@ function Files() {
               {prefs().showAllFiles ? t('这个文件夹是空的。', 'This folder is empty.') :
                 t('这个文件夹里没有 Markdown 文件。', 'No Markdown files in this folder.')}</Text>}
             onExpand={({ id }) => w.invoke(() => w.browse(id))} onAction={({ id }) => {
-              if (!id.includes('\0') && entryOf(id)?.directory === false) w.invoke(() => w.open(id)) }}
+              if (!id.includes('\0') && entryOf(id)?.directory === false) w.invoke(() =>
+                isOpenable(id) ? w.open(id) : w.revealInFolder(id).then(() =>
+                  w.notify(t('已在文件管理器中显示', 'Shown in the file manager')))) }}
             renderItem={e => { if (e.id.endsWith('\0naming')) return <NameRow depth={e.depth}
                 width={wide()} style={slides.style(e.id)} />
               const target = { path: e.id, directory: e.folder }, dir = homeOf(e.id, e.folder), { from, into } = carry
@@ -468,8 +477,10 @@ function Files() {
               // The dot of an open note, or of the notes open in a folder while it is shut.
               const level = computed(() => e.folder && w.expanded().includes(e.id) ? 0 : w.standings().get(e.id) ?? 0)
               const shut = () => { const doc = w.tabs().find(tab => tab.path() === e.id); return doc && w.close(doc) }
+              const openable = e.folder || isOpenable(e.id)
               const pick = e.folder || e.disabled ? undefined : () => { w.chosen.set(e.id)
-                w.invoke(() => w.open(e.id)) }
+                w.invoke(() => openable ? w.open(e.id) : w.revealInFolder(e.id).then(() =>
+                  w.notify(t('已在文件管理器中显示', 'Shown in the file manager')))) }
               return <View testID={'file-' + e.label} accessibilityState={{ selected: live() }} focusable={false}
                 accessibilityDescription={told(level(), e.folder)}
                 class={`relative h-7 flex-row items-center gap-1.5 rounded-lg ${taking() ?
@@ -496,7 +507,7 @@ function Files() {
                 </View>
                 <RowIcon path={e.id} folder={e.folder} />
                 <Text class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
-                  'text-sidebar-foreground'}`}>{e.label}</Text>
+                  openable ? 'text-sidebar-foreground' : 'text-muted-foreground'}`}>{e.label}</Text>
                 <If when={!e.disabled}>
                   <View class={`flex-row opacity-0 transition duration-[130ms] motion-reduce:transition-none
                     ${from() ? '' : 'group-hover:opacity-100'}`}>
@@ -585,12 +596,36 @@ const web = (url: string) => /^(?:https?|mailto):/i.test(url.trim())
 const copyLink = (url: string) => w.invoke(async () => {
   await w.copy(url.trim()); w.notify(t('已复制链接地址', 'Link address copied')) })
 export function LinkCard() {
-  const url = signal((w.active().editor()!.getAttributes('link') as { href?: string }).href ?? '')
-  const apply = () => w.invoke(() => w.link(url()))
-  return <Hang id="link-card" leaving={() => w.panel() !== 'link'} class={float + ' w-[440px] flex-row items-center gap-1'}>
+  const editor = w.active().editor()!
+  const initial = (editor.getAttributes('link') as { href?: string }).href ?? ''
+  const hadLink = !!initial || editor.isActive('link')
+  const url = signal(initial), close = () => w.showPanel(null)
+  const apply = () => { if (!hadLink && !url().trim()) return; w.invoke(() => w.link(url())) }
+  const remove = () => w.invoke(() => w.link(''))
+  // Arm outside-click dismissal after the opening pointer event settles so clicking the link icon in SelectionBar
+  // never causes the same mouse-up to dismiss the freshly mounted Overlay immediately.
+  let armed = false
+  const armTimer = setTimeout(() => { armed = true }, 0)
+  cleanup(() => clearTimeout(armTimer))
+  // Anchor directly to the active selection / caret box in window coordinates, flipping top/bottom automatically
+  // so the link card appears right beside the edited text instead of jumping to the top-right corner.
+  const anchor = (() => {
+    try {
+      const { anchor: a = 0, head: h = 0 } = editor.selection
+      const from = Math.min(a ?? 0, h ?? 0), to = Math.max(a ?? 0, h ?? 0)
+      const start = editor.pageCoordsAtPos(from) as { x: number; y: number; height?: number } | null
+      if (!start) return null
+      const end = to > from ? editor.pageCoordsAtPos(to) as { x: number; y: number; height?: number } | null : null
+      const x = end && Math.abs(end.y - start.y) < 4 ? Math.min(start.x, end.x) : start.x
+      const width = end && Math.abs(end.y - start.y) < 4 ? Math.max(1, Math.abs(end.x - start.x)) : 1
+      return { origin: { x, y: start.y }, size: { width, height: Math.max(18, start.height ?? 20) } }
+    } catch { return null }
+  })()
+  const content = <Rise id="link-card" class={card + ' w-[440px] max-w-[94%] flex-row items-center gap-1 p-1.5'}>
     <Image src={icons.link} class="mx-1 size-4 tint-muted-foreground" />
-    <Input testID="url" class={field} autoFocus autoCorrect={false} autoCapitalize="none" placeholder="https://"
-      value={url()} onChange={e => url.set(e.value)} onSubmit={apply} />
+    <Input testID="url" class={field} autoFocus selectTextOnFocus autoCorrect={false} autoCapitalize="none"
+      placeholder="https://" value={url()} onChange={e => url.set(e.value)} onSubmit={apply}
+      ref={ref => { if (initial) ref.setSelection(0, initial.length) }} />
     <If when={url().trim()}>
       <Tool icon="copy" id="link-copy" label={t('复制链接地址', 'Copy Link Address')} onPress={() => copyLink(url())} />
     </If>
@@ -598,9 +633,16 @@ export function LinkCard() {
       <Tool icon="externalLink" id="link-open" label={t('在浏览器中打开', 'Open in Browser')}
         onPress={() => w.invoke(() => w.openLink(url()))} />
     </If>
-    <Action id="link-apply" primary label={url() ? t('应用', 'Apply') : t('移除链接', 'Remove')} onPress={apply} />
-    <Tool icon="x" label={t('关闭', 'Close')} onPress={() => w.showPanel(null)} />
-  </Hang>
+    <If when={hadLink && url().trim()}>
+      <Tool icon="trash" id="link-remove" label={t('移除链接', 'Remove Link')} onPress={remove} />
+    </If>
+    <Action id="link-apply" primary disabled={!hadLink && !url().trim()}
+      label={hadLink && !url().trim() ? t('移除链接', 'Remove') : t('应用', 'Apply')} onPress={apply} />
+    <Tool icon="x" id="link-close" label={t('关闭', 'Close')} onPress={close} />
+  </Rise>
+  if (!anchor) return <View class="absolute inset-x-0 top-2 items-center" style={{ pointerEvents: 'box-none' }}>{content}</View>
+  return <Overlay anchor={anchor} placement="bottom" align="start" offset={8} margin={12}
+    onCancel={close} onPressOutside={() => { if (armed) close() }}>{content}</Overlay>
 } // A link followed with ⌘ or Ctrl that is not opened at once: its address, to copy, and the browser when
 // Preferences allow it. Escape or a press beside it puts it away.
 export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPeek.set(undefined)

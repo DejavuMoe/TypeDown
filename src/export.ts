@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer'; import type { RichNodeJSON as Node } from 'nsh/base'
-import { bodyFont, headingFont, monoFont, t } from './commands'; import { cssFamily } from './fonts'
+import { bodyFont, headingFont, monoFont, prefs, t, type ExportDpi, type ExportLongScale,
+  type ExportPageSize } from './commands'; import { cssFamily } from './fonts'
 import { DIAGRAMS_PER_DOCUMENT, renderMermaidSvg } from './diagram'
 import { basename, exportStamp, pickSave, saveFile } from './disk'
 import { count } from './analysis'
@@ -8,9 +9,9 @@ import { htmlNodes, parseHtml } from './html'
 import { HTML } from './syntax'; import { createDocument } from './markdown'; import { renderMathSvg } from './math'
 import { breaksLines } from './breaks'; import { noteContent } from './notes'
 import { depths, hasToc, titlesOf } from './toc'
-import { buildPdf } from './pdf'
+import { buildPdfAsync } from './pdf'
 import { Cancelled, colophonOf, drawLong, drawPages, localPictures, prepareAssets, printOf, releaseAssets, skinOf,
-  type Assets } from './pages'; import type { Look, TemplateId } from './themes'
+  yieldTurn, type Assets } from './pages'; import type { Look, TemplateId } from './themes'
 import type { Tab } from './workspace'
 // Exports are made from a snapshot of the document, in a copy of their own: what is edited meanwhile stays out,
 // and the open document keeps its caret, its selection and its history. Nothing is fetched while exporting:
@@ -19,8 +20,9 @@ export type Format = 'pdf' | 'png' | 'html' | 'txt'
 // `template` asks which of the four templates a PDF, long picture or page is made in; no answer ends the export, and
 // without it the Editorial template is used.
 export type Asking = { overwrite: (path: string) => Promise<boolean>; near?: string
-  embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string) => void; dark?: boolean
-  template?: (format: 'pdf' | 'png' | 'html') => Promise<TemplateId | undefined> }
+  embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string, cancel?: () => void) => void
+  clearBusy?: () => void; dark?: boolean; dpi?: ExportDpi; pageSize?: ExportPageSize; longScale?: ExportLongScale
+  headerFooter?: boolean; template?: (format: 'pdf' | 'png' | 'html') => Promise<TemplateId | undefined> }
 // A string for CSS that is safe inside a style element: the characters that could close it or start an entity are
 // written as escapes.
 const cssString = (value: string) => '"' + value.replace(/[\\"]/g, c => '\\' + c).replace(/[\r\n\f]/g, ' ')
@@ -28,7 +30,7 @@ const cssString = (value: string) => '"' + value.replace(/[\\"]/g, c => '\\' + c
 // The style of a page for one template. Every color is written out: nothing here is a variable, so the page reads the
 // same in any program that opens it. Editorial and Tech Spec print with a running header and `page / pages` in the
 // margin, in the browsers that draw page margin boxes.
-function stylesheet(id: TemplateId, title: string) {
+function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a4', headerFooter = true) {
   // The faces Preferences chose; headings are in the heading face, which is the body's unless chosen otherwise.
   const sansCss = cssFamily(bodyFont()), serifCss = cssFamily(headingFont()), monoCss = cssFamily(monoFont())
   const k = skinOf(id, 'png'), social = id === 'social', tech = id === 'tech', minimal = id === 'minimal'
@@ -51,7 +53,7 @@ function stylesheet(id: TemplateId, title: string) {
     `padding-top:1em;border-top:1px solid ${k.border};text-align:center;color:${k.muted};font-size:.8em}` : ''
   const ground = social ? 'background:radial-gradient(rgba(110,84,40,.10) 1px,transparent 1.2px) 0 0/9px 9px,' +
     'radial-gradient(rgba(110,84,40,.07) 1px,transparent 1.2px) 4px 5px/13px 13px,#E6DCC6;' : `background:${k.paper};`
-  const margins = id === 'editorial' || tech ? `@page{@top-center{content:${cssString(title)};` +
+  const margins = headerFooter && (id === 'editorial' || tech) ? `@page{@top-center{content:${cssString(title)};` +
     `font:11px ${serifCss};color:${k.muted}}@bottom-center{content:counter(page) " / " ` +
     `counter(pages);font:11px ${sansCss};color:${k.muted}}}` +
     (id === 'editorial' ? '@page:first{@top-center{content:none}}' : '') : ''
@@ -82,7 +84,7 @@ function stylesheet(id: TemplateId, title: string) {
     `${minimal ? 'economy' : 'exact'}}body{max-width:none;padding:0;background:${social ? '#E6DCC6' : '#fff'}}` +
     `${social ? 'body{padding:1em}main{box-shadow:none}' : ''}a{color:inherit}h1,h2,h3{break-after:avoid}` +
     'tr,img,figure,pre{break-inside:avoid} }'
-  return `@page { size: A4; margin: 18mm } ${margins}${base}${print}`
+  return `@page { size: ${pageSize === 'letter' ? 'letter' : 'A4'}; margin: 18mm } ${margins}${base}${print}`
 }
 const csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 const escape = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -185,13 +187,13 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
 // The document as a page that opens anywhere offline: nothing in it loads, runs or sends. The template is marked on the
 // page (\`data-template\`), and sets its paper, rules, tables and code; a social card carries its colophon below.
 export function renderHtml(nodes: Node[], title: string, images: Assets['images'] = new Map(),
-  template: TemplateId = 'editorial') {
+  template: TemplateId = 'editorial', pageSize: ExportPageSize = 'a4', headerFooter = true) {
   const k = skinOf(template, 'png'), mark = escape(template)
   const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">` +
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="generator" content="TypeDown">' +
     `<meta name="typedown-template" content="${mark}">` +
     `<title>${title.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)}</title>` +
-    `<style>${stylesheet(template, title)}</style>`
+    `<style>${stylesheet(template, title, pageSize, headerFooter)}</style>`
   const body = html(nodes, { images, diagrams: 0, look: k.look, ink: k.ink, muted: k.muted })
   const colophon = template === 'social' ?
     `<footer class="colophon">${escape(colophonOf(title, wordsOf(nodes)))}</footer>` : ''
@@ -242,7 +244,9 @@ const labels: Record<Format, [string, string]> = { pdf: ['PDF', 'PDF'], png: ['�
 // Exports the document the tab shows. A closed tab, an answer of no, or a path that changes its kind ends it
 // quietly. The message says what was exported and what was left out.
 export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
-  if (tab.closed || tab.composing) return; const alive = () => !tab.closed
+  if (tab.closed || tab.composing) return
+  let cancelled = false
+  const alive = () => !tab.closed && !cancelled, stop = () => { cancelled = true }
   const source = tab.snapshot(), base = tab.path(), title = tab.title().replace(/\.[^.]+$/, '')
   // The template comes first, so a person who changes their mind about it has not yet chosen a file.
   const template = format === 'txt' ? undefined : asking.template ? await asking.template(format) : 'editorial'
@@ -252,28 +256,55 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
   const expected = await exportStamp(path); if (expected && !await asking.overwrite(path) || !alive()) return
   const nodes = snapshotNodes(source, base), count = format === 'txt' ? 0 : localPictures(nodes).size
   const embed = count && asking.embed ? await asking.embed(count) : false; if (embed == null || !alive()) return
+  const p = prefs(), dpi = asking.dpi ?? p.exportDpi, pageSize = asking.pageSize ?? p.exportPageSize
+  const longScale = asking.longScale ?? p.exportLongScale, headerFooter = asking.headerFooter ?? p.exportHeaderFooter
+  const pdfScale = dpi / 72, svgScale = format === 'pdf' ? Math.ceil(pdfScale) : format === 'png' ? longScale : 1
   const notes: string[] = []; let warn = false, data: Uint8Array
   if (format === 'txt') data = new TextEncoder().encode(renderText(nodes))
-  else { asking.busy?.(t(`正在导出${labels[format][0]}…`, `Exporting ${labels[format][1]}…`))
+  else {
+    asking.busy?.(t(`正在导出 ${labels[format][0]}…`, `Exporting ${labels[format][1]}…`), stop)
+    await yieldTurn()
+    if (!alive()) { asking.clearBusy?.(); return }
     // Only the Editorial template follows the editor onto the night page; the others are always on their own paper.
     const dark = format === 'png' && template === 'editorial' && !!asking.dark
     const kind = format === 'pdf' ? 'pdf' as const : 'png' as const, words = template === 'social' ? wordsOf(nodes) : 0
-    const print = format === 'html' ? undefined : printOf(template!, kind, { title, words, dim: dark })
+    const print = format === 'html' ? undefined : printOf(template!, kind, { title, words, dim: dark, pageSize })
     const look = print?.skin.look ?? skinOf(template!, 'png').look
-    const assets = await prepareAssets(nodes, embed, format !== 'html', look)
-    try { if (format === 'html') data = new TextEncoder().encode(renderHtml(nodes, title, assets.images, template))
-      else if (format === 'png') {
-        const drawn = await drawLong(nodes, assets, print!.sheet, dark, print); data = drawn.bytes
+    let assets: Assets | undefined
+    try {
+      assets = await prepareAssets(nodes, embed, format !== 'html', look, svgScale, alive)
+      if (!alive()) throw new Cancelled()
+      if (format === 'html') {
+        data = new TextEncoder().encode(renderHtml(nodes, title, assets.images, template, pageSize, headerFooter))
+      } else if (format === 'png') {
+        const drawn = await drawLong(nodes, assets, print!.sheet, dark, print, longScale); data = drawn.bytes
         if (drawn.truncated) { warn = true; notes.push(t('内容过长，长图已截断', 'too long: the picture is cut')) }
         if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`))
-      } else { const drawn = await drawPages(nodes, assets, alive, print!.sheet, undefined, print)
-        data = buildPdf(drawn.pictures, { title, width: print!.sheet.width, height: print!.sheet.height }, drawn.layers)
+      } else {
+        const drawn = await drawPages(nodes, assets, alive, print!.sheet, undefined, print, {
+          scale: pdfScale, headerFooter,
+          onProgress: (done, total) => asking.busy?.(
+            t(`正在渲染 PDF（${done} / ${total} 页）…`, `Rendering PDF (${done} / ${total})…`), stop),
+        })
+        data = await buildPdfAsync(drawn.pictures, { title, width: print!.sheet.width, height: print!.sheet.height },
+          drawn.layers, {
+            alive,
+            onProgress: (done, total) => asking.busy?.(
+              t(`正在组装 PDF（${done} / ${total} 页）…`, `Building PDF (${done} / ${total})…`), stop),
+          })
         notes.unshift(t(`${drawn.pages} 页`, `${drawn.pages} ${drawn.pages === 1 ? 'page' : 'pages'}`))
         if (drawn.truncated) { warn = true; notes.push(t(`仅导出前 ${drawn.pages} 页`, `first ${drawn.pages} pages only`)) }
-        if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`)) }
+        if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`))
+      }
       if (assets.skipped) notes.push(t(`${assets.skipped} 张图片未能嵌入`, `${assets.skipped} pictures not embedded`))
-    } catch (e) { if (e instanceof Cancelled) return; throw e } finally { await releaseAssets(assets) } }
-  if (!alive()) return; await saveFile(path, data, expected, alive)
+    } catch (e) {
+      asking.clearBusy?.()
+      if (e instanceof Cancelled) return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined
+      throw e
+    } finally { if (assets) await releaseAssets(assets) }
+  }
+  if (!alive()) { asking.clearBusy?.(); return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined }
+  await saveFile(path, data, expected, alive)
   return { text: t('已导出 ', 'Exported ') + basename(path) + (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
 } // Documents as one block of text to paste into an assistant. Each fence outlasts the backticks of its file.
 export function contextBundle(files: { name: string; text: string }[]) {

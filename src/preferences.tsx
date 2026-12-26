@@ -2,13 +2,15 @@ import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, ty
 import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
 import { NSH_VERSION, TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
-  reserved, resetShortcut, run, setShortcut, t, type Preferences as Prefs } from './commands'
+  reserved, resetShortcut, run, setShortcut, t, type ExportDpi, type ExportLongScale, type ExportPageSize,
+  type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
 import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probeTool, validateExporter,
   type ExporterError, type ExternalExporter, type ExternalPreset, type ExternalTool, type ToolProbe } from './external'
 import { chrome } from './chrome'
 import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
-import { Paper } from './templates'; import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
+import { Paper } from './templates'; import { templateIds, templates, type TemplateId } from './themes'
+import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
 import { stays } from './tray'; import { updates, type NotePart } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
@@ -134,6 +136,15 @@ function General() { const versions = signal<number>(), path = w.active().path()
         `${mac ? '⌘' : 'Ctrl'}-press a link to open it in the system browser.`)}>
       <Toggle id="open-links" label={t('允许点击打开外部链接', 'Open Links in the Browser')} on={prefs().openLinks}
         change={() => configure({ openLinks: !prefs().openLinks })} />
+    </Line>
+  </Group>, <Group id="prefs-transfer" title={t('配置备份', 'Settings Backup')}>
+    <Line first label={t('导出或导入偏好设置', 'Export or Import Preferences')} note={t(
+      '保存外观、字体、快捷键、导出与更新策略为 JSON；不含运行日志与打开中的文稿。',
+      'Saves appearance, fonts, shortcuts, export and update settings as JSON; excludes logs and open tabs.')}>
+      <View class="flex-row items-center gap-2">
+        <Action id="prefs-backup-export" label={t('导出…', 'Export…')} onPress={() => w.invoke(() => w.exportPreferences())} />
+        <Action id="prefs-backup-import" label={t('导入…', 'Import…')} onPress={() => w.invoke(() => w.importPreferences())} />
+      </View>
     </Line>
   </Group>, <Group id="diagnostics" title={t('诊断', 'Diagnostics')}>
     <Line first label={t('记录运行日志', 'Keep a Log')} note={t('只写在这台电脑上，不含文稿内容。',
@@ -572,7 +583,38 @@ function ExportPage() {
     configure({ exporters: prefs().exporters.filter(item => item.id !== id) })
   }
   const box = 'h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[13px] text-foreground'
-  return [<View testID="export-tools" class="gap-2.5">
+  return [<Group id="export-builtin" title={t('内置导出', 'Built-in Export')}>
+    <Line first label={t('默认版式', 'Default Template')}>
+      <View class="w-[312px]"><Segments id="export-default-template" value={prefs().exportTemplate}
+        change={exportTemplate => configure({ exportTemplate: exportTemplate as TemplateId })}
+        options={templateIds.map(id => [id, t(templates[id].zh, templates[id].en)] as [TemplateId, string])} /></View>
+    </Line>
+    <Line label={t('PDF 清晰度', 'PDF Resolution')} note={t(
+      '216 DPI 兼顾高分屏清晰度与体积；300 DPI 适合放大阅读、图表细节与打印。',
+      '216 DPI balances crisp HiDPI viewing and size; 300 DPI gives sharp zoom, diagrams and print.')}>
+      <View class="w-[264px]"><Segments id="export-dpi" value={String(prefs().exportDpi)}
+        change={v => configure({ exportDpi: Number(v) as ExportDpi })}
+        options={[['144', '144 DPI'], ['216', '216 DPI'], ['300', '300 DPI']]} /></View>
+    </Line>
+    <Line label={t('页面尺寸', 'Page Size')}>
+      <View class={column}><Segments id="export-page-size" value={prefs().exportPageSize}
+        change={v => configure({ exportPageSize: v as ExportPageSize })}
+        options={[['a4', 'A4'], ['letter', 'Letter']]} /></View>
+    </Line>
+    <Line label={t('长图倍率', 'Long Image Scale')} note={t('超过 16,384 像素单边上限时自动安全截断。',
+      'Automatically capped safely under the 16,384 px canvas edge limit.')}>
+      <View class={column}><Segments id="export-long-scale" value={String(prefs().exportLongScale)}
+        change={v => configure({ exportLongScale: Number(v) as ExportLongScale })}
+        options={[['2', '2×'], ['3', '3×']]} /></View>
+    </Line>
+    <Line label={t('页眉与页码', 'Header & Page Numbers')} note={t('控制 PDF 导出时的页眉标题与页码脚注。',
+      'Shows the running title and page numbers on exported PDF pages.')}>
+      <Toggle id="export-header-footer" label={t('页眉与页码', 'Header & Page Numbers')}
+        on={prefs().exportHeaderFooter} change={() => configure({ exportHeaderFooter: !prefs().exportHeaderFooter })} />
+    </Line>
+    <Text class={hint + ' pt-1'}>{t('导出正文、代码与图表标签的字体默认跟随「外观」中的字体设置。',
+      'Body, code and diagram fonts in exports automatically follow Appearance → Fonts.')}</Text>
+  </Group>, <View testID="export-tools" class="gap-2.5">
     <View class="flex-row items-center justify-between">
       <Text class="text-xs font-semibold text-muted-foreground">{t('外部工具', 'External Tools')}</Text>
       <Action compact id="export-recheck" disabled={checking()} onPress={() => detect(true)}

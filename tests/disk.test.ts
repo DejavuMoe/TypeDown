@@ -39,7 +39,7 @@ test("folder lists the directories that hold Markdown first, then Markdown files
   const entries = await listFolder(root);
   expect(entries.map((e) => e.name)).toEqual(["deep", "sub", "a.md", "B.mkd", "C.mdown", "Z.markDown"]);
   expect((await listFolder(root, 1000, false, true)).map((e) => e.name)).toEqual(["code", "deep", "deeper", "sub",
-    "Zoo", "a.md", "B.mkd", "C.mdown", "notes.txt", "Z.markDown"]);
+    "Zoo", "a.md", "B.mkd", "C.mdown", "img.png", "notes.txt", "Z.markDown"]);
   expect([isTextFile("main.ts"), isTextFile("Cargo.lock"), isTextFile(".gitignore"), isTextFile("img.png")])
     .toEqual([true, true, true, false]);
   expect(entries[1]).toMatchObject({ name: "sub", path: join(root, "sub"), directory: true });

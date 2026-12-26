@@ -2,8 +2,9 @@ import { Image, OffscreenCanvas, Text, View, cleanup, computed, effect, keymap, 
   untracked, type CanvasRenderingContext2D as Context, type InputRef, type JSX } from 'nsh'
 import { Collapsible, Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
   type RichNodeViewProps } from 'nsh/base'
-import { look, mono, prefs, t } from './commands'
-import { cjkFaces, renderMathSvg } from './math'; import { lookName, type Look } from './themes'
+import { bodyFont, look, mono, monoFont, prefs, t } from './commands'
+import { canvasFontList } from './fonts'
+import { renderMathSvg } from './math'; import { lookName, type Look } from './themes'
 import { alive, holdKeys } from './live'; import { SPRING } from './motion'
 import type { TextMeasurer } from './vendor/pele.js'
 // Diagrams fenced as `mermaid` or `pele` are drawn by pele as SVG and made concrete here: every CSS variable
@@ -36,13 +37,11 @@ export function loadPele() {
   return loading ??= import('./vendor/pele.js').then(module => { pele = module; arrived.set(1); return module },
     e => { loading = undefined; arrived.set(-1); throw e })
 }
-// Labels are set in a face with Chinese and Latin alike, the system's own first; one without any draws in its sans.
-// The list is made when it is first needed: the formulas' module, which names those faces, may still be loading.
-const os = platform.os; let faces: string | undefined
-const svgFamily = () => faces ??= [...cjkFaces, os === 'windows' ? 'Segoe UI' : os === 'macos' ? 'Helvetica Neue' :
-  'DejaVu Sans', 'sans-serif'].join(', ')
-const svgMono = os === 'windows' ? 'Consolas, Microsoft YaHei UI, monospace' : os === 'macos' ?
-  'Menlo, PingFang SC, monospace' : 'DejaVu Sans Mono, Noto Sans CJK SC, monospace'
+// Labels follow the editor's configured body and code faces (with OS CJK fallbacks), never hardcoding a separate
+// diagram font list. Single-quoted family names avoid XML `&quot;` semicolons inside SVG inline styles.
+const os = platform.os
+const svgFamily = () => canvasFontList(bodyFont(), os, false, false).replace(/"/g, "'")
+const svgMono = () => canvasFontList(monoFont(), os, true, false).replace(/"/g, "'")
 const weights = { '--pele-title-weight': '600', '--pele-heading-weight': '600', '--pele-bold-weight': '700',
   '--pele-radius': '6px' }
 // Paper and ink of the two themes, with muted hues for the series a chart cycles through.
@@ -72,18 +71,17 @@ export const diagramPalettes = {
 function series(hues: string[]) { return Object.fromEntries(hues.map((hue, i) => [`--pele-series-${i + 1}`, hue])) }
 const inks: Record<Look, string> = { light: '#25282D', dark: '#E3E5E8', kami: '#1F2430', mono: '#111111' }
 const ink = (look: Look | boolean) => inks[lookName(look)]
-const quoted = (family: string) => family.split(',').map(name => name.trim()).map(name =>
-  /\s/.test(name) ? `"${name}"` : name).join(', ')
 let ruler: Context | null | undefined; const widths = new Map<string, number>()
 // Labels are measured by the platform's text engine in the family the picture names, so boxes fit their words.
-function measurer(): TextMeasurer | undefined {
+function measurer(family: string, fixed: string): TextMeasurer | undefined {
   if (ruler === undefined) try { ruler = new OffscreenCanvas(4, 4).getContext('2d'); ruler.font = '16px sans-serif'
     if (!(ruler.measureText('MMMM').width > 0)) ruler = null } catch { ruler = null }
   const ctx = ruler; return ctx ? { width(text, size, style) {
-    const z = style & 24 ? size * 0.75 : size, key = `${style}/${z}/${text}`, known = widths.get(key)
+    const z = style & 24 ? size * 0.75 : size, face = style & 4 ? fixed : family
+    const key = `${style}/${z}/${face}/${text}`, known = widths.get(key)
     // Measured sixteen times as large: the text engine answers in whole points.
-    if (known != null) return known; ctx.font = `${style & 2 ? 'italic ' : ''}${style & 1 ? '700 ' : ''}${z * 16}px ` +
-      quoted(style & 4 ? svgMono : svgFamily()); const width = ctx.measureText(text).width / 16
+    if (known != null) return known; ctx.font = `${style & 2 ? 'italic ' : ''}${style & 1 ? '700 ' : ''}${z * 16}px ${face}`
+    const width = ctx.measureText(text).width / 16
     if (widths.size > 2048) widths.clear(); widths.set(key, width); return width
   } } : undefined
 }
@@ -116,12 +114,13 @@ function expand(text: string, vars: Map<string, string>, dark: boolean, depth = 
   }; return out + text.slice(at)
 }
 // The picture pele drew, with concrete colors and nothing in it that loads, links or runs. Given a size, the
-// root is that many points wide and high, over the view box it was drawn in.
-export function concreteSvg(svg: string, paper: Look | boolean, size?: { width: number; height: number }) {
+// root is that many points wide and high (scaled by `pixelScale` when rasterizing for high-DPI exports), over the
+// original viewBox it was drawn in.
+export function concreteSvg(svg: string, paper: Look | boolean, size?: { width: number; height: number }, pixelScale = 1) {
   const name = lookName(paper), dark = name === 'dark', close = svg.indexOf('>')
   if (!svg.startsWith('<svg') || close < 0) return
   const head = svg.slice(0, close + 1), vars = new Map<string, string>(Object.entries(diagramPalettes[name]))
-  const declared = / style="([^"]*)"/.exec(head)?.[1] ?? '', own: Record<string, string> = {}
+  const declared = (/ style="([^"]*)"/.exec(head)?.[1] ?? '').replace(/&quot;/g, "'").replace(/&#39;/g, "'"), own: Record<string, string> = {}
   for (const decl of declared.split(';')) { const at = decl.indexOf(':'); if (at < 0) continue
     const key = decl.slice(0, at).trim(), value = decl.slice(at + 1).trim()
     if (key.startsWith('--')) vars.set(key, expand(value, vars, dark)); else own[key] = value }
@@ -129,9 +128,13 @@ export function concreteSvg(svg: string, paper: Look | boolean, size?: { width: 
   const px = /([\d.]+)px/.exec(own.font ?? '')?.[1] ?? '16', color = expand(own.color ?? '', vars, dark) || ink(name)
   let root = expand(head.replace(/ style="[^"]*"/, ''), vars, dark).replace(/\s(on[\w-]*)="[^"]*"/gi, '')
     .replace(/>$/, ` font-family="${family.replace(/"/g, "'")}" font-size="${px}" color="${color}">`)
-  if (size) { const box = /\sviewBox="[^"]*"/.test(root) ? '' : ` viewBox="0 0 ${size.width} ${size.height}"`
+  if (size) {
+    const box = /\sviewBox="[^"]*"/.test(root) ? '' : ` viewBox="0 0 ${size.width} ${size.height}"`
+    const k = pixelScale > 1 ? Math.min(pixelScale, DIAGRAM_SIZE_LIMIT / Math.max(size.width, size.height)) : 1
+    const rw = Math.max(size.width, Math.round(size.width * k)), rh = Math.max(size.height, Math.round(size.height * k))
     root = root.replace(/\s(?:width|height)="[^"]*"/g, '').replace(/^<svg\b/,
-      `<svg width="${size.width}" height="${size.height}"${box}`) }
+      `<svg width="${rw}" height="${rh}"${box}`)
+  }
   let body = expand(svg.slice(close + 1), vars, dark)
     .replace(/<(script|style|foreignObject|iframe|image|video|audio)\b[\s\S]*?(?:\/>|<\/\1\s*>)/gi, '')
     .replace(/<a\b[^>]*>/gi, '<g>').replace(/<\/a\s*>/gi, '</g>')
@@ -162,25 +165,26 @@ function problem(e: unknown) {
 export const DIAGRAM_CACHE = 12, DIAGRAM_CACHE_BYTES = 8 << 20
 export const drawings = new Recent<Drawn>(DIAGRAM_CACHE, DIAGRAM_CACHE_BYTES, weight)
 // The diagram of a source for the light or dark paper, or why there is none. Recent ones are kept.
-export function renderMermaidSvg(source: string, paper: Look | boolean = false, idPrefix = 'pele'): Drawn {
-  const dark = lookName(paper), key = `${dark}/${idPrefix}\n${source}`, known = drawings.get(key)
+export function renderMermaidSvg(source: string, paper: Look | boolean = false, idPrefix = 'pele', pixelScale = 1): Drawn {
+  const dark = lookName(paper), family = svgFamily(), fixed = svgMono()
+  const key = `${dark}/${idPrefix}/${pixelScale}/${family}/${fixed}\n${source}`, known = drawings.get(key)
   if (known) return known
-  const result = drawDiagram(source, dark, idPrefix); return result.ok === false && result.waiting ? result :
-    drawings.set(key, result)
+  const result = drawDiagram(source, dark, idPrefix, family, fixed, pixelScale)
+  return result.ok === false && result.waiting ? result : drawings.set(key, result)
 }
-function drawDiagram(source: string, dark: Look, idPrefix: string): Drawn {
+function drawDiagram(source: string, dark: Look, idPrefix: string, family: string, fixed: string, pixelScale: number): Drawn {
   if (!source.trim()) return { ok: false, error: t('图表是空的', 'The diagram is empty') }
   if (bytes(source) > DIAGRAM_SOURCE_LIMIT)
     return { ok: false, error: t('图表源码超过 32 KiB', 'The diagram source is over 32 KiB') }
   if (!pele) { const state = arrived(); if (state >= 0) loadPele().catch(() => {})
     return state < 0 ? { ok: false, error: t('图表引擎无法载入', 'The diagram engine cannot be loaded') } :
       { ok: false, waiting: true, error: t('正在准备图表…', 'Preparing the diagram…') } }
-  try { const out = pele.render(source, { measurer: measurer(), fontFamily: svgFamily(), fontFamilyMono: svgMono,
+  try { const out = pele.render(source, { measurer: measurer(family, fixed), fontFamily: family, fontFamilyMono: fixed,
       idPrefix, images: false, links: false, responsive: false, limit: DIAGRAM_SOURCE_LIMIT, outputLimit: 4 << 20 })
     if (!(out.width > 0 && out.height > 0) || out.width > DIAGRAM_SIZE_LIMIT || out.height > DIAGRAM_SIZE_LIMIT)
       return { ok: false, error: t('图表超过 4096 × 4096', 'The diagram is larger than 4096 × 4096') }
     const width = Math.ceil(out.width), height = Math.ceil(out.height)
-    const svg = concreteSvg(out.svg, dark, { width, height })
+    const svg = concreteSvg(out.svg, dark, { width, height }, pixelScale)
     return svg ? { ok: true, svg, width, height, kind: out.type } :
       { ok: false, error: t('图表无法绘制', 'The diagram cannot be drawn') }
   } catch (e) { return { ok: false, error: problem(e) } }

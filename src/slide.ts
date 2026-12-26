@@ -40,5 +40,5 @@ export function createSlides<Row>(where: () => Map<string, number>, isOpen: (dir
       if (by - one.back) steps.push({ translateY: one.value.interpolate({ inputRange: [0, 1],
         outputRange: one.opens ? [by, 0] : [0, by - one.back] }) }) }
     return { ...opacity === 1 ? {} : { opacity }, ...steps.length ? { transform: steps } : {} } }
-  return { live, run, style, rides, ink }
+  return { live, run, style, rides, ink, clear: () => { if (untracked(slides).length) slides.set([]) } }
 }

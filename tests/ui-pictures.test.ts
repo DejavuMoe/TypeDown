@@ -177,6 +177,13 @@ test('a PDF is drawn page by page and a long picture up to its limit, by the pla
     expect(text).toContain(`/Count ${result.pdf.pages} >>`)
     expect(text.match(/\/Subtype \/Image \/Width 1190 \/Height 1684 /g)?.length).toBe(result.pdf.pages)
     expect(text).toContain('/Title (doc) /Creator (TypeDown)')
+    // Higher PDF resolution (216 DPI = 3x) renders sharper 1785 x 2526 images while preserving A4 MediaBox, and Letter sets 612 x 792.
+    const pdf216 = latin(new Uint8Array(await readFile(join(root, 'doc-216.pdf'))))
+    expect(pdf216.match(/\/Subtype \/Image \/Width 1785 \/Height 2526 /g)?.length).toBe(result.pdf216.pages)
+    expect(pdf216).toContain('/MediaBox [0 0 595 842]')
+    const pdfLetter = latin(new Uint8Array(await readFile(join(root, 'doc-letter.pdf'))))
+    expect(pdfLetter).toContain('/MediaBox [0 0 612 792]')
+    expect(pdfLetter.match(/\/Subtype \/Image \/Width 1224 \/Height 1584 /g)?.length).toBe(result.pdfLetter.pages)
     // What the pages say goes with them, in a face that is never drawn.
     expect(text).toContain('/Subtype /Type0 /BaseFont /TypeDownText')
     expect(text.split('/Font << /F ').length - 1).toBe(result.pdf.pages)

@@ -4,7 +4,7 @@ import { readFile } from 'fs/promises'
 import { join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import project from '../nsh.json'
-import { box, inFolder, launch, openPath, source, undo } from './kit'
+import { box, inFolder, launch, menu, openPath, source, undo } from './kit'
 
 test('source edits, focus mode, Preferences and quick open use native controls', async () => {
   const app = await launch()
@@ -980,3 +980,39 @@ test('Preferences → Export adds, edits and removes external exporters and expo
   await app.waitFor('id:exporter-row-pandoc-docx', { state: 'gone' })
   expect(app.accessibility('id:exporter-preset-pandoc-docx')?.disabled).toBeFalsy()
 }, 60000)
+
+test('#64/#100 Preferences expose backup actions and built-in export quality controls, reflected in the Export sheet', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.type('id:rich', '# Export Check\n\nBody text')
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  // General page exposes Settings Backup export/import buttons.
+  expect([app.shows('id:prefs-backup-export'), app.shows('id:prefs-backup-import')]).toEqual([true, true])
+  // Export page exposes Built-in Export settings above External Tools.
+  await app.press('id:prefs-export')
+  await app.waitFor('id:export-builtin')
+  for (const id of ['export-dpi-144', 'export-dpi-216', 'export-dpi-300', 'export-page-size-a4',
+    'export-page-size-letter', 'export-long-scale-2', 'export-long-scale-3', 'export-header-footer'])
+    expect([id, app.shows('id:' + id)]).toEqual([id, true])
+  expect(box(app, 'export-builtin').y).toBeLessThan(box(app, 'export-tools').y)
+  // Changing resolution, page size, long-image scale and header/footer persists to storage.
+  await app.press('id:export-dpi-300')
+  await app.press('id:export-page-size-letter')
+  await app.press('id:export-long-scale-3')
+  await app.press('id:export-header-footer')
+  await app.waitUntil(() => {
+    const raw = app.storage().preferences ?? '{}'
+    return raw.includes('"exportDpi":300') && raw.includes('"exportPageSize":"letter"') &&
+      raw.includes('"exportLongScale":3') && raw.includes('"exportHeaderFooter":false')
+  })
+  // Close Preferences and open Export PDF sheet: summary reflects active settings and shortcut opens Preferences → Export.
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  await menu(app, 'file', 'exportPdf')
+  await app.waitFor('id:export-sheet')
+  expect(app.shows('id:export-summary')).toBe(true)
+  expect(app.texts().some(text => text.includes('300 DPI') && text.includes('Letter'))).toBe(true)
+  await app.press('id:export-open-settings')
+  await app.waitFor('id:export-sheet', { state: 'gone' })
+  await app.waitFor('id:export-builtin')
+}, 40000)

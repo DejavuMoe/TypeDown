@@ -6,7 +6,7 @@ import { diagramPalettes, formula, loadPele, renderMermaidSvg } from '../src/dia
 import { codeColors, codeInk, createHighlighter, kamiColors, monoColors } from '../src/highlight'
 import { renderMathSvg } from '../src/math'
 import { looking, looks, palettes, paperOf, schemeOf, swatches, themeOf, type Appearance } from '../src/themes'
-import { BODY, MONO, SERIF, cleanFont, fontFor, presetOf } from '../src/fonts'
+import { BODY, MONO, SERIF, canvasFontList, cleanFont, fontFor, presetOf } from '../src/fonts'
 
 const channel = (hex: string, at: number) => { const v = parseInt(hex.slice(at, at + 2), 16) / 255
   return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
@@ -51,6 +51,29 @@ test('faces: no list names a Song bitmap face, headings follow the body, and a t
   configure({ bodyFont: '' })
   expect([prefs().bodyFont, prefs().ownBody, prefs().ownMono]).toEqual(['', 'Lora, serif', ''])
   configure({ bodyFont: '', monoFont: '', ownBody: '' })
+})
+
+test('#64/#100 fontFor appends default fallbacks for portable custom fonts and canvasFontList normalizes system stacks per OS', () => {
+  // Single custom family without a generic fallback gets safe default fallback stack appended.
+  expect(fontFor('body', { bodyFont: 'Fira Sans' })).toBe(`Fira Sans, ${BODY}`)
+  expect(fontFor('mono', { monoFont: 'Fira Code' })).toBe(`Fira Code, ${MONO}`)
+  // Explicit generic family keeps the user's stack verbatim.
+  expect(fontFor('body', { bodyFont: 'Lora, serif' })).toBe('Lora, serif')
+  expect(fontFor('mono', { monoFont: '"IBM Plex Mono", monospace' })).toBe('"IBM Plex Mono", monospace')
+  // canvasFontList quotes multi-word families, expands system-ui/ui-monospace, keeps -apple-system, and omits Linux emoji.
+  const win = canvasFontList('Source Han Sans SC, system-ui, sans-serif', 'windows', false)
+  expect(win).toContain('"Source Han Sans SC"')
+  expect(win).toContain('"Segoe UI"')
+  expect(win).toContain('"Microsoft YaHei UI"')
+  expect(win).not.toContain('system-ui')
+  const macStack = canvasFontList('Inter, -apple-system, BlinkMacSystemFont, ui-monospace', 'macos', true)
+  expect(macStack).toContain('-apple-system')
+  expect(macStack).toContain('BlinkMacSystemFont')
+  expect(macStack).toContain('"SF Mono"')
+  expect(macStack).not.toContain('ui-monospace')
+  const linux = canvasFontList('Noto Sans, sans-serif', 'linux', false, false)
+  expect(linux).toContain('"Noto Sans"')
+  expect(linux).not.toContain('Emoji')
 })
 
 test('every paper keeps its text readable: ink, quiet ink, accent and buttons meet WCAG contrast', () => {

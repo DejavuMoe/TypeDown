@@ -1,7 +1,9 @@
 import { Buffer } from 'buffer'; import { mkdir, readFile, stat, unlink, writeFile } from 'fs/promises'
 import { isAbsolute, join } from 'path'; import process from 'process'; import { fileURLToPath } from 'url'
 import { OffscreenCanvas, platform, type CanvasRenderingContext2D as Context } from 'nsh'
-import type { RichNodeJSON as Node } from 'nsh/base'; import { bodyFont, headingFont, monoFont, t } from './commands'
+import type { RichNodeJSON as Node } from 'nsh/base'
+import { bodyFont, headingFont, monoFont, t, type ExportPageSize } from './commands'
+import { canvasFontList } from './fonts'
 import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { drawMath, layoutMath, type MathBox } from './math'; import { plainNotes } from './notes'
@@ -16,9 +18,12 @@ export type Sheet = { width: number; height: number; top: number; right: number;
   size: number; paper: string; card?: Card }
 export const A4: Sheet = { width: 595, height: 842, top: 62, right: 64, bottom: 64, left: 64, size: 10.5,
   paper: '#FFFFFF' }
+export const LETTER: Sheet = { width: 612, height: 792, top: 62, right: 64, bottom: 64, left: 64, size: 10.5,
+  paper: '#FFFFFF' }
 export const LONG: Sheet = { width: 780, height: 8192, top: 54, right: 58, bottom: 54, left: 58, size: 14.5,
   paper: '#FAF9F5' }
-export const PAGE_LIMIT = 60, IMAGE_LIMIT = 16 << 20, IMAGES_LIMIT = 64 << 20, IMAGES_PER_DOCUMENT = 32
+export const PAGE_LIMIT = 60, IMAGE_LIMIT = 16 << 20, IMAGES_LIMIT = 64 << 20, IMAGES_PER_DOCUMENT = 32, CANVAS_EDGE = 16384
+export const yieldTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0))
 // A skin is the inks a page is laid out and painted in, and a few habits of the template that wears it: whether its
 // headings are serif, how they are ruled, how tight the lines run, how a code block is framed and labeled. The
 // page being laid out and painted takes one skin; nothing waits between its layout and its painting.
@@ -55,18 +60,17 @@ const inkset = () => skin
 export function inInks<T>(dim: boolean | Skin, work: () => T) {
   inks(dim === true ? night : dim === false ? day : dim); try { return work() } finally { inks(day) } }
 const os = platform.os
-// The faces Preferences chose for the body, the headings and code, each ending in the system's CJK face and its
-// emoji, so a canvas falls to them for what the chosen face lacks. Linux finds the emoji by itself: named in a list,
-// their face is also taken for every digit, which it draws twice as wide.
-const tail = os === 'windows' ? '"Microsoft YaHei UI", "Segoe UI Emoji", "Segoe UI Symbol"' : os === 'macos' ?
-  '"PingFang SC", "Apple Color Emoji"' : '"Noto Sans CJK SC", "Noto Sans SC", "DejaVu Sans"'
+// The faces Preferences chose for the body, the headings and code, normalized for Canvas2D (multi-word names quoted,
+// `system-ui`/`ui-monospace` expanded, and the platform's CJK/emoji fallbacks appended).
 const ended = new Map<string, string>()
-const ending = (list: string) => ended.get(list) ?? end(list)
-const end = (list: string) => { if (ended.size > 16) ended.clear()
-  const generic = /,\s*(sans-serif|serif|monospace)\s*$/.exec(list)
-  const full = generic ? list.slice(0, generic.index) + ', ' + tail + ', ' + generic[1] : list + ', ' + tail
-  ended.set(list, full); return full }
-const sans = () => ending(bodyFont()), fixed = () => ending(monoFont()), roman = () => ending(headingFont())
+const ending = (list: string, mono = false) => {
+  const key = (mono ? 'm:' : 's:') + list, hit = ended.get(key)
+  if (hit) return hit
+  if (ended.size > 24) ended.clear()
+  const full = canvasFontList(list, os, mono, true)
+  ended.set(key, full); return full
+}
+const sans = () => ending(bodyFont(), false), fixed = () => ending(monoFont(), true), roman = () => ending(headingFont(), false)
 type Face = { size: number; weight?: number; italic?: boolean; mono?: boolean; serif?: boolean }
 const fontOf = (f: Face) => `${f.italic ? 'italic ' : ''}${f.weight ? f.weight + ' ' : ''}${+f.size.toFixed(2)}px ` +
   (f.mono ? fixed() : f.serif ? roman() : sans())
@@ -165,7 +169,7 @@ export function localPictures(nodes: Node[]) { const found = new Set<string>()
 // What the pages draw besides text: each diagram as a picture file, and the local pictures when they are to
 // be carried. Files written here go when the export is done (`releaseAssets`).
 export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
-  dim: boolean | Look = false): Promise<Assets> {
+  dim: boolean | Look = false, svgScale = 1, alive = () => true): Promise<Assets> {
   const assets: Assets = { diagrams: new Map(), images: new Map(), files: [], skipped: 0 }
   const base = process.cacheDir ?? process.dataDir, dir = files && base ? join(base, 'export') : '', run = uniqueId()
   if (dir) await mkdir(dir, { recursive: true }).catch(() => {}); let n = 0
@@ -174,8 +178,11 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
   const sources: string[] = []; walk(nodes, node => { const s = String(node.attrs?.source ?? '')
     if (node.type === 'diagram' && !sources.includes(s)) sources.push(s) })
   if (sources.length) await loadPele().catch(() => {})
-  for (const [i, source] of sources.entries()) { const drawn = i < DIAGRAMS_PER_DOCUMENT ?
-      renderMermaidSvg(source, dim, 'pele') : { ok: false as const, error: t('超出每篇 32 张图表的上限',
+  for (const [i, source] of sources.entries()) {
+    if (!alive()) throw new Cancelled()
+    if (i > 0) await yieldTurn()
+    const drawn = i < DIAGRAMS_PER_DOCUMENT ?
+      renderMermaidSvg(source, dim, 'pele', svgScale) : { ok: false as const, error: t('超出每篇 32 张图表的上限',
         'Over the 32 diagrams a document may draw') }
     if (!drawn.ok) { assets.diagrams.set(source, drawn.error); continue }
     const path = await keep(drawn.svg, 'svg').catch(() => '')
@@ -183,6 +190,7 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
       t('无法写入临时图片', 'Cannot write a temporary picture')) }
   if (!embed) return assets; let budget = IMAGES_LIMIT
   for (const src of localPictures(nodes)) {
+    if (!alive()) throw new Cancelled()
     if (assets.images.size >= IMAGES_PER_DOCUMENT) { assets.skipped++; continue }
     try { const path = picturePath(src), data = /^data:/i.test(src) ? src.slice(src.indexOf(',') + 1) : ''
       const size = path ? (await stat(path)).size : data.length * 0.75
@@ -510,7 +518,7 @@ export function paginate(slabs: Slab[], sheet: Sheet, limit = PAGE_LIMIT) {
   }; return { pages, truncated }
 }
 // One column for a long picture, cut where it would pass `limit` points.
-export function column(slabs: Slab[], sheet: Sheet, limit = LONG.height) {
+export function column(slabs: Slab[], sheet: Sheet, limit = sheet.height) {
   const placed: Placed[] = [], note = sheet.size * 3; let y = sheet.top, truncated = false
   for (const s of slabs) { const at = placed.length ? y + s.gap : y
     if (at + s.h > limit - sheet.bottom - note) { truncated = true; break }
@@ -560,7 +568,7 @@ function frame(ctx: Context, placed: Placed[], sheet: Sheet) {
 function backdrop(ctx: Context, width: number, height: number, card: Card, paper: string) {
   const { inset, radius, outer } = card; ctx.fillStyle = outer; ctx.fillRect(0, 0, width, height)
   let seed = 20260101; const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
-  for (let i = 0, n = Math.min(70000, Math.round(width * height / 48)); i < n; i++) {
+  for (let i = 0, n = Math.min(24000, Math.round(width * height / 64)); i < n; i++) {
     const x = next() * width, y = next() * height, size = next() < 0.12 ? 1.6 : 0.9, alpha = 0.035 + next() * 0.07
     if (x > inset - 8 && x < width - inset + 8 && y > inset - 8 && y < height - inset + 8) continue
     ctx.fillStyle = `rgba(110, 84, 40, ${alpha.toFixed(3)})`; ctx.fillRect(x, y, size, size) }
@@ -643,57 +651,71 @@ export function skinOf(id: TemplateId, format: Format, dim = false): Skin {
   }
 }
 const frame_ = '#E6DCC6'
-export function sheetOf(id: TemplateId, format: Format, dim = false): Sheet {
-  const paper = skinOf(id, format, dim).paper, pdf = format === 'pdf'
+export function sheetOf(id: TemplateId, format: Format, dim = false, pageSize: ExportPageSize = 'a4'): Sheet {
+  const paper = skinOf(id, format, dim).paper, pdf = format === 'pdf', base = pageSize === 'letter' ? LETTER : A4
   switch (id) {
-    case 'editorial': return pdf ? { ...A4, top: 76, paper } :
+    case 'editorial': return pdf ? { ...base, top: 76, paper } :
       { ...LONG, top: 62, right: 64, bottom: 62, left: 64, paper }
-    case 'tech': return pdf ? { ...A4, top: 56, right: 52, bottom: 58, left: 52, size: 9.8, paper } :
+    case 'tech': return pdf ? { ...base, top: 56, right: 52, bottom: 58, left: 52, size: 9.8, paper } :
       { width: 860, height: 8192, top: 50, right: 52, bottom: 50, left: 52, size: 13.4, paper }
-    case 'social': return pdf ? { ...A4, top: 74, right: 66, bottom: 80, left: 66, size: 10.8, paper,
+    case 'social': return pdf ? { ...base, top: 74, right: 66, bottom: 80, left: 66, size: 10.8, paper,
       card: { outer: frame_, inset: 22, radius: 14, band: 34 } } : { width: 780, height: 8192, top: 96, right: 82,
       bottom: 110, left: 82, size: 15, paper, card: { outer: frame_, inset: 30, radius: 22, band: 46 } }
-    case 'minimal': return pdf ? { ...A4, top: 58, right: 58, bottom: 62, left: 58, paper } : { ...LONG, paper }
+    case 'minimal': return pdf ? { ...base, top: 58, right: 58, bottom: 62, left: 58, paper } : { ...LONG, paper }
   }
 }
 // What a social card signs itself with: the title and the length of the document, in the reader's words.
 export const colophonOf = (title: string, words: number) => `${title} · ${t(`${words} 字`, `${words} words`)}`
 export function printOf(id: TemplateId, format: Format,
-  o: { title?: string; words?: number; dim?: boolean } = {}): Print {
+  o: { title?: string; words?: number; dim?: boolean; pageSize?: ExportPageSize } = {}): Print {
   const title = o.title ?? ''
-  return { id, format, skin: skinOf(id, format, o.dim), sheet: sheetOf(id, format, o.dim), title,
+  return { id, format, skin: skinOf(id, format, o.dim), sheet: sheetOf(id, format, o.dim, o.pageSize), title,
     colophon: id === 'social' ? colophonOf(title, o.words ?? 0) : '' }
 }
-// The PNG of each page, drawn at twice the resolution of the paper, a few pages at a time.
+export type DrawPagesOptions = { scale?: number; headerFooter?: boolean; onProgress?: (done: number, total: number) => void }
+// The PNG of each page, drawn at the requested pixel scale (default 2× = 144 DPI; 3× = 216 DPI; 300/72 ≈ 4.17× =
+// 300 DPI), yielding between pages so the desktop UI stays interactive and cancellable throughout export.
 export async function drawPages(nodes: Node[], assets: Assets, alive = () => true, sheet = A4, limit = PAGE_LIMIT,
-  print?: Print) {
-  const style = print?.skin ?? day, { slabs, omitted } = inInks(style, () => layout(nodes, sheet, assets))
+  print?: Print, options: DrawPagesOptions = {}) {
+  const style = print?.skin ?? day, scale = options.scale ?? 2, showChrome = options.headerFooter ?? true
+  if (!alive()) throw new Cancelled()
+  await yieldTurn(); if (!alive()) throw new Cancelled()
+  const { slabs, omitted } = inInks(style, () => layout(nodes, sheet, assets))
   const { pages, truncated } = paginate(slabs, sheet, limit), total = pages.length, pictures: Uint8Array[] = []
   const layers: Layer[] = []
-  for (let i = 0; i < total; i += 4) { if (!alive()) throw new Cancelled()
-    // Each page is painted before anything is awaited, in the skin of its template.
-    const batch = inInks(style, () => pages.slice(i, i + 4).map((placed, k) => { const n = i + k
-      const number = `${n + 1} / ${total}`, foot = print?.colophon ? `${print.colophon} · ${number}` : number
-      const last = truncated && n === total - 1
-      return render(ctx => paint(ctx, placed, sheet, last ? { text: t(`${number} · 仅导出前 ${limit} 页`,
-        `${number} · first ${limit} pages only`), warn: true } : { text: foot },
-        style.running && n > 0 ? print?.title : undefined, layers[n] = { runs: [], areas: [], spots: new Map() }),
-        sheet.width, sheet.height, 2) }))
-    pictures.push(...await Promise.all(batch)) }
+  for (let n = 0; n < total; n++) {
+    if (!alive()) throw new Cancelled()
+    if (n > 0) await yieldTurn()
+    if (!alive()) throw new Cancelled()
+    const placed = pages[n], number = `${n + 1} / ${total}`
+    const footText = print?.colophon ? (showChrome ? `${print.colophon} · ${number}` : print.colophon) :
+      showChrome ? number : ''
+    const last = truncated && n === total - 1
+    const footer: Footer | undefined = last ? { text: t(`${number} · 仅导出前 ${limit} 页`,
+      `${number} · first ${limit} pages only`), warn: true } : footText ? { text: footText } : undefined
+    const header = showChrome && style.running && n > 0 ? print?.title : undefined
+    const picture = await inInks(style, () => render(
+      ctx => paint(ctx, placed, sheet, footer, header, layers[n] = { runs: [], areas: [], spots: new Map() }),
+      sheet.width, sheet.height, scale))
+    if (!alive()) throw new Cancelled()
+    pictures.push(picture)
+    options.onProgress?.(n + 1, total)
+  }
   return { pictures, layers, truncated, omitted, pages: total }
 }
 // The document as one picture on warm paper, or on the night page with `dim`, or on a template's sheet, cut with a
-// note when it is longer than a picture may be. It is laid out and painted before anything is awaited, in the inks
-// of its page.
-export async function drawLong(nodes: Node[], assets: Assets, sheet = LONG, dim = false, print?: Print) {
-  const { drawing, truncated, omitted, height } = sketch(nodes, assets, sheet, dim, print)
-  return { bytes: await drawing, truncated, omitted, width: sheet.width * 2, height: height * 2 }
-} const sketch = (nodes: Node[], assets: Assets, sheet: Sheet, dim: boolean, print?: Print) =>
+// note when it is longer than a picture may be. Respects NSH's 16,384 px canvas edge limit at any scale (2× / 3×).
+export async function drawLong(nodes: Node[], assets: Assets, sheet = LONG, dim = false, print?: Print, scale = 2) {
+  const { drawing, truncated, omitted, height } = sketch(nodes, assets, sheet, dim, print, scale)
+  return { bytes: await drawing, truncated, omitted, width: Math.round(sheet.width * scale),
+    height: Math.round(height * scale) }
+} const sketch = (nodes: Node[], assets: Assets, sheet: Sheet, dim: boolean, print: Print | undefined, scale: number) =>
   inInks(print?.skin ?? dim, () => {
-  const { slabs, omitted } = layout(nodes, sheet, assets), { placed, height, truncated } = column(slabs, sheet)
+  const maxLogical = Math.min(sheet.height, Math.floor(CANVAS_EDGE / scale))
+  const { slabs, omitted } = layout(nodes, sheet, assets), { placed, height, truncated } = column(slabs, sheet, maxLogical)
   const note = truncated ? { text: t('⋯ 内容过长，长图在此截断', '⋯ Too long for one picture: cut here'),
     warn: true } : print?.colophon ? { text: print.colophon } : undefined
   const page = dim && !print ? { ...sheet, paper: night.paper } : sheet
-  const drawing = render(ctx => paint(ctx, placed, page, note), sheet.width, height, 2)
+  const drawing = render(ctx => paint(ctx, placed, page, note), sheet.width, height, scale)
   return { drawing, truncated, omitted, height }
 })

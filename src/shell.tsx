@@ -8,7 +8,7 @@ import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Extent, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { moveColumns, shifts, there } from './columns'; import { alive, contentSize, decorate, holdKeys, typedIn } from './live'
-import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, measured, mono, monoFont, prefs, resting,
+import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, mac, measured, mono, monoFont, prefs, resting,
   rowOf, run, slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
@@ -252,43 +252,71 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
 // pause commits only a language it knows, so half a name typed leaves the colors alone until Return or leaving.
 function LanguagePill(p: { badge: () => Badge; editor: Session; typing: Signal<Badge | undefined>
   refocus: () => void }) {
-  const value = signal(p.badge().language), focused = signal(false)
-  let timer: ReturnType<typeof setTimeout> | undefined, pos = p.badge().pos; cleanup(() => clearTimeout(timer))
+  const value = signal(p.badge().language), focused = signal(false), active = signal(0)
+  const chip = signal<ViewRef | undefined>(undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined, leave: ReturnType<typeof setTimeout> | undefined
+  let pos = p.badge().pos; cleanup(() => { clearTimeout(timer); clearTimeout(leave) })
   holdKeys(focused)
   effect(() => { const b = p.badge(); untracked(() => { if (b.pos !== pos || !focused()) {
     pos = b.pos; value.set(b.language) } }) })
   const matches = computed(() => focused() ? languageMatches(value()) : [])
+  effect(() => { matches(); active.set(0) })
+  function close(save = true, picked?: string) {
+    clearTimeout(leave)
+    if (save) commit(picked ?? value())
+    else value.set(p.badge().language)
+    focused.set(false); p.typing.set(undefined); p.refocus()
+  }
+  effect(() => {
+    if (!focused()) return
+    const opts = { scope: 'app' as const, when: 'always' as const, overFocused: true }
+    return keymap.bind({
+      escape: () => close(false),
+      down: () => { const list = matches(); if (list.length) active.update(i => (i + 1) % list.length) },
+      up: () => { const list = matches(); if (list.length) active.update(i => (i - 1 + list.length) % list.length) },
+    }, opts)
+  })
   function commit(next = value()) { clearTimeout(timer); const lang = next.trim(), at = p.badge().pos - 1
     if (!alive(p.editor) || at < 0) return
     try { const node = p.editor.nodeAt(at)
       if (node?.type === 'codeBlock' && String(node.attrs?.language ?? '') !== lang)
         p.editor.run(setNodeAttribute(at, 'language', lang)) } catch { /* The block is gone. */ } }
   const place = () => p.badge()
+  const chipW = () => focused() ? 96 : Math.max(44, Math.min(112, Math.max(4, value().length) * 7 + 12))
   // A small chip inside the block's lower right corner, on the paper of the page, that grows as it is typed in.
+  // The suggestion list opens in an Overlay so it flips below when a code block sits near the top of the viewport.
   return <View class="items-end" style={{ position: 'absolute', left: place().x,
     top: place().y + Math.max(4, place().height - 28), width: place().width - 8, pointerEvents: 'box-none' }}>
-    <If when={matches().length}>
-      <View testID="code-language-list" role="listbox" class={card + ' absolute bottom-7 right-0 w-[148px] p-1'}>
-        <Each of={matches()}>{id => <View testID={'code-language-' + id()} role="option" accessibilityLabel={id()}
-          onPress={() => { value.set(id()); commit(id()); p.refocus() }}
-          class="h-6 cursor-pointer flex-row items-center justify-between rounded-md px-2 hover:bg-accent">
-          <Text class="text-[12px] text-foreground" style={{ fontFamily: mono }}>{id()}</Text>
-        </View>}</Each>
-      </View>
+    <If when={matches().length && chip()}>
+      <Overlay anchor={chip()!} placement="top" align="end" offset={4} margin={8} onCancel={() => close(false)}>
+        <View testID="code-language-list" role="listbox" class={card + ' w-[148px] p-1'}>
+          <Each of={matches()}>{(id, i) => <View testID={'code-language-' + id()} role="option" focusable={false}
+            accessibilityLabel={id()} accessibilityState={{ selected: active() === i() }}
+            onMouseEnter={() => active.set(i())}
+            onTouchStart={() => clearTimeout(leave)}
+            onPress={() => { value.set(id()); close(true, id()) }}
+            class={`h-6 cursor-pointer flex-row items-center justify-between rounded-md px-2
+              ${active() === i() ? 'bg-accent' : 'hover:bg-accent'}`}>
+            <Text class="text-[12px] text-foreground" style={{ fontFamily: mono }}>{id()}</Text>
+          </View>}</Each>
+        </View>
+      </Overlay>
     </If>
-    <View style={{ backdropFilter: 'blur(10px)' }} class={`h-[22px] min-w-[48px] flex-row items-center rounded-md
-      border px-1.5 transition duration-[130ms] motion-reduce:transition-none ${focused() ?
+    <View ref={node => chip.set(node)} style={{ backdropFilter: 'blur(10px)' }} class={`h-[22px] min-w-[48px] flex-row
+      items-center rounded-md border px-1.5 transition duration-[130ms] motion-reduce:transition-none ${focused() ?
       'border-border bg-background/95' : 'border-border/50 bg-background/70 hover:border-border'}`}>
       <Input testID="code-language" value={value()} placeholder={t('语言', 'language')} autoCorrect={false}
         autoCapitalize="none" accessibilityLabel={t('代码语言', 'Code language')}
-        onFocus={() => { focused.set(true); p.typing.set(p.badge()) }}
-        onBlur={() => { commit(); focused.set(false); p.typing.set(undefined) }}
+        onFocus={() => { clearTimeout(leave); focused.set(true); p.typing.set(p.badge()) }}
+        onBlur={() => { if (!focused()) return; clearTimeout(leave)
+          leave = setTimeout(() => { if (!focused()) return; commit(); focused.set(false); p.typing.set(undefined) }, 120) }}
         onChange={e => { value.set(e.value); clearTimeout(timer)
           if (languageKnown(e.value)) timer = setTimeout(() => commit(e.value), 400) }}
-        onSubmit={() => { commit(matches()[0] && value() && !languageKnown(value()) ?
-          matches()[0] : value()); p.refocus() }}
-        class={`h-5 ${focused() ? 'w-[96px] text-foreground' : 'w-[44px] text-muted-foreground'} bg-transparent
-          text-left text-[11px] focus:ring-0 focus:border-transparent`} style={{ fontFamily: mono }} />
+        onSubmit={() => { const list = matches(), picked = list[active()]
+          close(true, picked && (active() > 0 || value() && !languageKnown(value())) ? picked : value()) }}
+        style={{ width: chipW(), fontFamily: mono }}
+        class={`h-5 ${focused() ? 'text-foreground' : 'text-muted-foreground'} bg-transparent
+          text-left text-[11px] focus:ring-0 focus:border-transparent`} />
     </View>
   </View>
 } // A `/` at the start of a line offers blocks under the caret, filtered by what follows it. The arrows walk
@@ -368,14 +396,15 @@ function linkAt(editor: Session, page: Point) { if (!alive(editor)) return
 }; const hrefAt = (editor: Session, page: Point) => linkAt(editor, page)?.href
 // While the caret is in a table, a quiet bar rests over its right end: a row, a column, how the column's text
 // lines up, and the table gone. The table has no grips of its own; a right press in a cell opens its menu.
-function useTableBar(editor: Session, refocus: () => void) {
-  const box = signal<{ x: number; y: number; width: number } | undefined>(), align = signal('left')
-  function place() { let next: { x: number; y: number; width: number } | undefined
+function useTableBar(editor: Session, refocus: () => void, scrollTop: () => number) {
+  const box = signal<{ x: number; y: number; width: number; height: number } | undefined>(), align = signal('left')
+  function place() { let next: { x: number; y: number; width: number; height: number } | undefined
     if (alive(editor)) try { const found = editor.findParentNode('table') as { pos: number } | null
       const rect = found ? editor.nodeRect(found.pos) as Box | null : null
-      if (rect) next = { x: rect.x, y: rect.y, width: rect.width } } catch { /* Gone. */ }
+      if (rect) next = { x: rect.x, y: rect.y, width: rect.width, height: rect.height ?? 0 } } catch { /* Gone. */ }
     const old = box(); if (!next) { if (old) box.set(undefined); return }; align.set(w.alignment())
-    if (!old || old.x !== next.x || old.y !== next.y || old.width !== next.width) box.set(next) }
+    if (!old || old.x !== next.x || old.y !== next.y || old.width !== next.width || old.height !== next.height)
+      box.set(next) }
   const Button = (p: { id: string; icon: IconName; label: string; text?: string; on?: boolean }) =>
     <View testID={'table-' + p.id} role="button" accessibilityLabel={p.label} tooltip={tip(p.label)}
       accessibilityState={{ selected: !!p.on }}
@@ -385,8 +414,14 @@ function useTableBar(editor: Session, refocus: () => void) {
       <Image src={icons[p.icon]} class="size-3.5 tint-muted-foreground" />
       <If when={p.text}><Text class="text-[11px] text-muted-foreground">{p.text}</Text></If>
     </View>
+  // Clamp vertically inside the visible top of tall tables so the bar stays reachable while editing lower rows.
+  const barTop = () => {
+    const b = box()!, natural = b.y - 27, minTop = scrollTop() + 6
+    const maxTop = b.height > 36 ? b.y + b.height - 34 : natural
+    return Math.min(Math.max(natural, maxTop), Math.max(natural, minTop))
+  }
   const bar = <If when={box() && !w.focus() && !w.reading()}>{() => <View class="flex-row justify-end"
-    style={{ position: 'absolute', left: box()!.x, top: box()!.y - 27, width: box()!.width,
+    style={{ position: 'absolute', left: box()!.x, top: barTop(), width: box()!.width,
       pointerEvents: 'box-none' }}>
     <View testID="table-bar" role="toolbar" accessibilityLabel={t('表格', 'Table')}
       style={{ backdropFilter: 'blur(12px)' }}
@@ -504,18 +539,44 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const inspect = () => { if (gone) return; frame ||= requestAnimationFrame(() => { frame = 0
       if (gone || !alive(editor) || tab.composing || tab.closed || view !== tab.view() || w.active() !== tab) return
       // The Markdown of the styled text the caret is in shows there, and goes when the caret leaves or the
-      // finder marks its matches. It takes room in the line, so nothing comes or goes under a mouse that selects.
-      if (calm && !held) syntax.sync(!f.visible() && !w.reading() && !typedIn())
-      const { head, anchor } = editor.selection; caret.set(head ?? undefined); if (!held) placeOver()
+      // finder/link editor is open. It takes room in the line, so nothing comes or goes under a mouse that selects.
+      if (calm && !held) syntax.sync(!f.visible() && !w.reading() && !typedIn() && w.panel() !== 'link')
+      const { head, anchor } = editor.selection; caret.set(head ?? undefined)
+      inCode.set(editor.isActive('codeBlock')); if (!held) placeOver()
       // A jump from the outline glides to its heading. Centering the caret waits until it has landed.
       if (w.centering() && !parked && !gliding() && !f.visible() && head != null && head === anchor)
         view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
   } // The caret is not brought to the middle where reading ends, until it is moved.
   let parked = false; const syntax = view.doc.syntax; let written = false, quietly = false, stood = editor.selection.head
+  const inCode = signal(false), selPlace = signal<'top' | 'bottom'>('top'), selShift = signal(0), scrollTop = signal(0)
+  // Keep SelectionBar inside the editor pane: flip below when selecting on the top line (under the title bar), and
+  // nudge horizontally so it never protrudes over the left sidebar border or right outline border.
+  function positionBubble() {
+    if (gone || !alive(editor)) return
+    try {
+      const { anchor: a = 0, head: h = 0 } = editor.selection
+      const from = Math.min(a ?? 0, h ?? 0), to = Math.max(a ?? 0, h ?? 0)
+      const start = editor.pageCoordsAtPos(from) as Box | null
+      if (!start) { selPlace.set('top'); selShift.set(0); return }
+      const end = to > from ? editor.pageCoordsAtPos(to) as Box | null : start
+      const pageTop = mac ? 40 : 36
+      selPlace.set(start.y - pageTop < 54 ? 'bottom' : 'top')
+      const barW = 224, pageLeft = w.filesShown() ? prefs().sideWidth : 0, winW = windowSize().width
+      const pageRight = winW - (w.outlineShown() ? railWidth() : 0)
+      const mid = end && Math.abs(end.y - start.y) < 4 ? (start.x + end.x) / 2 : start.x
+      const left = mid - barW / 2, right = mid + barW / 2
+      let shift = left < pageLeft + 8 ? pageLeft + 8 - left : right > pageRight - 8 ? pageRight - 8 - right : 0
+      // Keep the padded centering wrapper strictly inside the window so GPUI does not re-clamp it back.
+      if (shift > 0) shift = Math.min(shift, Math.max(0, mid - barW / 2))
+      else if (shift < 0) shift = -Math.min(-shift, Math.max(0, winW - (mid + barW / 2)))
+      selShift.set(Math.round(shift))
+    } catch { selPlace.set('top'); selShift.set(0) }
+  }
   // The tools of a selection come once it rests, and go as it changes: they never run after the pointer.
   function rest(after: number) { clearTimeout(resting); resting = setTimeout(() => { held = false; inspect()
     if (gone || !alive(editor) || !selected()) return
-    batch(() => { on.set(marks.filter(mark => editor.isActive(mark))); rested.set(true) }) }, after) }
+    const codeBlock = editor.isActive('codeBlock'); if (!codeBlock) positionBubble()
+    batch(() => { inCode.set(codeBlock); on.set(marks.filter(mark => editor.isActive(mark))); rested.set(true) }) }, after) }
   function select(selection: { kind: string; from?: number; to?: number; empty?: boolean }) {
     const now = selection.kind === 'text' && !selection.empty, key = now ? selection.from + ':' + selection.to : ''
     if (now && key === range) { if (rested()) on.set(marks.filter(mark => editor.isActive(mark))); return }
@@ -557,7 +618,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const caret = signal<number | undefined>(editor.selection.head ?? undefined), refocus = () => view.ref?.focus()
   const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus)
   const quiet = () => !w.reading() && !f.visible() && !w.panel() && !w.menuState() && !w.settings()
-  const slash = useSlash(tab, view, quiet), table = useTableBar(editor, refocus)
+  const slash = useSlash(tab, view, quiet), table = useTableBar(editor, refocus, scrollTop)
   const placeOver = () => { table.place(); slash.place() }
   // The layer over the text: the code blocks' buttons, the bar of the table the caret is in, and the blocks a slash offers.
   const layer = [code.layer, table.bar, slash.layer]
@@ -602,10 +663,14 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         // Laying out more of the page changes its height with no scroll to tell of it. This is without the margins.
         const { paddingTop, paddingBottom } = ends(p.pane()), content = e.contentSize.height
         if (view.extent) view.extent = { ...view.extent, content: content + paddingTop + paddingBottom } }}
-      bubbleMenuPlacement="top" bubbleMenuOffset={8} bubbleMenu={<If when={quiet() && selected() && rested()}>
-        <Rise id="selection-bar" class={card + ' flex-row gap-0.5 p-1'}>
-          {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
-        </Rise>
+      bubbleMenuPlacement={selPlace()} bubbleMenuOffset={8}
+      bubbleMenu={<If when={quiet() && selected() && rested() && !inCode()}>
+        <View style={{ pointerEvents: 'box-none', ...(selShift() > 0 ? { paddingLeft: selShift() * 2 } :
+          selShift() < 0 ? { paddingRight: -selShift() * 2 } : {}) }}>
+          <Rise id="selection-bar" class={card + ' flex-row gap-0.5 p-1'}>
+            {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
+          </Rise>
+        </View>
       </If>} onLayout={() => setTimeout(takeKeys, 0)}
       onFocus={() => { w.editing.set(true); keyed.set(true); inspect() }}
       onBlur={() => { w.editing.set(false); keyed.set(false)
@@ -616,7 +681,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         if (went) followCaret(editor, view.ref, () => view.extent)
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
         const top = e.offset.y, content = e.contentSize.height, height = e.size.height
-        view.extent = { content, height, top }; place.settle(); scrolled(top, content, height); code.scrolled(top, height)
+        scrollTop.set(top); view.extent = { content, height, top }; place.settle(); scrolled(top, content, height); code.scrolled(top, height)
         // Read where the page is when the frame comes, so a scroll that set it right after it opened counts.
         probe ||= requestAnimationFrame(() => { probe = 0; const at = view.extent ?? { top, content, height }
           const end = at.top >= at.content - at.height - 48 && at.content > at.height
@@ -652,6 +717,7 @@ function TitleInput() { const doc = w.active(), own = doc.title(), value = signa
   const stem = doc.path() ? own.length - extname(own).length : own.length
   const commit = () => { if (done || !w.renaming()) return; done = true
     w.invoke(async () => { try { await w.renameActive(value()) } finally { done = false } }) }
+  cleanup(() => { if (!w.held()) w.active().view().ref?.focus() })
   return <Input testID="doc-title-input" autoFocus autoCorrect={false} autoCapitalize="none" value={value()}
     accessibilityLabel={t('文稿名称', 'Document name')} ref={ref => ref.setSelection(0, stem)}
     onChange={e => value.set(e.value)} onSubmit={commit} onBlur={commit}
@@ -726,7 +792,7 @@ function Header() { const doc = () => w.active()
       {space(lean)}
       <If when={!w.vacant()}><If when={w.renaming()} else={<View testID="doc-title" role="button" accessibilityLabel={doc().title()}
         accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
-        onPress={() => w.renaming.set(true)} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
+        onPress={() => w.startRename()} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
           at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
         style={shifts.page(railWidth)} class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row
           items-center justify-center gap-2 rounded-lg px-3 ${settle} hover:bg-accent/70 ${ring}`}>
@@ -805,7 +871,6 @@ function Vacant() {
       const all = same || !w.filesShown() ? [] : rows(), from = rowOfDoc(was, all), to = rowOfDoc(now, all)
       page.turn(from < 0 || to < 0 ? 0 : Math.sign(to - from)) }) })
   const finding = lingers(() => w.finder.visible() || undefined, LEAVES)
-  const linking = lingers(() => w.panel() === 'link' || undefined, LEAVES)
   const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const shutting = lingers(w.menuState, SHUTS), menu = computed(() => [shutting()].filter(Boolean))
@@ -860,7 +925,7 @@ function Vacant() {
         </View>
         <If when={finding()}><View class="absolute inset-0"
           style={{ ...shifts.corner(railWidth), pointerEvents: 'box-none' }}><FindBar /></View></If>
-        <If when={linking()}><LinkCard /></If>
+        <If when={w.panel() === 'link'}><LinkCard /></If>
       </View>
     </View>
     <If when={w.outlineShown()}>
@@ -889,7 +954,8 @@ function Vacant() {
       right: w.outlineShown() && !w.settings() ? railWidth() : 0, pointerEvents: 'box-none' }}>
       <Rise id="toast" class="flex-row items-center gap-2 rounded-lg border border-border bg-popover px-3.5 py-2
         shadow-md">
-        <If when={!toast().warning}><Image src={icons.check} class="size-4 tint-muted-foreground" /></If>
+        <If when={toast().busy}><View testID="toast-busy" class="size-2 shrink-0 rounded-full bg-primary/80" /></If>
+        <If when={!toast().warning && !toast().busy}><Image src={icons.check} class="size-4 tint-muted-foreground" /></If>
         <Text role="status" class={`max-w-[420px] text-xs
           ${toast().warning ? 'text-destructive' : 'text-foreground'}`}>{toast().text}</Text>
         <If when={toast().action}>
@@ -899,7 +965,7 @@ function Vacant() {
             <Text class="text-xs font-semibold text-primary">{toast().action?.label}</Text>
           </View>
         </If>
-        <If when={toast().stay}><View class="-my-1 -mr-2">
+        <If when={toast().stay && !toast().busy}><View class="-my-1 -mr-2">
           <Tool icon="x" id="toast-close" small label={t('关闭', 'Close')} onPress={() => w.toast.set(undefined)} />
         </View></If>
       </Rise>

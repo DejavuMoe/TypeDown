@@ -1,12 +1,13 @@
-import { readFile, readdir } from 'fs/promises'
-import { join, resolve } from 'path'
+import { lstat, readFile, readdir } from 'fs/promises'
+import { dirname, join, resolve } from 'path'
 import process from 'process'
 import { keymap } from 'nsh'
 import { command, setNodeAttribute, setNodeSelection, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
-import { NSH_VERSION, canonical, commands, configure, fileMenu, follows, friendlyError, insertBlock, keysOf,
-  loadPreferences, mac, menu, menuGroups, menus, openMenu, ownerOf, palette, paperMenu, prefs, recording, reserved, resetShortcut, rowOf,
-  run, setShortcut, slashMatches, t, tableMenu, windows, type Item } from '../src/commands'
+import { NSH_VERSION, PREFERENCES_IMPORT_LIMIT, PREFERENCES_SCHEMA, canonical, commands, configure,
+  exportPreferencesJson, fileMenu, follows, friendlyError, insertBlock, keysOf, loadPreferences, mac, menu,
+  menuGroups, menus, openMenu, ownerOf, palette, paperMenu, parsePreferencesJson, prefs, recording, reserved,
+  resetShortcut, rowOf, run, setShortcut, slashMatches, t, tableMenu, windows, type Item } from '../src/commands'
 import { removeRecovery } from '../src/disk'
 import { trayOptions } from '../src/tray'
 import { icons } from '../src/icons'
@@ -337,6 +338,7 @@ test('settings are validated the same way from storage and from the panel', () =
     railWidth: 232, showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true, reading: false,
     showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
+    exportDpi: 216, exportPageSize: 'a4', exportLongScale: 2, exportHeaderFooter: true,
     bodyFont: '', monoFont: 'Fira Code', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
     returnKey: 'paragraph', whenClosed: 'quit', checkUpdates: false,
     updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false, exporters: [] })
@@ -834,4 +836,115 @@ test('application menu shortcuts and actions pause while a modal overlay, record
     recording.set('')
   }
   expect(findItem()).toMatchObject({ shortcut: 'mod+f', disabled: false })
+})
+
+test('#64 preferences export and import JSON preserves portable settings, excludes machine-local keys, and validates input', () => {
+  configure({
+    appearance: 'kami', fontSize: 19, followWindow: false, width: 720, language: 'en',
+    exportTemplate: 'tech', exportDpi: 300, exportPageSize: 'letter', exportLongScale: 3, exportHeaderFooter: false,
+    bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono', keymap: { bold: 'mod+shift+j' },
+    checkUpdates: true, updateEvery: 'day', updateSource: 'github',
+    updateChecked: 1700000000000, skippedUpdate: '0.9.9', log: true,
+    exporters: [{ id: 'pandoc-docx', name: 'Pandoc · DOCX', tool: 'pandoc', extension: 'docx', args: '{input} -o {output}' }],
+  }, false)
+  const raw = exportPreferencesJson()
+  const parsed = JSON.parse(raw) as { app: string; schema: number; preferences: Record<string, unknown> }
+  expect([parsed.app, parsed.schema]).toEqual(['TypeDown', PREFERENCES_SCHEMA])
+  // Machine-local fields are excluded from portable backup files.
+  for (const local of ['updateChecked', 'skippedUpdate', 'log']) expect(local in parsed.preferences).toBe(false)
+  expect(parsed.preferences).toMatchObject({
+    appearance: 'kami', fontSize: 19, followWindow: false, width: 720, language: 'en',
+    exportTemplate: 'tech', exportDpi: 300, exportPageSize: 'letter', exportLongScale: 3, exportHeaderFooter: false,
+    bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono',
+  })
+  // Reset and round-trip via parsePreferencesJson: portable keys restore, machine-local keys are ignored.
+  const injected = JSON.stringify({
+    app: 'TypeDown', schema: PREFERENCES_SCHEMA,
+    preferences: { ...parsed.preferences, unknownField: 123, log: true, updateChecked: 999, skippedUpdate: '9.9.9' },
+  })
+  const restored = parsePreferencesJson(injected)
+  expect(restored).toMatchObject({
+    appearance: 'kami', fontSize: 19, exportDpi: 300, exportPageSize: 'letter', exportLongScale: 3, exportHeaderFooter: false,
+    bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono',
+  })
+  for (const local of ['updateChecked', 'skippedUpdate', 'log', 'unknownField']) expect(local in restored).toBe(false)
+  // Missing portable keys reset cleanly to defaults and invalid values clamp safely.
+  const partial = parsePreferencesJson(JSON.stringify({
+    app: 'TypeDown', schema: PREFERENCES_SCHEMA,
+    preferences: { fontSize: 99, exportDpi: 999, exportPageSize: 'b5', exportLongScale: 9, exportHeaderFooter: 'yes' },
+  }))
+  expect(partial).toMatchObject({ fontSize: 28, appearance: 'system', exportDpi: 216, exportPageSize: 'a4',
+    exportLongScale: 2, exportHeaderFooter: true })
+  // Invalid payloads are rejected with readable errors.
+  for (const bad of ['{', '[]', 'null', '{}', '{"app":"Other","schema":1,"preferences":{}}',
+    '{"app":"TypeDown","schema":99,"preferences":{}}', '{"app":"TypeDown","schema":1,"preferences":[]}',
+    'x'.repeat(PREFERENCES_IMPORT_LIMIT + 1)]) {
+    expect(() => parsePreferencesJson(bad)).toThrow()
+  }
+})
+
+test('#104 underline and strikethrough are mutually exclusive, and inline formats are disabled inside code blocks', () => {
+  const { w, tab, editor } = editing('hello world\n\n```ts\nconst a = 1\n```', 1, 6)
+  // Toggling underline on, then strike on clears underline cleanly (never both active).
+  run(w, 'underline')
+  expect([editor.isActive('underline'), editor.isActive('strike')]).toEqual([true, false])
+  expect(tab.snapshot().startsWith('<u>hello</u>')).toBe(true)
+  run(w, 'strike')
+  expect([editor.isActive('underline'), editor.isActive('strike')]).toEqual([false, true])
+  expect(tab.snapshot().startsWith('~~hello~~')).toBe(true)
+  // Switching back to underline clears strike in one undoable step.
+  run(w, 'underline')
+  expect([editor.isActive('underline'), editor.isActive('strike')]).toEqual([true, false])
+  expect(tab.snapshot().startsWith('<u>hello</u>')).toBe(true)
+  editor.run(undo())
+  expect([editor.isActive('underline'), editor.isActive('strike')]).toEqual([false, true])
+  // Inside a code block, inline formatting commands are disabled and never mutate code or open LinkCard.
+  const codePos = tab.snapshot().indexOf('const')
+  const docSize = editor.doc.content ? editor.textBetween(0, 40).indexOf('const') : codePos
+  const at = docSize > 0 ? docSize + 2 : 16
+  editor.run(setTextSelection(at, at + 4))
+  expect(editor.isActive('codeBlock')).toBe(true)
+  const formatItems = (paperMenu(w, 'format').filter(Boolean) as NonNullable<Item>[])
+  for (const id of ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link', 'math', 'clearFormat'])
+    expect([id, formatItems.find(item => item.id === id)?.disabled]).toEqual([id, true])
+  const before = tab.snapshot()
+  for (const id of ['bold', 'underline', 'strike', 'link']) run(w, id)
+  expect([tab.snapshot(), w.panel()]).toEqual([before, null])
+})
+
+test('#101 Tier 3 docs consistency: every docs image is referenced, every relative link resolves, and manual shortcuts stay valid', async () => {
+  const docs = ['README.md', 'README_CN.md', 'docs/manual.md', 'docs/design.md', 'docs/roadmap.md']
+  const texts = await Promise.all(docs.map(async f => [f, await readFile(resolve(f), 'utf8')] as const))
+  const site = await readFile(resolve('scripts/site.mjs'), 'utf8')
+  const corpus = texts.map(([, s]) => s).join('\n') + '\n' + site
+  const images = (await readdir(resolve('docs'))).filter(name => /\.(?:png|jpe?g|webp)$/i.test(name)).sort()
+  // Zero unreferenced orphan screenshots in docs/.
+  expect(images.filter(name => !corpus.includes(name))).toEqual([])
+  // Every relative Markdown/HTML link and image target resolves on disk.
+  const exists = (p: string) => lstat(p).then(() => true, () => false)
+  for (const [file, raw] of texts) {
+    const clean = raw.replace(/```[\s\S]*?```/g, '').replace(/``.*?``|`[^`\n]+`/g, '')
+    const refs = [...clean.matchAll(/(?:!?\[[^\]]*\]\(([^)\s]+)\)|<(?:img|a)\b[^>]*\b(?:src|href)="([^"]+)")/g)]
+      .map(m => m[1] || m[2]).filter(r => r && !/^(?:https?:|mailto:|#)/i.test(r))
+    for (const ref of refs) {
+      const target = resolve(dirname(resolve(file)), decodeURIComponent(ref.split('#')[0]))
+      expect([file, ref, await exists(target)]).toEqual([file, ref, true])
+    }
+  }
+  // Every core default shortcut in docs/manual.md's shortcut table matches the canonical bindings in commands.
+  const manual = texts.find(([f]) => f === 'docs/manual.md')![1]
+  const tableStart = manual.indexOf('## 常用快捷键'), tableEnd = manual.indexOf('\n## ', tableStart + 1)
+  const section = manual.slice(tableStart, tableEnd > 0 ? tableEnd : undefined)
+  const macKeys = new Set(commands.flatMap(c => keysOf(c, true)))
+  const winKeys = new Set(commands.flatMap(c => keysOf(c, false)))
+  for (const [key, macText, winText] of [
+    ['mod+n', '⌘N', 'Ctrl+N'], ['mod+o', '⌘O', 'Ctrl+O'], ['mod+p', '⌘P', 'Ctrl+P'],
+    ['mod+s', '⌘S', 'Ctrl+S'], ['mod+,', '⌘,', 'Ctrl+,'], ['mod+/', '⌘/', 'Ctrl+/'],
+    ['mod+k', '⌘K', 'Ctrl+K'], ['mod+u', '⌘U', 'Ctrl+U'], ['f7', 'F7', 'F7'],
+    ['f8', 'F8', 'F8'], ['f9', 'F9', 'F9'],
+  ] as const) {
+    expect([key, macKeys.has(key), winKeys.has(key), section.includes(macText), section.includes(winText)])
+      .toEqual([key, true, true, true, true])
+  }
+  expect([winKeys.has('alt+shift+5'), section.includes('Alt+Shift+5')]).toEqual([true, true])
 })

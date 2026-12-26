@@ -61,9 +61,9 @@ export const buildFolders = ['.git', 'node_modules', 'target', 'dist', '.tools',
 const built = new Set(buildFolders), noise = new Set([...buildFolders, 'vendor', 'venv'])
 const folderShown = (name: string, all: boolean) => !hiddenFolders.has(name.toLowerCase()) &&
   (all || !name.startsWith('.') && !built.has(name.toLowerCase()))
-// Whether the tree lists an entry of this name: with `all` also hidden ones, with `every` text files too.
+// Whether the tree lists an entry of this name: with `all` also hidden ones, with `every` all non-Markdown files too.
 export const entryShown = (name: string, directory: boolean, all: boolean, every: boolean) => directory ?
-  folderShown(name, all) : (all || !name.startsWith('.')) && (isMarkdownFile(name) || every && isTextFile(name))
+  folderShown(name, all) : (all || !name.startsWith('.')) && (every || isMarkdownFile(name))
 // The pictures TypeDown takes into a document and shows on its page.
 export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp']
 // A name's extension with its dot, as Node gives it, also for a hidden note (`.draft.md`): a leading dot alone
@@ -71,12 +71,14 @@ export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp']
 export const extensionOf = (s: string) => { const name = s.replace(/^.*[\\/]/, ''), at = name.lastIndexOf('.')
   return at > 0 ? name.slice(at) : '' }
 export const isMarkdownFile = (s: string) => kinds.includes(extensionOf(s).toLowerCase().slice(1))
-// Plain text files the files sidebar lists once Preferences ask for them, opened in Source Mode only.
+// Plain text files TypeDown opens directly in Source Mode.
 const textKinds = new Set(['txt', 'text', 'log', 'ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs', 'json', 'jsonc',
-  'json5', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'env', 'css', 'scss', 'less', 'html', 'htm', 'xml', 'svg', 'rs',
-  'go', 'py', 'rb', 'php', 'java', 'kt', 'kts', 'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'm', 'lua', 'sh', 'bash',
-  'zsh', 'fish', 'ps1', 'bat', 'cmd', 'sql', 'csv', 'tsv', 'vue', 'svelte', 'astro', 'tex', 'bib', 'rst', 'adoc',
-  'org', 'gradle', 'properties', 'lock', 'gitignore', 'editorconfig', 'dockerfile', 'makefile'])
+  'json5', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'env', 'css', 'scss', 'less', 'html', 'htm',
+  'xml', 'svg', 'rs', 'go', 'py', 'rb', 'php', 'java', 'kt', 'kts', 'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'm',
+  'lua', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'cmd', 'sql', 'csv', 'tsv', 'vue', 'svelte', 'astro', 'tex', 'bib',
+  'rst', 'adoc', 'org', 'mdx', 'nix', 'typ', 'qmd', 'graphql', 'gql', 'proto', 'zig', 'gleam', 'ex', 'exs', 'erl', 'hs',
+  'ml', 'mli', 'clj', 'scala', 'r', 'jl', 'dart', 'tf', 'hcl', 'cmake', 'gradle', 'properties', 'lock', 'gitignore',
+  'editorconfig', 'dockerfile', 'makefile', 'justfile', 'npmrc', 'yarnrc', 'envrc', 'license', 'readme', 'changelog'])
 export const isTextFile = (s: string) => { const name = s.replace(/^.*[\\/]/, '').toLowerCase()
   return textKinds.has(extensionOf(name).slice(1)) || textKinds.has(name.replace(/^\./, '')) }
 // What the system's dialog offers to open: the notes alone, or with the text files that open in Source Mode.
@@ -104,6 +106,10 @@ async function stable(path: string) { const a = await lstat(check(path))
   return { bytes, size: b.size, mtimeMs: b.mtimeMs } }; export async function readDocument(path: string) {
   const { bytes, size, mtimeMs } = await stable(path), source = decode(bytes); let hash: string | undefined
   return { source, stamp: { size, mtimeMs, get digest() { return hash ??= digest(source) } } }
+}; export async function readBoundedText(path: string, limit: number) {
+  const info = await lstat(check(path))
+  if (!info.isFile() || info.size > limit) fail(info.isFile() ? 'ERR_OUT_OF_RANGE' : 'EINVAL', `File exceeds ${limit} bytes.`)
+  return decode(await readFile(path))
 }; export async function documentStamp(path: string, cached?: Stamp): Promise<Stamp | undefined> {
   const info = await lstat(check(path)).catch(missing)
   if (!info || cached && info.isFile() && sameMeta(info, cached)) return info && cached
@@ -194,11 +200,11 @@ async function listEntries(dir: string, limit = 1000, all = false, every = false
   const listed = (await readdir(check(dir), { withFileTypes: true }))
     .filter(e => entryShown(e.name, e.isDirectory(), all, every)).slice(0, 4096)
   const budget = { left: MARKDOWN_SCAN }
-  const entries = await Promise.all(listed.map(async ({ name }) => {
+  const entries = await mapBounded(listed, IO_CONCURRENCY, async ({ name }) => {
     const path = join(dir, name), info = await lstat(path).catch(() => null), directory = !!info?.isDirectory()
     const real = directory ? every || !!keep?.has(path) || await holdsMarkdown(path, kept, budget) : !!info?.isFile()
     return { path, name, directory, size: info?.size ?? Infinity, real }
-  })); return entries.filter(e => e.real).sort(inOrder).slice(0, limit)
+  }); return entries.filter(e => e.real).sort(inOrder).slice(0, limit)
 }
 export async function listFolder(dir: string, limit = 1000, all = false, every = false,
   keep?: ReadonlySet<string>): Promise<Entry[]> {

@@ -17,6 +17,9 @@ run = "node scripts/nsh.mjs check"
 [tasks.native]
 run = "node scripts/nsh.mjs native"
 
+[tasks.shots]
+run = "node scripts/nsh.mjs shots"
+
 [tasks.bench]
 run = "node scripts/nsh.mjs test bench --release"
 

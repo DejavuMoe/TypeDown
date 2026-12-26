@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
 import { pathToFileURL } from 'url'
 import { expect, test } from 'nsh/test'
-import { box, folderMenu, inFolder, launch, openPath, source, taken } from './kit'
+import { box, folderMenu, inFolder, launch, openPath, solidPng, source, taken } from './kit'
 
 test('documents close from their list after asking on a card of TypeDown’s own, and the title is typed over in place',
   async () => {
@@ -860,3 +860,36 @@ test('#87 dock mode buttons render a soft primary pill when active and Reading/S
     .toEqual(['true', 'false'])
   await app.press('id:do-reading')
 }, 25000)
+
+test('#98 Show Non-Markdown Files lists binary assets cleanly without drifting tree-fill alignment', () =>
+  inFolder(async root => {
+    await mkdir(join(root, 'assets'))
+    await mkdir(join(root, 'sub'))
+    await writeFile(join(root, 'b.md'), '# Note B')
+    await writeFile(join(root, 'sub', 'a.md'), '# Note A')
+    await writeFile(join(root, 'assets', 'cover.png'), solidPng(16, 16))
+    const app = await launch({ reducedMotion: true })
+    await openPath(app, root)
+    await app.waitFor('id:file-b.md')
+    await app.press('id:file-b.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'b.md')
+    // By default, non-Markdown asset folder is hidden.
+    expect(app.shows('id:file-assets')).toBe(false)
+    const aligned = () => app.waitUntil(() => {
+      if (!app.shows('id:tree-fill') || !app.shows('id:file-b.md')) return false
+      const a = box(app, 'tree-fill'), b = box(app, 'file-b.md')
+      return Math.abs(a.y - b.y) < 0.6 && Math.abs(a.height - b.height) < 0.6
+    })
+    await aligned()
+    // Toggling Show Non-Markdown Files reveals assets folder and PNG without breaking tree-fill alignment.
+    await folderMenu(app, 'showAllFiles')
+    await app.waitFor('id:file-assets')
+    await aligned()
+    await app.press('id:file-assets')
+    await app.waitFor('id:file-cover.png')
+    await aligned()
+    // Toggling back off removes assets folder and keeps tree-fill cleanly on b.md.
+    await folderMenu(app, 'showAllFiles')
+    await app.waitFor('id:file-assets', { state: 'gone' })
+    await aligned()
+  }), 35000)
