@@ -1,0 +1,7 @@
+387206469ec8be810d9f8fc603c9a3a82823b2b6ab612257651ce83b79ba434b  TypeDown-0.2.7-windows-x86_64-setup.exe
+c5730b7cfadcd0250a681fd2d2e20ef7b7b49cdf21662f56cb057b96b7b408b7  TypeDown-0.2.7-windows-x86_64.zip
+118c37aa9b3f4a18068640b66cdab6b98abacdacf32eb33f5ab9f88e729966a6  TypeDown-0.2.7-macos-aarch64.tar.gz
+d3d8abd6d7cad8857ade9f6b3af3b80e297dacc56447280ab512c41af7509acb  TypeDown-0.2.7-macos-x86_64.tar.gz
+52e6d404d19ca11cd9cc011f3acd12fba6ad25d9723926a58fe28dac56c3d804  TypeDown-0.2.7-linux-x86_64.tar.gz
+3f1e698130b070926eabfa55461420acf5989a4d3bd94824d4864f228b282b2f  TypeDown-0.2.7-x86_64.AppImage
+120b5e8fc1a2bc242b9b170167bb7405fbfb5eda4c537f4e53eb25b07b63861c  TypeDown-0.2.7-linux-x86_64.deb

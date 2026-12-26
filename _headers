@@ -1,0 +1,13 @@
+/*
+  Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+/download/latest.json
+  Cache-Control: no-cache
+/download/latest.json.sig
+  Cache-Control: no-cache
+# The address Cloudflare gives the project is the same site: only typedown.wz.io belongs in a search.
+https://typedown.pages.dev/*
+  X-Robots-Tag: noindex
+https://:version.typedown.pages.dev/*
+  X-Robots-Tag: noindex

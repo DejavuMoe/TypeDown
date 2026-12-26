@@ -1,0 +1,73 @@
+{
+  "id": "com.packr2.typedown",
+  "version": "0.2.7",
+  "notes": "- Editor visual polish and composite motion: Softened the Kami Editorial blockquote rail to a 2.5pt warm stone border (#BDB8AA) with a light #E8E5DA78 tint and balanced padding (plus muted rails in light and dark themes) to eliminate double-caret clash at paragraph start (#120). Replaced fadeInUp with direction-aware composite popoverMotion (±5pt drift, 0.96→1 scale, 180ms enter / 110ms exit, reduced-motion safe) across the selection bubble, LinkCard, LinkPeek, and toasts (#121). Refined scrollbars to slideAndFade (950ms idle, 160ms enter, 260ms exit) with hover thumb expansion and enabled native smoothWheel scrolling on Outline, PaperMenu, ExportOtherSheet, Preferences, and slash lists (#129).\n- Polished code block copy reveal and language chip: Added a frosted-glass hover/focus copy button and passive bottom-right language labels immediately visible on load, expanding smoothly into an interactive language picker when the caret enters the block (hidden in Focus and Reading modes), with side-by-side non-overlapping alignment on single-line code blocks (#122).\n- Higher-contrast Mermaid / Pele diagrams and card borders: Boosted node border, connector line, and surface contrast across kami, light, and dark diagram palettes and sharpened editing card/field borders while keeping Reading Mode borderless (#128).\n- Standalone template shortcode preservation outside lists: Standalone Hugo and template shortcodes ({{< ... >}} and {{% ... %}}) placed immediately after list items stay flush outside the preceding list item with byte-for-byte single-\\n round-trip, while inline shortcodes and mismatched delimiters inside lists and paragraphs remain untouched (#127).\n- Unified Preferences typography, paper group cards, and Lucide icon refresh: Standardized typography across all six Preferences tabs, grouped interactive controls into subtle bg-card paper cards while keeping standalone notes unboxed, and removed the three font-*-sample preview boxes in Appearance → Fonts (#124). Refreshed Lucide icons (copy.svg, file-output.svg, circle-arrow-up.svg; removed clipboard-copy.svg; 63 icons at stroke-width=\"1.75\") and updated THIRD_PARTY_NOTICES.md (#123).\n- Visual Export Settings redesign, streamlined About page, and natural Updates changelog: Replaced text template buttons in Preferences → Export with five reactive visual template cards, live-updating Editorial ground and Social layout / 8-swatch paper palettes, a grouped Page & Quality card, clean tool version badges (v3.15 / v0.3.2), conditional PATH hints hidden when both tools are ready, and Pandoc / Weavon engine badges under Custom Exports (#125). Streamlined Preferences → About with a clickable release version link, MIT license subtitle, and three-link footer (Website / Open Source / Third-Party Notices, without external-link arrows or runtime line), and expanded Preferences → Updates release notes naturally without a nested scroll box (#126).\n",
+  "localizedNotes": {
+    "zh": {
+      "url": "https://typedown.wz.io/download/notes.zh.md",
+      "sha256": "59d34b5b5a14b8503c9fae004440f4603ba737cf6c1c8d3c50717829fd9b8a52"
+    }
+  },
+  "platforms": {
+    "linux-x86_64": {
+      "url": "https://typedown.wz.io/download/TypeDown-0.2.7-linux-x86_64.tar.gz",
+      "sha256": "52e6d404d19ca11cd9cc011f3acd12fba6ad25d9723926a58fe28dac56c3d804",
+      "size": 22102137,
+      "deltas": [
+        {
+          "from": "0.2.6",
+          "base": "db7b39fc38fff724e0f3f9dbcb1bccfcace7b286177613e1aff2e81025d66d1d",
+          "url": "https://typedown.wz.io/download/TypeDown-0.2.7-linux-x86_64.from-0.2.6.patch",
+          "sha256": "21e98f8a3e5ecfae01b0fe29f7b2afddcebd39f0dcfd230209be2760a0657f7b",
+          "size": 161688,
+          "result": "3e44ad10ab8f2ef5b1858608834a63559afc3bde732a684dff4214b0574be942"
+        }
+      ]
+    },
+    "macos-aarch64": {
+      "url": "https://typedown.wz.io/download/TypeDown-0.2.7-macos-aarch64.tar.gz",
+      "sha256": "118c37aa9b3f4a18068640b66cdab6b98abacdacf32eb33f5ab9f88e729966a6",
+      "size": 11593490,
+      "deltas": [
+        {
+          "from": "0.2.6",
+          "base": "d9a9b8af8923cce786cc82c3d74c0ed84500f4ba61a701b8743d2d00c3f53b58",
+          "url": "https://typedown.wz.io/download/TypeDown-0.2.7-macos-aarch64.from-0.2.6.patch",
+          "sha256": "6c13411c56efbcd4b0f7763250e6f32dbc0060dd674ef19e68c36544c1b22fa3",
+          "size": 156216,
+          "result": "b722a2d563302f91add431405a241106a039d3f21d670b79b731d212f3635a4b"
+        }
+      ]
+    },
+    "macos-x86_64": {
+      "url": "https://typedown.wz.io/download/TypeDown-0.2.7-macos-x86_64.tar.gz",
+      "sha256": "d3d8abd6d7cad8857ade9f6b3af3b80e297dacc56447280ab512c41af7509acb",
+      "size": 12596563,
+      "deltas": [
+        {
+          "from": "0.2.6",
+          "base": "438656766e606a2b5e5d5024e9a6bdbfabbd68894df30136fc8eecc120d3b12b",
+          "url": "https://typedown.wz.io/download/TypeDown-0.2.7-macos-x86_64.from-0.2.6.patch",
+          "sha256": "01af0e23e304172de3fa554ebaec619576382217ba136eeb68c20046c921c8c8",
+          "size": 156685,
+          "result": "5aa012f5611b0ca0a2a1ea8099ae06d846813944ddc3d8cdf3840d7ac5022d20"
+        }
+      ]
+    },
+    "windows-x86_64": {
+      "url": "https://typedown.wz.io/download/TypeDown-0.2.7-windows-x86_64.zip",
+      "sha256": "c5730b7cfadcd0250a681fd2d2e20ef7b7b49cdf21662f56cb057b96b7b408b7",
+      "size": 13361223,
+      "deltas": [
+        {
+          "from": "0.2.6",
+          "base": "4511b6d0132c7f95c45c0ab0b5c64e3d96e4a3a6fcddaaf36d144cc9bc4d0820",
+          "url": "https://typedown.wz.io/download/TypeDown-0.2.7-windows-x86_64.from-0.2.6.patch",
+          "sha256": "4b6acef66a4f25cf6f772e9b57c969f295995f48f11ad6f6f02b01ad3a088f66",
+          "size": 160672,
+          "result": "cd4bcbcf8cb9c23711d33b8eb6a546fb2a6964a5a0a4629305616177cc194e71"
+        }
+      ]
+    }
+  }
+}
