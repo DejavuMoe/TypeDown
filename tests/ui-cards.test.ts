@@ -258,8 +258,9 @@ test('front matter is one field on a paper box, read and typed in alike, and sta
   expect([app.value('id:frontmatter-input'), focused()]).toEqual([text, false])
   // The field that is read is the one typed in: a press puts the caret there, and no line moves.
   const rest = look(), field = box(app, 'frontmatter-input')
-  // Not where the typing below presses: a Mac's test host counts two presses at one place as a double click, however
-  // much happened between them, and the second then takes no focus (https://github.com/longbridge/nsh/issues/7593).
+  // Press away from the center where `app.type` clicks next: the macOS test host counts two quick presses at one spot
+  // as a double click. NSH 0.11.1 (#7612) fixes focus there, but the second press still selects the word under the
+  // pointer and typing would overwrite part of the line (#32).
   await app.press('id:frontmatter-input', { position: { x: field.width / 4, y: field.height / 2 } })
   await app.waitUntil(focused)
   expect(look()).toEqual(rest)

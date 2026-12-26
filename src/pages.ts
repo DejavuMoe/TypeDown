@@ -28,13 +28,19 @@ export const SOCIAL_CARD_WIDTH = 621, SOCIAL_CARD_HEIGHT = 830, SOCIAL_CARD_SCAL
 export const PAGE_LIMIT = 60, CARD_LIMIT = 40, IMAGE_LIMIT = 16 << 20, IMAGES_LIMIT = 64 << 20
 export const IMAGES_PER_DOCUMENT = 32, CANVAS_EDGE = 16384
 export const yieldTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0))
-// Curated local OS font stacks for Template Recommended mode (strictly zero bundled fonts, zero bitmap Song).
-export const TEMPLATE_SERIF = 'Georgia, "Iowan Old Style", "Palatino Linotype", "Source Han Serif SC", ' +
-  '"Noto Serif CJK SC", "Noto Serif SC", "PingFang SC", "Microsoft YaHei UI", serif'
+// Curated local OS font stacks for Template Recommended mode (strictly zero bundled fonts, zero bitmap Song,
+// and lining-figure CJK/Latin serifs first — never Georgia oldstyle descending figures).
+export const TEMPLATE_SERIF = '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", ' +
+  'Cambria, "Iowan Old Style", "Palatino Linotype", "PingFang SC", "Microsoft YaHei UI", serif'
 export const TEMPLATE_SANS = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", ' +
   '"Hiragino Sans GB", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif'
 export const TEMPLATE_MONO = '"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, ' +
   '"PingFang SC", "Microsoft YaHei UI", monospace'
+// Local CJK serif families carried at the head of TEMPLATE_SERIF; probed via OffscreenCanvas.measureText so systems
+// without a quality CJK serif cleanly fall back the whole template to TEMPLATE_SANS (avoiding serif Latin + sans CJK).
+export const CJK_SERIF_CANDIDATES = ['Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC'] as const
+const CJK_SERIF_PROBE = '永国酬墨排版测试123WMilj'
+const CJK_SERIF_ABSENT = '__TypeDown_Absent_Font_Probe__'
 // Parsed YAML/TOML front matter metadata rendered as an editorial masthead or a Report cover page.
 export type FrontMatterMeta = { title?: string; subtitle?: string; author?: string; date?: string; version?: string
   category?: string; tags: string[]; raw: string; format: 'yaml' | 'toml' }
@@ -137,10 +143,10 @@ const ending = (list: string, mono = false) => {
   ended.set(key, full); return full
 }
 const activeBody = () => skin.fontMode === 'editor' ? ending(bodyFont(), false) :
-  ending(skin.bodySerif ? TEMPLATE_SERIF : TEMPLATE_SANS, false)
+  ending(skin.bodySerif ? resolvedTemplateSerif() : TEMPLATE_SANS, false)
 const activeMono = () => skin.fontMode === 'editor' ? ending(monoFont(), true) : ending(TEMPLATE_MONO, true)
 const activeHead = () => skin.fontMode === 'editor' ? ending(headingFont(), false) :
-  ending(skin.serif ? TEMPLATE_SERIF : TEMPLATE_SANS, false)
+  ending(skin.serif ? resolvedTemplateSerif() : TEMPLATE_SANS, false)
 type Face = { size: number; weight?: number; italic?: boolean; mono?: boolean; serif?: boolean }
 const fontOf = (f: Face) => `${f.italic ? 'italic ' : ''}${f.weight ? f.weight + ' ' : ''}${+f.size.toFixed(2)}px ` +
   (f.mono ? activeMono() : f.serif ? activeHead() : activeBody())
@@ -154,11 +160,56 @@ function guess(text: string, f: Face) { let w = 0
     /[A-Z]/.test(ch) ? 0.64 : /[mwMW]/.test(ch) ? 0.8 : /[ilj.,;:!'|]/.test(ch) ? 0.26 : 0.52)
   return w * (f.weight && f.weight >= 600 ? 1.04 : f.weight && f.weight >= 500 ? 1.02 : 1) }
 let ruler: Context | null | undefined; const widths = new Map<string, number>()
-export function measure(text: string, f: Face) {
-  const font = fontOf(f), key = font + '\u0000' + text, known = widths.get(key); if (known != null) return known
+function canvasRuler(): Context | null {
   if (ruler === undefined) try { ruler = new OffscreenCanvas(4, 4).getContext('2d'); ruler.font = '16px sans-serif'
     if (!(ruler.measureText('MMMM').width > 0)) ruler = null } catch { ruler = null }
-  let w = 0; if (ruler) { ruler.font = fontOf({ ...f, size: f.size * 16 }); w = ruler.measureText(text).width / 16 }
+  return ruler
+}
+let cjkSerifCache: boolean | undefined, cjkSerifOverride: boolean | undefined
+const probeMetrics = (ctx: Context, font: string) => {
+  ctx.font = font; const m = ctx.measureText(CJK_SERIF_PROBE)
+  return [m.width, Number.isFinite(m.fontBoundingBoxAscent) ? m.fontBoundingBoxAscent : 0,
+    Number.isFinite(m.fontBoundingBoxDescent) ? m.fontBoundingBoxDescent : 0] as const
+}
+const metricsDiffer = (a: readonly [number, number, number], b: readonly [number, number, number]) =>
+  Math.abs(a[0] - b[0]) > 0.05 || Math.abs(a[1] - b[1]) > 0.05 || Math.abs(a[2] - b[2]) > 0.05
+function detectLocalCjkSerif(ctx: Context): boolean {
+  const realSans = probeMetrics(ctx, '64px sans-serif')
+  const realMono = probeMetrics(ctx, '64px monospace')
+  ctx.font = '64px sans-serif'
+  const narrow = ctx.measureText('iiii').width, broad = ctx.measureText('WWWW').width
+  // Headless test hosts return a synthetic constant-per-char width that ignores font family names completely;
+  // when neither sans/mono nor narrow/wide glyphs differ, treat the ruler as headless and keep deterministic serif.
+  if (!(realSans[0] > 0) || !(broad > narrow + 1) && !metricsDiffer(realSans, realMono)) return true
+  const missSans = probeMetrics(ctx, `64px "${CJK_SERIF_ABSENT}", sans-serif`)
+  const missMono = probeMetrics(ctx, `64px "${CJK_SERIF_ABSENT}", monospace`)
+  for (const family of CJK_SERIF_CANDIDATES) {
+    const withSans = probeMetrics(ctx, `64px "${family}", sans-serif`)
+    const withMono = probeMetrics(ctx, `64px "${family}", monospace`)
+    if (metricsDiffer(withSans, missSans) || metricsDiffer(withMono, missMono)) return true
+  }
+  return false
+}
+// Injectable test hook: pass `true` or `false` to pin detection, or `undefined` to restore automatic probing.
+export function setLocalCjkSerifForTest(value: boolean | undefined) {
+  cjkSerifOverride = value; cjkSerifCache = undefined
+}
+// Cached zero-permission probe for local CJK serif availability via OffscreenCanvas.measureText.
+// In headless test hosts without a native text engine (`ruler === null`), returns `true` deterministically.
+export function hasLocalCjkSerif(probeCtx?: Context | null): boolean {
+  if (cjkSerifOverride !== undefined) return cjkSerifOverride
+  if (probeCtx === undefined && cjkSerifCache !== undefined) return cjkSerifCache
+  const ctx = probeCtx !== undefined ? probeCtx : canvasRuler()
+  if (!ctx) return true
+  const found = detectLocalCjkSerif(ctx)
+  if (probeCtx === undefined) cjkSerifCache = found
+  return found
+}
+export const resolvedTemplateSerif = () => hasLocalCjkSerif() ? TEMPLATE_SERIF : TEMPLATE_SANS
+export function measure(text: string, f: Face) {
+  const font = fontOf(f), key = font + '\u0000' + text, known = widths.get(key); if (known != null) return known
+  const ctx = canvasRuler()
+  let w = 0; if (ctx) { ctx.font = fontOf({ ...f, size: f.size * 16 }); w = ctx.measureText(text).width / 16 }
   if (!(w > 0) && text) w = guess(text, f); if (widths.size > 40000) widths.clear(); widths.set(key, w); return w
 }
 type Style = { face: Face; color: string; back?: string; under?: boolean; strike?: boolean; outline?: boolean }
@@ -735,14 +786,14 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: Lay
       case 'heading': {
         const z = S * [1.75, 1.38, 1.18, 1.06, 1, 0.94][level - 1]
         const headingText = plainTextOf(n.content)
-        const hlh = z * (level === 1 ? Math.max(1.15, skin.hlh - 0.02) : skin.hlh)
+        const hlh = z * skin.hlh
         const chapterBreak = skin.cover && level === 1 && bodySlabs > 0 && sheet.height <= 2000
         return text(n.content, env, { face: { size: z, weight: skin.weight, serif: skin.serif },
           color: level === 6 ? muted : skin.head, lh: hlh,
           title: titlesOf([n]).length ? 'h-' + headings++ : undefined,
           section: level <= 2 && headingText ? headingText : undefined,
           pageBreak: chapterBreak,
-          align: n.attrs?.textAlign, top: S * (level <= 2 ? 1.5 : 1.15), bottom: S * (level <= 2 ? 0.65 : 0.45),
+          align: n.attrs?.textAlign, top: S * (level <= 2 ? 1.5 : 1.15), bottom: S * (level <= 2 ? 0.8 : 0.6),
           heading: level }) }
       case 'toc': if (skin.cover) return; return emitMagazineToc(env, false)
       case 'blockquote': { const frame: Frame = { id: ++frames, kind: 'quote', left: env.left, width: env.width }
@@ -921,7 +972,7 @@ const kamiBase: Omit<Skin, 'paper' | 'running' | 'lh' | 'cover' | 'fontMode'> = 
   box: '#9C9A91', code: '#2C2B28', text: '#3D3D3A', check: '#1B365D', tick: '#FFFFFF',
   bar: '#D6D3C7', head: '#141413', accent: '#1B365D', th: null, fill: '#FAF9F5', zebra: null,
   tagBg: '#FAF9F5', tagInk: '#3D3D3A', tableHeadRule: '#504E49',
-  serif: true, bodySerif: true, look: 'kami', weight: 500, air: 1, hlh: 1.2, cjkTrack: 0.28,
+  serif: true, bodySerif: true, look: 'kami', weight: 500, air: 1, hlh: 1.28, cjkTrack: 0.28,
   h1: 'none', badge: 'quiet', wide: true, outline: false, booktabs: true, quoteRail: false, quoteRailWidth: 1,
   magazineToc: true, masthead: true, calmChrome: true }
 export type SkinOptions = { editorialGround?: EditorialGround; socialPalette?: SocialPaletteId; fontMode?: ExportFontMode }
@@ -933,7 +984,7 @@ export function skinOf(id: TemplateId, format: Format, dim = false, o: SkinOptio
   switch (id) {
     case 'editorial':
       if (dim && format === 'png' && !o.editorialGround) return { ...night, fontMode, weight: 500, serif: true,
-        bodySerif: true, h1: 'none', hlh: 1.2, lh: 1.62, cjkTrack: 0.28, booktabs: true, wide: true,
+        bodySerif: true, h1: 'none', hlh: 1.28, lh: 1.62, cjkTrack: 0.28, booktabs: true, wide: true,
         quoteRail: false, magazineToc: true, masthead: true, calmChrome: true }
       return { ...kamiBase, fontMode, paper: ground === 'white' ? '#FFFFFF' : '#F5F4ED',
         lh: format === 'pdf' ? 1.54 : 1.62, running: format === 'pdf', cover: false }
@@ -947,7 +998,7 @@ export function skinOf(id: TemplateId, format: Format, dim = false, o: SkinOptio
         bar: '#D6D3C7', paper: '#FFFFFF', head: '#141413', accent: '#1B365D', th: '#FAF9F5', fill: '#FAF9F5',
         zebra: '#FAF9F5', tagBg: '#E4ECF5', tagInk: '#1B365D', tableHeadRule: '#504E49',
         serif: false, bodySerif: false, look: 'light', fontMode, weight: 500, air: 0.86,
-        lh: format === 'pdf' ? 1.45 : 1.48, hlh: 1.2, cjkTrack: 0.25, h1: 'none', badge: 'quiet', wide: true,
+        lh: format === 'pdf' ? 1.45 : 1.48, hlh: 1.28, cjkTrack: 0.25, h1: 'none', badge: 'quiet', wide: true,
         outline: false, running: format === 'pdf', booktabs: true, quoteRail: true, quoteRailWidth: 1.4,
         magazineToc: true, masthead: true, cover: false, calmChrome: true }
     case 'social':
@@ -957,7 +1008,7 @@ export function skinOf(id: TemplateId, format: Format, dim = false, o: SkinOptio
         check: pal.accent, tick: pal.paper, bar: pal.rule, paper: pal.paper, head: pal.ink, accent: pal.accent,
         th: null, fill: pal.surface, zebra: null, tagBg: pal.surface, tagInk: pal.accent, tableHeadRule: pal.muted,
         serif: true, bodySerif: false, look: socialDark ? 'dark' : 'kami', fontMode, weight: 500, air: 1.14,
-        lh: format === 'pdf' ? 1.54 : 1.66, hlh: 1.2, cjkTrack: 0.28, h1: 'none', badge: 'quiet', wide: true,
+        lh: format === 'pdf' ? 1.54 : 1.66, hlh: 1.28, cjkTrack: 0.28, h1: 'none', badge: 'quiet', wide: true,
         outline: false, running: false, booktabs: true, quoteRail: false, quoteRailWidth: 1,
         magazineToc: true, masthead: true, cover: false, calmChrome: true }
     case 'minimal':
@@ -967,7 +1018,7 @@ export function skinOf(id: TemplateId, format: Format, dim = false, o: SkinOptio
         bar: '#B8B5AA', paper: '#FFFFFF', head: '#141413', accent: '#141413', th: null, fill: null, zebra: null,
         tagBg: null, tagInk: '#3D3D3A', tableHeadRule: '#141413',
         serif: false, bodySerif: false, look: 'mono', fontMode, weight: 500, air: 0.96,
-        lh: format === 'pdf' ? 1.52 : 1.55, hlh: 1.2, cjkTrack: 0.25, h1: 'none', badge: 'quiet', wide: true,
+        lh: format === 'pdf' ? 1.52 : 1.55, hlh: 1.28, cjkTrack: 0.25, h1: 'none', badge: 'quiet', wide: true,
         outline: true, running: false, booktabs: true, quoteRail: true, quoteRailWidth: 1,
         magazineToc: true, masthead: true, cover: false, calmChrome: true }
   }

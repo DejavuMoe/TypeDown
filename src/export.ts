@@ -10,9 +10,9 @@ import { HTML } from './syntax'; import { createDocument } from './markdown'; im
 import { breaksLines } from './breaks'; import { noteContent } from './notes'
 import { depths, hasToc, titlesOf } from './toc'
 import { buildPdfAsync } from './pdf'
-import { Cancelled, TEMPLATE_MONO, TEMPLATE_SANS, TEMPLATE_SERIF, colophonOf, drawCards, drawLong, drawPages,
-  localPictures, numericCell, parseFrontMatter, prepareAssets, printOf, releaseAssets, skinOf, yieldTurn,
-  type Assets, type FrontMatterMeta } from './pages'
+import { Cancelled, TEMPLATE_MONO, TEMPLATE_SANS, colophonOf, drawCards, drawLong, drawPages,
+  localPictures, numericCell, parseFrontMatter, prepareAssets, printOf, releaseAssets, resolvedTemplateSerif,
+  skinOf, yieldTurn, type Assets, type FrontMatterMeta } from './pages'
 import { isSocialPalette, type EditorialGround, type ExportFontMode, type Look, type SocialLayout,
   type SocialPaletteId, type TemplateId } from './themes'
 import type { Tab } from './workspace'
@@ -21,7 +21,8 @@ import type { Tab } from './workspace'
 // local pictures are read only when the person chose to carry them, and a picture on the web stays its words.
 export type Format = 'pdf' | 'png' | 'html' | 'txt'
 export type Asking = { overwrite: (path: string) => Promise<boolean>; near?: string
-  embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string, cancel?: () => void) => void
+  embed?: (count: number) => Promise<boolean | undefined>
+  busy?: (text: string, cancel?: () => void, progress?: number) => void
   clearBusy?: () => void; dark?: boolean; dpi?: ExportDpi; pageSize?: ExportPageSize; longScale?: ExportLongScale
   headerFooter?: boolean; template?: (format: 'pdf' | 'png' | 'html') => Promise<TemplateId | undefined>
   fontMode?: ExportFontMode; editorialGround?: EditorialGround; socialPalette?: SocialPaletteId
@@ -45,8 +46,9 @@ function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a
   const editorialGround: EditorialGround = options.editorialGround === 'white' ? 'white' : 'parchment'
   const socialPalette: SocialPaletteId = isSocialPalette(options.socialPalette) ? options.socialPalette : 'parchment'
   const k = skinOf(id, 'png', false, { editorialGround, socialPalette, fontMode })
-  const bodyCss = fontMode === 'editor' ? cssFamily(bodyFont()) : cssFamily(k.bodySerif ? TEMPLATE_SERIF : TEMPLATE_SANS)
-  const headCss = fontMode === 'editor' ? cssFamily(headingFont()) : cssFamily(k.serif ? TEMPLATE_SERIF : TEMPLATE_SANS)
+  const serifStack = resolvedTemplateSerif()
+  const bodyCss = fontMode === 'editor' ? cssFamily(bodyFont()) : cssFamily(k.bodySerif ? serifStack : TEMPLATE_SANS)
+  const headCss = fontMode === 'editor' ? cssFamily(headingFont()) : cssFamily(k.serif ? serifStack : TEMPLATE_SANS)
   const monoCss = fontMode === 'editor' ? cssFamily(monoFont()) : cssFamily(TEMPLATE_MONO)
   const social = id === 'social', tech = id === 'tech', minimal = id === 'minimal', report = id === 'report'
   const socialDark = social && socialPalette !== 'parchment'
@@ -106,7 +108,7 @@ function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a
     `body{margin:0 auto;max-width:${width};padding:${social ? '3.4em 3.2em 2.8em' : '3em 1.8em'};background:${k.paper};` +
     `color:${k.ink};font:400 ${size}px/${k.lh} ${bodyCss};letter-spacing:0.025em;overflow-wrap:anywhere}` +
     `h1,h2,h3,h4,h5,h6{color:${k.head};font-family:${headCss};font-weight:${k.weight};line-height:${k.hlh};` +
-    `margin:1.5em 0 .55em;letter-spacing:.015em}h1{font-size:1.75em;line-height:1.18}h2{font-size:1.38em}` +
+    `margin:1.5em 0 .72em;letter-spacing:.015em}h1{font-size:1.75em}h2{font-size:1.38em}` +
     `h3{font-size:1.18em}h4{font-size:1.06em}h5{font-size:1em}h6{font-size:.94em;color:${k.muted}}` +
     `strong,b{font-weight:${k.weight}}a{color:${k.link};text-decoration-thickness:0.06em;text-underline-offset:0.16em}` +
     `img{max-width:100%}code,pre{font-family:${monoCss};letter-spacing:0}` +
@@ -374,11 +376,15 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
   const isCards = format === 'png' && template === 'social' && socialLayout === 'cards'
   const pdfScale = dpi / 72, svgScale = format === 'pdf' ? Math.ceil(pdfScale) : format === 'png' ? (isCards ? 2 : longScale) : 1
   const notes: string[] = []; let warn = false, data: Uint8Array | undefined, cardBytes: Uint8Array[] | undefined
-  if (format === 'txt') data = new TextEncoder().encode(renderText(nodes))
-  else {
-    asking.busy?.(t(`正在导出 ${labels[format][0]}…`, `Exporting ${labels[format][1]}…`), stop)
+  if (format === 'txt') {
+    data = new TextEncoder().encode(renderText(nodes))
+    await saveFile(path, data, expected, alive)
+    return { text: t('已导出 ', 'Exported ') + basename(path), warn }
+  }
+  asking.busy?.(t(`正在导出 ${labels[format][0]}…`, `Exporting ${labels[format][1]}…`), stop)
+  try {
     await yieldTurn()
-    if (!alive()) { asking.clearBusy?.(); return }
+    if (!alive()) return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined
     const kind = format === 'pdf' ? 'pdf' as const : 'png' as const, words = template === 'social' ? wordsOf(nodes) : 0
     const print = format === 'html' ? undefined : printOf(template!, kind, { title, words, pageSize,
       fontMode, editorialGround, socialPalette, socialLayout })
@@ -393,7 +399,8 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
       } else if (isCards) {
         const drawn = await drawCards(nodes, assets, alive, print!, {
           onProgress: (done, total) => asking.busy?.(
-            t(`正在渲染社媒卡片（${done} / ${total} 张）…`, `Rendering social cards (${done} / ${total})…`), stop),
+            t(`正在渲染社媒卡片（${done} / ${total} 张）…`, `Rendering social cards (${done} / ${total})…`),
+            stop, total > 0 ? done / total : undefined),
         })
         cardBytes = drawn.pictures
         if (drawn.truncated) { warn = true; notes.push(t(`仅导出前 ${drawn.pages} 张卡片`, `first ${drawn.pages} cards only`)) }
@@ -406,13 +413,15 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
         const drawn = await drawPages(nodes, assets, alive, print!.sheet, undefined, print, {
           scale: pdfScale, headerFooter,
           onProgress: (done, total) => asking.busy?.(
-            t(`正在渲染 PDF（${done} / ${total} 页）…`, `Rendering PDF (${done} / ${total})…`), stop),
+            t(`正在渲染 PDF（${done} / ${total} 页）…`, `Rendering PDF (${done} / ${total})…`),
+            stop, total > 0 ? (done / total) * 0.6 : undefined),
         })
         data = await buildPdfAsync(drawn.pictures, { title, width: print!.sheet.width, height: print!.sheet.height },
           drawn.layers, {
             alive,
             onProgress: (done, total) => asking.busy?.(
-              t(`正在组装 PDF（${done} / ${total} 页）…`, `Building PDF (${done} / ${total})…`), stop),
+              t(`正在组装 PDF（${done} / ${total} 页）…`, `Building PDF (${done} / ${total})…`),
+              stop, total > 0 ? 0.6 + (done / total) * 0.4 : undefined),
           })
         notes.unshift(t(`${drawn.pages} 页`, `${drawn.pages} ${drawn.pages === 1 ? 'page' : 'pages'}`))
         if (drawn.truncated) { warn = true; notes.push(t(`仅导出前 ${drawn.pages} 页`, `first ${drawn.pages} pages only`)) }
@@ -420,32 +429,31 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
       }
       if (assets.skipped) notes.push(t(`${assets.skipped} 张图片未能嵌入`, `${assets.skipped} pictures not embedded`))
     } catch (e) {
-      asking.clearBusy?.()
       if (e instanceof Cancelled) return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined
       throw e
     } finally { if (assets) await releaseAssets(assets) }
-  }
-  if (!alive()) { asking.clearBusy?.(); return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined }
-  if (cardBytes) {
-    const targets = cardPaths(path, cardBytes.length)
-    if (targets.length === 1) {
-      await saveFile(targets[0], cardBytes[0], expected, alive)
-      return { text: t('已导出 ', 'Exported ') + basename(targets[0]) +
-        t(' · 1 张卡片', ' · 1 card') + (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
+    if (!alive()) return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined
+    if (cardBytes) {
+      const targets = cardPaths(path, cardBytes.length)
+      if (targets.length === 1) {
+        await saveFile(targets[0], cardBytes[0], expected, alive)
+        return { text: t('已导出 ', 'Exported ') + basename(targets[0]) +
+          t(' · 1 张卡片', ' · 1 card') + (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
+      }
+      const stamps = await Promise.all(targets.map(p => exportStamp(p)))
+      const existing = targets.filter((_, i) => stamps[i])
+      if (existing.length && !await asking.overwrite(existing[0])) return undefined
+      if (!alive()) return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined
+      for (let i = 0; i < targets.length; i++) await saveFile(targets[i], cardBytes[i], stamps[i], alive)
+      const range = `${basename(targets[0])} … ${basename(targets.at(-1)!)}`
+      return { text: t(`已导出 ${targets.length} 张卡片（${range}）`, `Exported ${targets.length} cards (${range})`) +
+        (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
     }
-    const stamps = await Promise.all(targets.map(p => exportStamp(p)))
-    const existing = targets.filter((_, i) => stamps[i])
-    if (existing.length && !await asking.overwrite(existing[0])) {
-      asking.clearBusy?.(); return undefined
-    }
-    if (!alive()) { asking.clearBusy?.(); return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined }
-    for (let i = 0; i < targets.length; i++) await saveFile(targets[i], cardBytes[i], stamps[i], alive)
-    const range = `${basename(targets[0])} … ${basename(targets.at(-1)!)}`
-    return { text: t(`已导出 ${targets.length} 张卡片（${range}）`, `Exported ${targets.length} cards (${range})`) +
-      (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
+    await saveFile(path, data!, expected, alive)
+    return { text: t('已导出 ', 'Exported ') + basename(path) + (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
+  } finally {
+    asking.clearBusy?.()
   }
-  await saveFile(path, data!, expected, alive)
-  return { text: t('已导出 ', 'Exported ') + basename(path) + (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
 }
 export function contextBundle(files: { name: string; text: string }[]) {
   return '# Context Bundle\n\n' + files.map(({ name, text }) => {

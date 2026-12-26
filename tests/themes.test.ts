@@ -7,7 +7,7 @@ import { codeColors, codeInk, createHighlighter, kamiColors, monoColors } from '
 import { renderMathSvg } from '../src/math'
 import { isSocialPalette, isTemplate, looking, looks, palettes, paperOf, schemeOf, socialPaletteIds,
   socialPalettes, swatches, templateIds, templates, themeOf, type Appearance } from '../src/themes'
-import { BODY, MONO, SERIF, canvasFontList, cleanFont, fontFor, presetOf } from '../src/fonts'
+import { BODY, MONO, SERIF, canvasFontList, cleanFont, fontFor, fontPresets, presetOf } from '../src/fonts'
 
 const channel = (hex: string, at: number) => { const v = parseInt(hex.slice(at, at + 2), 16) / 255
   return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
@@ -21,9 +21,9 @@ test('Warm Paper and Charcoal Ink are the themes nsh.json is built with, and Kam
   expect(palettes.light).toEqual(built.light)
   expect(palettes.dark).toEqual(built.dark)
   expect(Object.keys(palettes.kami).sort()).toEqual(Object.keys(palettes.light).sort())
-  // The signature colors of the Kami paper: parchment, deep ink, ink-blue, sand rules.
-  expect(palettes.kami).toMatchObject({ background: '#FBF8F1', foreground: '#1F2430', primary: '#2B4C7E',
-    border: '#E5DEC9', ring: '#2B4C7E' })
+  // The signature colors of the Kami paper: harmonized warm parchment, deep ink, ink-blue, sand rules (#118).
+  expect(palettes.kami).toMatchObject({ background: '#F5F4ED', foreground: '#141413', primary: '#1B365D',
+    border: '#E8E6DC', ring: '#1B365D' })
   expect(themeOf('kami').cssVars.light).toEqual(palettes.kami)
   expect(themeOf('light').cssVars.light).toEqual(palettes.light)
   expect(themeOf('kami').cssVars.dark).toEqual(palettes.dark)
@@ -33,6 +33,14 @@ test('Warm Paper and Charcoal Ink are the themes nsh.json is built with, and Kam
 
 test('faces: no list names a Song bitmap face, headings follow the body, and a typed list is cleaned', async () => {
   for (const list of [BODY, MONO, SERIF]) expect(/songti|simsun|宋体/i.test(list)).toBe(false)
+  // #117: SERIF leads with lining-figure CJK/Latin serifs (zero Georgia oldstyle figures) and passes cleanFont intact.
+  expect(/georgia/i.test(SERIF)).toBe(false)
+  expect(SERIF.startsWith('"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", Cambria')).toBe(true)
+  expect(cleanFont(SERIF)).toBe(SERIF)
+  for (const kind of ['ui', 'body'] as const) {
+    const preset = fontPresets[kind].find(p => p.id === 'serif')!
+    expect(/georgia/i.test(preset.noteZh + preset.noteEn)).toBe(false)
+  }
   for (const file of ['src/pages.ts', 'src/export.ts', 'src/shell.tsx', 'src/themes.ts'])
     expect(/songti|simsun/i.test(await readFile(resolve(file), 'utf8'))).toBe(false)
   expect(BODY.startsWith('Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC"')).toBe(true)
@@ -109,29 +117,54 @@ test('choosing a paper puts its tokens on the window, and gives the built ones b
   expect([look(), colorScheme(), background(), primary()]).toEqual(['light', 'light', '#faf9f5', '#3a62a8'])
   configure({ appearance: 'kami' }, false)
   expect([look(), colorScheme(), background(), primary(), rgb(token('foreground')), rgb(token('border'))])
-    .toEqual(['kami', 'light', '#fbf8f1', '#2b4c7e', '#1f2430', '#e5dec9'])
+    .toEqual(['kami', 'light', '#f5f4ed', '#1b365d', '#141413', '#e8e6dc'])
   configure({ appearance: 'dark' }, false)
   expect([look(), colorScheme(), background(), primary()]).toEqual(['dark', 'dark', '#16181c', '#8fb4e8'])
   // The theme of the light section is the Kami paper's while System prefers it, whatever the system shows.
   configure({ appearance: 'system', systemLight: 'kami' }, false)
   expect(look()).toBe(colorScheme() === 'dark' ? 'dark' : 'kami')
-  expect(background()).toBe(colorScheme() === 'dark' ? '#16181c' : '#fbf8f1')
+  expect(background()).toBe(colorScheme() === 'dark' ? '#16181c' : '#f5f4ed')
   configure({ appearance: 'system', systemLight: 'light' }, false)
   expect(look()).toBe(colorScheme() === 'dark' ? 'dark' : 'light')
   expect(background()).toBe(colorScheme() === 'dark' ? '#16181c' : '#faf9f5')
   // Choosing the paper in Preferences is stored, and the stored choice restores it.
   configure({ appearance: 'kami' })
   loadPreferences(JSON.stringify(prefs()))
-  expect([prefs().appearance, look(), background()]).toEqual(['kami', 'kami', '#fbf8f1'])
+  expect([prefs().appearance, look(), background()]).toEqual(['kami', 'kami', '#f5f4ed'])
   loadPreferences('{}')
   expect([prefs().appearance, background()]).toEqual(['system', colorScheme() === 'dark' ? '#16181c' : '#faf9f5'])
 })
 
 test('swatches show each paper as its own palette, and only the Kami paper is serif', () => {
   expect(looks).toEqual(['light', 'dark', 'kami', 'mono'])
-  expect([swatches.light.paper, swatches.dark.paper, swatches.kami.paper]).toEqual(['#FAF9F5', '#16181C', '#FBF8F1'])
+  expect([swatches.light.paper, swatches.dark.paper, swatches.kami.paper]).toEqual(['#FAF9F5', '#16181C', '#F5F4ED'])
   expect(looks.filter(name => swatches[name].serif)).toEqual(['kami'])
-  expect(swatches.kami.accent).toBe('#2B4C7E')
+  expect(swatches.kami.accent).toBe('#1B365D')
+})
+
+test('#118 Kami appearance palette harmonizes with parchment exports while staying decoupled from export templates and respecting fonts', () => {
+  expect(palettes.kami).toMatchObject({
+    background: '#F5F4ED', card: '#FAF9F5', popover: '#FAF9F5', foreground: '#141413',
+    primary: '#1B365D', 'primary-foreground': '#FFFFFF', border: '#E8E6DC', input: '#DDD9CC',
+    ring: '#1B365D', muted: '#ECEAE0', 'muted-foreground': '#5E5D57', secondary: '#EFECE3',
+    'secondary-foreground': '#141413', accent: '#E6E3D7', 'accent-foreground': '#141413',
+    sidebar: '#EFECE3', 'sidebar-foreground': '#353532', 'sidebar-primary': '#1B365D',
+    'sidebar-primary-foreground': '#FFFFFF', 'sidebar-accent': '#E4E0D3',
+    'sidebar-accent-foreground': '#141413', 'sidebar-border': '#E3E0D4', 'sidebar-ring': '#1B365D',
+    destructive: '#B83A2E', folder: '#9E6E21', warning: '#9E5A14',
+  })
+  // Harmonized base tokens match built-in Editorial parchment swatch.
+  expect([palettes.kami.background, palettes.kami.foreground, palettes.kami.primary, palettes.kami.border])
+    .toEqual([templates.editorial.swatch.paper, templates.editorial.swatch.ink,
+      templates.editorial.swatch.accent, templates.editorial.swatch.rule])
+  // Switching Appearance to Kami neither mutates exportTemplate nor overrides Appearance → Fonts.
+  try {
+    configure({ appearance: 'light', exportTemplate: 'tech', bodyFont: 'Lora, serif' }, false)
+    configure({ appearance: 'kami' }, false)
+    expect([prefs().exportTemplate, bodyFont(), headingFont()]).toEqual(['tech', 'Lora, serif', 'Lora, serif'])
+  } finally {
+    configure({ appearance: 'system', exportTemplate: 'editorial', bodyFont: '', ownBody: '' }, false)
+  }
 })
 
 test('diagrams, formulas and code take the Kami paper’s inks, and no look leaves a variable behind', async () => {
@@ -144,22 +177,22 @@ test('diagrams, formulas and code take the Kami paper’s inks, and no look leav
       expect(d.svg.toUpperCase()).toContain(diagramPalettes[name]['--pele-fg'].toUpperCase())
       for (const other of looks.filter(x => x !== name && diagramPalettes[x]['--pele-fg'] !== diagramPalettes[name]['--pele-fg']))
         expect(d.svg.toUpperCase().includes(`"${diagramPalettes[other]['--pele-fg']}"`)).toBe(false) } }
-  expect(diagramPalettes.kami['--pele-bg']).toBe('#FBF8F1')
-  expect(diagramPalettes.kami['--pele-accent']).toBe('#2B4C7E')
+  expect(diagramPalettes.kami['--pele-bg']).toBe('#F5F4ED')
+  expect(diagramPalettes.kami['--pele-accent']).toBe('#1B365D')
   // A boolean is still the light or dark paper.
   const light = renderMermaidSvg(source, false, 'b-light'), dark = renderMermaidSvg(source, true, 'b-dark')
   expect([light.ok && light.svg.includes('#25282D'), dark.ok && dark.svg.includes('#E3E5E8')]).toEqual([true, true])
   // Formulas are set in the paper's ink.
-  for (const [name, ink] of [['light', '#25282D'], ['dark', '#E3E5E8'], ['kami', '#1F2430'], ['mono', '#111111']] as const) {
+  for (const [name, ink] of [['light', '#25282D'], ['dark', '#E3E5E8'], ['kami', '#141413'], ['mono', '#111111']] as const) {
     const m = formula('\\frac{a}{b}+\\sqrt{x}', false, name, 16)
     expect([name, m.ok && m.svg.toUpperCase().includes(ink)]).toEqual([name, true])
   }
-  expect(renderMathSvg('x^2', true, { ink: '#1F2430' }).ok).toBe(true)
+  expect(renderMathSvg('x^2', true, { ink: '#141413' }).ok).toBe(true)
   // Code: Warm Paper and Charcoal Ink keep their two inks; Kami leans ink-blue; Minimal is gray only.
   expect([codeInk('keyword', 'light'), codeInk('keyword', 'dark'), codeInk('keyword', true), codeInk('keyword', false)])
     .toEqual([codeColors.keyword[0], codeColors.keyword[1], codeColors.keyword[1], codeColors.keyword[0]])
   expect(codeInk('function', 'kami')).toBe(kamiColors.function)
-  expect(kamiColors.function).toBe('#2B4C7E')
+  expect(kamiColors.function).toBe('#1B365D')
   expect(Object.values(monoColors).every(c => /^#([0-9A-F]{2})\1\1$/.test(c))).toBe(true)
   const run = [{ pos: 0, text: 'let x = 1', language: 'js' }]
   let kami = false; const decorate = createHighlighter(Infinity, () => kami)

@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { dirname, join, resolve } from 'path'
 import { pathToFileURL } from 'url'
-import { afterEach, beforeEach, expect, test } from 'nsh/test'
+import { afterEach, beforeEach, expect, open, test } from 'nsh/test'
 import { Storage, effect } from 'nsh'
 import { insertContentAt, redo, setTextSelection, undo } from 'nsh/base'
 import { configure, loadPreferences, prefs, resting, rowOf } from '../src/commands'
@@ -10,7 +10,7 @@ import { editorKey, pageHooks } from '../src/diagram'
 import { basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
 import { footprint } from '../src/weight'
 import { AWAKE, SETTLES, createTab, createWorkspace, type Workspace } from '../src/workspace'
-import { makeFolder, remove, removeFolder } from './kit'
+import { box, launch, makeFolder, menu, remove, removeFolder } from './kit'
 
 let root: string, file: string
 let w: Workspace
@@ -2017,3 +2017,139 @@ test('#102/#104 LinkCard, TitleInput rename, and codeBlock are mutually exclusiv
   w.showPanel('link')
   expect(w.panel()).toBe(null)
 })
+
+test('#116 busyTask and toast live in independent slots, clamp progress to 0..1, and never clobber each other', () => {
+  configure({ language: 'zh' }, false)
+  let cancelled = 0
+  const cancel = () => { cancelled++ }
+  // Setting busy task leaves transient toast untouched and clamps progress safely.
+  w.busy('正在渲染 PDF（1 / 4 页）…', cancel, 0.25)
+  expect(w.toast()).toBeUndefined()
+  expect(w.busyTask()).toMatchObject({ text: '正在渲染 PDF（1 / 4 页）…', progress: 0.25, action: { label: '取消' } })
+  // Transient notification during busy task never clobbers busyTask.
+  w.notify('已复制为 Markdown')
+  expect(w.toast()).toEqual({ text: '已复制为 Markdown', warning: false })
+  expect(w.busyTask()).toMatchObject({ text: '正在渲染 PDF（1 / 4 页）…', progress: 0.25 })
+  // Progress values outside [0, 1] clamp; non-finite or omitted progress omits the bar.
+  w.busy('正在组装 PDF…', cancel, 1.5)
+  expect(w.busyTask()?.progress).toBe(1)
+  w.busy('准备中…', cancel, -0.3)
+  expect(w.busyTask()?.progress).toBe(0)
+  w.busy('等待中…', cancel, Number.NaN)
+  expect(w.busyTask()?.progress).toBeUndefined()
+  w.busy('外部导出中…')
+  expect([w.busyTask()?.progress, w.busyTask()?.action, w.toast()?.text]).toEqual([undefined, undefined, '已复制为 Markdown'])
+  // Sticky unopened-file errors also live in toast without clobbering busyTask.
+  w.busy('正在导出 PDF…', cancel, 0.6)
+  w.fail(Object.assign(Error('no'), { code: 'ENOENT', unopened: join(root, 'gone.md') }))
+  expect(w.toast()?.stay).toBe(true)
+  expect(w.busyTask()).toMatchObject({ text: '正在导出 PDF…', progress: 0.6 })
+  // Cancel action invokes callback; clearBusy clears only busyTask while preserving toast.
+  w.busyTask()!.action!.run()
+  expect(cancelled).toBe(1)
+  w.clearBusy()
+  expect(w.busyTask()).toBeUndefined()
+  expect(w.toast()?.stay).toBe(true)
+  w.toast.set(undefined)
+})
+
+test('#116 dual-slot bottom-right toast stacks notice above busy export card and yields Status without clobbering', async () => {
+  const outFile = join(root, 'out.txt')
+  let releaseRun: (() => void) | undefined
+  let runStarted: (() => void) | undefined
+  const started = new Promise<void>(resolve => { runStarted = resolve })
+  const exporters = [{ id: 'pandoc-txt', name: 'Plain (TXT)', tool: 'pandoc', extension: 'txt',
+    args: '{input} -o {output}' }]
+  const app = await launch({
+    reducedMotion: true,
+    storage: { preferences: JSON.stringify({ language: 'zh', exporters, lastExporter: 'pandoc-txt' }) },
+    modules: {
+      'nsh/desktop': { 'FileDialog.saveFile': () => outFile },
+      process: {
+        run: async (_cmd: string, args: string[]) => {
+          if (args.includes('--version')) return { code: 0, stdout: 'pandoc 3.1', stderr: '' }
+          const outAt = args.indexOf('-o')
+          const stage = outAt >= 0 ? args[outAt + 1] : ''
+          runStarted?.()
+          await new Promise<void>(resolve => { releaseRun = resolve })
+          if (stage) await writeFile(stage, 'exported text')
+          return { code: 0, stdout: '', stderr: '' }
+        },
+      },
+    } as never,
+  })
+  try {
+    await app.type('id:rich', '# 标题\n\n测试正文')
+    await app.waitFor('id:status')
+    expect(app.viewStyle('id:status')?.opacity).toBe(1)
+    // Start external export through ≡ → File → Export Other… and pause inside the converter process.
+    await menu(app, 'file', 'exportOther')
+    await app.waitFor('id:export-other-confirm')
+    await app.waitUntil(() => app.enabled('id:export-other-confirm'))
+    await app.press('id:export-other-confirm')
+    await started
+    await app.waitFor('id:toast-busy-card')
+    expect([app.shows('id:toast-busy'), app.shows('id:toast-progress'),
+      app.texts().some(text => text.includes('正在用 Pandoc 导出'))]).toEqual([true, false, true])
+    expect(app.viewStyle('id:status')?.opacity).toBe(0)
+    // Triggering "Copy as Markdown" during export stacks notice cleanly ABOVE busy card without clobbering it.
+    await menu(app, 'edit', 'copyMarkdown')
+    await app.waitFor('id:toast')
+    expect([app.shows('id:toast-busy-card'), app.texts().includes('已复制为 Markdown'),
+      app.texts().some(text => text.includes('正在用 Pandoc 导出'))]).toEqual([true, true, true])
+    const notice = box(app, 'toast'), busyBox = box(app, 'toast-busy-card'), shell = box(app, 'shell')
+    expect(notice.y + notice.height).toBeLessThanOrEqual(busyBox.y - 6)
+    expect(Math.abs((notice.x + notice.width) - (busyBox.x + busyBox.width))).toBeLessThan(1.5)
+    expect(Math.abs((shell.x + shell.width) - (busyBox.x + busyBox.width) - 12)).toBeLessThan(2)
+    expect(Math.abs((shell.y + shell.height) - (busyBox.y + busyBox.height) - 12)).toBeLessThan(2)
+    // Release converter: busy card clears, final export toast shows, then Status smoothly restores.
+    releaseRun?.()
+    await app.waitFor('id:toast-busy-card', { state: 'gone', timeout: 8000 })
+    await app.waitUntil(() => app.texts().some(text => text.includes('已导出 out.txt')))
+    expect(app.viewStyle('id:status')?.opacity).toBe(0)
+    await app.waitFor('id:toast', { state: 'gone', timeout: 5000 })
+    await app.waitUntil(() => app.viewStyle('id:status')?.opacity === 1)
+  } finally {
+    releaseRun?.()
+  }
+}, 25000)
+
+test('#116 busy toast card renders fine 2.5px bottom-edge progress track and working Cancel button', async () => {
+  const probe = join(root, 'toast-progress-probe.tsx')
+  await writeFile(probe, `
+import { View, mount, signal } from 'nsh'
+import { Shell } from '../src/shell'
+import { w } from '../src/workspace'
+const cancelled = signal(0)
+const stop = () => { cancelled.update(n => n + 1); w.clearBusy(); w.notify('已取消导出') }
+w.active().editor()?.insertContent('# 标题\\n\\n正文内容')
+w.active().refresh()
+w.ready.set(true)
+w.busy('正在渲染 PDF（2 / 4 页）…', stop, 0.5)
+mount(() => <View class="flex-1">
+  <Shell />
+  <View testID="probe-full" role="button" accessibilityLabel="full" onPress={() => w.busy('正在组装 PDF（4 / 4 页）…', stop, 1)} class="absolute left-0 top-0 size-2" />
+  <View testID="probe-count" accessibilityLabel={String(cancelled())} class="absolute left-4 top-0 size-2" />
+</View>)
+`)
+  const app = await open('../' + basename(root) + '/toast-progress-probe.tsx', {
+    platform: 'macos', width: 1090, height: 750, locale: 'zh-CN', reducedMotion: true,
+  })
+  await app.waitFor('id:toast-busy-card')
+  await app.waitFor('id:toast-progress')
+  const card = box(app, 'toast-busy-card'), track = box(app, 'toast-progress'), fill = box(app, 'toast-progress-fill')
+  expect(track.height >= 2 && track.height <= 3).toBe(true)
+  expect(fill.height >= 2 && fill.height <= 3).toBe(true)
+  expect(Math.abs(fill.width / track.width - 0.5)).toBeLessThan(0.03)
+  expect(Math.abs((track.y + track.height) - (card.y + card.height - 1))).toBeLessThan(2)
+  expect(app.viewStyle('id:status')?.opacity).toBe(0)
+  // Advancing progress to 100% fills the track cleanly.
+  await app.press('id:probe-full')
+  await app.waitUntil(() => app.texts().includes('正在组装 PDF（4 / 4 页）…'))
+  expect(Math.abs(box(app, 'toast-progress-fill').width - box(app, 'toast-progress').width)).toBeLessThan(1.5)
+  // Pressing Cancel invokes cancel handler, clears busy card, and surfaces cancellation notice.
+  await app.press('id:toast-busy-action')
+  await app.waitFor('id:toast-busy-card', { state: 'gone' })
+  await app.waitFor('id:toast')
+  expect([app.accessibility('id:probe-count')?.label, app.texts().includes('已取消导出')]).toEqual(['1', true])
+}, 20000)

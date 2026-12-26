@@ -5,7 +5,7 @@ import { Editor, Input, RichEditor, chain, deleteTable, setMeta, setNodeAttribut
   setTextSelection, undo as undoCommand, type RichDecoration, type RichEditorSession as Session,
   type RichEditorStyles, type RichNodeJSON } from 'nsh/base'
 import { titleBar, windowState } from 'nsh/desktop'
-import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Extent, type Run } from './analysis'
+import { cancelReach, gliding, restoreScroll, wordsIn, type Extent, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { moveColumns, shifts, there } from './columns'; import { alive, contentSize, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, mac, measured, mono, monoFont, prefs, resting,
@@ -656,7 +656,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       if (w.centering() && !parked && !gliding() && !f.visible() && head != null && head === anchor)
         view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
   } // The caret is not brought to the middle where reading ends, until it is moved.
-  let parked = false; const syntax = view.doc.syntax; let written = false, quietly = false, stood = editor.selection.head
+  let parked = false; const syntax = view.doc.syntax; let written = false
   const inCode = signal(false), selPlace = signal<'top' | 'bottom'>('top'), selShift = signal(0), scrollTop = signal(0)
   // Keep SelectionBar inside the editor pane: flip below when selecting on the top line (under the title bar), and
   // nudge horizontally so it never protrudes over the left sidebar border or right outline border.
@@ -713,7 +713,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // Showing the Markdown at the caret and putting it away again is no edit: the document stays as clean as it was,
   // and only what is counted and listed from it is read again.
   cleanup(editor.on('transaction', value => { const change = value as { origin?: string; docChanged?: boolean }
-    quietly = change.origin === QUIET || change.origin === OUTSIDE; if (change.docChanged && !quietly) written = true }))
+    if (change.docChanged && change.origin !== QUIET && change.origin !== OUTSIDE) written = true }))
   cleanup(editor.on('update', () => { calm = true; wrote = Date.now()
     if (written) w.changed(tab, view); else tab.shifted(); written = false
     const allow = canHoldPlaceholder(); if (allow !== untracked(blank)) blank.set(allow); inspect() }))
@@ -786,8 +786,6 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         setTimeout(() => { if (!gone && alive(editor) && typedIn() && !editor.composing) syntax.sync(false) }, 0) }}
       onSelectionChange={({ selection }) => { if (tab.closed || view !== tab.view() || w.active() !== tab) return
         parked = false; moved = Date.now(); select(selection); tab.select(selection.head); inspect(); told(selection)
-        const went = selection.head !== stood && !quietly && !held && !!view.extent; stood = selection.head
-        if (went) followCaret(editor, view.ref, () => view.extent)
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
         const top = e.offset.y, content = e.contentSize.height, height = e.size.height
         scrollTop.set(top); view.extent = { content, height, top }; place.settle(); scrolled(top, content, height); code.scrolled(top, height)
@@ -934,8 +932,10 @@ function Status(p: { pane: () => number }) {
       t(`选中 ${n} 字`, some === 1 ? '1 word selected' : `${n} words selected`)
     const long = some == null && all ? [t(`${words} · ${minutesOf(all)} 分钟`, `${words} · ${minutesOf(all)} min`)] : []
     return [...long, words].find(text => measure(text, { size: 11 }) <= room) ?? '' })
-  return <If when={!w.vacant() && said()}><View testID="status" class={`absolute bottom-5 right-5 ${settle} ${aloof()}`}
-    style={{ pointerEvents: w.focus() ? 'auto' : 'none' }}>
+  const yielding = () => !!(w.toast() || w.busyTask())
+  return <If when={!w.vacant() && said()}><View testID="status"
+    class={`absolute bottom-5 right-5 ${settle} ${yielding() ? 'opacity-0' : aloof()}`}
+    style={{ pointerEvents: !yielding() && w.focus() ? 'auto' : 'none' }}>
     <Text class="text-[11px] leading-4 tabular-nums text-muted-foreground line-clamp-1">{said()}</Text>
   </View></If>
 } // The page while no document is open: three quiet rows, each with its keys, where one would look for the text. The first
@@ -1059,27 +1059,50 @@ function Vacant() {
     </If>
     <Dock /><Status pane={() => pane().width} /><Faces />
     <If when={w.settings()}><Preferences /></If>
-    <If when={w.toast()}>{toast => <View class="absolute bottom-14 items-center" style={{
-      left: w.filesShown() && !w.settings() ? prefs().sideWidth : 0,
-      right: w.outlineShown() && !w.settings() ? railWidth() : 0, pointerEvents: 'box-none' }}>
-      <Rise id="toast" class="flex-row items-center gap-2 rounded-lg border border-border bg-popover px-3.5 py-2
-        shadow-md">
-        <If when={toast().busy}><View testID="toast-busy" class="size-2 shrink-0 rounded-full bg-primary/80" /></If>
-        <If when={!toast().warning && !toast().busy}><Image src={icons.check} class="size-4 tint-muted-foreground" /></If>
-        <Text role="status" class={`max-w-[420px] text-xs
-          ${toast().warning ? 'text-destructive' : 'text-foreground'}`}>{toast().text}</Text>
-        <If when={toast().action}>
-          <View testID="toast-action" role="button" accessibilityLabel={toast().action?.label}
-            onPress={() => w.invoke(() => toast().action?.run())}
-            class={`-my-1 -mr-2 h-6 cursor-pointer justify-center rounded-md px-2 hover:bg-accent ${glide} ${ring}`}>
-            <Text class="text-xs font-semibold text-primary">{toast().action?.label}</Text>
+    <If when={w.toast() || w.busyTask()}>
+      <View testID="toast-stack" class="absolute bottom-3 right-3 z-30 items-end gap-2"
+        style={{ pointerEvents: 'box-none' }}>
+        <If when={w.toast()}>{toast => <Rise id="toast"
+          class="min-h-8 flex-row items-center gap-2 rounded-lg border border-foreground/12 bg-card px-3.5 py-1.5
+            shadow-md">
+          <If when={!toast().warning}><Image src={icons.check} class="size-4 shrink-0 tint-muted-foreground" /></If>
+          <Text role="status" class={`max-w-[360px] text-xs leading-4
+            ${toast().warning ? 'text-destructive' : 'text-foreground'}`}>{toast().text}</Text>
+          <If when={toast().action}>
+            <View testID="toast-action" role="button" accessibilityLabel={toast().action?.label}
+              onPress={() => w.invoke(() => toast().action?.run())}
+              class={`-my-1 -mr-2 h-6 cursor-pointer justify-center rounded-md px-2 hover:bg-accent ${glide} ${ring}`}>
+              <Text class="text-xs font-semibold text-primary">{toast().action?.label}</Text>
+            </View>
+          </If>
+          <If when={toast().stay}><View class="-my-1 -mr-2">
+            <Tool icon="x" id="toast-close" small label={t('关闭', 'Close')} onPress={() => w.toast.set(undefined)} />
+          </View></If>
+        </Rise>}</If>
+        <If when={w.busyTask()}>{task => <Rise id="toast-busy-card"
+          class="relative min-h-8 justify-center overflow-hidden rounded-lg border border-foreground/12 bg-card
+            shadow-md">
+          <View class={`flex-row items-center gap-2 px-3.5 ${task().progress != null ? 'pb-2 pt-1.5' : 'py-1.5'}`}>
+            <View testID="toast-busy" class="size-2 shrink-0 rounded-full bg-primary/85" />
+            <Text role="status" class="max-w-[360px] text-xs leading-4 text-foreground">{task().text}</Text>
+            <If when={task().action}>
+              <View testID="toast-busy-action" role="button" accessibilityLabel={task().action?.label}
+                onPress={() => w.invoke(() => task().action?.run())}
+                class={`-my-1 -mr-2 h-6 cursor-pointer justify-center rounded-md px-2 hover:bg-accent ${glide} ${ring}`}>
+                <Text class="text-xs font-semibold text-primary">{task().action?.label}</Text>
+              </View>
+            </If>
           </View>
-        </If>
-        <If when={toast().stay && !toast().busy}><View class="-my-1 -mr-2">
-          <Tool icon="x" id="toast-close" small label={t('关闭', 'Close')} onPress={() => w.toast.set(undefined)} />
-        </View></If>
-      </Rise>
-    </View>}</If>
+          <If when={task().progress != null}>
+            <View testID="toast-progress" role="progressbar" accessibilityLabel={t('进度', 'Progress')}
+              class="absolute inset-x-0 bottom-0 h-[2.5px] bg-primary/15">
+              <View testID="toast-progress-fill" class={`h-[2.5px] bg-primary ${settle}`}
+                style={{ width: `${Math.round(task().progress! * 100)}%` }} />
+            </View>
+          </If>
+        </Rise>}</If>
+      </View>
+    </If>
     <If when={w.linkPeek()}><LinkPeek /></If>
     <Each of={dialog()}>{() => <Panels />}</Each>
     <Each of={asked()}>{() => <Confirm />}</Each>

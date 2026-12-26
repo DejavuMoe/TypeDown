@@ -3,7 +3,7 @@ import { basename, join } from 'path'
 import { inflateSync } from 'zlib'
 import { expect, test } from 'nsh/test'
 import { loadPele, renderMermaidSvg } from '../src/diagram'
-import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes } from '../src/export'
+import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes, type Asking } from '../src/export'
 import { configure } from '../src/commands'
 import { codeColors, codeInk } from '../src/highlight'; import { noteContent } from '../src/notes'
 import { A4, Cancelled, LETTER, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
@@ -543,4 +543,19 @@ test('#105 CJK letter tracking keeps kinsoku punctuation off line edges and maga
   const ch2Page = layers.findIndex(l => l.spots.has('h-1')) + 1
   expect(ch2Page).toBeGreaterThan(1)
   expect(ch2Page).toBe(tocPages.get('h-1'))
+})
+
+test('#116/#117 Asking.busy accepts determinate progress ratio and HTML export omits Georgia with relaxed heading leading', async () => {
+  const reports: [string, boolean, number | undefined][] = []
+  const asking: Asking = {
+    overwrite: async () => true,
+    busy: (text, cancel, progress) => { reports.push([text, typeof cancel === 'function', progress]) },
+    clearBusy: () => {},
+  }
+  asking.busy?.('Rendering PDF (1 / 4)…', () => {}, (1 / 4) * 0.6)
+  asking.busy?.('Building PDF (4 / 4)…', () => {}, 0.6 + (4 / 4) * 0.4)
+  expect(reports).toEqual([['Rendering PDF (1 / 4)…', true, 0.15], ['Building PDF (4 / 4)…', true, 1]])
+  const page = renderHtml(snapshotNodes('# 1. 浏览网页\n\n第一段文字。'), 'T', new Map(), 'editorial')
+  expect(/georgia/i.test(page)).toBe(false)
+  expect(page).toContain('line-height:1.28')
 })

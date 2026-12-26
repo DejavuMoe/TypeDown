@@ -917,6 +917,9 @@ test('#64 preferences export and import JSON preserves portable settings, exclud
 
 test('#111 interface font is configured independently from body font with Sans, Serif, System and Custom presets', () => {
   expect(fontPresets.ui.map(p => p.id)).toEqual(['default', 'serif', 'system'])
+  expect(/georgia/i.test(SERIF)).toBe(false)
+  expect(fontPresets.ui.find(p => p.id === 'serif')?.noteEn).not.toContain('Georgia')
+  expect(fontPresets.body.find(p => p.id === 'serif')?.noteEn).not.toContain('Georgia')
   expect([fontFor('ui', {}), fontFor('ui', { uiFont: SERIF }), fontFor('ui', { uiFont: 'system-ui, sans-serif' }),
     fontFor('ui', { uiFont: 'Fira Sans' })]).toEqual([BODY, SERIF, 'system-ui, sans-serif', `Fira Sans, ${BODY}`])
   expect([presetOf('ui', ''), presetOf('ui', SERIF), presetOf('ui', 'system-ui, sans-serif'), presetOf('ui', 'Fira Sans')])

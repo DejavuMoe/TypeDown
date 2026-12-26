@@ -2,9 +2,9 @@ import { expect, test } from 'nsh/test'
 import { configure } from '../src/commands'
 import { loadPele } from '../src/diagram'
 import { cardPaths, exportDocument, renderHtml, snapshotNodes } from '../src/export'
-import { A4, LONG, SOCIAL_CARD_HEIGHT, SOCIAL_CARD_SCALE, SOCIAL_CARD_WIDTH, TEMPLATE_SANS, TEMPLATE_SERIF,
-  column, colophonOf, inInks, layout, night, paginate, paint, parseFrontMatter, printOf, sheetOf, skinOf,
-  type Assets, type Print } from '../src/pages'
+import { A4, CJK_SERIF_CANDIDATES, LONG, SOCIAL_CARD_HEIGHT, SOCIAL_CARD_SCALE, SOCIAL_CARD_WIDTH, TEMPLATE_SANS,
+  TEMPLATE_SERIF, column, colophonOf, hasLocalCjkSerif, inInks, layout, night, paginate, paint, parseFrontMatter,
+  printOf, resolvedTemplateSerif, setLocalCjkSerifForTest, sheetOf, skinOf, type Assets, type Print } from '../src/pages'
 import { socialPaletteIds, socialPalettes, templateIds, templates, type TemplateId } from '../src/themes'
 import { createTab } from '../src/workspace'
 
@@ -91,8 +91,7 @@ test('five templates have publication-grade Kami skins, warm neutrals, 500 weigh
       .toEqual([id, 500, 'none', 'quiet', true, true])
     expect(pdfSkin.lh).toBeGreaterThanOrEqual(1.45)
     expect(pdfSkin.lh).toBeLessThanOrEqual(1.55)
-    expect(pdfSkin.hlh).toBeGreaterThanOrEqual(1.15)
-    expect(pdfSkin.hlh).toBeLessThanOrEqual(1.25)
+    expect(pdfSkin.hlh).toBe(1.28)
     expect(pdfSkin.cjkTrack).toBeGreaterThanOrEqual(0.25)
     expect(pdfSkin.cjkTrack).toBeLessThanOrEqual(0.3)
     for (const format of ['pdf', 'png'] as const) {
@@ -126,10 +125,10 @@ test('Editorial uses Kami parchment, 500 serif headings, booktabs tables, number
   const print = printOf('editorial', 'pdf', { title: '季度笔记' })
   const first = drawn(print, 0), second = drawn(print, 1)
   expect(first.pages).toBeGreaterThan(1)
-  // 500 weight headings in template serif stack, never 700 bold and never Songti/SimSun.
+  // 500 weight headings in lining-figure template serif stack, never 700 bold, never Georgia and never Songti/SimSun.
   expect(first.fonts.some(f => f.startsWith('700 '))).toBe(false)
-  expect(first.fonts.some(f => f.startsWith('500 ') && f.includes('Georgia'))).toBe(true)
-  expect(first.fonts.some(f => /songti|simsun/i.test(f))).toBe(false)
+  expect(first.fonts.some(f => f.startsWith('500 ') && f.includes('Source Han Serif SC'))).toBe(true)
+  expect(first.fonts.some(f => /georgia|songti|simsun/i.test(f))).toBe(false)
   // Warm paper ground, flat ivory code block, olive indented quote, ink-blue accent, no heavy quote rail.
   expect(first.fills[0]).toBe('#F5F4ED')
   expect(first.fills).toContain('#1B365D')
@@ -292,7 +291,8 @@ test('each of the five templates exports offline, escaped HTML with Kami typogra
     .toContain(`background:${socialPalettes.ink.paper}`)
   // Diagrams follow each template's look (Minimal stays strictly monochrome gray).
   const svg = (id: TemplateId) => renderHtml(snapshotNodes(figure('flowchart LR\n  A --> B')), 'T', new Map(), id)
-  expect(svg('editorial')).toContain('#1F2430')
+  expect(svg('editorial').slice(svg('editorial').indexOf('<figure'))).toContain('#141413')
+  expect(svg('editorial').slice(svg('editorial').indexOf('<figure'))).toContain('#E8E6DC')
   expect(svg('tech')).toContain('#25282D')
   expect(svg('minimal')).toContain('#111111')
   expect(/#(?!([0-9A-Fa-f]{2})\1\1\b)[0-9A-Fa-f]{6}\b/.test(svg('minimal').slice(svg('minimal').indexOf('<figure')))).toBe(false)
@@ -313,4 +313,86 @@ test('an export asks for its template first, stops quietly on no answer, and wor
   tab.dispose()
   expect([page.includes('原文'), page.includes('data-template="report"')]).toEqual([true, true])
   expect([A4.width, LONG.width]).toEqual([595, 780])
+})
+
+test('#117 lining-figure CJK serif stack, local CJK serif fallback to unified sans, and balanced heading spacing', () => {
+  // TEMPLATE_SERIF leads with lining-figure CJK/Latin serifs and contains zero Georgia or banned Song faces.
+  expect(TEMPLATE_SERIF.startsWith('"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", Cambria'))
+    .toBe(true)
+  expect(/georgia|songti|simsun|stsong/i.test(TEMPLATE_SERIF)).toBe(false)
+  expect([...CJK_SERIF_CANDIDATES]).toEqual(['Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC'])
+  // Mock Canvas2D ruler tests: missing CJK serif -> false; installed CJK serif -> true; null or constant-width stub -> deterministic true.
+  const makeProbe = (installed: string[]) => {
+    let font = ''
+    return {
+      get font() { return font },
+      set font(v: string) { font = v },
+      measureText: (text: string) => {
+        const hit = installed.some(name => font.includes(`"${name}"`))
+        const mono = font.includes('monospace')
+        if (text === 'iiii') return { width: mono ? 160 : 64, fontBoundingBoxAscent: 54, fontBoundingBoxDescent: 13 }
+        if (text === 'WWWW') return { width: mono ? 160 : 256, fontBoundingBoxAscent: 54, fontBoundingBoxDescent: 13 }
+        return {
+          width: hit ? 912 : mono ? 960 : 880,
+          fontBoundingBoxAscent: hit ? 56 : mono ? 52 : 54,
+          fontBoundingBoxDescent: hit ? 14 : mono ? 12 : 13,
+        }
+      },
+    } as never
+  }
+  const headlessStub = { font: '', measureText: (text: string) => ({ width: text.length * 64 * 0.55 }) } as never
+  expect(hasLocalCjkSerif(null)).toBe(true)
+  expect(hasLocalCjkSerif(headlessStub)).toBe(true)
+  expect(hasLocalCjkSerif(makeProbe([]))).toBe(false)
+  expect(hasLocalCjkSerif(makeProbe(['Source Han Serif SC']))).toBe(true)
+  expect(hasLocalCjkSerif(makeProbe(['Noto Serif CJK SC']))).toBe(true)
+  expect(hasLocalCjkSerif(makeProbe(['Noto Serif SC']))).toBe(true)
+  // Both true & false fallback states tested across PDF/PNG layout and HTML export.
+  const doc = '# 1. 浏览网页\n\n第一段正文内容。\n\n## 2. 访问统计\n\n第二段正文内容。\n\n### 3. 评论\n\n第三段正文内容。'
+  const nodes = snapshotNodes(doc)
+  try {
+    setLocalCjkSerifForTest(true)
+    expect(hasLocalCjkSerif()).toBe(true)
+    expect(resolvedTemplateSerif()).toBe(TEMPLATE_SERIF)
+    const withSerif = drawn(printOf('editorial', 'pdf', { title: '测试' }), 0, doc)
+    expect(withSerif.fonts.some(f => f.includes('Source Han Serif SC'))).toBe(true)
+    expect(withSerif.fonts.some(f => /georgia/i.test(f))).toBe(false)
+    const htmlWithSerif = renderHtml(nodes, '测试', new Map(), 'editorial')
+    expect(htmlWithSerif).toContain('"Source Han Serif SC"')
+    expect(/georgia/i.test(htmlWithSerif)).toBe(false)
+    // When local CJK serif is missing, Editorial/Report/Social fall back the ENTIRE template stack to TEMPLATE_SANS.
+    setLocalCjkSerifForTest(false)
+    expect(hasLocalCjkSerif()).toBe(false)
+    expect(resolvedTemplateSerif()).toBe(TEMPLATE_SANS)
+    for (const id of ['editorial', 'report', 'social'] as const) {
+      const noSerif = drawn(printOf(id, 'png', { title: '测试' }), 0, doc)
+      expect([id, noSerif.fonts.some(f => f.includes('Inter'))]).toEqual([id, true])
+      expect([id, noSerif.fonts.some(f => /Source Han Serif|Noto Serif|Cambria|Georgia/i.test(f))]).toEqual([id, false])
+      const htmlNoSerif = renderHtml(nodes, '测试', new Map(), id)
+      expect([id, htmlNoSerif.includes('Inter,')]).toEqual([id, true])
+      expect([id, /Source Han Serif|Noto Serif|Cambria|Georgia/i.test(htmlNoSerif)]).toEqual([id, false])
+    }
+    // Editor fontMode still respects user's configured Appearance → Fonts even when local CJK serif is absent.
+    configure({ bodyFont: 'Lora, serif' }, false)
+    try {
+      const editorMode = drawn(printOf('editorial', 'pdf', { title: '测试', fontMode: 'editor' }), 0, doc)
+      expect(editorMode.fonts.some(f => f.includes('Lora'))).toBe(true)
+      expect(renderHtml(nodes, '测试', new Map(), 'editorial', 'a4', true, { fontMode: 'editor' })).toContain('Lora, serif')
+    } finally { configure({ bodyFont: '' }, false) }
+  } finally {
+    setLocalCjkSerifForTest(undefined)
+  }
+  // Heading bottom clearance: H1/H2 leave S * 0.8 * air, H3+ leave S * 0.6 * air before the opening paragraph.
+  const edPrint = printOf('editorial', 'pdf', { title: '测试' })
+  const { slabs } = inInks(edPrint.skin, () => layout(nodes, edPrint.sheet, none()))
+  // Slabs order: [0] H1, [1] p1, [2] H2, [3] p2, [4] H3, [5] p3.
+  const S = edPrint.sheet.size
+  expect(slabs.length).toBe(6)
+  expect(Math.abs(slabs[1].gap - S * 0.8)).toBeLessThan(0.01)
+  expect(Math.abs(slabs[3].gap - S * 0.8)).toBeLessThan(0.01)
+  expect(Math.abs(slabs[5].gap - S * 0.6)).toBeLessThan(0.01)
+  // HTML CSS heading rhythm: h1,h2,h3 share relaxed line-height:1.28 and comfortable bottom margin.
+  const html = renderHtml(nodes, '测试', new Map(), 'editorial')
+  expect(html).toContain('line-height:1.28;margin:1.5em 0 .72em')
+  expect(html).not.toContain('h1{font-size:1.75em;line-height:1.18}')
 })

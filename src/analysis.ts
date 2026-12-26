@@ -180,9 +180,9 @@ export function findMatches(index: DocumentIndex, query: string, options: FindOp
   const paint = (r: Range, i: number) => ({ ...r, kind: 'inline' as const,
     attrs: { class: i + start === current ? 'bg-amber-400/70' : 'bg-amber-400/30' } })
   decorate(editor, 'typedown-find', hits.slice(start, start + 500).map(paint))
-}; let seeking = 0, glide = 0, put = 0, watch: ReturnType<typeof setTimeout> | undefined
+}; let seeking = 0, glide = 0, watch: ReturnType<typeof setTimeout> | undefined
 // Ends a jump that is on its way, and lets go of its view: a view that is still held cannot leave.
-export const cancelReach = () => { seeking++; glide = 0; put = Date.now(); clearTimeout(watch); watch = undefined }
+export const cancelReach = () => { seeking++; glide = 0; clearTimeout(watch); watch = undefined }
 // While a jump glides, nothing else may scroll the view under it: typewriter centering waits for it to land.
 export const gliding = () => Date.now() < glide
 type Seek = { id: number; editor: Editor; ref: RichEditorRef; pos: number; caret: number; extent?: () => Extent | undefined
@@ -234,22 +234,6 @@ async function step(s: Seek) { const { editor, ref, pos, total } = s; watch = un
 export function restoreScroll(editor: Editor, ref: RichEditorRef, pos: number, extent: () => Extent | undefined) {
   ref.scrollToPosition(pos, { block: 'center', animated: false })
   if (!editor.coordsAtPos(pos)) reach(editor, ref, pos, extent, 'center', false, editor.selection.anchor)
-} // The caret went where a key or an edit took it, and NSH left it out of view: it scrolls to no place the view has
-// not laid out, such as the end of a note just opened, and falls short in a long one, whose height it corrects some
-// frames later. A jump of ours, and a page the reader scrolls, go where they are told instead.
-export function followCaret(editor: Editor, ref: RichEditorRef | undefined, extent: () => Extent | undefined) {
-  if (!ref || Date.now() - put < 100 || gliding()) return
-  const id = ++seeking, look = (left: number) => { clearTimeout(watch); watch = setTimeout(() => { watch = undefined
-    if (id !== seeking || !alive(editor)) return
-    const { type, anchor, head } = editor.selection, now = extent(); if (type !== 'text' || head == null || !now) return
-    const at = editor.coordsAtPos(head) as { y: number; height: number } | null
-    if (!at) return reach(editor, ref, head, extent, 'center', false, anchor)
-    // As far as it takes and no farther, clear of the bars over the page: at its very end a long page lets go of what
-    // is above, counts itself shorter for a moment, and is pulled back.
-    const over = at.y < now.top - 1, under = at.y + at.height > now.top + now.height + 1
-    if (over || under)
-      ref.setScrollOffset({ x: 0, y: Math.max(0, over ? at.y - 98 : at.y + at.height + 56 - now.height) })
-    if (left) look(left - 1) }, 60) }; look(2)
 } // Where a jump that glides rests: with the place at the top of the page or in its middle, or, for a match that was
 // `found`, where the page is while that is near the middle already.
 export type Rest = 'start' | 'center' | 'found'

@@ -579,7 +579,7 @@ function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) 
     if (plain && sameTree(plain, nodes[0])) return result
   }
   if (sameTree(parse(result), nodes)) return result
-}; // A picture is a part of its line of text, as Markdown has it. NSH 0.11.0 knows no other way; the release after it
+}; // A picture is a part of its line of text, as Markdown has it. NSH 0.11 knows no other way; the next minor release
 // makes a picture a block of its own unless it is told, and `Text ![](a.png) more` would lose its picture.
 const settings = { image: { inline: true }, typography: false, trailingNode: false, codeBlockHighlight: false,
   subscript: false, superscript: false, textStyle: false, codeBlock: { enableTabIndentation: true } }
@@ -593,13 +593,10 @@ export function codec() { clearTimeout(idle); idle = setTimeout(releaseCodec, CO
   return shared ??= createRichEditor({
     extensions: [StarterKit.configure({ ...settings, history: false }), tables, origin, htmlMarks], plugins: [] }) }
 export function releaseCodec() { clearTimeout(idle); idle = undefined; shared?.dispose(); shared = undefined }
-// Puts Markdown or nodes into the codec, and returns the nodes it then holds. An empty heading or list set in place of
-// a rule comes out as an empty paragraph in NSH 0.11.0, but not when it is set again.
+// Puts Markdown or nodes into the codec, and returns the nodes it then holds.
 function load(content: string | Node[]): Node[] {
-  const set = () => { codec().setContent(content, typeof content === 'string' ? 'markdown' : undefined)
-    return codec().doc.content! }
-  const nodes = set(), lost = nodes.length === 1 && nodes[0].type === 'paragraph' && !nodes[0].content
-  return lost && content.length ? set() : nodes }
+  codec().setContent(content, typeof content === 'string' ? 'markdown' : undefined)
+  return codec().doc.content! }
 // Every call into the codec costs more than the few lines it reads, so blocks are read together, with a line of
 // their own between two of them that no document holds. A block that would reach over that line (code or HTML left
 // open) takes it along, and then each of them is read alone. The time to read grows faster than the text, so what is
@@ -608,8 +605,8 @@ const SEAM = '\ue005', BATCH = 32, BATCH_TEXT = 4 << 10
 const SEAM_NODE: Node = { type: 'paragraph', content: [{ type: 'text', text: SEAM }] }
 const ENCODE_BATCH = 128, ENCODE_TEXT = 16 << 10
 function readTogether(texts: string[]): Node[][] {
-  // The parser gives up on a few texts, such as a list with an open comment before a list of another kind. Such a
-  // block is nothing it can read, and is kept as its source. What it leaves behind is not read with again.
+  // The parser still gives up on a few malformed texts (such as a block left open in a quote inside a list). Such a
+  // block is kept as its source, and what it leaves behind is not read with again.
   const read = (text: string) => { try { return load(text) } catch { releaseCodec(); return [] } }
   if (texts.length < 2) return texts.map(read); const out: Node[][] = [[]]
   for (const n of read(texts.join(`\n\n${SEAM}\n\n`)))
@@ -628,7 +625,7 @@ function encodeTogether(items: { encoded: Node[]; restore: (s: string) => string
   if (items.length < 2) return items.map(single)
   const out = new Array<string>(items.length)
   for (let i = 0; i < items.length;) {
-    let end = i, size = 0, hasEmptyHeading = false, allLiteral = true
+    let end = i, size = 0, allLiteral = true
     const combined: Node[] = []
     while (end < items.length && end - i < ENCODE_BATCH && (end === i || size < ENCODE_TEXT)) {
       const item = items[end], enc = item.encoded
@@ -636,7 +633,6 @@ function encodeTogether(items: { encoded: Node[]; restore: (s: string) => string
       if (end > i) combined.push(SEAM_NODE)
       for (let k = 0; k < enc.length; k++) {
         const n = enc[k]
-        if (n.type === 'heading' && !n.content?.length) hasEmptyHeading = true
         combined.push(n); size += sizeOf(n)
       }
       end++
@@ -644,7 +640,6 @@ function encodeTogether(items: { encoded: Node[]; restore: (s: string) => string
     if (end - i < 2) { out[i] = single(items[i]); i = end; continue }
     const c = codec()
     c.setContent(combined)
-    if (hasEmptyHeading) c.setContent(combined)
     let md = spaces(c.getMarkdown().replace(/\n$/, ''))
     if (allLiteral) md = restoreLiteral(md)
     const parts = md.split(`\n\n${SEAM}\n\n`)

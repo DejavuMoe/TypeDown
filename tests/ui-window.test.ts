@@ -4,6 +4,8 @@ import { readFile } from 'fs/promises'
 import { join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import project from '../nsh.json'
+import { SERIF } from '../src/fonts'
+import { palettes } from '../src/themes'
 import { box, inFolder, launch, menu, openPath, source, taken, undo } from './kit'
 
 test('source edits, focus mode, Preferences and quick open use native controls', async () => {
@@ -78,9 +80,15 @@ test('the theme gallery offers four papers, and each paints its own ground on th
   // A miniature of each paper stands in its card: System shows the light paper it prefers beside Charcoal Ink.
   expect([app.count('id:swatch-light'), app.count('id:swatch-dark'), app.count('id:swatch-kami')]).toEqual([2, 2, 1])
   const ground = () => String(app.viewStyle('id:preferences')?.backgroundColor)
+  const kamiHex = new RegExp('^' + palettes.kami.background + 'ff$', 'i')
   await app.press('id:theme-kami')
   expect(app.accessibility('id:theme-kami')?.checked).toBe('true')
-  await app.waitUntil(() => /^#fbf8f1ff$/i.test(ground()))
+  await app.waitUntil(() => kamiHex.test(ground()))
+  // Quiet unboxed hint clarifies that Appearance themes only affect the editor window (#118).
+  expect(app.shows('id:theme-export-hint')).toBe(true)
+  expect(app.texts()).toContain('外观主题仅影响写作界面，导出成品版式请在「导出」中设置。')
+  expect([app.viewStyle('id:theme-export-hint')?.backgroundColor,
+    app.viewStyle('id:theme-export-hint')?.borderWidths].flat().filter(Boolean)).toEqual([])
   await app.press('id:theme-dark')
   await app.waitUntil(() => /^#16181cff$/i.test(ground()))
   await app.press('id:theme-light')
@@ -98,7 +106,7 @@ test('the theme gallery offers four papers, and each paints its own ground on th
   expect(app.shows('id:system-light-kami')).toBe(false)
   await app.keyboard.press('escape')
   await app.waitFor('id:preferences', { state: 'gone' })
-  expect(String(app.viewStyle('id:shell')?.backgroundColor)).toMatch(/^#fbf8f1ff$/i)
+  expect(String(app.viewStyle('id:shell')?.backgroundColor)).toMatch(kamiHex)
 })
 
 test('a font list typed in comes back with Custom after a preset, as it was left in the field', async () => {
@@ -143,7 +151,7 @@ test('#111 interface font has Sans, Serif, System and Custom options above Body 
   expect(app.accessibility('id:font-ui-default')?.selected).toBe(true)
   expect(app.accessibility('id:font-body-custom')?.selected).toBe(true)
   await app.press('id:font-ui-serif')
-  await app.waitUntil(() => String(saved().uiFont ?? '').includes('Georgia'))
+  await app.waitUntil(() => String(saved().uiFont ?? '') === SERIF && String(saved().uiFont ?? '').includes('Source Han Serif SC'))
   expect(saved().bodyFont).toBe('Lora, serif')
   await app.press('id:font-ui-system')
   await app.waitUntil(() => saved().uiFont === 'system-ui, sans-serif')
@@ -232,21 +240,27 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.press('id:shortcut-filter-all')
   await app.waitFor('id:shortcut-row-bold')
   expect(app.shows('id:shortcut-row-exportPdf')).toBe(false)
-  // About: info-only, with icon, version, author link, one clean link/meta row and a separate quiet credit row.
+  // About: info-only, with icon, version, author link, one clean link/meta row (including Third-Party Notices) and a concise tagline.
   await app.press('id:prefs-about')
   await app.waitFor('id:about-link')
   expect(app.texts()).toContain('TypeDown')
   expect(app.texts()).toContain(`v${project.version} (${project.build})`)
-  expect(app.texts().some(text => text.includes('排版 Kami') && !text.includes('tw93/Kami'))).toBe(true)
-  expect([app.shows('id:update'), app.shows('id:update-check'), app.shows('id:about-author')]).toEqual([false, false, true])
+  expect(app.texts()).toContain('本地优先，没有账号、遥测或云同步')
+  expect(app.texts().some(text => /图标 Lucide|图表 pele|排版 Kami|tw93\/Kami/.test(text))).toBe(false)
+  expect([app.shows('id:update'), app.shows('id:update-check'), app.shows('id:about-author'),
+    app.shows('id:about-notices')]).toEqual([false, false, true, true])
+  expect(app.accessibility('id:about-notices')?.label).toBe('第三方开源许可')
   expect(app.texts().some(text => text.includes('↗'))).toBe(false)
   expect(Math.abs(box(app, 'about-link').y - box(app, 'about-runtime').y)).toBeLessThan(4)
+  expect(Math.abs(box(app, 'about-notices').y - box(app, 'about-link').y)).toBeLessThan(4)
   expect(box(app, 'about-credit').y).toBeGreaterThan(box(app, 'about-link').y + box(app, 'about-link').height - 1)
   await app.press('id:about-author')
   await app.waitUntil(() => app.openedUrls().includes('https://blog.dejavu.moe'))
   expect(app.accessibility('id:about-link')?.label).toBe('GitHub')
   await app.press('id:about-link')
   await app.waitUntil(() => app.openedUrls().includes('https://github.com/DejavuMoe/TypeDown'))
+  await app.press('id:about-notices')
+  await app.waitUntil(() => app.openedUrls().includes('https://github.com/DejavuMoe/TypeDown/blob/master/THIRD_PARTY_NOTICES.md'))
   await app.keyboard.press('escape')
   await app.waitFor('id:preferences', { state: 'gone' })
 }, 30000)
@@ -798,9 +812,11 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
   expect(app.texts()).toContain(`v${project.version} (${project.build})`)
-  expect(app.texts().some(text => text.includes('排版 Kami') && !text.includes('tw93/Kami'))).toBe(true)
+  expect(app.texts()).toContain('本地优先，没有账号、遥测或云同步')
+  expect(app.texts().some(text => /图标 Lucide|图表 pele|排版 Kami|tw93\/Kami/.test(text))).toBe(false)
   expect(app.texts().some(text => /^NSH \d+\.\d+\.\d+$/.test(text))).toBe(true)
-  expect([app.shows('id:about-link'), app.shows('id:about-author'), app.shows('id:update')]).toEqual([true, true, false])
+  expect([app.shows('id:about-link'), app.shows('id:about-notices'), app.shows('id:about-author'),
+    app.shows('id:update')]).toEqual([true, true, true, false])
   expect(app.accessibility('id:about-link')?.label).toBe('GitHub')
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
@@ -1087,3 +1103,41 @@ test('#64/#100 Preferences expose backup actions and built-in export quality con
   await app.waitFor('id:export-sheet', { state: 'gone' })
   await app.waitFor('id:export-builtin')
 }, 40000)
+
+test('#116 toasts anchor to the window bottom-right level with Dock, elevate over paper, yield Status, and ignore sidebars', async () => {
+  const app = await framedApp('macos', 'native', { reducedMotion: true })
+  await app.type('id:rich', '# 山湖\n\n测试正文内容')
+  await app.waitFor('id:status')
+  expect(app.viewStyle('id:status')?.opacity).toBe(1)
+  // Trigger a transient toast via Edit → Copy as Markdown.
+  await menu(app, 'edit', 'copyMarkdown')
+  await app.waitFor('id:toast')
+  expect(app.texts()).toContain('已复制为 Markdown')
+  const shell = box(app, 'shell'), dock = box(app, 'dock'), toast = box(app, 'toast')
+  // Anchored to window bottom-right (12pt margin) and horizontally level with the bottom-left Dock capsule.
+  expect(Math.abs((shell.x + shell.width) - (toast.x + toast.width) - 12)).toBeLessThan(1.5)
+  expect(Math.abs((shell.y + shell.height) - (toast.y + toast.height) - 12)).toBeLessThan(1.5)
+  expect(Math.abs((toast.y + toast.height / 2) - (dock.y + dock.height / 2))).toBeLessThan(1.5)
+  // Elevated card surface contrasts with window paper, with a crisp border and 8pt radius.
+  expect(app.viewStyle('id:toast')?.backgroundColor).not.toBe(app.viewStyle('id:shell')?.backgroundColor)
+  expect(app.viewStyle('id:toast')?.borderWidths).toEqual([1, 1, 1, 1])
+  expect(app.viewStyle('id:toast')?.cornerRadii).toEqual([8, 8, 8, 8])
+  // Status word count yields smoothly while toast is active.
+  expect(app.viewStyle('id:status')?.opacity).toBe(0)
+  // Toggling outline and opening Preferences leave the toast pinned at the window's bottom-right corner.
+  await app.press('id:do-outline')
+  await app.waitFor('id:outline-rail', { state: 'gone' })
+  const afterToggle = box(app, 'toast')
+  expect(Math.abs((shell.x + shell.width) - (afterToggle.x + afterToggle.width) - 12)).toBeLessThan(1.5)
+  expect(Math.abs((shell.y + shell.height) - (afterToggle.y + afterToggle.height) - 12)).toBeLessThan(1.5)
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  const overPrefs = box(app, 'toast')
+  expect(Math.abs((shell.x + shell.width) - (overPrefs.x + overPrefs.width) - 12)).toBeLessThan(1.5)
+  expect(Math.abs((shell.y + shell.height) - (overPrefs.y + overPrefs.height) - 12)).toBeLessThan(1.5)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  // Once the transient toast clears, Status word count smoothly returns.
+  await app.waitFor('id:toast', { state: 'gone', timeout: 5000 })
+  await app.waitUntil(() => app.viewStyle('id:status')?.opacity === 1)
+}, 30000)

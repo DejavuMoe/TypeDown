@@ -178,9 +178,9 @@ function leanRunner(env, platform, arch) {
   return kept
 }
 
-// The Linux runner does five things of its own (scripts/linux-start.c says which and why). NSH links it from
+// The Linux runner does three things of its own (scripts/linux-start.c says which and why). NSH links it from
 // the objects of its link kit; one more object and the linker's --wrap add them.
-const wrapped = ['gtk_widget_add_controller', 'gtk_style_context_add_provider', 'gsk_gl_renderer_get_type',
+const wrapped = ['gtk_widget_add_controller', 'gsk_gl_renderer_get_type',
   'gsk_vulkan_renderer_get_type', 'readlink'].map(name => `"--wrap=${name}"`)
 // Rust's library asks for two functions of glibc 2.39 where they are, and does without them where they are not: they
 // start a program and hand back a descriptor of it, which nothing here wants. The loader refuses the whole app for

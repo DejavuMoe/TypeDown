@@ -15,7 +15,7 @@ export const codeColors: Record<Kind, [light: string, dark: string]> = {
 // Kami Editorial and the Minimal print wear their own inks: the first leans to ink-blue and sand, the second is
 // black and grays only, with comments and the quietest tokens set lighter.
 export const kamiColors: Record<Kind, string> = {
-  keyword: '#7A3B72', string: '#4A6B2A', comment: '#8A8678', number: '#A4502A', type: '#1F6F8B', function: '#2B4C7E',
+  keyword: '#7A3B72', string: '#4A6B2A', comment: '#8A8678', number: '#A4502A', type: '#1F6F8B', function: '#1B365D',
   operator: '#6A6759', property: '#8F6420', punctuation: '#7A776B', added: '#2F7D3B', removed: '#A63A32' }
 export const monoColors: Record<Kind, string> = {
   keyword: '#000000', string: '#2B2B2B', comment: '#767676', number: '#1A1A1A', type: '#111111', function: '#000000',

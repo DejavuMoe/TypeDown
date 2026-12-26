@@ -56,12 +56,12 @@ export const diagramPalettes = {
     '--pele-border': '#2C3038', '--pele-accent': '#7AA2F7', '--pele-critical': '#E07A66', '--pele-error': '#E07A66',
     '--pele-fg-on-light': '#16181C', '--pele-fg-on-dark': '#F4F5F7', ...series(['#7FA3D6', '#E0A869', '#86BC8E',
       '#E08A8A', '#A994D6', '#6FBAC2', '#CBA67F', '#A9ACB2']) },
-  // Kami Editorial's drawings sit on parchment in ink, with one ink-blue accent and sand surfaces; the Minimal
-  // print keeps to black, white and grays.
-  kami: { ...weights, '--pele-bg': '#FBF8F1', '--pele-fg': '#1F2430', '--pele-muted': '#666459',
-    '--pele-line': '#55524A', '--pele-surface': '#F4EFE1', '--pele-surface-alt': '#EAE3D0',
-    '--pele-border': '#DDD5BD', '--pele-accent': '#2B4C7E', '--pele-critical': '#B8503C', '--pele-error': '#B8503C',
-    '--pele-fg-on-light': '#1F2430', '--pele-fg-on-dark': '#FFFFFF', ...series(['#4F6D9C', '#B98544', '#6E9A78',
+  // Kami Editorial's drawings sit on warm parchment (#F5F4ED) in deep ink (#141413), with one ink-blue accent (#1B365D)
+  // and ivory/sand surfaces harmonized with built-in parchment exports; Minimal keeps to black, white and grays.
+  kami: { ...weights, '--pele-bg': '#F5F4ED', '--pele-fg': '#141413', '--pele-muted': '#5E5D57',
+    '--pele-line': '#504E49', '--pele-surface': '#FAF9F5', '--pele-surface-alt': '#ECEAE0',
+    '--pele-border': '#E8E6DC', '--pele-accent': '#1B365D', '--pele-critical': '#B83A2E', '--pele-error': '#B83A2E',
+    '--pele-fg-on-light': '#141413', '--pele-fg-on-dark': '#FFFFFF', ...series(['#4F6D9C', '#B98544', '#6E9A78',
       '#B96A62', '#8672A8', '#4E8D96', '#A38662', '#8A8C90']) },
   mono: { ...weights, '--pele-bg': '#FFFFFF', '--pele-fg': '#111111', '--pele-muted': '#555555',
     '--pele-line': '#333333', '--pele-surface': '#FFFFFF', '--pele-surface-alt': '#F0F0F0',
@@ -69,7 +69,7 @@ export const diagramPalettes = {
     '--pele-fg-on-light': '#111111', '--pele-fg-on-dark': '#FFFFFF', ...series(['#333333', '#666666', '#999999',
       '#4D4D4D', '#808080', '#B3B3B3', '#262626', '#737373']) } } satisfies Record<Look, Record<string, string>>
 function series(hues: string[]) { return Object.fromEntries(hues.map((hue, i) => [`--pele-series-${i + 1}`, hue])) }
-const inks: Record<Look, string> = { light: '#25282D', dark: '#E3E5E8', kami: '#1F2430', mono: '#111111' }
+const inks: Record<Look, string> = { light: '#25282D', dark: '#E3E5E8', kami: '#141413', mono: '#111111' }
 const ink = (look: Look | boolean) => inks[lookName(look)]
 let ruler: Context | null | undefined; const widths = new Map<string, number>()
 // Labels are measured by the platform's text engine in the family the picture names, so boxes fit their words.
@@ -362,7 +362,7 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
       if (next.ok) good.set(next) }, fine ? 160 : 100) })
   // Each opening makes a field of its own, which is drawn until the source has closed again. Its keys go at once.
   const times = signal(0); let shut = 0, held = false
-  effect(() => { if (live.open()) untracked(() => times.update(n => n + 1)); else shut = Date.now() })
+  effect(() => { if (live.open()) untracked(() => times.update(n => n + 1)); else if (untracked(times)) shut = Date.now() })
   const drawn = () => !live.open() ? shown() : preview().ok ? preview() : good()
   function Field() { effect(() => { if (live.open()) live.bindKeys() })
     return <View class={`gap-2.5 px-3 pt-3 ${card.id === 'math' ? 'pb-1.5' : ''}`}

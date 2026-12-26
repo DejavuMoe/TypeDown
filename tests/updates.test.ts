@@ -2,7 +2,7 @@ import { expect, test } from 'nsh/test'
 import project from '../nsh.json'
 import { configure, prefs } from '../src/commands'
 import { RELEASES, SITE, createUpdates, parseReleaseNotes } from '../src/updates'
-import { launch, type App } from './kit'
+import { box, launch, type App } from './kit'
 
 // A newer TypeDown as NSH's updater reports it. What is signed, fetched and replaced is NSH's, and is tried with a
 // packaged app against a feed on this machine; here the updater is stood in for, as it answers nothing in a run
@@ -331,7 +331,7 @@ test('update settings live in the Updates tab (not General), off until turned on
   await app.waitFor('id:update-every-week', { state: 'gone' })
 })
 
-test('downloading an update shows the progress bar, status label and cancel button in Updates', async () => {
+test('downloading an update shows a full-width progress bar and status label without a cancel button in Updates', async () => {
   let finish = () => {}
   const modules = { 'nsh/updater': {
     checkForUpdate: () => newer,
@@ -345,7 +345,10 @@ test('downloading an update shows the progress bar, status label and cancel butt
     await app.press('id:update-later')
     await app.waitFor('id:update-progress')
     expect([app.shows('id:update-cancel'), app.texts().includes('正在下载更新…'), app.texts().includes('0%')])
-      .toEqual([true, true, true])
+      .toEqual([false, true, true])
+    // The progress bar spans the full row cleanly, aligned flush with the right-aligned percentage.
+    const bar = box(app, 'update-progress'), pct = box(app, 'update-percent')
+    expect(Math.abs((bar.x + bar.width) - (pct.x + pct.width))).toBeLessThan(1.5)
     finish()
     await app.waitFor('id:update-waiting')
     expect(app.shows('id:update-progress')).toBe(false)

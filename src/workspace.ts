@@ -46,10 +46,11 @@ export type MenuState = { kind: 'main' | 'table' | 'file' | 'outline' | 'open'; 
   target?: Target }
 // A note or a folder being named in its row of the tree, before it exists, with the name it is offered.
 export type Naming = { dir: string; directory: boolean; name: string }
-// What is said for a moment at the foot of the page, and the one thing that can still be done about it. What must not
-// be missed stays until it is closed.
-export type Toast = { text: string; warning: boolean; busy?: boolean; action?: { label: string; run: () => unknown }
-  stay?: boolean }
+// What is said for a moment at the window's bottom right, and the one thing that can still be done about it. What
+// must not be missed stays until it is closed.
+export type Toast = { text: string; warning: boolean; action?: { label: string; run: () => unknown }; stay?: boolean }
+// An ongoing background task (such as exporting), kept in its own slot so transient notices never clobber it.
+export type BusyTask = { text: string; progress?: number; action?: { label: string; run: () => unknown } }
 // A link shown under the pointer, to be copied or opened, when it is not followed at once.
 export type Peek = { href: string; at?: Point }
 // Where the reader was before a jump: the caret, the text in the middle of the page and how long the document was.
@@ -357,7 +358,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   const focus = signal(false), settings = signal<Section | null>(null), peek = signal(false)
   const editing = signal(false), panel = signal<Panel>(null), recent = signal<string[]>([]), ready = signal(false)
   const slash = signal<Slash>(); let section: Section = 'general'
-  const toast = signal<Toast>(), versions = signal<Version[]>([])
+  const toast = signal<Toast>(), busyTask = signal<BusyTask>(), versions = signal<Version[]>([])
   const closed = signal<string[]>([]); const folder = signal(''), folders = signal(new Map<string, Entry[]>())
   const recentFolders = signal<string[]>([]), chosen = signal<string | null>(null), revealed = signal('')
   // The folders of the tree that stand open, which are open again the next time.
@@ -398,12 +399,13 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   function notify(text: string, warning = false, action?: Toast['action'], ms = action ? 7000 : warning ? 6000 : 2400) {
     toast.set({ text, warning, ...action ? { action } : {} }); linger(ms)
   }
-  function busy(text: string, cancel?: () => void) {
-    clearTimeout(toastTimer)
-    toast.set({ text, warning: false, busy: true, stay: true,
+  function busy(text: string, cancel?: () => void, progress?: number) {
+    const ratio = typeof progress === 'number' && Number.isFinite(progress) ?
+      Math.max(0, Math.min(1, progress)) : undefined
+    busyTask.set({ text, ...ratio != null ? { progress: ratio } : {},
       ...cancel ? { action: { label: t('取消', 'Cancel'), run: cancel } } : {} })
   }
-  function clearBusy() { if (toast()?.busy) { clearTimeout(toastTimer); toast.set(undefined) } } // A file that was not opened leaves nothing else on the screen that tells of it: that message stays until it is
+  function clearBusy() { busyTask.set(undefined) } // A file that was not opened leaves nothing else on the screen that tells of it: that message stays until it is
   // closed, or for a moment more once another document is shown. `more` were not opened along with it.
   function fail(error: unknown, more = 0) { log('failed', error); const why = friendlyError(error)
     const path = (error as { unopened?: string } | null)?.unopened; if (!path) return notify(why, true)
@@ -883,9 +885,12 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (picked !== current) configure({ exportTemplate: picked }); return picked
   } async function exportFile(format: Format) { const dark = colorScheme() === 'dark'
     const { exportDocument } = await import('./export')
-    const done = await exportDocument(active(), format, { overwrite, embed, busy, clearBusy, dark,
-      near: near(active()), template: pickTemplate })
-    if (done) notify(done.text, done.warn)
+    try {
+      const done = await exportDocument(active(), format, { overwrite, embed, busy, clearBusy, dark,
+        near: near(active()), template: pickTemplate })
+      clearBusy()
+      if (done) notify(done.text, done.warn)
+    } finally { clearBusy() }
   } async function exportWith(exporter: ExternalExporter) {
     if (prefs().lastExporter !== exporter.id) configure({ lastExporter: exporter.id })
     try {
@@ -1269,7 +1274,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (select) return tab.jump(pos, pos, true, 'center')
     v.ref?.scrollToPosition(pos, { block: 'center', animated: !reduceMotion() }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
-  return { active, tabs, vacant, focus, reading, inSource, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
+  return { active, tabs, vacant, focus, reading, inSource, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, busyTask, recent, folder, folders,
     tree, treeRows, rowsWith, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
     problem, menuState, versions, comparison, ready, finder, placing, naming, namingProblem, renaming, linkPeek,
     notify, busy, clearBusy, fail, invoke, start, startRename, exportPreferences, importPreferences,

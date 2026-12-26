@@ -143,25 +143,49 @@ test("the caret stays with its words when a file changes in several places, and 
   expect(near("a\n\ngone\n\nb", 6, "a\n\nb")).toMatch(/^a§?\n\n§?b$/);
 });
 
-// The parser NSH uses gives up on a comment left open in a list before a list of another kind.
-test("a block the parser gives up on opens as its source, and what follows it as it is", () => {
+// NSH 0.11.1 (#7821) splits and reads a list after an item that leaves an HTML comment open.
+test("an open comment in a list before another list reads as two lists without failing", () => {
   const raw = "# A title\n\n- <!-- open\n\n1. *one*\n\nand *more*\n";
   const doc = createDocument(raw), content = doc.editor.doc.content!;
-  expect(content.map(n => n.type)).toEqual(["heading", "codeBlock", "paragraph"]);
-  expect(content[1].content![0].text).toBe("- <!-- open\n\n1. *one*");
+  expect(content.map(n => n.type)).toEqual(["heading", "bulletList", "orderedList", "paragraph"]);
   expect(doc.snapshot()).toBe(raw);
   doc.editor.run(setTextSelection(3));
   doc.editor.run(insertText("x"));
   expect(doc.snapshot()).toBe(raw.replace("# A title", "# A xtitle"));
 });
 
-// NSH 0.11.0 makes an empty paragraph of an empty heading that takes the place of a rule.
+// The parser still gives up on a few malformed list/table mixes (wooorm/markdown-rs#301); keep the defensive fallback.
+test("a block the parser gives up on opens as its source, and what follows it as it is", () => {
+  const raw = "# A title\n\n- | a |\n  | --- |\n- <\n\nand more\n";
+  const doc = createDocument(raw), content = doc.editor.doc.content!;
+  expect(content.map(n => n.type)).toEqual(["heading", "codeBlock", "paragraph"]);
+  expect(content[1].content![0].text).toBe("- | a |\n  | --- |\n- <");
+  expect(doc.snapshot()).toBe(raw);
+  doc.editor.run(setTextSelection(3));
+  doc.editor.run(insertText("x"));
+  expect(doc.snapshot()).toBe(raw.replace("# A title", "# A xtitle"));
+  // After a parser failure, the shared codec is reset and reads subsequent formatted Markdown cleanly.
+  const next = createDocument("and *more*");
+  expect(next.editor.doc.content?.[0].content?.[1]).toMatchObject({ text: "more", marks: [{ type: "italic" }] });
+  next.dispose();
+});
+
+// NSH 0.11.1 (#7822) preserves an empty heading set over a horizontal rule on a single setContent call.
 test("an empty heading after a rule is a heading, read and written", () => {
   createDocument("***").dispose();
   expect(createDocument("#").editor.doc.content![0].type).toBe("heading");
   const doc = createDocument("one\n\ntwo\n");
   doc.editor.run(insertContentAt({ from: 0, to: 10 }, [{ type: "horizontalRule" }, { type: "heading", attrs: { level: 2 } }]));
   expect(doc.snapshot()).toBe("---\n\n## \n");
+  // Batched serialization (encodeTogether) preserves an empty heading beside other blocks as well.
+  const batch = createDocument("one\n\ntwo\n");
+  batch.editor.run(insertContentAt({ from: 0, to: 10 }, [
+    { type: "horizontalRule" },
+    { type: "heading", attrs: { level: 2 } },
+    { type: "paragraph", content: [{ type: "text", text: "after" }] },
+  ]));
+  expect(batch.snapshot()).toBe("---\n\n## \n\nafter\n");
+  batch.dispose();
 });
 
 test("a space at the edge of a block is written as a space, and as an entity only where it would mean something else", () => {

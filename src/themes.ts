@@ -1,7 +1,8 @@
 // The papers TypeDown is written and exported on, as plain data. Warm Paper and Charcoal Ink are the two themes
 // `nsh.json` is built with; Kami Editorial is an original third paper (warm parchment, deep ink, one muted ink-blue,
-// sand hairlines and serif headings) that the app puts on while it runs, with `setTheme`. Nothing here reads the
-// preferences or the platform, so a test can check every palette on its own.
+// and sand hairlines harmonized with built-in exports, while respecting Appearance → Fonts) that the app puts on
+// while it runs, with `setTheme`. Nothing here reads the preferences or the platform, so a test can check every
+// palette on its own.
 export type Appearance = 'system' | 'light' | 'dark' | 'kami'
 // What a thing drawn by TypeDown (a diagram, a formula, colored code) wears: the paper it is on. `mono` is the
 // ink-saving print of the Minimal template.
@@ -27,16 +28,17 @@ const dark: Tokens = {
   'sidebar-primary': '#8FB4E8', 'sidebar-primary-foreground': '#0B1220', 'sidebar-accent': '#1E2126',
   'sidebar-accent-foreground': '#E3E5E8', 'sidebar-border': '#22252B', 'sidebar-ring': '#8FB4E8',
   folder: '#E5A94C', warning: '#F0B45A' }
-// Kami Editorial: parchment #FBF8F1, ink #1F2430, the ink-blue accent #2B4C7E and the sand rule #E5DEC9.
+// Kami Editorial: warm parchment #F5F4ED, deep ink #141413, ink-blue accent #1B365D and sand rule #E8E6DC,
+// harmonized with built-in parchment exports while staying decoupled from export templates.
 const kami: Tokens = {
-  background: '#FBF8F1', foreground: '#1F2430', card: '#FFFDF8', 'card-foreground': '#1F2430',
-  popover: '#FFFCF5', 'popover-foreground': '#1F2430', primary: '#2B4C7E', 'primary-foreground': '#FFFFFF',
-  secondary: '#F1EBDB', 'secondary-foreground': '#1F2430', muted: '#F4EFE1', 'muted-foreground': '#666459',
-  accent: '#EDE6D3', 'accent-foreground': '#1F2430', destructive: '#B83A2E', border: '#E5DEC9',
-  input: '#D9D1BA', ring: '#2B4C7E', sidebar: '#F4EFE2', 'sidebar-foreground': '#383D49',
-  'sidebar-primary': '#2B4C7E', 'sidebar-primary-foreground': '#FFFFFF', 'sidebar-accent': '#EAE3D0',
-  'sidebar-accent-foreground': '#1F2430', 'sidebar-border': '#E5DEC9', 'sidebar-ring': '#2B4C7E',
-  folder: '#A8741F', warning: '#A5600E' }
+  background: '#F5F4ED', foreground: '#141413', card: '#FAF9F5', 'card-foreground': '#141413',
+  popover: '#FAF9F5', 'popover-foreground': '#141413', primary: '#1B365D', 'primary-foreground': '#FFFFFF',
+  secondary: '#EFECE3', 'secondary-foreground': '#141413', muted: '#ECEAE0', 'muted-foreground': '#5E5D57',
+  accent: '#E6E3D7', 'accent-foreground': '#141413', destructive: '#B83A2E', border: '#E8E6DC',
+  input: '#DDD9CC', ring: '#1B365D', sidebar: '#EFECE3', 'sidebar-foreground': '#353532',
+  'sidebar-primary': '#1B365D', 'sidebar-primary-foreground': '#FFFFFF', 'sidebar-accent': '#E4E0D3',
+  'sidebar-accent-foreground': '#141413', 'sidebar-border': '#E3E0D4', 'sidebar-ring': '#1B365D',
+  folder: '#9E6E21', warning: '#9E5A14' }
 export const palettes = { light, dark, kami }
 export const radius = '0.5rem'
 // The theme `setTheme` is given: the light section is the paper the light appearance shows, the dark section

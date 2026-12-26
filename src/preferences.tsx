@@ -216,7 +216,7 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
     Object.entries(TEXT).find(([, value]) => value === prefs().width)?.[0] ?? ''
   const height = () => heights.find(([, value]) => Math.abs(value - prefs().lineHeight) < 0.005)?.[0] ?? ''
   return [<Group title={t('主题', 'Theme')}>
-    <View class="flex-row flex-wrap gap-3 py-4" role="radiogroup" accessibilityLabel={t('主题', 'Theme')}>
+    <View class="flex-row flex-wrap gap-3 pb-2.5 pt-4" role="radiogroup" accessibilityLabel={t('主题', 'Theme')}>
       {themes.map(([id, name]) => { const on = () => prefs().appearance === id
         return <View testID={'theme-' + id} role="radio" accessibilityLabel={name}
           accessibilityState={{ checked: on() }} onPress={() => configure({ appearance: id })}
@@ -231,6 +231,9 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
             {name}</Text>
         </View> })}
     </View>
+    <Text testID="theme-export-hint" class={hint + ' pb-3'}>{t(
+      '外观主题仅影响写作界面，导出成品版式请在「导出」中设置。',
+      'Appearance themes style the editor only; exported document layouts are configured in Export.')}</Text>
     <If when={prefs().appearance === 'system'}>
       <Line label={t('跟随系统时的浅色纸张', 'Light Paper for System')}>
         <View class={column}><Segments id="system-light" value={prefs().systemLight}
@@ -384,8 +387,9 @@ function Shortcuts() {
         t('没有匹配的命令', 'No matching commands')}</Text>
   </If>]
 }
-// The project's repository and author site linked from About.
+// The project's repository, notices and author site linked from About.
 const REPO = 'https://github.com/DejavuMoe/TypeDown'
+const NOTICES = 'https://github.com/DejavuMoe/TypeDown/blob/master/THIRD_PARTY_NOTICES.md'
 const AUTHOR = 'https://blog.dejavu.moe'
 const noteSpans = (parts: NotePart[]) => parts.map(part =>
   part.kind === 'code' ? <Text class="rounded bg-muted text-[12px] text-foreground"
@@ -435,14 +439,11 @@ function Update() { const u = updates, info = appInfo(), current = info.version 
           <View class="gap-2 pt-0.5">
             <View class="flex-row items-center justify-between">
               <Text class={hint}>{t('正在下载更新…', 'Downloading update…')}</Text>
-              <Text class="text-xs tabular-nums text-muted-foreground">{percent()}</Text>
+              <Text testID="update-percent" class="text-xs tabular-nums text-muted-foreground">{percent()}</Text>
             </View>
-            <View class="flex-row items-center gap-3">
-              <View testID="update-progress" role="progressbar" accessibilityLabel={t('下载进度', 'Download progress')}
-                class="h-1.5 flex-1 overflow-hidden rounded-full bg-border">
-                <View class={`h-1.5 rounded-full bg-primary ${settle}`} style={{ width: percent() }} />
-              </View>
-              <Action compact id="update-cancel" label={t('取消', 'Cancel')} onPress={() => u.cancel()} />
+            <View testID="update-progress" role="progressbar" accessibilityLabel={t('下载进度', 'Download progress')}
+              class="h-1.5 w-full overflow-hidden rounded-full bg-border">
+              <View class={`h-1.5 rounded-full bg-primary ${settle}`} style={{ width: percent() }} />
             </View>
           </View>
         </If>
@@ -507,7 +508,7 @@ function About() { const info = appInfo(), version = info.version ?? '—'
         <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">Dejavu Moe</Text>
       </View>
     </View>
-    <View class="flex-row items-center justify-center gap-2">
+    <View class="flex-row flex-wrap items-center justify-center gap-2">
       <View testID="about-link" role="link" accessibilityLabel="GitHub"
         onPress={() => w.invoke(() => w.openLink(REPO))} class={linkClass}>
         <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">GitHub</Text>
@@ -515,11 +516,17 @@ function About() { const info = appInfo(), version = info.version ?? '—'
       <Text class="text-xs text-muted-foreground/60">·</Text>
       <Text class="text-[13px] text-muted-foreground">{t('MIT 许可', 'MIT License')}</Text>
       <Text class="text-xs text-muted-foreground/60">·</Text>
+      <View testID="about-notices" role="link" accessibilityLabel={t('第三方开源许可', 'Third-Party Notices')}
+        onPress={() => w.invoke(() => w.openLink(NOTICES))} class={linkClass}>
+        <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">
+          {t('第三方开源许可', 'Third-Party Notices')}</Text>
+      </View>
+      <Text class="text-xs text-muted-foreground/60">·</Text>
       <Text testID="about-runtime" class="text-[13px] tabular-nums text-muted-foreground">{`NSH ${NSH_VERSION}`}</Text>
     </View>
     <Text testID="about-credit" class="text-center text-xs leading-5 text-muted-foreground/85">{t(
-      '图标 Lucide · 图表 pele · 排版 Kami · 本地优先，没有账号、遥测或云同步',
-      'Icons Lucide · Diagrams pele · Typography Kami · Local-first, no account, telemetry or cloud sync')}</Text>
+      '本地优先，没有账号、遥测或云同步',
+      'Local-first, no account, telemetry or cloud sync')}</Text>
   </View>]
 } const exporterError = (code: ExporterError) => code === 'name' ?
   t('请输入 1–60 个字符的名称', 'Enter a name up to 60 characters') : code === 'extension' ?

@@ -6,9 +6,10 @@ export const BODY = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Ping
   '"MiSans", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif'
 export const MONO = '"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, "PingFang SC", ' +
   '"Microsoft YaHei UI", monospace'
-// A book face for those who want one, with CJK serifs that render well on screen, never a Song bitmap face.
-export const SERIF = 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "PingFang SC", ' +
-  '"Microsoft YaHei UI", serif'
+// A book face for those who want one: lining-figure CJK and Latin serifs, never Georgia oldstyle figures or a Song
+// bitmap face.
+export const SERIF = '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", ' +
+  'Cambria, "Iowan Old Style", "Palatino Linotype", "PingFang SC", "Microsoft YaHei UI", serif'
 export type FontKind = 'ui' | 'body' | 'mono'
 // The choices Preferences offer for each face. The empty value is the default: the sans list, the code list.
 // Anything else typed is kept as typed, once cleaned.
@@ -16,16 +17,16 @@ export const fontPresets: Record<FontKind, { id: string; zh: string; en: string;
   ui: [
     { id: 'default', zh: '无衬线', en: 'Sans', noteZh: '本机无衬线：Inter · 苹方 · 微软雅黑',
       noteEn: 'Local sans stack: Inter · PingFang SC · Segoe UI', value: '' },
-    { id: 'serif', zh: '衬线', en: 'Serif', noteZh: '本机衬线：Georgia · 思源宋体',
-      noteEn: 'Local serif stack: Georgia · Noto Serif CJK', value: SERIF },
+    { id: 'serif', zh: '衬线', en: 'Serif', noteZh: '本机衬线：思源宋体 · Noto Serif CJK · Cambria',
+      noteEn: 'Local serif stack: Source Han Serif · Noto Serif CJK · Cambria', value: SERIF },
     { id: 'system', zh: '系统', en: 'System', noteZh: '系统默认界面字体（system-ui）',
       noteEn: 'Operating system default UI font (system-ui)', value: 'system-ui, sans-serif' },
   ],
   body: [
     { id: 'default', zh: '无衬线', en: 'Sans', noteZh: '本机无衬线：Inter · 苹方 · 微软雅黑',
       noteEn: 'Local sans stack: Inter · PingFang SC · Segoe UI', value: '' },
-    { id: 'serif', zh: '衬线', en: 'Serif', noteZh: '本机衬线：Georgia · 思源宋体',
-      noteEn: 'Local serif stack: Georgia · Noto Serif CJK', value: SERIF },
+    { id: 'serif', zh: '衬线', en: 'Serif', noteZh: '本机衬线：思源宋体 · Noto Serif CJK · Cambria',
+      noteEn: 'Local serif stack: Source Han Serif · Noto Serif CJK · Cambria', value: SERIF },
     { id: 'system', zh: '系统', en: 'System', noteZh: '系统默认界面字体（system-ui）',
       noteEn: 'Operating system default UI font (system-ui)', value: 'system-ui, sans-serif' },
   ],
