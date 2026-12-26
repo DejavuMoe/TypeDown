@@ -1,6 +1,17 @@
-# TypeDown 0.2.2 功能与验证清单
+# TypeDown 0.2.3 功能与验证清单
 
-这是 `0.2.2`（build 31）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.3`（build 32）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.3 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| Nix flake 构建修复（[#91](https://github.com/DejavuMoe/TypeDown/issues/91)） | `scripts/nsh.mjs` 的 `verifyLinux()` 保留 `scripts/linux-start.c` 校验，仅在非 Nix 且具备 `dpkg-query` 的 Debian/Ubuntu 便携打包环境断言 `glibc 2.35`，修复 Nix（glibc 2.44）及非 Debian 环境下的构建失败 |
+| 视图模式交互与互斥规则（[#93](https://github.com/DejavuMoe/TypeDown/issues/93)） | 进入源码模式时与阅读模式一致自动暂停并禁用打字机模式，返回所见即所得后自动恢复；专注模式保持可与源码模式组合；纯文本文件锁定源码切换按钮；菜单/命令面板勾选状态与底栏一致；官网交互窗口同步 |
+| 跨版本更新日志渲染（[#94](https://github.com/DejavuMoe/TypeDown/issues/94)） | `scripts/nsh.mjs manifest` 写入 `latest.json` 与 `notes.zh.md` 前清理行内 Markdown 标记，兼顾 `0.2.1` 及更早客户端阅读；`src/updates.ts` 与 `src/preferences.tsx` 补全斜体/删除线解析、清理行内 `<Text>` 样式并将更新说明滚区放宽至 260 点 |
+| 滚动与图片/卡片编辑的大纲跟踪（[#95](https://github.com/DejavuMoe/TypeDown/issues/95)、[#96](https://github.com/DejavuMoe/TypeDown/issues/96)） | 移除 `onScroll` 过宽的全局 `!typedIn()` 拦截，滚轮即刻清除 `moved` 死区并改用正文列多点回退采样；`tab.shifted()` 刷新保留滚动/锁定章节不回跳旧光标；为 `PictureView` 与所有非 Front Matter 的 `useLiveSource` 卡片统一接入 `pageHooks.holdOutline` |
+| 外观字体预设说明与预览（[#97](https://github.com/DejavuMoe/TypeDown/issues/97)） | 代码字体预设更名为「默认 / 系统 / 自定义」，在正文与代码设置行下标明本机回退字体栈（明确不内置字体），并将预览改用纸面微底衬与高可读中英数、`1lI`/`0O` 样句 |
+| 验证范围 | 无界面测试 36/36 通过（0 类型错误），Windows 原生界面测试 9/9 文件全部通过，官网 21/21 与 `--preview` 构建通过；macOS 与 Linux 由 CI 验证 |
 
 ## 0.2.2 新增
 
