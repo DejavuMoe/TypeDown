@@ -1,6 +1,19 @@
-# TypeDown 0.2.4 功能与验证清单
+# TypeDown 0.2.5 功能与验证清单
 
-这是 `0.2.4`（build 33）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.5`（build 34）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.5 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 源自 Kami 排版的内置导出升级（[#105](https://github.com/DejavuMoe/TypeDown/issues/105)） | 参考 [Kami](https://github.com/tw93/Kami)（MIT）重构内置打印与卡片排版引擎，扩充为五套模板（纸墨长文、技术文档、社媒卡片、极简打印、专刊报告）：温润和纸 `#F5F4ED` / 象牙 `#FAF9F5` / 墨蓝 `#1B365D`、500 字重标题、细腻中文微字距、无竖线三线表、双遍分页真实页码的杂志风编号 `[TOC]`、YAML/TOML 元数据刊头与专刊独立封面/目录/章节分页；社媒卡片提供八色高对比纸面（均 ≥ 8.8:1）与长图 / `1242×1660` 3:4 分页卡片 PNG；支持「模板推荐 / 跟随编辑器字体」（零内置字体），重绘五模板缩略图，并在「关于」页与 `THIRD_PARTY_NOTICES.md` 按 `Kami` 项目名致谢 |
+| 偏好设置「更新」页顺序优化（[#106](https://github.com/DejavuMoe/TypeDown/issues/106)） | `UpdatesPage()` 将「自动更新」配置组置于更新检查与更新说明卡片上方，展开更新说明时不挤压静态选项；同步更新提示文案与 `update-notes` 滚区留白 |
+| 表格工具条留白与安全两步删除（[#107](https://github.com/DejavuMoe/TypeDown/issues/107)） | `useTableBar` 将工具条垂直间距提高至 `b.y - 36`（与表头上边框留出 ≥ 6 pt 间隙）并在超长表格吸顶时加阴影层次；非空表格点击删除先就地转为 3 秒「确认删除」警示药丸（Esc、移开光标、焦点/指针离开或超时自动解除），二次确认后一步可撤销删除并显示带「撤销」动作的提示；空表格一键直删 |
+| 统一「导出其他格式…」面板（[#109](https://github.com/DejavuMoe/TypeDown/issues/109)） | `≡ → 文件` 与 macOS 文件菜单收敛为单一「导出其他格式…」入口，打开原生纸面 `ExportOtherSheet`（实时探测 Pandoc / Weavon 版本、列出已配置项或未配置时的快捷预设、记住上次选择、直达导出设置）；命令面板保留所有已配置外部导出的直接检索；默认预设聚焦 DOCX / EPUB（自定义 Weavon PDF 仍可通过 `+ 自定义…` 添加），并在设置页说明系统 PATH / Scoop / winget / Homebrew（回应 [#108](https://github.com/DejavuMoe/TypeDown/issues/108) 第 1 项约束） |
+| 外部导出图像保真、资源路径与容器校验（[#110](https://github.com/DejavuMoe/TypeDown/issues/110)） | `src/external.ts` 新增纯本机 `.webp → .png` 临时转码（基于 `OffscreenCanvas`，严禁联网，退出时清理临时文件），修复 `weavon 0.3.2` 导出 PDF 时有损 WebP 图像色块错乱与 DOCX 嵌入 `.webp` 兼容问题；默认预设含 `--resource-path {dir}` 并为旧配置自动补齐；原子落盘前校验非空与 PDF / DOCX / EPUB 容器完整性并提取 `stderr` 警告；`tests/external.test.ts` 新增对本机 `pandoc 3.15` 与 `weavon 0.3.2` 的实机二进制与 PDF XObject RGB 像素验证 |
+| 界面字体与正文字体分离（[#111](https://github.com/DejavuMoe/TypeDown/issues/111)、[#108](https://github.com/DejavuMoe/TypeDown/issues/108)） | `FontKind` 扩展为 `'ui' | 'body' | 'mono'`，「偏好设置 → 外观 → 字体」在正文与代码上方新增独立的「界面」字体（无衬线、衬线、系统、自定义四档与预览）；`dress()` 由 `uiFont` 驱动界面 `font-sans`，正文、源码、脚注、目录、安全 HTML 块与导出独立跟随 `bodyFont`；配置备份 JSON 完整支持 `uiFont`/`ownUi` 并兼容 `0.2.4` 备份 |
+| Windows 10 原生 DWM 窗口外阴影（[#112](https://github.com/DejavuMoe/TypeDown/issues/112)、[#108](https://github.com/DejavuMoe/TypeDown/issues/108)） | 新增 `usesTransparentFrame(os, custom)`（仅 Linux 自绘外框透明）；Windows 10 自绘无边框窗口改用 `transparent={false}` 搭配 `shadow` 与直角 1px 边框，启用原生 Windows DWM 外阴影与齐平贴边分屏；Linux 透明圆角自绘窗口与 Windows 11 / macOS 原生标题栏保持不变 |
+| 验证范围 | 无界面全量测试 36/36 通过（0 类型错误，含本机 `pandoc 3.15` / `weavon 0.3.2` 实测），Windows 原生界面测试 9/9 文件全部通过，发布模式基准 5/5 通过，官网 21/21 与 `--preview` 构建通过，`mise run shots` 刷新全部文档截图，Windows 打包与隔离实机视觉验证通过；macOS 与 Linux 由 CI 验证 |
 
 ## 0.2.4 新增
 
