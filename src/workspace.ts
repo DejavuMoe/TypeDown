@@ -129,6 +129,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     autoTimer: undefined as Timer | undefined, recoveryTimer: undefined as Timer | undefined }
   let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true, asleep = false, insisted = false
   let weighed: { source: string | null; bytes: number } | undefined, outlineHold: number | null = null
+  let scrolledPos: number | null = null
   const deferred = () => pending === null
   async function load() { const current = guard(), at = path()
     const data = await readDocument(at).catch(e => { throw unopened(e, at) })
@@ -164,7 +165,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     if (pending != null) return pending; const v = view(); if (v.kind === 'rich') return v.doc.snapshot()
     return v.initial === v.text ? v.original : v.bom + v.text.replace(/\n/g, v.eol)
   }; function switchView(v: Mode, offset = 0, anchor?: number) {
-    cancelReach(); outlineHold = null; stale = true; state.position = v.kind === 'rich' ? v.doc.editor.selection.head ?? 0 : v.start
+    cancelReach(); outlineHold = null; scrolledPos = null; stale = true; state.position = v.kind === 'rich' ? v.doc.editor.selection.head ?? 0 : v.start
     Object.assign(state, { offset, anchor }); batch(() => { mode.set(v); refresh() })
   } // The other view opens on what this one showed: the text in the middle of the page stays in its middle, and a
   // page at its top stays there.
@@ -213,7 +214,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     const left = place(); reload(source, next); comeBack(left, false)
   }; function changed() { if (state.closed) return; const v = mode(); if (v?.kind === 'source' && v.previous && v.text !== v.initial) {
        release(v); v.previous = undefined
-    }; state.serial++; dirty.set(true); stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
+    }; scrolledPos = null; state.serial++; dirty.set(true); stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
   } // What was shown or put away around the caret moved the places after it, and is no edit.
   function shifted() { if (state.closed) return; stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
   }; function refresh() { clearTimeout(indexing); const v = view()
@@ -222,21 +223,30 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     if (stale) { const made = v.kind === 'rich' ? buildIndex(v.doc.editor) :
         buildIndex(v.text, v.tally &&= recount(v.text, v.tally))
       index.set(plain() ? { ...made, headings: [] } : made) }
-    if (stale) select(state.position); stale = false; return index()!
+    if (stale) outlineRow.set(activeHeading(index()?.headings ?? [], outlineHold ?? scrolledPos ?? state.position))
+    stale = false; return index()!
   }; function select(pos: number) {
-    state.position = pos; outlineRow.set(activeHeading(index()?.headings ?? [], outlineHold ?? pos))
+    state.position = pos; scrolledPos = null; outlineRow.set(activeHeading(index()?.headings ?? [], outlineHold ?? pos))
   } // Locks the outline row to an atom card's section while the card is open for editing, suppressing scroll updates.
   function holdOutline(pos: number | null) {
-    outlineHold = pos; if (pos != null) outlineRow.set(activeHeading(index()?.headings ?? [], pos))
+    if (pos != null) {
+      outlineHold = pos; scrolledPos = pos
+      const headings = (stale ? refresh() : index())?.headings ?? []
+      outlineRow.set(activeHeading(headings, pos))
+    } else {
+      outlineHold = null
+    }
   } // The section being read, where the view is scrolled to: the outline marks it, and the caret stays put. A
   // jump on its way is not followed.
   function follow(pos: number) {
-    if (outlineHold == null && !gliding() && Date.now() - state.jumped > 400) outlineRow.set(activeHeading(index()?.headings ?? [], pos))
+    if (outlineHold == null && !gliding() && Date.now() - state.jumped > 400) {
+      scrolledPos = pos; outlineRow.set(activeHeading(index()?.headings ?? [], pos))
+    }
   } // With `glide` the view scrolls there in one smooth motion and rests with the place at that part of it.
   function jump(from: number, to = from, focus = true, glide?: Rest) {
     const v = view(); if (state.composing) return; if (focus) v.ref?.focus()
     jumpTo(editor() ?? refresh(), from, to, v.ref, () => v.kind === 'rich' ? v.extent : undefined, glide)
-    outlineHold = null; state.jumped = Date.now(); select(to)
+    outlineHold = null; scrolledPos = null; state.jumped = Date.now(); select(to)
   } // The caret and what the page shows, to come back to. The Markdown shown around the caret is put away first, so
   // the places are those of the document itself.
   function place(settle = true) { const v = view()
@@ -272,7 +282,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     jumpTo(editor() ?? index, from, to, shown ? v.ref : undefined, () => v.kind === 'rich' ? v.extent : undefined,
       'center', seen)
     if (!shown) { state.anchor = seen; if (v.kind === 'source') v.selections = undefined }
-    outlineHold = null; state.jumped = Date.now(); select(to); if (shown) return
+    outlineHold = null; scrolledPos = null; state.jumped = Date.now(); select(to); if (shown) return
     state.left = { kind: v.kind, from, to, seen, size }; state.sent = { to, until: Date.now() + ARRIVES }
   } // Where the document is being read or was left, for the session. It is told without waking or changing it. A page on
   // its way to a place shows others until it is there, so that place is the one told.
@@ -292,7 +302,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   function hibernate() { const v = mode()
     if (v?.kind !== 'rich' || v.ref || state.closed || state.composing || dirty() || conflict() || saving() ||
       state.saveTask) return false
-    outlineHold = null; pending = v.doc.snapshot(); asleep = true; stale = true; mode.set(undefined); release(v); return true
+    outlineHold = null; scrolledPos = null; pending = v.doc.snapshot(); asleep = true; stale = true; mode.set(undefined); release(v); return true
   } // What its live editor takes, told from the file: what was typed since adds little to it, and it is weighed once.
   function takes() { if (mode()?.kind !== 'rich') return 0; const source = state.saved
     if (weighed?.source !== source) weighed = { source, bytes: footprint(source ?? '') }
@@ -680,7 +690,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   // a narrow window keeps the outline away until it is asked for, for as long as the window stays narrow.
   // A window that is only read in shows nothing about writing, and no document in it changes. It starts by taking in what
   // was typed last. In front of a draft begun since, which can be written in, the same press locks the draft as well.
-  const reading = () => active().locked(), centering = () => typewriter() && !reading()
+  const reading = () => active().locked(), inSource = () => !vacant() && active().mode()?.kind === 'source'
+  const centering = () => typewriter() && !reading() && !inSource()
   function toggleReading() { const tab = active(); if (tab.composing) return
     if (reading()) return configure({ reading: false })
     const v = ensureRich(tab); if (v.kind === 'rich') v.doc.rest()
@@ -1171,7 +1182,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (select) return tab.jump(pos, pos, true, 'center')
     v.ref?.scrollToPosition(pos, { block: 'center', animated: !reduceMotion() }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
-  return { active, tabs, vacant, focus, reading, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
+  return { active, tabs, vacant, focus, reading, inSource, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, recent, folder, folders,
     tree, treeRows, rowsWith, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
     problem, menuState, versions, comparison, ready, finder, placing, naming, namingProblem, renaming, linkPeek, notify, fail, invoke, start,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,

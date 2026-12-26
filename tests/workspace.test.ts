@@ -5,7 +5,7 @@ import { pathToFileURL } from 'url'
 import { afterEach, beforeEach, expect, test } from 'nsh/test'
 import { Storage, effect } from 'nsh'
 import { insertContentAt, redo, setTextSelection, undo } from 'nsh/base'
-import { configure, loadPreferences, prefs } from '../src/commands'
+import { configure, loadPreferences, prefs, resting, rowOf } from '../src/commands'
 import { editorKey, pageHooks } from '../src/diagram'
 import { basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
 import { footprint } from '../src/weight'
@@ -1891,4 +1891,42 @@ test('#85 pageHooks.holdOutline locks outlineRow and suppresses scroll follow un
   tab.jumped = 0
   tab.follow(headings[0].pos)
   expect(tab.outlineRow()).toBe(0)
+  // Quiet syntax marker shifts (`shifted` -> `refresh`) preserve scrolled/held outline position instead of snapping back to stale caret.
+  tab.select(headings[0].pos)
+  expect(tab.outlineRow()).toBe(0)
+  tab.follow(headings[1].pos + 2)
+  expect(tab.outlineRow()).toBe(1)
+  tab.shifted()
+  tab.refresh()
+  expect(tab.outlineRow()).toBe(1)
+  pageHooks.holdOutline(key, footPos)
+  pageHooks.holdOutline(key, null)
+  tab.shifted()
+  tab.refresh()
+  expect(tab.outlineRow()).toBe(1)
+})
+
+test('#93 Source Mode pauses Typewriter Mode, keeps Focus combinable, and locks source toggle for plain files', async () => {
+  await writeFile(file, '# Heading\n\nBody text\n')
+  const plain = join(root, 'notes.txt')
+  await writeFile(plain, 'plain text line\n')
+  await w.open(file)
+  w.typewriter.set(true)
+  expect([w.inSource(), w.centering(), resting(w, rowOf('typewriter')), rowOf('typewriter')[6]?.(w)])
+    .toEqual([false, true, false, true])
+  // Entering Source Mode pauses and disables Typewriter Mode while Focus Mode stays usable.
+  w.toggleSource()
+  expect([w.inSource(), w.typewriter(), w.centering(), resting(w, rowOf('typewriter')), rowOf('typewriter')[6]?.(w)])
+    .toEqual([true, true, false, true, false])
+  expect(resting(w, rowOf('focus'))).toBe(false)
+  w.focus.set(true)
+  expect([w.inSource(), w.focus()]).toEqual([true, true])
+  // Leaving Source Mode restores Typewriter Mode automatically.
+  w.toggleSource()
+  expect([w.inSource(), w.centering(), resting(w, rowOf('typewriter')), w.focus()])
+    .toEqual([false, true, false, true])
+  // Plain text files are permanently in Source Mode, so both source toggle and typewriter rest.
+  await w.open(plain)
+  expect([w.active().plain(), w.inSource(), resting(w, rowOf('source')), resting(w, rowOf('typewriter'))])
+    .toEqual([true, true, true, true])
 })

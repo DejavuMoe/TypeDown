@@ -1,7 +1,7 @@
 import { Clipboard, Image, Text, View, cleanup, effect, keymap, signal, untracked } from 'nsh'
 import { Collapsible, Input, Tooltip, setTextSelection, type RichNodeViewProps } from 'nsh/base'
 import { mono, pictureRoom, prefs, t } from './commands'; import { icons } from './icons'
-import { pageHooks } from './diagram'; import { alive, holdKeys } from './live'; import { SPRING } from './motion'
+import { keyOf, pageHooks } from './diagram'; import { alive, holdKeys } from './live'; import { SPRING } from './motion'
 // A picture of the page. Its box takes the picture's own proportions once the picture has loaded, up to the width
 // of the text, and keeps a quiet placeholder of the same width meanwhile. A remote picture is loaded only while
 // Preferences allow it; a blocked or failed one is a small badge that names its address. A press on either expands
@@ -31,7 +31,7 @@ export function rememberSize(src: string, size: Natural) { const old = pictureSi
 const written = /^!\[((?:[^\[\]\\]|\\.)*)\]\(\s*(?:<([^<>\n]*)>|([^\s()]*))(?:\s+"((?:[^"\\]|\\.)*)")?\s*\)$/
 const nameOf = (src: string) => { const last = src.split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).at(-1) ?? src
   try { return decodeURIComponent(last) } catch { return last } }
-export function PictureView(props: RichNodeViewProps, place: (src: string) => string) {
+export function PictureView(props: RichNodeViewProps, place: (src: string) => string, docKey = '') {
   const failed = signal(''), learned = signal(0), copied = signal(false); let rendered: Natural | undefined
   // The address whose size was asked for, and the one that would not tell it and is drawn to find out.
   const unsized = signal(''); let asked = ''
@@ -71,6 +71,15 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
   effect(() => { if (open()) untracked(() => times.update(n => n + 1)) })
   effect(() => { const now = props.selected; if (now && !was && !untracked(open)) begin(); was = now })
   effect(() => { if (pageHooks.reading()) untracked(() => done()) }); holdKeys(open)
+  // Keep the outline locked on this picture's section while its inline Markdown bar is open.
+  effect(() => {
+    if (!open() || !alive(props.editor)) return
+    const key = docKey || keyOf(props), pos = props.getPos()
+    if (key && pos != null) {
+      pageHooks.holdOutline(key, pos)
+      cleanup(() => { pageHooks.holdOutline(key, null) })
+    }
+  })
   // A picture is drawn once its proportions are known, so the host decodes it one time, for the box it stays
   // in: drawn into a placeholder first, it would be decoded for that box and again for its own.
   effect(() => {

@@ -719,8 +719,10 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     if (!base || !src || /^(?:[a-z][\w+.-]*:|[\\/#?])/i.test(src)) return { src }
     const local = join(dirname(base), decode(src).replace(/\\/g, '/')).replace(/\\/g, '/')
     return { src: /^[a-z]:\//i.test(base) ? local.replace(/\//g, '\\') : local, markdownSrc: src }
-  }; const localImage = RichImage.configure({ inline: true })
-    .extend({ addNodeView: () => props => PictureView(props, raw => imageAttrs(raw).src) })
+  }
+  const key = documentKey()
+  const localImage = RichImage.configure({ inline: true })
+    .extend({ addNodeView: () => props => PictureView(props, raw => imageAttrs(raw).src, key) })
   const parse = (raw: string) => parseAll([raw])[0]; function parseAll(raws: string[]): Node[][] {
     const out: Node[][] = []; for (let i = 0, end = 0; i < raws.length; i = end) { let size = raws[end++].length
       if (!alone(raws[i])) while (end < raws.length && end - i < BATCH && !alone(raws[end]) &&
@@ -938,7 +940,7 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     content.push({ type: 'paragraph', attrs: { sourceIndex: blocks.length } })
     blocks.push({ gap: '', raw: '', spare: true }) }
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
-  const key = documentKey(), cards = [figure, displayMath, inlineMath, noteRef, noteDef, front, contents,
+  const cards = [figure, displayMath, inlineMath, noteRef, noteDef, front, contents,
     htmlBlock(raw => imageAttrs(raw).src)].map(card => card.configure({ doc: key }))
   let breaks: ReturnType<typeof createBreaks> | undefined
   const editor: Editor = createRichEditor({ doc: tree, editable: !readOnly,

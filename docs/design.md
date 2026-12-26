@@ -120,7 +120,7 @@ AppImage 与归档装的是同一批文件，另有 `scripts/AppRun` 和一份 G
 
 在容器里核对过：Ubuntu 22.04（没有 GTK 4）、Debian 12（4.8）、Debian 13（用系统的 4.18）、Fedora（自带的 GTK 配系统的 C 库和驱动）和 Alpine（musl）都能打开，画面一致；Ubuntu 22.04 上 Fcitx 5 和 IBus 都能输入中文；没有 portal 时 GTK 自己的打开对话框、点链接打开浏览器，以及 Ubuntu 22.04 和 Fedora 上的 Wayland（weston）都正常。真实的桌面和独立显卡没有验证。从启动到文字出现，Debian 13 约 0.35 秒，和以前一样；用自带的 GTK 时 Fedora 约 0.49 秒，Ubuntu 22.04 约 0.64 秒。文件从 20.9 MB 变成约 33 MB。
 
-运行器原来要 glibc 2.39，只因为 Rust 标准库弱引用了那一版才有的 `pidfd_getpid` 和 `pidfd_spawnp`，而链接器把弱引用也写成必需的版本。标准库本来就在找不到它们时改用别的办法，所以 `scripts/nsh.mjs` 链接时把两者定义为 0，运行器只要 glibc 2.35（[#47](https://github.com/DejavuMoe/TypeDown/issues/47)，上游 [#7726](https://github.com/longbridge/nsh/issues/7726)），并在打包后读出成品实际要求的版本来核对。打开链接、应用内更新后的重启都在容器里走过。
+运行器原来要 glibc 2.39，只因为 Rust 标准库弱引用了那一版才有的 `pidfd_getpid` 和 `pidfd_spawnp`，而链接器把弱引用也写成必需的版本。标准库本来就在找不到它们时改用别的办法，所以 `scripts/nsh.mjs` 链接时把两者定义为 0，运行器只要 glibc 2.35（[#47](https://github.com/DejavuMoe/TypeDown/issues/47)，上游 [#7726](https://github.com/longbridge/nsh/issues/7726)），并在 Debian/Ubuntu 便携打包后读出成品实际要求的版本来核对（Nix 构建 `TYPEDOWN_NSH` 与非 Debian 环境只核对 `scripts/linux-start.c`，不强求 glibc 2.35）。打开链接、应用内更新后的重启都在容器里走过。
 
 deb 也是同一批文件，由 `scripts/nsh.mjs` 的 `debian()` 用系统的 `dpkg-deb` 打成：文件在 `/usr/lib/com.packr2.typedown`，命令在 `/usr/bin`，启动项和图标在 `/usr/share`，依赖 `libgtk-4-1 (>= 4.14)` 与 `libc6 (>= 2.35)`。它装在系统目录，应用不替换自己，「检查更新」同样只带到下载页。
 
@@ -179,13 +179,13 @@ deb 也是同一批文件，由 `scripts/nsh.mjs` 的 `debian()` 用系统的 `d
 
 更新用 NSH 的 `nsh/updater`，状态和动作在 `src/updates.ts`，界面在偏好设置独立的「更新」页。`nsh.json` 的 `updater` 写着 GitHub 仓库 `DejavuMoe/TypeDown`、名为 `mirror` 的通道（`https://typedown.wz.io/download/latest.json`）和 Ed25519 公钥；应用读其中一处的 `latest.json`，只在 `latest.json.sig` 是这把公钥的签名时接受，只提供更新的版本，并在替换前核对归档的大小和 SHA-256。两处的清单用同一把密钥签名，谁也不比谁多一分信任。先问偏好设置选的那一处，连不上再问另一处；下载中断时，若另一处有同一个版本，就从那里再试一次。应用的代码只能说出通道的名字，没有别的来源可指，也没有新增授权：`capabilities.json` 不变，更新的请求不经 `capabilities.network`，只读清单、签名、更新说明和归档，不发出任何关于用户的信息。`verifyPackage` 另外断言包里的 `nsh/assets/nsh-updater.json`（id、版本、build、GitHub 仓库、镜像地址和公钥）。
 
-每次发布还带从上一版到这一版的增量补丁（`<归档>.from-<旧版本>.patch`），由 NSH 生成和套用：装着上一版的应用只下载补丁，本地文件对不上或补丁失败时改下完整归档。清单里写着文件的绝对地址，所以 GitHub 和镜像各有一份清单，由 `scripts/nsh.mjs manifest` 一次签好。
+每次发布还带从上一版到这一版的增量补丁（`<归档>.from-<旧版本>.patch`），由 NSH 生成和套用：装着上一版的应用只下载补丁，本地文件对不上或补丁失败时改下完整归档。清单里写着文件的绝对地址，所以 GitHub 和镜像各有一份清单，由 `scripts/nsh.mjs manifest` 一次签好；写入更新源的说明会先去掉原始行内 Markdown 标记，兼顾旧版客户端阅读，同时保留 `标题：` 引导结构供新版自动加粗。
 
 官网的源码在 `site/`，`scripts/site.mjs` 用四种语言的文案（`site/<语言>.json`）生成页面，和镜像文件一起放进 `dist/site`，生成前核对清单里每个地址都在镜像上、SHA-256 都对得上。CI 把它强制推送到只有一个提交的 `site` 分支，Cloudflare Pages 从那里提供。
 
 官网的主角是一个用 HTML 重画的 TypeDown 窗口，配色、字号和图标都取自应用，正文可以直接写：标记随光标展开和收起，大纲与字数跟着变，左下角的工具也能用。页面往下滚动时窗口停在原处，依次演示行内标记、公式和图表、源码、侧栏、专注模式、炭墨和和纸，换纸时整页一起换。往下是产品说明、下载和更新日志。首屏的下载按钮按浏览器给出对应系统的安装包，认不出或没有对应安装包时跳到下载列表。每页有自己语言的标题、描述、预览图和软件信息的结构化数据，`sitemap.xml` 与 `hreflang` 把四种语言连在一起，`pages.dev` 的地址不进搜索结果。页面不加载外部资源。系统要求减少动态效果时，不自动打字，也没有过渡。
 
-界面全部用 TypeDown 自己的纸面控件，不弹系统对话框，也不用 `promptForUpdate`。检查更新、更新说明和自动更新开关集中在「更新」页：已是最新时显示「已是最新版本」；有新版时显示 `v当前 → v新版`、经 `parseReleaseNotes` 解析的格式化更新说明（圆点、加粗引导词、等宽行内代码药丸，无原始反引号，限高 180 点可滚动）和三个动作：「安装并重启」「退出时安装」「跳过此版本」。没有「稍后」，离开这一页就是稍后。下载时显示状态文案、进度条、百分比和「取消」；选了「退出时安装」后写「退出 TypeDown 时安装」，旁边是「现在重启」。应用装在只有系统能写的位置（`canInstall` 为假）时，主按钮换成「前往下载页」，打开官网的下载一节，更新来源选了 GitHub 时打开发布页。检查或下载失败时用一行字说明，一切保持原样。找到更新的版本后，左下角胶囊里的设置工具和左侧「更新」标签各有一个强调色的小圆点，页面上不显示任何东西。
+界面全部用 TypeDown 自己的纸面控件，不弹系统对话框，也不用 `promptForUpdate`。检查更新、更新说明和自动更新开关集中在「更新」页：已是最新时显示「已是最新版本」；有新版时显示 `v当前 → v新版`、经 `parseReleaseNotes` 解析的格式化更新说明（圆点、加粗引导词、斜体/删除线、等宽行内代码底色，无原始反引号，限高 260 点可滚动）和三个动作：「安装并重启」「退出时安装」「跳过此版本」。没有「稍后」，离开这一页就是稍后。下载时显示状态文案、进度条、百分比和「取消」；选了「退出时安装」后写「退出 TypeDown 时安装」，旁边是「现在重启」。应用装在只有系统能写的位置（`canInstall` 为假）时，主按钮换成「前往下载页」，打开官网的下载一节，更新来源选了 GitHub 时打开发布页。检查或下载失败时用一行字说明，一切保持原样。找到更新的版本后，左下角胶囊里的设置工具和左侧「更新」标签各有一个强调色的小圆点，页面上不显示任何东西。
 
 不点「检查更新」就不联网。「更新」页里的「自动检查更新」默认关闭；打开后在启动时和此后每小时看一次离上次成功检查是否够了所选的天数，够了才联网。跳过的版本自动检查时不提示，主动检查时仍显示。为更新而重启和退出走同一条路（`w.quit(leave)`）：先给未保存的文稿写检查点并保留会话，更新后未保存的文字照常恢复。0.1.16 及更早的版本没有更新模块，要手动更新一次。
 
@@ -236,7 +236,7 @@ pele 有 729,332 字节，启动时不载入：编辑区第一次显示图表卡
 
 ### 字体
 
-`src/fonts.ts` 定义两种字体的 CSS 字体清单：正文 `BODY`（Inter、Segoe UI、苹方、MiSans、思源黑体、微软雅黑……`sans-serif`），代码 `MONO`（JetBrains Mono、Cascadia Mono、SF Mono、Menlo、Consolas，再落到中文无衬线）。字体选项里的「衬线」预设用 `SERIF`（Georgia、思源宋体等适合屏幕的中文衬线）。偏好设置的 `bodyFont`、`monoFont` 为空时用默认，标题与表头始终跟随正文字体，不再有单独的标题字体（旧偏好里的 `headingFont` 读入时忽略）。自定义清单经 `cleanFont` 清理：只留字母、数字、空格、点、连字符、下划线和引号，最多 16 个名字、320 个字符，宋体、新宋体、Songti SC、STSong 等点阵宋体一律去掉。选定的清单交给编辑器样式、源码视图、运行时主题的 `font-sans` 与 `font-mono`（界面文字跟着变），以及 PDF、长图和 HTML 导出。
+`src/fonts.ts` 不内置任何字体文件，而是定义两种本机 CSS 字体回退栈：正文 `BODY`（Inter、Segoe UI、苹方、MiSans、思源黑体、微软雅黑……`sans-serif`），代码 `MONO`（JetBrains Mono、Cascadia Mono、SF Mono、Menlo、Consolas，再落到中文无衬线）。字体选项里的「衬线」预设用 `SERIF`（Georgia、思源宋体等适合屏幕的中文衬线），代码字体提供「默认 / 系统 / 自定义」三档，并在选项下说明实际匹配的本机字体栈与清晰的纸面样句预览。偏好设置的 `bodyFont`、`monoFont` 为空时用默认，标题与表头始终跟随正文字体，不再有单独的标题字体（旧偏好里的 `headingFont` 读入时忽略）。自定义清单经 `cleanFont` 清理：只留字母、数字、空格、点、连字符、下划线和引号，最多 16 个名字、320 个字符，宋体、新宋体、Songti SC、STSong 等点阵宋体一律去掉。选定的清单交给编辑器样式、源码视图、运行时主题的 `font-sans` 与 `font-mono`（界面文字跟着变），以及 PDF、长图和 HTML 导出。
 
 ### HTML 块
 

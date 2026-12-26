@@ -192,3 +192,25 @@ test('the text stays where it is as the mode comes and goes, also with Typewrite
     await by('shift+space', () => top(0) > 0); await by('end', () => top(89) > 0 && top(89) < high)
   })
 }, 30000)
+
+test('Source Mode pauses and disables Typewriter Mode while keeping Focus Mode combinable, and restores Typewriter on exit', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.paste('id:rich', { text: '# 标题\n\n正文段落' })
+  await app.waitFor('id:heading-0')
+  await app.keyboard.press('f9')
+  await app.waitUntil(() => app.accessibility('id:do-typewriter')?.pressed === 'true')
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:source')
+  // Typewriter rests in Source Mode; Focus Mode stays enabled and toggles sidebars cleanly.
+  expect(app.accessibility('id:do-typewriter')).toMatchObject({ pressed: 'false', disabled: true })
+  expect(app.accessibility('id:do-focus')?.disabled).toBe(false)
+  await app.keyboard.press('f8')
+  await app.waitFor('id:side', { state: 'gone' })
+  expect(app.accessibility('id:do-focus')?.pressed).toBe('true')
+  await app.keyboard.press('f8')
+  await app.waitFor('id:side')
+  // Returning to WYSIWYG restores Typewriter Mode automatically.
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:rich')
+  expect(app.accessibility('id:do-typewriter')).toMatchObject({ pressed: 'true', disabled: false })
+}, 30000)

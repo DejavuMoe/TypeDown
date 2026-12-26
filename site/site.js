@@ -93,7 +93,7 @@ sheet.addEventListener('paste', e => { e.preventDefault(); keep(); if (!getSelec
   more[more.length - 1] += tail; text.splice(row, 1, ...more); change(text, end) })
 sheet.addEventListener('drop', e => e.preventDefault())
 sheet.addEventListener('keydown', e => { if (e.key === 'Escape') return sheet.blur()
-  const mode = { F7: 'read', F8: 'focus', F9: 'roll' }[e.key]; if (mode) { e.preventDefault(); return mode === 'roll' && has('read') || set(mode, !has(mode)) }
+  const mode = { F7: 'read', F8: 'focus', F9: 'roll' }[e.key]; if (mode) { e.preventDefault(); return mode === 'roll' && (has('read') || has('source')) || set(mode, !has(mode)) }
   if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); e.shiftKey || /y/i.test(e.key) ? back(undone, done) : back(done, undone) } })
 // A press on the box of a task ticks it.
 sheet.addEventListener('pointerdown', e => { const row = e.target.closest('.task'); if (!row || has('source') || has('read') || e.clientX - row.getBoundingClientRect().left > 20) return
@@ -117,14 +117,20 @@ const wear = paper => { root.dataset.paper = paper; for (const one of all('.pape
   const page = getComputedStyle(root).getPropertyValue('--page').trim(); for (const meta of all('meta[name=theme-color]')) meta.content = page }
 function set(name, on) { const was = has(name); win.classList.toggle(name + '-on', on); $(`[data-tool=${name}]`)?.setAttribute('aria-pressed', on)
   if (was === on) return
-  // Reading Mode and Source Mode are mutually exclusive, matching the desktop app.
+  // Reading Mode and Source Mode are mutually exclusive, and Typewriter Mode pauses in either, matching the desktop app.
   if (name === 'read' && on && has('source')) set('source', false)
   if (name === 'source' && on && has('read')) set('read', false)
-  if (name === 'read') { if (on && sheet.classList.contains('typing')) { show++; finished() }
-    // Nothing is written on a page that is read: no caret, no marks, and the typewriter waits.
-    if (on) { rolled = has('roll'); set('roll', false); leave(); here(null) }
-    sheet.contentEditable = !on; sheet.setAttribute('aria-readonly', on); $('[data-tool=roll]').disabled = on
-    if (!on) { here(sheet.children[1]); if (document.activeElement === sheet) take(); if (rolled) set('roll', true) } }
+  if (name === 'read' || name === 'source') {
+    const paused = has('read') || has('source')
+    if (paused && has('roll')) { rolled = true; set('roll', false) }
+    $('[data-tool=roll]').disabled = paused
+    if (name === 'read') { if (on && sheet.classList.contains('typing')) { show++; finished() }
+      // Nothing is written on a page that is read: no caret, no marks, and the typewriter waits.
+      if (on) { leave(); here(null) }
+      sheet.contentEditable = !on; sheet.setAttribute('aria-readonly', on)
+      if (!on) { here(sheet.children[1]); if (document.activeElement === sheet) take() } }
+    if (!paused && rolled) { rolled = false; set('roll', true) }
+  }
   // The room at the ends comes and goes with the page where it stands, and then it glides to the line.
   if (name === 'roll') { const old = parseFloat(getComputedStyle(page).paddingTop), top = page.scrollTop, half = Math.round(page.clientHeight / 2)
     page.style.padding = on ? `${half - 17}px 32px ${half}px` : ''; page.scrollTop = top + parseFloat(getComputedStyle(page).paddingTop) - old

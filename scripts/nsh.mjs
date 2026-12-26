@@ -208,13 +208,18 @@ function linuxStart() {
   const lines = readFileSync(kit, 'utf8').split('\n').filter(line => line && !own.test(line))
   writeFileSync(kit, [...lines, ...wrapped, ...absent, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
 }
-function verifyLinux() {
+function verifyLinux(strictGlibc = true) {
   const runner = readFileSync(resolve('dist/linux/TypeDown/TypeDown'))
   if (!runner.includes(START)) throw Error('The Linux runner was linked without scripts/linux-start.c.')
   const asked = [...runner.toString('latin1').matchAll(/\0GLIBC_(\d+)\.(\d+)(?=\0)/g)].map(([, a, b]) => a * 1000 + +b)
-  const newest = Math.max(...asked), [major, minor] = GLIBC.split('.').map(Number)
+  const newest = asked.length ? Math.max(...asked) : 0, label = `${Math.floor(newest / 1000)}.${newest % 1000}`
+  if (!strictGlibc) {
+    console.log(`TypeDown: linked with scripts/linux-start.c (glibc ${label}, portable ${GLIBC} check skipped)`)
+    return
+  }
+  const [major, minor] = GLIBC.split('.').map(Number)
   if (newest !== major * 1000 + minor)
-    throw Error(`TypeDown asks for glibc ${Math.floor(newest / 1000)}.${newest % 1000}, and its Debian package for ${GLIBC}`)
+    throw Error(`TypeDown asks for glibc ${label}, and its Debian package for ${GLIBC}`)
   console.log(`TypeDown: linked with scripts/linux-start.c, for glibc ${GLIBC} and later`)
 }
 
@@ -446,6 +451,23 @@ function updateArchive(platform, folder = platform) {
 // is written nowhere but a file of its own that is removed again. With a folder of the release before, a patch from
 // each of its archives is written too, which an app of that version downloads instead of the whole archive. The
 // manifest says where its files are, so the mirror has one of its own, written with its patches to `mirror`.
+// Strips inline Markdown markers for updater feeds (`latest.json` / `notes.zh.md`) so older installed clients
+// (<= v0.2.1) never print raw `**bold**` or backticks, while v0.2.2+ still auto-bolds `Title：` / `Title: ` leads.
+function plainManifestNotes(raw) {
+  const inline = new RegExp([
+    String.raw`\\([\\\x60*_{}\[\]()#+\-.!~])`,
+    String.raw`(\x60+)([^\x60]|[^\x60][\s\S]*?[^\x60])\2(?!\x60)`,
+    String.raw`\*\*([^*\n]+)\*\*`,
+    String.raw`__([^_\n]+)__`,
+    String.raw`~~([^~\n]+)~~`,
+    String.raw`(?<![\w*])\*([^*\n]+)\*(?!\*)`,
+    String.raw`\[([^\]]+)\]\([^)]+\)`,
+  ].join('|'), 'g')
+  return raw.split(/\r?\n/).map(line =>
+    line.replace(inline, (_, esc, _q, code, b1, b2, strike, em, link) =>
+      esc ?? code ?? b1 ?? b2 ?? strike ?? em ?? link ?? '').replace(/`/g, '')
+  ).join('\n')
+}
 function manifest(folder, mirror, previous) {
   const { version } = JSON.parse(readFileSync('nsh.json', 'utf8')), secret = process.env.NSH_UPDATER_KEY?.trim()
   if (!folder || !mirror || !secret)
@@ -460,19 +482,24 @@ function manifest(folder, mirror, previous) {
   })
   const before = previous && existsSync(previous) ? readdirSync(previous).filter(name =>
     /^TypeDown-[\d.]+-(?:macos|windows|linux)-\w+\.(?:zip|tar\.gz)$/.test(name)).map(name => resolve(previous, name)) : []
-  const held = existsSync(secret) ? null : mkdtempSync(resolve('.tools/key-'))
+  const held = mkdtempSync(resolve('.tools/manifest-'))
   try {
-    const key = held ? resolve(held, 'update.secret') : secret
-    if (held) writeFileSync(key, secret + '\n', { mode: 0o600 })
+    const key = existsSync(secret) ? secret : resolve(held, 'update.secret')
+    if (key !== secret) writeFileSync(key, secret + '\n', { mode: 0o600 })
+    const feedNotes = notes.map((file, i) => {
+      const out = resolve(held, i ? 'notes.zh.md' : 'notes.md')
+      writeFileSync(out, plainManifestNotes(readFileSync(file, 'utf8')))
+      return out
+    })
     mkdirSync(mirror, { recursive: true })
     for (const [base, out] of [[`https://github.com/DejavuMoe/TypeDown/releases/download/v${version}`, folder],
       [MIRROR, mirror]]) {
       // Not through run(), which ends the process on a failure and would leave the key's file behind.
-      const made = spawnSync(binary, ['update-manifest', ...archives, '--notes', notes[0], '--notes', `zh=${notes[1]}`,
+      const made = spawnSync(binary, ['update-manifest', ...archives, '--notes', feedNotes[0], '--notes', `zh=${feedNotes[1]}`,
         ...before.flatMap(file => ['--previous', file]), '--key', key, '--base-url', base, '-o', out], { stdio: 'inherit' })
       if (made.status !== 0) throw made.error ?? Error('nsh update-manifest failed')
     }
-  } finally { if (held) rmSync(held, { recursive: true, force: true }) }
+  } finally { rmSync(held, { recursive: true, force: true }) }
   for (const out of [folder, mirror]) for (const name of ['latest.json', 'latest.json.sig', 'notes.zh.md'])
     if (!existsSync(resolve(out, name))) throw Error(`The manifest was written without ${name}`)
 }
@@ -617,7 +644,7 @@ switch (task) {
       platform === 'macos' && target === 'macos' && !args.some(arg => /^--format(?:=|$)/.test(arg))
     if (platform === 'windows') { stripWindows(); if (lean) verifyRunner(); zipWindows() }
     if (platform === 'macos' && lean) verifyMacRunner(folder)
-    if (platform === 'linux') verifyLinux()
+    if (platform === 'linux') verifyLinux(!process.env.TYPEDOWN_NSH && brings())
     updateArchive(platform, folder)
     if (image) appImage()
     // Where Debian's own tool is, as on the Ubuntu that CI packages on.

@@ -122,6 +122,12 @@ test('a font list typed in comes back with Custom after a preset, as it was left
   await app.press('id:font-body-custom')
   await app.waitUntil(() => saved().bodyFont === 'Lora, serif, Charter')
   expect(app.value('id:font-body-input')).toBe('Lora, serif, Charter')
+  // Font presets display clear local fallback notes and legible specimen copy (#97).
+  expect(app.texts()).toContain('按顺序匹配本机已安装字体，用逗号分隔')
+  expect(app.texts().some(text => text.includes('1lI') && text.includes('0O'))).toBe(true)
+  expect(app.texts()).toContain('本机等宽：JetBrains Mono · Cascadia · SF Mono · Consolas')
+  await app.press('id:font-mono-system')
+  await app.waitUntil(() => app.texts().includes('系统默认等宽字体（ui-monospace）'))
 })
 
 test('Preferences keep every control of the right column on one grid, and the shortcuts list only what has keys', async () => {
@@ -470,8 +476,8 @@ test('the window is quiet: the menu above, the title, five tools in a capsule be
   expect([glass.borderWidths, !!glass.backgroundColor]).toEqual([[1, 1, 1, 1], true])
   expect([dock.x - side.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
   expect(dock.x + dock.width).toBeLessThan(side.x + side.width)
-  // A wheel over the page ends a jump that is on its way.
-  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onWheel={() => { place.free(); cancelReach() }}')
+  // A wheel over the page ends a jump that is on its way and immediately allows outline scroll-follow.
+  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onWheel={() => { moved = 0; place.free(); cancelReach() }}')
   // Those of the capsule stand in three groups separated by 5-point hairlines: [reading, source] | [focus, typewriter] | [settings].
   expect(boxes.slice(4).map((b, i) => b.x - boxes[i + 3].x)).toEqual([28, 33, 28, 33])
   expect(app.shows('id:do-find')).toBe(false)

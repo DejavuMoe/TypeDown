@@ -1,4 +1,4 @@
-import { Text, View, cleanup, effect, platform, signal, type InputRef, type JSX } from 'nsh'
+import { Text, View, effect, platform, signal, type InputRef, type JSX } from 'nsh'
 import { Input, Tooltip, type RichNodeJSON as Node, type RichNodeViewProps } from 'nsh/base'
 import { bodyFont, follows, mono, monoFont, prefs, t } from './commands'
 import { keyOf, pageHooks, useLiveSource } from './diagram'
@@ -127,15 +127,6 @@ export function NoteDef(props: RichNodeViewProps): JSX.Element {
   const small = noteSize, lead = () => Math.round(small() * 1.62)
   let input: InputRef | undefined, linked = false
   const shown = () => lit() === `${keyOf(props)}\n${label()}`
-  // Hold the outline on this footnote's section while its editor is open so expanding it never jumps the outline.
-  effect(() => {
-    const key = keyOf(props)
-    if (live.open()) {
-      const pos = alive(props.editor) ? props.getPos() : null
-      if (pos != null) pageHooks.holdOutline?.(key, pos)
-      cleanup(() => { pageHooks.holdOutline?.(key, null) })
-    }
-  })
   function back() { if (!alive(props.editor)) return; const pos = findReference(props.editor.doc, label())
     if (pos != null) pageHooks.jump(keyOf(props), pos + 1, true) }
   function Editing() { live.bindKeys()
@@ -184,7 +175,7 @@ export function FrontMatter(props: RichNodeViewProps): JSX.Element {
   const format = () => String(props.node.attrs.format ?? 'yaml')
   const fences = () => { const lines = String(props.node.attrs.source ?? '').split('\n')
     return [lines[0] || (format() === 'toml' ? '+++' : '---'), lines.length > 1 ? lines.at(-1)! : lines[0]] }
-  const live = useLiveSource(props, { attr: 'source', keepEmpty: true,
+  const live = useLiveSource(props, { attr: 'source', keepEmpty: true, freeOutline: true,
     toDraft: s => s.split('\n').slice(1, -1).join('\n'),
     clean: body => { const [open, close] = fences(), kept = body.replace(/\s+$/, '')
       return [open, ...kept ? [kept] : [], close].join('\n') } })

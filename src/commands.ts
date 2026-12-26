@@ -272,7 +272,7 @@ export const commands: Row[] = [
   ['view', 'reading', '阅读模式', 'Reading Mode', 'f7', w => w.toggleReading(), w => w.reading()],
   ['view', 'source', '源码模式', 'Source Code Mode', 'mod+/', w => w.toggleSource(), w => !w.vacant() && !w.active().editor()],
   ['view', 'focus', '专注模式', 'Focus Mode', 'f8', flip('focus'), w => w.focus()],
-  ['view', 'typewriter', '打字机模式', 'Typewriter Mode', 'f9', flip('typewriter'), w => w.typewriter()],
+  ['view', 'typewriter', '打字机模式', 'Typewriter Mode', 'f9', flip('typewriter'), w => w.centering()],
   ['view', 'back', '后退到上一处', 'Go Back', 'alt+left|mod+[', w => w.back()],
   ['view', 'forward', '前进到下一处', 'Go Forward', 'alt+right|mod+]', w => w.forward()],
   ['view', 'nextTab', '下一个文稿', 'Next Document', 'ctrl+tab', w => w.cycle(1)],
@@ -287,10 +287,14 @@ const editing = ['paragraph', 'format', 'table', 'pastePlain'], divider: MenuIte
 // What works with no document open: what makes or opens one, the folder and the window itself. Focus Mode can be left.
 const free = ['new', 'openFile', 'openFolder', 'open', 'closeFolder', 'reopen', 'settings', 'findInFolder', 'palette',
   'sidebar', 'outline', 'back', 'forward', 'zoomIn', 'zoomOut', 'zoomReset']
-// What changes the document, and Typewriter Mode, which follows the caret, rest while the document is only read. All that
-// is done to a document, or to how it is seen, rests while there is none.
-export const resting = (w: Workspace, [group, id]: Row) => w.vacant() ? !free.includes(id) && !(id === 'focus' && w.focus()) :
-  w.reading() && [...editing, 'replace', 'typewriter'].some(name => name === group || name === id)
+// What changes the document, and Typewriter Mode, which follows the caret on the WYSIWYG page, rest while the
+// document is only read; Typewriter Mode also rests in Source Code Mode, and Source Mode rests on plain text files
+// that have no rich page. All that acts on a document rests while there is none.
+export const resting = (w: Workspace, [group, id]: Row) =>
+  w.vacant() ? !free.includes(id) && !(id === 'focus' && w.focus()) :
+  w.reading() && [...editing, 'replace', 'typewriter'].some(name => name === group || name === id) ||
+  w.inSource() && id === 'typewriter' ||
+  id === 'source' && w.active().plain()
 const held = (w: Workspace, row: Row) => !resting(w, row) &&
   (w.editing() || !editing.includes(row[0]) && !editing.includes(row[1]))
 const roles = (...names: string[]) => names.map(role => (role ? { role } : divider) as MenuItem)
@@ -530,11 +534,11 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
   // only the key that opened them, which closes them.
   const layered = () => !!(w.menuState() || w.confirmDialog())
   effect(() => { if (mac && w.ready()) Menu.setApplicationMenu(menus(w, true)) }); effect(() => {
+    if (!w.ready() || recording()) return
     // The keys of what rests with no document open are taken as well, and do nothing: on a Mac the window
     // hears no press any more after a ⌘F nobody took.
     const active = commands.filter(row => w.settings() ? row[1] === 'settings' : held(w, row) ||
       w.vacant() && !editing.includes(row[0]) && !editing.includes(row[1]))
-    if (!w.ready() || recording()) return
     const keys = w.panel() || layered() ? [] : active.flatMap(row => keysOf(row).map(key => [key, () => run(w, row[1])]))
     // A Ctrl+W nobody takes closes the whole window on GTK, and the application with it. It closes a document, and
     // where there is none to close, or something lies over it, nothing.

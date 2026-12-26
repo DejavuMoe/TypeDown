@@ -10,7 +10,7 @@ import { w } from './workspace'
 // turned the check on; a version skipped is offered again only when asked for.
 export const RELEASES = 'https://github.com/DejavuMoe/TypeDown/releases/latest'
 export const SITE = 'https://typedown.wz.io/#download'
-export type NotePart = { kind: 'text' | 'code' | 'bold'; text: string }
+export type NotePart = { kind: 'text' | 'code' | 'bold' | 'italic' | 'strike'; text: string }
 export type NoteItem = { bullet: boolean; heading: boolean; parts: NotePart[] }
 type Source = 'mirror' | 'github'
 const DAYS = { start: 0, day: 1, week: 7, month: 30 }
@@ -19,12 +19,15 @@ const noteInline = new RegExp([
   String.raw`(\x60+)([^\x60]|[^\x60][\s\S]*?[^\x60])\2(?!\x60)`,
   String.raw`\*\*([^*\n]+)\*\*`,
   String.raw`__([^_\n]+)__`,
+  String.raw`~~([^~\n]+)~~`,
+  String.raw`(?<![\w*])\*(?=\S)([^*\n]+?)\*(?!\*)`,
+  String.raw`(?<![\w_])_(?=\S)([^_\n]+?)_(?!\w)`,
   String.raw`\[([^\]]+)\]\([^)]+\)`,
 ].join('|'), 'g')
 function parseNoteParts(text: string): NotePart[] {
   const parts: NotePart[] = []; let at = 0
   const push = (kind: NotePart['kind'], value: string) => {
-    const clean = kind === 'text' ? value.replace(/`/g, '') : value
+    const clean = kind === 'code' ? value : value.replace(/`/g, '')
     if (!clean) return
     const last = parts.at(-1)
     if (kind === 'text' && last?.kind === 'text') last.text += clean
@@ -35,16 +38,18 @@ function parseNoteParts(text: string): NotePart[] {
     at = m.index + m[0].length
     if (m[1] != null) push('text', m[1])
     else if (m[2]) push('code', m[3])
-    else if (m[4] ?? m[5]) push('bold', (m[4] ?? m[5]).replace(/`/g, ''))
-    else if (m[6] != null) push('text', m[6])
+    else if (m[4] ?? m[5]) push('bold', m[4] ?? m[5])
+    else if (m[6]) push('strike', m[6])
+    else if (m[7] ?? m[8]) push('italic', m[7] ?? m[8])
+    else if (m[9] != null) push('text', m[9])
   }
   if (at < text.length) push('text', text.slice(at))
   return parts
 }
-// Structured release notes: headings, bullet items with optional bold lead and inline code spans, and zero raw
-// backticks or bold markers.
+// Structured release notes: headings, bullet items with optional bold lead, emphasis, strike and inline code spans,
+// and zero raw backticks or Markdown markers.
 export function parseReleaseNotes(raw: string): NoteItem[] {
-  return raw.trim().split(/\r?\n/).filter(line => line.trim()).slice(0, 20).map(line => {
+  return raw.trim().split(/\r?\n/).filter(line => line.trim()).slice(0, 40).map(line => {
     const heading = /^#+\s+/.test(line)
     const bullet = !heading && /^\s*[-*]\s+/.test(line)
     const body = heading ? line.replace(/^#+\s+/, '').trim() : bullet ? line.replace(/^\s*[-*]\s+/, '').trim() : line.trim()

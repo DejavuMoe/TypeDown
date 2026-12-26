@@ -591,7 +591,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       locked = now; rolling = rolls }) }
   // A wheel or a touchpad over the page is the reader's own scroll: a jump on its way lets go at once, and its
   // later corrections do not pull the view back. The view around the editor only observes the wheel.
-  return <View class="flex-1" onLayout={relayout} onWheel={() => { place.free(); cancelReach() }} onAuxClick={aside}>
+  return <View class="flex-1" onLayout={relayout} onWheel={() => { moved = 0; place.free(); cancelReach() }} onAuxClick={aside}>
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
       accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={!w.reading() && blank() ?
         t('开始写作，或输入 / 插入块…', 'Start writing, or type / for blocks…') : ''}
@@ -620,8 +620,16 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         // Read where the page is when the frame comes, so a scroll that set it right after it opened counts.
         probe ||= requestAnimationFrame(() => { probe = 0; const at = view.extent ?? { top, content, height }
           const end = at.top >= at.content - at.height - 48 && at.content > at.height
-          if (!gone && alive(editor) && !tab.closed && view === tab.view() && !typedIn()) reading(editor.posAtCoords({ x: 0,
-            y: at.top + (end ? at.height * 0.85 : Math.min(120, at.height * 0.3)) })) })
+          if (gone || !alive(editor) || tab.closed || view !== tab.view()) return
+          const y = at.top + (end ? at.height * 0.85 : Math.min(120, at.height * 0.3))
+          const x = insets(p.pane().width).paddingLeft + 16
+          let pos: number | null = null
+          for (const dy of [0, 40, -40, 80]) {
+            const yy = Math.max(0, y + dy)
+            pos = editor.posAtCoords({ x, y: yy }) ?? editor.posAtCoords({ x: 0, y: yy })
+            if (pos != null) break
+          }
+          reading(pos) })
       }} onMouseUp={e => { if (e.button === 'left') hold(false)
         // ⌘-click on the Mac, Ctrl-click elsewhere, follows the link under the pointer, and so does any press on a page
         // that is only read, unless it selects.

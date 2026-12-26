@@ -156,8 +156,13 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
   const commit = () => { if (custom() && draft() !== prefs()[key]) configure({ [key]: draft() }) }
   const options: [string, string][] = [...fontPresets[p.kind].map(o => [o.id, t(o.zh, o.en)] as [string, string]),
     ['custom', t('自定义', 'Custom')]]
+  const note = () => {
+    const preset = fontPresets[p.kind].find(o => o.id === chosen())
+    return preset ? t(preset.noteZh, preset.noteEn) :
+      t('按顺序匹配本机已安装字体，用逗号分隔', 'Matches installed local fonts in order, comma-separated')
+  }
   return <View class={p.first ? '' : 'border-t border-border'}>
-    <Line first label={p.label}>
+    <Line first label={p.label} note={note()}>
       <View class={column}><Segments id={'font-' + p.kind} value={chosen()} options={options} change={id => {
         if (id === chosen()) return
         // The list typed in before comes back as it was; the first time, the field starts from the face in use.
@@ -169,13 +174,18 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
       <Input testID={'font-' + p.kind + '-input'} value={draft()} autoCorrect={false} autoCapitalize="none"
         accessibilityLabel={p.label} placeholder={'Inter, "PingFang SC", sans-serif'}
         onChange={e => draft.set(e.value)} onSubmit={commit} onBlur={commit}
-        class="mb-2 h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12px] text-foreground"
+        class="mb-2.5 h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12px] text-foreground"
         style={{ fontFamily: mono }} />
     </If>
-    <Text testID={'font-' + p.kind + '-sample'} class="mb-3 text-[15px] text-muted-foreground line-clamp-1"
-      style={{ fontFamily: fontFor(p.kind, prefs()) }}>
-      {p.kind === 'mono' ? 'function save(note) { return note.path }' : t('永和九年，岁在癸丑 · TypeDown 0123',
-        'The quick brown fox · 中文排版 0123')}</Text>
+    <View class={`mb-3.5 rounded-lg border border-border/50 px-3.5 py-2.5 ${p.kind === 'mono' ? 'bg-muted/55' : 'bg-muted/35'}`}>
+      <Text testID={'font-' + p.kind + '-sample'} class={`${p.kind === 'mono' ? 'text-[13.5px] leading-[21px]' :
+        'text-[15px] leading-[24px]'} text-foreground line-clamp-2`}
+        style={{ fontFamily: fontFor(p.kind, prefs()) }}>
+        {p.kind === 'mono'
+          ? 'const check = (n: number) => n !== 0 ? "1lI" : "0O" // {} []'
+          : t('文字落在纸面上，清晰从容。Markdown 中英混排 0123456789',
+              'Words rest cleanly on paper. Markdown & typography 0123456789')}</Text>
+    </View>
   </View>
 } function Appearance() {
   // The papers the page can be written on, each as a small sheet of itself. System pairs the light paper chosen
@@ -361,9 +371,11 @@ function Shortcuts() {
 const REPO = 'https://github.com/DejavuMoe/TypeDown'
 const AUTHOR = 'https://blog.dejavu.moe'
 const noteSpans = (parts: NotePart[]) => parts.map(part =>
-  part.kind === 'code' ? <Text class="rounded bg-muted px-1 text-[12px] text-foreground"
+  part.kind === 'code' ? <Text class="rounded bg-muted text-[12px] text-foreground"
     style={{ fontFamily: mono }}>{part.text}</Text> :
-  part.kind === 'bold' ? <Text class="font-semibold text-foreground">{part.text}</Text> : part.text)
+  part.kind === 'bold' ? <Text class="font-semibold text-foreground">{part.text}</Text> :
+  part.kind === 'italic' ? <Text class="italic text-foreground/90">{part.text}</Text> :
+  part.kind === 'strike' ? <Text class="line-through text-muted-foreground/80">{part.text}</Text> : part.text)
 // Check for updates, formatted release notes, download progress and installation controls.
 function Update() { const u = updates, info = appInfo(), current = info.version ?? ''
   const version = () => u.found()?.version ?? ''
@@ -390,7 +402,7 @@ function Update() { const u = updates, info = appInfo(), current = info.version 
             {current ? `v${current} → v${version()}` : `v${version()}`}</Text>
         </View>
         <If when={u.noteItems().length}>
-          <Scroll testID="update-notes" class="max-h-[180px]" contentClass="gap-2 pr-1">
+          <Scroll testID="update-notes" class="max-h-[260px]" contentClass="gap-2.5 pr-1">
             <Each of={u.noteItems()}>{item => item().heading ?
               <Text class="text-xs font-semibold text-foreground">{noteSpans(item().parts)}</Text> :
               item().bullet ? <View class="flex-row items-start gap-2">

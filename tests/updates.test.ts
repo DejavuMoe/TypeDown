@@ -353,3 +353,35 @@ test('downloading an update shows the progress bar, status label and cancel butt
     finish()
   }
 })
+
+test('parseReleaseNotes formats emphasis, strike, code, auto-bolded plain leads and over-20-line changelogs', () => {
+  const raw = [
+    '- **加粗标题**：支持 *斜体*、_下划线斜体_、~~删除线~~、`.docx` 和 [发布页](https://example.com)',
+    '- 纯文本条目：自动加粗段首标题且不含原始标记',
+    ...Array.from({ length: 24 }, (_, i) => `- Item ${i + 1}: detail`),
+  ].join('\n')
+  const items = parseReleaseNotes(raw)
+  expect(items.length).toBe(26)
+  expect(items[0]).toEqual({
+    bullet: true, heading: false,
+    parts: [
+      { kind: 'bold', text: '加粗标题' },
+      { kind: 'text', text: '：支持 ' },
+      { kind: 'italic', text: '斜体' },
+      { kind: 'text', text: '、' },
+      { kind: 'italic', text: '下划线斜体' },
+      { kind: 'text', text: '、' },
+      { kind: 'strike', text: '删除线' },
+      { kind: 'text', text: '、' },
+      { kind: 'code', text: '.docx' },
+      { kind: 'text', text: ' 和 发布页' },
+    ],
+  })
+  expect(items[1]).toEqual({
+    bullet: true, heading: false,
+    parts: [
+      { kind: 'bold', text: '纯文本条目' },
+      { kind: 'text', text: '：自动加粗段首标题且不含原始标记' },
+    ],
+  })
+})

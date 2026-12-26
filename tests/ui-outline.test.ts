@@ -4,7 +4,7 @@ import process from 'process'
 import { writeFile } from 'fs/promises'
 import { join } from 'path'
 import { expect, test } from 'nsh/test'
-import { box, inFolder, launch, openPath, source, taken } from './kit'
+import { box, inFolder, launch, openPath, solidPng, source, taken } from './kit'
 
 test('a row of the outline takes the caret to its section, past a diagram that stands where its code was', async () => {
   const app = await launch(), figure = '```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```'
@@ -275,3 +275,56 @@ test('a document with no headings leaves the outline rail quiet: a faint “No o
   await app.waitFor('id:heading-0')
   expect(app.shows('id:outline-empty')).toBe(false)
 }, 120000)
+
+test('scrolling follows headings even with front matter focused, and clicking a picture locks outline on its section', () =>
+  inFolder(async root => {
+    await writeFile(join(root, 'b2.png'), solidPng(360, 120))
+    const filler = (name: string) => Array.from({ length: 16 }, (_, i) =>
+      i % 4 === 2 ? '```bash\nsudo kopia policy set --global --compression=zstd\n```'
+        : `${name} 的第 ${i + 1} 段正文内容。`).join('\n\n')
+    const md = [
+      '---\ntitle: Kopia\ndate: 2025-01-01\n---',
+      '## 前言', filler('前言'),
+      '## 选择备份工具', filler('选择备份工具'),
+      '## 选择存储服务', '对象存储选择了 Backblaze B2。', '![](b2.png)', filler('选择存储服务'),
+      '## 安装 Kopia', filler('安装 Kopia'),
+      '## 自动化备份', filler('自动化备份'),
+    ].join('\n\n')
+    await writeFile(join(root, 'index.md'), md)
+    const app = await launch({ width: 1200, height: 760 })
+    await openPath(app, join(root, 'index.md'))
+    await app.waitFor('id:heading-4')
+    await app.waitFor('id:frontmatter-input')
+    const selected = () => [0, 1, 2, 3, 4].find(i => app.accessibility('id:heading-' + i)?.selected === true)
+    // Focusing front matter at the top of the document never freezes outline scroll tracking (#95).
+    await app.press('id:frontmatter-input')
+    await app.wait(500)
+    await app.scroll('id:rich', 2800)
+    await app.waitUntil(() => (selected() ?? -1) >= 2, { timeout: 6000 })
+    // Jumping to heading 0, scrolling down to the picture in heading 2 and clicking it locks outline on heading 2 (#96).
+    await app.press('id:heading-0')
+    await app.waitUntil(() => selected() === 0)
+    await app.wait(900)
+    const pic = () => app.shows('id:picture') ? 'id:picture' : app.shows('id:picture-pending') ? 'id:picture-pending' : ''
+    const page = box(app, 'rich')
+    for (let i = 0; i < 16; i++) {
+      const id = pic(), at = id ? app.layout(id) : null
+      if (at && !at.hidden && at.y >= page.y + 40 && at.y <= page.y + page.height - 140) break
+      await app.scroll('id:rich', 320)
+      await app.wait(80)
+    }
+    await app.waitUntil(() => !!pic() && !(app.layout(pic())?.hidden ?? true), { timeout: 4000 })
+    await app.press(pic(), { position: { x: 20, y: 12 } })
+    await app.waitFor('id:picture-source')
+    await app.waitUntil(() => selected() === 2, { timeout: 4000 })
+    // Wait past the 340ms quiet syntax-shift refresh timer to ensure outline stays on heading 2 instead of snapping to heading 0.
+    await app.wait(550)
+    expect(selected()).toBe(2)
+    await app.keyboard.press('escape')
+    await app.waitFor('id:picture-source', { state: 'gone' })
+    expect(selected()).toBe(2)
+    // Wait past the 400ms caret-return settle window after Escape focuses the editor, then scroll onward.
+    await app.wait(500)
+    await app.scroll('id:rich', 2400)
+    await app.waitUntil(() => (selected() ?? -1) >= 3, { timeout: 6000 })
+  }), 45000)

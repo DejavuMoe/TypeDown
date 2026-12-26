@@ -12,12 +12,22 @@ export const SERIF = 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Noto
 export type FontKind = 'body' | 'mono'
 // The choices Preferences offer for each face. The empty value is the default: the body list, the code list.
 // Anything else typed is kept as typed, once cleaned.
-export const fontPresets: Record<FontKind, { id: string; zh: string; en: string; value: string }[]> = {
-  body: [{ id: 'default', zh: '无衬线', en: 'Sans', value: '' },
-    { id: 'serif', zh: '衬线', en: 'Serif', value: SERIF },
-    { id: 'system', zh: '系统', en: 'System', value: 'system-ui, sans-serif' }],
-  mono: [{ id: 'default', zh: '等宽', en: 'Monospace', value: '' },
-    { id: 'system', zh: '系统等宽', en: 'System', value: 'ui-monospace, monospace' }] }
+export const fontPresets: Record<FontKind, { id: string; zh: string; en: string; noteZh: string; noteEn: string; value: string }[]> = {
+  body: [
+    { id: 'default', zh: '无衬线', en: 'Sans', noteZh: '本机无衬线：Inter · 苹方 · 微软雅黑',
+      noteEn: 'Local sans stack: Inter · PingFang SC · Segoe UI', value: '' },
+    { id: 'serif', zh: '衬线', en: 'Serif', noteZh: '本机衬线：Georgia · 思源宋体',
+      noteEn: 'Local serif stack: Georgia · Noto Serif CJK', value: SERIF },
+    { id: 'system', zh: '系统', en: 'System', noteZh: '系统默认界面字体（system-ui）',
+      noteEn: 'Operating system default UI font (system-ui)', value: 'system-ui, sans-serif' },
+  ],
+  mono: [
+    { id: 'default', zh: '默认', en: 'Default', noteZh: '本机等宽：JetBrains Mono · Cascadia · SF Mono · Consolas',
+      noteEn: 'Local monospace: JetBrains Mono · Cascadia · SF Mono · Consolas', value: '' },
+    { id: 'system', zh: '系统', en: 'System', noteZh: '系统默认等宽字体（ui-monospace）',
+      noteEn: 'Operating system default monospace (ui-monospace)', value: 'ui-monospace, monospace' },
+  ],
+}
 // Faces no list may name, however they are typed: the Song bitmap faces that draw headings thin and jagged.
 const banned = /^\s*["']?(simsun|nsimsun|songti sc|songti tc|宋体|新宋体|stsong)["']?\s*$/i
 // A family list as a person typed it, made safe for a style and for CSS: only letters, digits, spaces, dots,

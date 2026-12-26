@@ -258,7 +258,7 @@ function leave(editor: Editor, pos: number, exit: Exit, gone: boolean, inline: b
   try { editor.focus() } catch { /* Gone. */ }
 }
 type LiveOptions = { attr: string; clean?: (draft: string) => string; toDraft?: (value: string) => string
-  keepEmpty?: boolean; inline?: boolean }
+  keepEmpty?: boolean; inline?: boolean; freeOutline?: boolean }
 // A node's source edited in place, as Typora edits a formula. What is typed goes into the document a moment later
 // as the node's attribute, so the page is never behind its source and a save takes what shows; leaving the
 // field, Escape or Mod+Enter show the node again. A node the keyboard selects (an arrow from the line beside it,
@@ -297,6 +297,14 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
   effect(() => { const now = props.selected; if (now && !was && !untracked(open)) begin(); was = now })
   effect(() => { if (pageHooks.reading()) untracked(() => done()) })
   holdDraft(keyOf(props), keep); holdKeys(open)
+  if (!o.freeOutline) effect(() => {
+    if (!open() || !alive(props.editor)) return
+    const key = keyOf(props), pos = props.getPos()
+    if (key && pos != null) {
+      pageHooks.holdOutline(key, pos)
+      cleanup(() => { pageHooks.holdOutline(key, null) })
+    }
+  })
   // Bound while the source shows: the keys that close it, and the arrows that leave it from its edges.
   function bindKeys() { const options = { scope: 'app' as const, when: 'always' as const, overFocused: true }
     keymap.bind({ escape: () => done('after'), 'mod+enter': () => done('after') }, options)
