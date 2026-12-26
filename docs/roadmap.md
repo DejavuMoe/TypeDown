@@ -1,6 +1,18 @@
-# TypeDown 0.2.6 功能与验证清单
+# TypeDown 0.2.7 功能与验证清单
 
-这是 `0.2.6`（build 35）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.7`（build 36）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.7 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 引用块石灰色细竖线与方向感知合成动效（[#120](https://github.com/DejavuMoe/TypeDown/issues/120)、[#121](https://github.com/DejavuMoe/TypeDown/issues/121)） | 将「和纸・印刷」引用块左侧竖线调整为 `2.5pt` 暖石灰（`#BDB8AA`）配 `#E8E5DA78` 轻底色与均衡上下留白，浅色与深色模式亦改为克制的次墨细线，消除段首光标紧贴高亮竖线产生的双竖线冲突；移除硬编码 `fadeInUp`，为选区气泡栏、`LinkCard`、`LinkPeek`、`Rise` 与右下角通知卡片引入方向感知的合成层 `popoverMotion`（`±5pt` 位移、`0.96→1` 缩放、`180ms` 缓出进场与 `lingers(110)` 退场，退场时禁用点击命中并遵循减少动态效果） |
+| 代码块复制显隐与底部语言标签打磨（[#122](https://github.com/DejavuMoe/TypeDown/issues/122)） | 代码块右上角采用磨砂玻璃悬停/聚焦复制按钮；冷启动即在静止态显示右下角克制语言标识，单行代码块中复制按钮与语言标签并排对齐互不遮挡，多行代码块保持右上复制、右下语言标签；聚焦时平滑展开为带 `Grow` 下拉的交互式语言选择器，专注与阅读模式下自动隐去语言选择器 |
+| Lucide 图标更新与统一偏好设置卡片排版（[#123](https://github.com/DejavuMoe/TypeDown/issues/123)、[#124](https://github.com/DejavuMoe/TypeDown/issues/124)） | 新增 `copy.svg`、`file-output.svg` 与 `circle-arrow-up.svg`（删除 `clipboard-copy.svg`，保留 `external-link.svg` 与 `arrow-up.svg`，同步 `scripts/site.mjs` 与 `THIRD_PARTY_NOTICES.md`，共计 63 枚线宽 `1.75` 的本地 Lucide 图标）；统一六大偏好设置分页的字号与字重阶梯，以细腻的 `bg-card` 纸面卡片归纳交互选项、保持独立说明文字严格无框，并移除「外观 → 字体」的三组 `font-*-sample` 预览框 |
+| 视觉化导出设置重构、「关于」与「更新」页体验升级（[#125](https://github.com/DejavuMoe/TypeDown/issues/125)、[#126](https://github.com/DejavuMoe/TypeDown/issues/126)） | 「偏好设置 → 导出」以五张响应式视觉版式缩略图卡片（`TemplatePicker`）取代纯文本按钮，根据所选版式动态呈现纸墨长文底色或社媒卡片版式与 8 色纸面色块并实时刷新缩略图，将页面与画质收进统一卡片，外部工具卡精简为干净的 `v3.15` / `v0.3.2` 版本号并在双工具就绪时自动隐去 PATH 提示，「自定义导出」增加 `Pandoc` / `Weavon` 引擎徽标；「关于」页版本号可直达发布页标签，署名改为 MIT 许可声明配「官方网站 · 开放源码 · 第三方开源许可」三联底栏（无外链箭头与运行时版本行）；「更新」页去掉嵌套 `max-h-[264px]` 滚动框使更新日志随主页自然展开，并可在已是最新时直达当前版本更新说明 |
+| 独立模板短代码保留与 Mermaid 图表/卡片对比度提升（[#127](https://github.com/DejavuMoe/TypeDown/issues/127)、[#128](https://github.com/DejavuMoe/TypeDown/issues/128)） | 列表项后紧跟的独立 Hugo/模板短代码（`{{< ... >}}` / `{{% ... %}}`）保持位于列表外并与前项逐字节保留单 `\n` 往返，同时收紧正则确保行内多短代码及不配对分隔符在列表与段落中不被误拆；提升 `diagramPalettes`（`kami`/`light`/`dark`）节点描边、连线与底面对比度，并强化 `SourceCard`/`Field` 编辑边框（阅读模式保持无边框） |
+| 滚动条 `slideAndFade` 动效与原生平滑滚轮（[#129](https://github.com/DejavuMoe/TypeDown/issues/129)） | `Scrollbar.setTheme` 改用 `slideAndFade`（`idle: 950`、`enter: 160`、`exit: 260`）与悬停平滑加宽滑块，并在全部五处支持 `smoothWheel` 的 `<Scroll>`/`<List>` 视图（大纲、应用菜单、导出其他格式面板、偏好设置与斜杠菜单）开启原生平滑滚轮 |
+| 验证范围 | 无界面全量测试 36/36 通过（0 类型错误，含 Lucide 63/63 图标与声明核对、文档/链接/孤图/快捷键校验），Windows 原生界面测试 9/9 文件（129/129 项）全部通过，发布模式基准 5/5 通过，官网 21/21 与 `--preview` 构建通过，`mise run shots` 刷新全部文档截图，Windows 打包与隔离实机视觉验证（`#120`–`#129`）全部通过；macOS 与 Linux 由 CI 验证 |
 
 ## 0.2.6 新增
 
