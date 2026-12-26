@@ -1,6 +1,6 @@
 // Writing in the page: shortcuts, styles, tables, code, selections, links and the blocks a slash offers.
 // `check` runs it on the simulated desktop and `native` on the system's own.
-import { writeFile } from 'fs/promises'
+import { readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { expect, test } from 'nsh/test'
 import { inflateSync } from 'zlib'
@@ -491,6 +491,27 @@ test('a press on a link in the text follows it with ⌘ or Ctrl held, and with n
   await app.waitUntil(() => app.openedUrls().length > 0)
   expect(app.openedUrls()).toEqual([url])
 }, 25000)
+
+test('editing an existing link in its card saves the new address after the caret leaves', async () =>
+  inFolder({ 'note.md': '前文 [TypeDown](https://old.example) 后文' }, async root => {
+    const app = await launch(), file = join(root, 'note.md')
+    await openPath(app, file)
+    await app.waitUntil(() => app.texts().includes('前文 TypeDown 后文'))
+    for (let i = 0; i < 6; i++) await app.keyboard.press('right')
+    await app.waitUntil(() => app.texts().includes('前文 [TypeDown](https://old.example) 后文'))
+    await app.keyboard.press('mod+k')
+    await app.waitFor('id:link-card')
+    expect(app.value('id:url')).toBe('https://old.example')
+    await app.clear('id:url')
+    await app.type('id:url', 'https://new.example')
+    await app.press('id:link-apply')
+    await app.waitFor('id:link-card', { state: 'gone' })
+    await app.keyboard.press('mod+end')
+    await app.waitFor('id:doc-dot-0')
+    await app.keyboard.press('mod+s')
+    await app.waitFor('id:doc-dot-0', { state: 'gone' })
+    expect(await readFile(file, 'utf8')).toBe('前文 [TypeDown](https://new.example) 后文')
+  }), 20000)
 
 test('a link opens in the browser from its card while Preferences allow it, and offers its address to copy when not',
   async () => {
