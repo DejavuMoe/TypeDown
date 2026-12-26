@@ -43,14 +43,18 @@ export async function resolveChrome(os: string, read: () => Promise<Uint8Array>,
     clearTimeout(timer) }
   return own ? own === 'custom' : usesCustomFrame(os, release)
 }
+// Whether a custom-framed window needs transparency: Linux rounds its own corners on a transparent surface,
+// whereas Windows 10 keeps an opaque frameless window so NSH enables the native DWM drop shadow.
+export const usesTransparentFrame = (os: string, custom: boolean) => custom && os === 'linux'
 const ntdll = () => readFile(`${process.env.SystemRoot || 'C:\\Windows'}\\System32\\ntdll.dll`)
-export const chrome = { ready: signal(false), custom: signal(false),
+export const chrome = { ready: signal(false), custom: signal(false), transparent: signal(false),
   mode: signal<WindowMode>('normal') }
 // The window opens once this has resolved, as the chrome it asks for cannot change while it is open.
 export async function startChrome() {
   let forced: string | null | undefined
   try { forced = await Storage.getItem('frame') } catch { /* No choice stored. */ }
-  chrome.custom.set(await resolveChrome(platform.os, ntdll, forced)); chrome.ready.set(true)
+  const custom = await resolveChrome(platform.os, ntdll, forced)
+  chrome.custom.set(custom); chrome.transparent.set(usesTransparentFrame(platform.os, custom)); chrome.ready.set(true)
 }
 // The frame is drawn by the app, and the window is neither maximized nor full screen: it has its own rounded border
 // and edges to resize by. A window that fills the screen needs neither, and has no corners to round.

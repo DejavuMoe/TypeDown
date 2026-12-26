@@ -295,10 +295,62 @@ test('a table shows a quiet bar of its commands while the caret is in it, and no
   expect(text).toContain(':---:')
   await app.keyboard.press('mod+/')
   await app.waitFor('id:rich')
+  await app.waitFor('id:table-bar')
   await app.press('id:table-deleteTable')
+  await app.waitFor('id:table-delete-confirm')
+  await app.press('id:table-delete-confirm')
   await app.waitFor('id:table-bar', { state: 'gone' })
   expect(await source(app)).toBe('Intro')
 }, 22000)
+
+test('#107 TableBar keeps clear vertical breathing room, confirms deleting non-empty tables with Undo toast, and deletes empty tables immediately', async () => {
+  const app = await launch({ reducedMotion: true })
+  const tableMd = '| Header A | Header B |\n| --- | --- |\n| Cell 1 | Cell 2 |'
+  await app.paste('id:rich', { text: `Intro line\n\n${tableMd}` })
+  await app.waitFor('id:table-bar')
+  // Geometry clearance: bar sits strictly above tableTop - 4 (header cell has 9px vertical padding).
+  const bar = box(app, 'table-bar'), headerCell = app.layout('text:Header A')!
+  const tableTop = headerCell.y - 9
+  expect(bar.y + bar.height).toBeLessThanOrEqual(tableTop - 4)
+  // First click on a non-empty table arms inline destructive confirmation without deleting.
+  await app.press('id:table-deleteTable')
+  await app.waitFor('id:table-delete-confirm')
+  expect([app.shows('id:table-deleteTable'), app.texts().includes('确认删除')]).toEqual([false, true])
+  // Esc cancels confirmation and keeps the table intact.
+  await app.keyboard.press('escape')
+  await app.waitFor('id:table-delete-confirm', { state: 'gone' })
+  await app.waitFor('id:table-deleteTable')
+  expect(app.texts()).toContain('Cell 1')
+  // Moving the caret while armed also disarms automatically.
+  await app.press('id:table-deleteTable')
+  await app.waitFor('id:table-delete-confirm')
+  await app.keyboard.press('left')
+  await app.waitFor('id:table-delete-confirm', { state: 'gone' })
+  await app.waitFor('id:table-deleteTable')
+  // Second click confirms deletion in one undoable step and surfaces an Undo toast.
+  await app.press('id:table-deleteTable')
+  await app.waitFor('id:table-delete-confirm')
+  await app.press('id:table-delete-confirm')
+  await app.waitFor('id:table-bar', { state: 'gone' })
+  await app.waitFor('id:toast')
+  expect([app.texts().includes('已删除表格'), app.accessibility('id:toast-action')?.label]).toEqual([true, '撤销'])
+  // Clicking Undo in the toast restores the table completely.
+  await app.press('id:toast-action')
+  await app.waitFor('id:toast', { state: 'gone' })
+  await app.waitUntil(() => app.texts().includes('Cell 1'))
+  expect(await source(app)).toBe(`Intro line\n\n${tableMd}`)
+  // Completely empty table deletes immediately on first click without arming confirmation.
+  await app.keyboard.press('mod+n')
+  await app.waitFor('id:rich')
+  await app.paste('id:rich', { text: 'Top\n\n|  |  |\n| --- | --- |\n|  |  |' })
+  await app.waitFor('id:table-bar')
+  await app.press('id:table-deleteTable')
+  await app.waitFor('id:table-bar', { state: 'gone' })
+  expect(app.shows('id:table-delete-confirm')).toBe(false)
+  await app.waitFor('id:toast')
+  expect(app.texts()).toContain('已删除表格')
+  expect(await source(app)).toBe('Top')
+}, 35000)
 
 test('a code block hides its copy button until hovered, keeps it icon-only, and lets its language be edited', async () => {
   const app = await launch(), code = 'const a = 1\n  // 缩进 & <b>'

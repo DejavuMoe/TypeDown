@@ -1,93 +1,178 @@
 import { Text, View } from 'nsh'
 import { configure, prefs, t } from './commands'; import { ring } from './panels'
-import { swatches, templateIds, templates, type Look, type Swatch, type TemplateId } from './themes'
+import { socialPalettes, swatches, templateIds, templates, type EditorialGround, type Look,
+  type SocialPaletteId, type TemplateId } from './themes'
 // Small sheets of paper drawn with views: what a theme or an export template looks like, before it is chosen.
-// A row of lines stands for text, a rail for a quotation, a tinted bar for a table head or a block of code.
-const line = (s: Swatch, width: number, opacity = 0.34) => <View class="h-1 rounded-full"
-  style={{ width: `${width}%`, backgroundColor: s.ink, opacity }} />
-// One paper of a theme: its title (a serif one is a little bolder, ruled in the accent), a sand rule, three lines
-// of text and a quotation on its accent rail.
+const line = (ink: string, width: number, opacity = 0.34, h = 'h-[3px]') => <View class={`${h} rounded-full`}
+  style={{ width: `${width}%`, backgroundColor: ink, opacity }} />
+// One paper of a theme: its title, a sand rule, two lines of text and a quotation on its accent rail.
 export function Paper(p: { look: Look }) { const s = swatches[p.look]
   return <View testID={'swatch-' + p.look} class="flex-1 gap-1.5 px-3 pt-3" style={{ backgroundColor: s.paper }}>
     <View class={s.serif ? 'h-2 rounded-[1px]' : 'h-1.5 rounded-full'} style={{ width: s.serif ? '58%' : '50%',
       backgroundColor: s.ink }} />
     <View class="h-px" style={{ backgroundColor: s.serif ? s.accent : s.rule, opacity: s.serif ? 0.55 : 1 }} />
-    {[0.92, 0.8].map(width => line(s, width * 100))}
+    {[92, 80].map(width => line(s.ink, width))}
     <View class="flex-row gap-1.5 rounded-sm" style={{ backgroundColor: s.serif ? s.tint : 'transparent' }}>
       <View class="w-[2px] rounded-full" style={{ backgroundColor: s.accent, opacity: 0.8 }} />
-      <View class="flex-1 gap-1 py-0.5">{line(s, 70, 0.3)}{line(s, 46, 0.3)}</View>
+      <View class="flex-1 gap-1 py-0.5">{line(s.ink, 70, 0.3)}{line(s.ink, 46, 0.3)}</View>
     </View>
   </View>
 }
-// The page of a template as an export lays it out, in the proportion of a sheet.
-function Page(p: { id: TemplateId }) { const template = templates[p.id], s = template.swatch
-  const outer = template.frame
-  const body = <View class="flex-1 gap-1 px-2.5 pt-2.5" style={{ backgroundColor: s.paper }}>
-    <If when={p.id === 'editorial'}>
-      <View class="h-px w-1/3" style={{ backgroundColor: s.rule }} />
-    </If>
+// Print-craft miniatures for all five built-in templates, reflecting live Editorial ground & Social Card palette.
+function Page(p: { id: TemplateId; ground?: EditorialGround; palette?: SocialPaletteId }) {
+  const base = templates[p.id].swatch
+  if (p.id === 'report') {
+    return <View class="flex-1 px-2.5 pb-2 pt-2.5" style={{ backgroundColor: base.paper }}>
+      <View class="h-[2.5px] w-1/3 rounded-full" style={{ backgroundColor: base.accent, opacity: 0.85 }} />
+      <View class="mt-1 h-[1.5px] w-3.5" style={{ backgroundColor: base.accent }} />
+      <View class="mt-2.5 gap-1">
+        <View class="h-2.5 w-[78%] rounded-[1px]" style={{ backgroundColor: base.ink }} />
+        <View class="h-2.5 w-[54%] rounded-[1px]" style={{ backgroundColor: base.ink }} />
+      </View>
+      <View class="mt-1.5 gap-1">
+        {line(base.ink, 74, 0.38, 'h-[2.5px]')}{line(base.ink, 52, 0.3, 'h-[2.5px]')}
+      </View>
+      <View class="flex-1" />
+      <View class="h-px" style={{ backgroundColor: base.rule }} />
+      <View class="mt-1.5 gap-1">
+        <View class="flex-row items-center gap-1.5">
+          <View class="h-[2.5px] w-3 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.28 }} />
+          <View class="h-[2.5px] w-9 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.55 }} />
+        </View>
+        <View class="flex-row items-center justify-between">
+          <View class="flex-row items-center gap-1">
+            <View class="h-[2.5px] w-3 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.28 }} />
+            <View class="h-[2.5px] w-6 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.45 }} />
+          </View>
+          <View class="h-1.5 w-4 rounded-[2px] border" style={{ backgroundColor: base.tint, borderColor: base.rule }} />
+        </View>
+      </View>
+    </View>
+  }
+  if (p.id === 'social') {
+    const pal = socialPalettes[p.palette ?? 'parchment']
+    return <View class="flex-1 px-3 pb-2 pt-2.5" style={{ backgroundColor: pal.paper }}>
+      <View class="mb-2 flex-row items-center justify-between">
+        <View class="h-[2.5px] w-7 rounded-full" style={{ backgroundColor: pal.muted, opacity: 0.7 }} />
+        <View class="h-[2.5px] w-4 rounded-full" style={{ backgroundColor: pal.accent, opacity: 0.9 }} />
+      </View>
+      <View class="h-2 w-[72%] rounded-[1px]" style={{ backgroundColor: pal.ink }} />
+      <View class="mt-2 gap-1.5">
+        {line(pal.ink, 94, 0.42, 'h-[3px]')}{line(pal.ink, 82, 0.38, 'h-[3px]')}{line(pal.ink, 68, 0.34, 'h-[3px]')}
+      </View>
+      <View class="mt-2 rounded-[3px] px-1.5 py-1.5" style={{ backgroundColor: pal.surface }}>
+        <View class="gap-1">
+          {line(pal.ink, 84, 0.42, 'h-[2.5px]')}{line(pal.ink, 58, 0.32, 'h-[2.5px]')}
+        </View>
+      </View>
+      <View class="flex-1" />
+      <View class="h-px" style={{ backgroundColor: pal.rule }} />
+      <View class="mt-1.5 flex-row items-center justify-between">
+        <View class="h-[2.5px] w-10 rounded-full" style={{ backgroundColor: pal.muted, opacity: 0.65 }} />
+        <View class="h-[2.5px] w-3.5 rounded-full" style={{ backgroundColor: pal.accent, opacity: 0.85 }} />
+      </View>
+    </View>
+  }
+  if (p.id === 'tech') {
+    return <View class="flex-1 gap-1 px-2.5 pb-1.5 pt-2" style={{ backgroundColor: base.paper }}>
+      <View class="flex-row items-center justify-between">
+        <View class="h-1.5 w-[56%] rounded-[1px]" style={{ backgroundColor: base.ink }} />
+        <View class="h-2 w-5 rounded-[2px]" style={{ backgroundColor: '#E4ECF5' }} />
+      </View>
+      <View class="mt-0.5 gap-1">{line(base.ink, 95, 0.38, 'h-[2.5px]')}{line(base.ink, 82, 0.34, 'h-[2.5px]')}</View>
+      <View class="mt-1">
+        <View class="h-[0.8px]" style={{ backgroundColor: '#504E49' }} />
+        <View class="flex-row justify-between py-0.5" style={{ backgroundColor: base.tint }}>
+          <View class="h-[2.5px] w-6 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.65 }} />
+          <View class="h-[2.5px] w-4 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.55 }} />
+        </View>
+        <View class="h-[0.8px]" style={{ backgroundColor: '#504E49' }} />
+        <View class="flex-row justify-between py-0.5">
+          <View class="h-[2px] w-7 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.32 }} />
+          <View class="h-[2px] w-3.5 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.32 }} />
+        </View>
+        <View class="flex-row justify-between py-0.5" style={{ backgroundColor: base.tint }}>
+          <View class="h-[2px] w-5 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.32 }} />
+          <View class="h-[2px] w-4 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.32 }} />
+        </View>
+        <View class="h-[0.8px]" style={{ backgroundColor: '#504E49' }} />
+      </View>
+      <View class="mt-1 gap-1 rounded-[3px] px-1.5 py-1" style={{ backgroundColor: base.tint }}>
+        <View class="items-end">
+          <View class="h-[2px] w-4 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.25 }} />
+        </View>
+        <View class="h-[2.5px] w-[72%] rounded-full" style={{ backgroundColor: base.accent, opacity: 0.55 }} />
+        <View class="h-[2.5px] w-[50%] rounded-full" style={{ backgroundColor: base.ink, opacity: 0.3 }} />
+      </View>
+      <View class="flex-1" />
+      <View class="items-center">{line(base.ink, 24, 0.3, 'h-[2px]')}</View>
+    </View>
+  }
+  if (p.id === 'minimal') {
+    return <View class="flex-1 gap-1 px-2.5 pb-1.5 pt-2.5" style={{ backgroundColor: base.paper }}>
+      <View class="h-1.5 w-[58%] rounded-[1px]" style={{ backgroundColor: base.ink }} />
+      <View class="mt-0.5 gap-1">{line(base.ink, 94, 0.36, 'h-[2.5px]')}{line(base.ink, 78, 0.32, 'h-[2.5px]')}</View>
+      <View class="mt-1">
+        <View class="h-[0.8px]" style={{ backgroundColor: base.ink }} />
+        <View class="h-1.5" />
+        <View class="h-[0.8px]" style={{ backgroundColor: base.ink }} />
+        <View class="h-1.5" />
+        <View class="h-[0.5px]" style={{ backgroundColor: base.rule }} />
+        <View class="h-1.5" />
+        <View class="h-[0.8px]" style={{ backgroundColor: base.ink }} />
+      </View>
+      <View class="mt-1 gap-1 rounded-[3px] border px-1.5 py-1" style={{ borderColor: base.rule }}>
+        {line(base.ink, 66, 0.32, 'h-[2.5px]')}{line(base.ink, 48, 0.26, 'h-[2.5px]')}
+      </View>
+      <View class="flex-1" />
+      <View class="items-center">{line(base.ink, 18, 0.28, 'h-[2px]')}</View>
+    </View>
+  }
+  // Editorial: warm parchment (or crisp white ground), quiet top-right running header, 500 serif title,
+  // magazine TOC hint, olive indented quote (no rail), flat ivory code block, bottom-center page · title.
+  const paper = p.ground === 'white' ? '#FFFFFF' : base.paper
+  return <View class="flex-1 gap-1 px-2.5 pb-1.5 pt-2" style={{ backgroundColor: paper }}>
+    <View class="items-end">{line(base.ink, 28, 0.22, 'h-[2px]')}</View>
     <View class="mt-0.5 gap-1">
-      <View class={p.id === 'editorial' || p.id === 'social' ? 'h-2 rounded-[1px]' : 'h-1.5 rounded-sm'}
-        style={{ width: '62%', backgroundColor: s.ink }} />
-      <View class={p.id === 'tech' ? 'h-[2px] rounded-full' : 'h-px'} style={{ width: '100%',
-        backgroundColor: p.id === 'minimal' ? s.ink : p.id === 'tech' ? s.accent : s.rule }} />
+      <View class="h-[2px] w-5 rounded-full" style={{ backgroundColor: base.accent, opacity: 0.78 }} />
+      <View class="h-2 w-[66%] rounded-[1px]" style={{ backgroundColor: base.ink }} />
     </View>
-    {line(s, 94)}{line(s, 80)}
-    <If when={p.id === 'tech'}>
-      <View class="overflow-hidden rounded-sm border" style={{ borderColor: s.rule }}>
-        <View class="h-1.5" style={{ backgroundColor: s.tint }} />
-        <View class="h-1" /><View class="h-px" style={{ backgroundColor: s.rule }} /><View class="h-1" />
+    <View class="mt-0.5 gap-1">{line(base.ink, 94, 0.36, 'h-[2.5px]')}{line(base.ink, 82, 0.34, 'h-[2.5px]')}</View>
+    <View class="mt-0.5 gap-0.5 pl-2.5">
+      {line('#4E5346', 76, 0.55, 'h-[2.5px]')}{line('#4E5346', 54, 0.45, 'h-[2.5px]')}
+    </View>
+    <View class="mt-1 gap-1">
+      <View class="flex-row items-center gap-1">
+        <View class="h-[2.5px] w-2.5 rounded-full" style={{ backgroundColor: base.accent, opacity: 0.85 }} />
+        <View class="h-[2.5px] flex-1 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.35 }} />
+        <View class="h-[2px] w-2 rounded-full" style={{ backgroundColor: base.ink, opacity: 0.25 }} />
       </View>
-      <View class="h-4 rounded-sm px-1 pt-0.5" style={{ backgroundColor: s.tint }}>
-        <View class="h-1.5 w-1/4 rounded-sm" style={{ backgroundColor: s.accent }} />
+      <View class="h-3.5 rounded-[3px] px-1.5 py-1" style={{ backgroundColor: base.tint }}>
+        {line(base.ink, 62, 0.3, 'h-[2px]')}
       </View>
-    </If>
-    <If when={p.id === 'editorial' || p.id === 'social'}>
-      <View class="flex-row gap-1.5">
-        <View class="w-[2px] rounded-full" style={{ backgroundColor: s.accent, opacity: 0.85 }} />
-        <View class="flex-1 gap-1 py-0.5">{line(s, 66, 0.3)}{line(s, 44, 0.3)}</View>
-      </View>
-      {line(s, 88)}
-    </If>
-    <If when={p.id === 'minimal'}>
-      <View class="h-4 rounded-sm border" style={{ borderColor: s.ink }} />
-      {line(s, 88)}
-    </If>
+    </View>
     <View class="flex-1" />
-    <If when={p.id === 'social'}>
-      <View class="h-px" style={{ backgroundColor: s.rule }} />
-      <View class="mb-1.5 items-center">{line(s, 42, 0.5)}</View>
-    </If>
-    <If when={p.id === 'editorial'}>
-      <View class="mb-1.5 items-center">{line(s, 14, 0.4)}</View>
-    </If>
+    <View class="items-center">{line(base.ink, 24, 0.3, 'h-[2px]')}</View>
   </View>
-  // A social card stands raised on a textured frame; the others are a sheet of their own.
-  return <If when={outer} else={body}>
-    <View class="flex-1 p-2.5" style={{ backgroundColor: outer }}>
-      <View class="flex-1 overflow-hidden rounded-lg shadow-md">{body}</View>
-    </View>
-  </If>
 }
-// The four templates, chosen with one press each. The last choice is kept as the default of the next export.
-export function TemplatePicker(p: { value: TemplateId; change: (id: TemplateId) => void; id?: string }) {
+// The five publication templates, chosen with one press each. The last choice is kept for the next export.
+export function TemplatePicker(p: { value: TemplateId; change: (id: TemplateId) => void; id?: string
+  editorialGround?: EditorialGround; socialPalette?: SocialPaletteId }) {
   return <View testID={p.id ?? 'templates'} role="radiogroup" accessibilityLabel={t('导出模板', 'Export Template')}
-    class="flex-row flex-wrap gap-3">
+    class="flex-row gap-2">
     {templateIds.map(id => { const template = templates[id], on = () => p.value === id
       return <View testID={'template-' + id} role="radio" accessibilityLabel={t(template.zh, template.en)}
         accessibilityState={{ checked: on() }} onPress={() => p.change(id)}
-        class={`min-w-[112px] flex-1 cursor-pointer gap-1.5 rounded-lg p-1.5 transition duration-[130ms]
-          motion-reduce:transition-none ${on() ?
-          'bg-accent' : 'hover:bg-accent/50'} ${ring}`}>
-        <View class={`h-[116px] overflow-hidden rounded-md border-2 ${on() ? 'border-foreground/70' :
+        class={`min-w-[96px] flex-1 cursor-pointer gap-1.5 rounded-lg p-1.5 transition duration-[130ms]
+          motion-reduce:transition-none ${on() ? 'bg-accent' : 'hover:bg-accent/50'} ${ring}`}>
+        <View class={`h-[118px] overflow-hidden rounded-md border-2 ${on() ? 'border-foreground/70' :
           'border-border'}`}>
-          <Page id={id} />
+          <Page id={id} ground={p.editorialGround} palette={p.socialPalette} />
         </View>
         <Text class={`text-center text-xs ${on() ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>
           {t(template.zh, template.en)}</Text>
       </View> })}
   </View>
 }
-// The template exports start from, kept in Preferences as the person picks it.
 export const chooseTemplate = (id: TemplateId) => configure({ exportTemplate: id })
 export const lastTemplate = () => prefs().exportTemplate

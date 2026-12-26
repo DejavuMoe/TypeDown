@@ -68,25 +68,58 @@ export const swatches: Record<Look, Swatch> = {
   kami: { paper: kami.background, ink: kami.foreground, rule: kami.border, accent: kami.primary, tint: kami.secondary,
     serif: true },
   mono: { paper: '#FFFFFF', ink: '#111111', rule: '#BBBBBB', accent: '#111111', tint: '#FFFFFF', serif: false } }
-// The four print templates every export (PDF, long image, printable HTML) can wear.
-export type TemplateId = 'editorial' | 'tech' | 'social' | 'minimal'
-export const templateIds: TemplateId[] = ['editorial', 'tech', 'social', 'minimal']
+// The five print templates every export (PDF, PNG image/cards, printable HTML) can wear.
+export type TemplateId = 'editorial' | 'tech' | 'social' | 'minimal' | 'report'
+export const templateIds: TemplateId[] = ['editorial', 'tech', 'social', 'minimal', 'report']
+export type ExportFontMode = 'template' | 'editor'
+export type EditorialGround = 'parchment' | 'white'
+export type SocialPaletteId = 'parchment' | 'ink' | 'pine' | 'teal' | 'olive' | 'espresso' | 'crimson' | 'char'
+export type SocialLayout = 'long' | 'cards'
+export const socialPaletteIds: SocialPaletteId[] = ['parchment', 'ink', 'pine', 'teal', 'olive', 'espresso', 'crimson', 'char']
+export const isSocialPalette = (value: unknown): value is SocialPaletteId => socialPaletteIds.includes(value as SocialPaletteId)
+export type SocialPalette = { zh: string; en: string; paper: string; surface: string; ink: string; muted: string
+  rule: string; accent: string }
+// Curated high-contrast gallery card palettes inspired by Kami; every ink/paper and ink/surface pair exceeds 8.8:1.
+export const socialPalettes: Record<SocialPaletteId, SocialPalette> = {
+  parchment: { zh: '和纸', en: 'Parchment', paper: '#F5F4ED', surface: '#FAF9F5', ink: '#141413', muted: '#504E49',
+    rule: '#E8E6DC', accent: '#1B365D' },
+  ink: { zh: '夜墨', en: 'Ink', paper: '#141B29', surface: '#1C2538', ink: '#F2EFE9', muted: '#B4BCC8',
+    rule: '#2D3A52', accent: '#93B4E0' },
+  pine: { zh: '松烟', en: 'Pine', paper: '#14231D', surface: '#1C3028', ink: '#F2F0E8', muted: '#B2C0B6',
+    rule: '#2C4339', accent: '#A9CEB6' },
+  teal: { zh: '青瓷', en: 'Teal', paper: '#112529', surface: '#183238', ink: '#F2F1EB', muted: '#AFC2C4',
+    rule: '#27464D', accent: '#93CFD6' },
+  olive: { zh: '苔青', en: 'Olive', paper: '#232619', surface: '#2E3221', ink: '#F4F2E8', muted: '#C0C0AE',
+    rule: '#414630', accent: '#CFD29D' },
+  espresso: { zh: '深焙', en: 'Espresso', paper: '#241914', surface: '#31231C', ink: '#F5EFE6', muted: '#C7B8AC',
+    rule: '#47352C', accent: '#E0B995' },
+  crimson: { zh: '朱砂', en: 'Crimson', paper: '#2B1317', surface: '#3A1B20', ink: '#F7F0EA', muted: '#CFAFB2',
+    rule: '#522930', accent: '#EBA8AA' },
+  char: { zh: '玄炭', en: 'Char', paper: '#1B1A18', surface: '#252420', ink: '#F4F3EC', muted: '#B5B2A8',
+    rule: '#393731', accent: '#D5C39A' },
+}
 export type Template = { id: TemplateId; zh: string; en: string; aboutZh: string; aboutEn: string; swatch: Swatch
-  // The colors of the miniature that stands for the template in the Export sheet.
+  // Optional outer frame tint for miniatures or custom previews.
   frame?: string }
 export const templates: Record<TemplateId, Template> = {
-  editorial: { id: 'editorial', zh: '纸墨长文', en: 'Editorial', aboutZh: '书页般的长文：近白纸面、深墨正文、墨蓝细线，PDF 带页眉页码。',
-    aboutEn: 'Book-like essays: near-white paper, deep ink, ink-blue rules; PDF gets a running header and ' +
-      'page numbers.',
-    swatch: { paper: '#FDFCF9', ink: '#1E2229', rule: '#E5E3DC', accent: '#2B4C7E', tint: '#F3F1EC', serif: true } },
-  tech: { id: 'tech', zh: '技术文档', en: 'Tech Spec', aboutZh: '清爽的白纸与紧凑层级：整宽表格、带语言徽标的代码块。',
-    aboutEn: 'Crisp paper and a dense hierarchy: full-width tables and code blocks with language badges.',
-    swatch: { paper: '#FFFFFF', ink: '#15181E', rule: '#D5DBE3', accent: '#0B5FC4', tint: '#EDF2F9', serif: false } },
-  social: { id: 'social', zh: '分享长图', en: 'Social Card', aboutZh: '适合小红书、即刻、X 与微信：暖色纹理底、悬浮卡片、底部署名与字数。',
-    aboutEn: 'Made to share: a textured warm frame, a raised card, and a colophon with title and word count.',
-    swatch: { paper: '#FBF8F1', ink: '#1F2430', rule: '#E5DEC9', accent: '#2B4C7E', tint: '#F1EBDB', serif: true },
-    frame: '#E6DCC6' },
-  minimal: { id: 'minimal', zh: '极简打印', en: 'Minimal Print', aboutZh: '纯白纸、纯黑墨，没有任何底色，不浪费墨水，A4 分页最稳。',
-    aboutEn: 'Pure white, pure ink, no background fills: nothing wasted on the printer, tidy on A4.',
-    swatch: swatches.mono } }
+  editorial: { id: 'editorial', zh: '纸墨长文', en: 'Editorial',
+    aboutZh: '书页版式：温润和纸底、500 字重衬线层级、三线表、编号目录与元数据刊头。',
+    aboutEn: 'Book-like essays: Kami warm parchment, 500-weight serif headings, booktabs tables and a numbered TOC.',
+    swatch: { paper: '#F5F4ED', ink: '#141413', rule: '#E8E6DC', accent: '#1B365D', tint: '#FAF9F5', serif: true } },
+  tech: { id: 'tech', zh: '技术文档', en: 'Tech Spec',
+    aboutZh: '清爽白纸与紧凑 1.45 工程层级：三线斑马表、平铺象牙代码块与柔蓝标签。',
+    aboutEn: 'Crisp white sheet with a dense 1.45 hierarchy, ivory zebra tables, flat ivory code and quiet tags.',
+    swatch: { paper: '#FFFFFF', ink: '#141413', rule: '#E8E6DC', accent: '#1B365D', tint: '#FAF9F5', serif: false } },
+  social: { id: 'social', zh: '社媒卡片', en: 'Social Card',
+    aboutZh: '现代平铺画廊卡片：八色高对比纸面、留白边距与底部细线，支持长图与 3:4 分页卡片。',
+    aboutEn: 'Modern flat gallery cards with 8 high-contrast paper palettes, supporting long images and 3:4 cards.',
+    swatch: { paper: '#F5F4ED', ink: '#141413', rule: '#E8E6DC', accent: '#1B365D', tint: '#FAF9F5', serif: true } },
+  minimal: { id: 'minimal', zh: '极简打印', en: 'Minimal Print',
+    aboutZh: '省墨纯白纸面、近黑正文与暖灰三线表，零底色填充，适合直接打印。',
+    aboutEn: 'Ink-saving pure white paper, near-black ink, warm booktabs hairlines and zero background fills.',
+    swatch: { paper: '#FFFFFF', ink: '#141413', rule: '#D9D7CE', accent: '#141413', tint: '#FFFFFF', serif: false } },
+  report: { id: 'report', zh: '专刊报告', en: 'Report',
+    aboutZh: '由元数据生成独立封面页、独立编号目录页与清晰章节分页，适合白皮书与报告。',
+    aboutEn: 'Dedicated cover page from front matter, standalone numbered TOC page and clean chapter page breaks.',
+    swatch: { paper: '#F5F4ED', ink: '#141413', rule: '#E8E6DC', accent: '#1B365D', tint: '#FAF9F5', serif: true } } }
 export const isTemplate = (value: unknown): value is TemplateId => templateIds.includes(value as TemplateId)

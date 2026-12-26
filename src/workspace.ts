@@ -30,7 +30,7 @@ type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[];
   text: string; initial: string; start: number; previousOffset: number; bom: string; eol: string; middle?: number
   tally?: Tally }
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
-type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'move' | null
+type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'move' | 'exportOther' | null
 // The pages of Preferences, which take the window's place while they are open.
 export type Section = 'general' | 'appearance' | 'export' | 'shortcuts' | 'updates' | 'about'
 // A `/` typed at the start of a line, with what follows it: the blocks it offers are being chosen from.
@@ -706,6 +706,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   function clearRecentFolders() { recentFolders.set(folder() ? [folder()] : []); remember() }
   function showPanel(next: Panel) {
     const tab = active(), path = tab.path(), page = tab.editor()
+    if (next === 'exportOther' && vacant()) return
     if (next === 'link' && (!page || page.isActive('codeBlock'))) return
     // Collapse revealed inline syntax first so the link mark and caret range reflect settled Markdown (never stale
     // delimiters), and a caret right after a link is treated as inside it.
@@ -869,14 +870,14 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         'exported file. Otherwise their descriptions stand in for them.'),
       primary: t('嵌入图片', 'Embed'), discard: t('不嵌入', 'Don’t Embed') })
     return choice === 'cancel' ? undefined : choice === 'primary'
-  } // Before a PDF, a long picture or a page is saved, the Export sheet offers the four templates, starting from the
-  // one last used. A long picture follows the editor onto its dark page.
-  const kinds = { pdf: ['PDF', 'PDF'], png: ['长图 PNG', 'Long Image (PNG)'], html: ['可打印 HTML', 'Printable HTML'] }
+  } // Before a PDF, an image/card or a page is saved, the Export sheet offers the five templates, starting from the
+  // one last used.
+  const kinds = { pdf: ['PDF', 'PDF'], png: ['长图 / 卡片 PNG', 'Image / Cards (PNG)'], html: ['可打印 HTML', 'Printable HTML'] }
   async function pickTemplate(format: 'pdf' | 'png' | 'html') { const current = prefs().exportTemplate
     const [zh, en] = kinds[format]
     const { choice, value } = await ask({ title: t(`导出为 ${zh}`, `Export as ${en}`),
-      description: t('选一种版式。PDF、长图和 HTML 共用这四种模板，下次导出会从这里选的开始。',
-        'Choose a look. PDF, long image and HTML share these four templates, and the next export starts from ' +
+      description: t('选一种版式。PDF、长图/卡片和 HTML 共用这五种模板，下次导出会从这里选的开始。',
+        'Choose a look. PDF, images/cards and HTML share these five templates, and the next export starts from ' +
         'the one chosen here.'), primary: t('选择文件…', 'Choose File…'), template: current, exportFormat: format })
     if (choice !== 'primary') return undefined; const picked = isTemplate(value) ? value : current
     if (picked !== current) configure({ exportTemplate: picked }); return picked
@@ -886,6 +887,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       near: near(active()), template: pickTemplate })
     if (done) notify(done.text, done.warn)
   } async function exportWith(exporter: ExternalExporter) {
+    if (prefs().lastExporter !== exporter.id) configure({ lastExporter: exporter.id })
     try {
       const done = await exportExternal(active(), exporter, { overwrite, busy: text => busy(text),
         near: near(active()), folder: folder(), t })

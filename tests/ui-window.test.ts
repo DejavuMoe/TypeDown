@@ -4,7 +4,7 @@ import { readFile } from 'fs/promises'
 import { join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import project from '../nsh.json'
-import { box, inFolder, launch, menu, openPath, source, undo } from './kit'
+import { box, inFolder, launch, menu, openPath, source, taken, undo } from './kit'
 
 test('source edits, focus mode, Preferences and quick open use native controls', async () => {
   const app = await launch()
@@ -44,7 +44,7 @@ test('source edits, focus mode, Preferences and quick open use native controls',
   expect(app.accessibility('id:autosave')?.checked).toBe('true')
   await app.press('id:prefs-appearance')
   await app.waitFor('id:theme-dark')
-  for (const id of ['fontSize', 'width-window', 'line-standard', 'font-body-default', 'font-mono-default']) expect(app.shows('id:' + id)).toBe(true)
+  for (const id of ['fontSize', 'width-window', 'line-standard', 'font-ui-default', 'font-body-default', 'font-mono-default']) expect(app.shows('id:' + id)).toBe(true)
   for (const id of ['motion', 'font-heading']) expect(app.shows('id:' + id)).toBe(false)
   expect(app.texts().filter(text => /^\d+ pt$/.test(text))).toEqual(['17 pt'])
   expect(app.accessibility('id:theme-system')?.checked).toBe('true')
@@ -130,6 +130,47 @@ test('a font list typed in comes back with Custom after a preset, as it was left
   await app.waitUntil(() => app.texts().includes('系统默认等宽字体（ui-monospace）'))
 })
 
+test('#111 interface font has Sans, Serif, System and Custom options above Body font and persists independently', async () => {
+  const app = await launch({ reducedMotion: true, storage: { preferences: JSON.stringify({ bodyFont: 'Lora, serif' }) } })
+  const saved = () => JSON.parse(app.storage().preferences ?? '{}')
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-appearance')
+  await app.waitFor('id:font-ui-default')
+  // Interface sits above Body, offering all four choices: Sans (default), Serif, System, Custom.
+  for (const id of ['default', 'serif', 'system', 'custom']) expect(app.shows('id:font-ui-' + id)).toBe(true)
+  expect(box(app, 'font-ui-default').y).toBeLessThan(box(app, 'font-body-default').y)
+  expect(app.accessibility('id:font-ui-default')?.selected).toBe(true)
+  expect(app.accessibility('id:font-body-custom')?.selected).toBe(true)
+  await app.press('id:font-ui-serif')
+  await app.waitUntil(() => String(saved().uiFont ?? '').includes('Georgia'))
+  expect(saved().bodyFont).toBe('Lora, serif')
+  await app.press('id:font-ui-system')
+  await app.waitUntil(() => saved().uiFont === 'system-ui, sans-serif')
+  await app.press('id:font-ui-custom')
+  await app.waitFor('id:font-ui-input')
+  await app.clear('id:font-ui-input')
+  await app.type('id:font-ui-input', 'Inter, sans-serif')
+  await app.submit('id:font-ui-input')
+  await app.waitUntil(() => saved().uiFont === 'Inter, sans-serif' && saved().ownUi === 'Inter, sans-serif')
+  // Switching back to Sans preserves ownUi while leaving bodyFont untouched.
+  await app.press('id:font-ui-default')
+  await app.waitUntil(() => saved().uiFont === '' && saved().ownUi === 'Inter, sans-serif')
+  expect(saved().bodyFont).toBe('Lora, serif')
+}, 30000)
+
+test('#106 Preferences → Updates places Automatic Updates above the update status card with updated copy', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-updates')
+  await app.waitFor('id:updates')
+  await app.waitFor('id:update')
+  expect(box(app, 'updates').y).toBeLessThan(box(app, 'update').y)
+  expect(app.texts()).toContain('手动检查或开启上方的自动检查')
+  expect(app.texts().some(text => text.includes('下方的自动检查'))).toBe(false)
+}, 20000)
+
 test('Preferences keep every control of the right column on one grid, and the shortcuts list only what has keys', async () => {
   const app = await launch()
   await app.press('id:do-settings')
@@ -151,8 +192,8 @@ test('Preferences keep every control of the right column on one grid, and the sh
   expect(['window', 'narrow', 'standard', 'wide'].map(id => app.accessibility('id:width-' + id)?.selected))
     .toEqual([true, false, false, false])
   expect(right('width-wide') + 3).toBe(right('fontSize'))
-  expect([right('line-loose') + 3, right('font-body-custom') + 3, right('font-mono-custom') + 3])
-    .toEqual([right('fontSize'), right('fontSize'), right('fontSize')])
+  expect([right('line-loose') + 3, right('font-ui-custom') + 3, right('font-body-custom') + 3, right('font-mono-custom') + 3])
+    .toEqual([right('fontSize'), right('fontSize'), right('fontSize'), right('fontSize')])
   expect(app.texts().filter(text => /^\d+ pt$/.test(text))).toEqual(['17 pt'])
   expect(app.texts()).not.toContain('pt')
   await app.press('id:fontSize-plus')
@@ -167,7 +208,7 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
   for (const id of ['save', 'find', 'source', 'palette', 'heading1']) expect(app.shows('id:shortcut-row-' + id)).toBe(true)
-  for (const id of ['exportPdf', 'exportPng', 'exportHtml', 'exportText', 'versions', 'compare', 'reload', 'closeFolder',
+  for (const id of ['exportPdf', 'exportPng', 'exportHtml', 'exportText', 'exportOther', 'versions', 'compare', 'reload', 'closeFolder',
     'zoomReset']) expect(app.shows('id:shortcut-row-' + id)).toBe(false)
   expect(app.shows('id:shortcut-reset-bold')).toBe(false)
   expect(app.texts()).not.toContain('未设置')
@@ -196,6 +237,7 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.waitFor('id:about-link')
   expect(app.texts()).toContain('TypeDown')
   expect(app.texts()).toContain(`v${project.version} (${project.build})`)
+  expect(app.texts().some(text => text.includes('排版 Kami') && !text.includes('tw93/Kami'))).toBe(true)
   expect([app.shows('id:update'), app.shows('id:update-check'), app.shows('id:about-author')]).toEqual([false, false, true])
   expect(app.texts().some(text => text.includes('↗'))).toBe(false)
   expect(Math.abs(box(app, 'about-link').y - box(app, 'about-runtime').y)).toBeLessThan(4)
@@ -756,6 +798,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.press('id:prefs-about')
   await app.waitFor('id:about-version')
   expect(app.texts()).toContain(`v${project.version} (${project.build})`)
+  expect(app.texts().some(text => text.includes('排版 Kami') && !text.includes('tw93/Kami'))).toBe(true)
   expect(app.texts().some(text => /^NSH \d+\.\d+\.\d+$/.test(text))).toBe(true)
   expect([app.shows('id:about-link'), app.shows('id:about-author'), app.shows('id:update')]).toEqual([true, true, false])
   expect(app.accessibility('id:about-link')?.label).toBe('GitHub')
@@ -841,9 +884,13 @@ test('a frame the app draws has one soft border round rounded corners, its own w
   await app.paste('id:rich', { text: '# 雪山\n\ntext\n\n## 山脚' })
   await app.waitFor('id:heading-1')
   const shell = box(app, 'shell'), rail = box(app, 'outline-rail'), page = box(app, 'rich'), side = box(app, 'side')
-  // A hairline of warm paper on all four sides and ten points of corner, and opaque paper behind everything.
+  // A hairline of warm paper on all four sides and opaque paper behind everything; rounded corners stay on Linux's
+  // transparent frame while Windows 10 keeps crisp square corners for native DWM drop shadow (#112).
+  // `failImages` runs only in the simulated desktop (where `platform: 'linux'` is honored); native hosts use their own OS.
+  const simulated = await taken(app.failImages('https://example.invalid/*'))
+  const rounded = simulated ? true : process.platform === 'linux'
   expect(app.viewStyle('id:shell')?.borderWidths).toEqual([1, 1, 1, 1])
-  expect(app.viewStyle('id:shell')?.cornerRadii).toEqual([10, 10, 10, 10])
+  expect(app.viewStyle('id:shell')?.cornerRadii ?? [0, 0, 0, 0]).toEqual(rounded ? [10, 10, 10, 10] : [0, 0, 0, 0])
   expect(app.viewStyle('id:shell')?.backgroundColor?.endsWith('ff')).toBe(true)
   // Three buttons as tall as the bar at the top right of the outline's rail, the close button last in the corner.
   const buttons = ['minimize', 'maximize', 'close'].map(kind => box(app, 'window-' + kind))
@@ -895,6 +942,14 @@ test('the system’s frame stays on macOS and a current Windows: no buttons or e
     expect(app.viewStyle('id:shell')?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
     expect(app.viewStyle('id:shell')?.backgroundColor?.endsWith('ff')).toBe(true)
   }
+  // Windows 10 custom frame uses an opaque border with square corners so DWM paints native drop shadows (#112).
+  const win10 = await framedApp('windows', 'custom')
+  await win10.waitFor('id:window-close')
+  expect(win10.viewStyle('id:shell')?.borderWidths).toEqual([1, 1, 1, 1])
+  const win10Simulated = await taken(win10.failImages('https://example.invalid/*'))
+  const win10Rounded = !win10Simulated && process.platform === 'linux'
+  expect(win10.viewStyle('id:shell')?.cornerRadii ?? [0, 0, 0, 0]).toEqual(win10Rounded ? [10, 10, 10, 10] : [0, 0, 0, 0])
+  expect(win10.shows('id:resize-top')).toBe(true)
   // The same app drawn with the app's frame on a Mac: either look is open to any platform.
   const own = await framedApp('macos', 'custom')
   await own.waitFor('id:window-close')
@@ -927,13 +982,13 @@ test('Preferences → Export adds, edits and removes external exporters and expo
   await app.waitFor('id:exporter-problem')
   await app.type('id:exporter-name', '自定 PDF')
   await app.press('id:exporter-tool-weavon')
-  expect(app.value('id:exporter-args')).toBe('-f markdown+mark {input} -t pdf -o {output}')
+  expect(app.value('id:exporter-args')).toBe('-f markdown+mark {input} --resource-path {dir} -t pdf -o {output}')
   await app.clear('id:exporter-args')
   await app.type('id:exporter-args', '{input}')
   await app.press('id:exporter-save')
   await app.waitFor('id:exporter-problem')
   await app.clear('id:exporter-args')
-  await app.type('id:exporter-args', '-f markdown+mark {input} -t pdf -o {output}')
+  await app.type('id:exporter-args', '-f markdown+mark {input} --resource-path {dir} -t pdf -o {output}')
   await app.press('id:exporter-save')
   await app.waitFor('id:exporter-form', { state: 'gone' })
   await app.waitFor('id:exporter-row-weavon-pdf')
@@ -947,27 +1002,31 @@ test('Preferences → Export adds, edits and removes external exporters and expo
   await app.waitFor('id:exporter-form', { state: 'gone' })
   await app.waitUntil(() => /"exporters":\[.*"矢量 PDF"/.test(app.storage().preferences ?? ''))
 
-  // External entries appear in ≡ → File after Export Plain Text, and rest when no document is open.
+  // ≡ → File keeps one consolidated Export Other… row after Export Plain Text (never flat exporter rows),
+  // while Command Palette still indexes each configured exporter directly (#109).
   await app.keyboard.press('escape')
   await app.waitFor('id:preferences', { state: 'gone' })
   await app.press('id:menu')
   await app.waitFor('id:paper-menu')
   await app.press('id:menu-tab-file')
-  await app.waitFor('id:menu-ext-pandoc-docx')
-  expect(app.shows('id:menu-ext-weavon-pdf')).toBe(true)
-  expect(box(app, 'menu-ext-pandoc-docx').y).toBeGreaterThan(box(app, 'menu-exportText').y)
-  expect(app.accessibility('id:menu-ext-pandoc-docx')?.disabled).toBe(false)
-  await app.keyboard.press('escape')
-  await app.waitFor('id:paper-menu', { state: 'gone' })
+  await app.waitFor('id:menu-exportOther')
+  expect([app.shows('id:menu-ext-pandoc-docx'), app.shows('id:menu-ext-weavon-pdf')]).toEqual([false, false])
+  expect(box(app, 'menu-exportOther').y).toBeGreaterThan(box(app, 'menu-exportText').y)
+  expect(app.accessibility('id:menu-exportOther')?.disabled).toBe(false)
+  // Pressing Export Other… opens the unified ExportOtherSheet listing both configured exporters.
+  await app.press('id:menu-exportOther')
+  await app.waitFor('id:export-other-sheet')
+  expect([app.shows('id:export-other-item-pandoc-docx'), app.shows('id:export-other-item-weavon-pdf')]).toEqual([true, true])
+  await app.press('id:export-other-cancel')
+  await app.waitFor('id:export-other-sheet', { state: 'gone' })
 
   await app.keyboard.press('mod+w')
   await app.waitFor('id:vacant')
   await app.press('id:menu')
   await app.waitFor('id:paper-menu')
   await app.press('id:menu-tab-file')
-  await app.waitFor('id:menu-ext-pandoc-docx')
-  expect(app.accessibility('id:menu-ext-pandoc-docx')?.disabled).toBe(true)
-  expect(app.accessibility('id:menu-ext-weavon-pdf')?.disabled).toBe(true)
+  await app.waitFor('id:menu-exportOther')
+  expect(app.accessibility('id:menu-exportOther')?.disabled).toBe(true)
   await app.keyboard.press('escape')
   await app.waitFor('id:paper-menu', { state: 'gone' })
 
@@ -991,19 +1050,31 @@ test('#64/#100 Preferences expose backup actions and built-in export quality con
   // Export page exposes Built-in Export settings above External Tools.
   await app.press('id:prefs-export')
   await app.waitFor('id:export-builtin')
-  for (const id of ['export-dpi-144', 'export-dpi-216', 'export-dpi-300', 'export-page-size-a4',
+  for (const id of ['export-default-template-editorial', 'export-default-template-tech', 'export-default-template-social',
+    'export-default-template-minimal', 'export-default-template-report', 'export-font-mode-template',
+    'export-font-mode-editor', 'export-editorial-ground-parchment', 'export-editorial-ground-white',
+    'export-social-layout-long', 'export-social-layout-cards', 'export-social-palette-parchment',
+    'export-social-palette-ink', 'export-dpi-144', 'export-dpi-216', 'export-dpi-300', 'export-page-size-a4',
     'export-page-size-letter', 'export-long-scale-2', 'export-long-scale-3', 'export-header-footer'])
     expect([id, app.shows('id:' + id)]).toEqual([id, true])
   expect(box(app, 'export-builtin').y).toBeLessThan(box(app, 'export-tools').y)
-  // Changing resolution, page size, long-image scale and header/footer persists to storage.
+  // Changing template, font mode, paper ground, social options, resolution, page size, long-image scale and header/footer persists.
+  await app.press('id:export-default-template-report')
+  await app.press('id:export-font-mode-editor')
+  await app.press('id:export-editorial-ground-white')
+  await app.press('id:export-social-layout-cards')
+  await app.press('id:export-social-palette-ink')
   await app.press('id:export-dpi-300')
   await app.press('id:export-page-size-letter')
   await app.press('id:export-long-scale-3')
   await app.press('id:export-header-footer')
   await app.waitUntil(() => {
     const raw = app.storage().preferences ?? '{}'
-    return raw.includes('"exportDpi":300') && raw.includes('"exportPageSize":"letter"') &&
-      raw.includes('"exportLongScale":3') && raw.includes('"exportHeaderFooter":false')
+    return raw.includes('"exportTemplate":"report"') && raw.includes('"exportFontMode":"editor"') &&
+      raw.includes('"exportEditorialGround":"white"') && raw.includes('"exportSocialLayout":"cards"') &&
+      raw.includes('"exportSocialPalette":"ink"') && raw.includes('"exportDpi":300') &&
+      raw.includes('"exportPageSize":"letter"') && raw.includes('"exportLongScale":3') &&
+      raw.includes('"exportHeaderFooter":false')
   })
   // Close Preferences and open Export PDF sheet: summary reflects active settings and shortcut opens Preferences → Export.
   await app.keyboard.press('escape')

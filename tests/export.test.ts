@@ -17,12 +17,16 @@ const figure = (code: string) => '```mermaid\n' + code + '\n```'
 const source = '# A & B\n\n![local <b>picture</b>](https://invalid.test/a.png) and ![](b.png)\n\n- [x] done\n\n' +
   '| a | b |\n| --- | --- |\n| 1 | 2 |\n\n$$\nx^2\n$$\n\n```js\n<script>evil()</script>\n```'
 const none = (): Assets => ({ diagrams: new Map(), images: new Map(), files: [], skipped: 0 })
-test('a table of contents is links in a page, titles in plain text and a list on paper', () => {
+test('a table of contents is magazine-numbered links in a page, titles in plain text and a list on paper', () => {
   const nodes = snapshotNodes('# 春 & A\n\n[TOC]\n\n### *Deep*\n\n## Mid\n\n# 夏')
   const page = renderHtml(nodes, 't')
-  expect(page).toContain('<nav class="toc"><a href="#h-1" style="margin-left:0em">春 &#38; A</a>'.replace('&#38;', '&amp;'))
-  expect(page).toContain('<a href="#h-2" style="margin-left:1.4em">Deep</a><a href="#h-3" style="margin-left:1.4em">Mid</a>' +
-    '<a href="#h-4" style="margin-left:0em">夏</a></nav>')
+  expect(page).toContain('<nav class="toc"><div class="toc-title">')
+  expect(page).toContain('<a class="toc-item toc-d0" href="#h-1"><span class="toc-num">01</span>' +
+    '<span class="toc-label">春 &amp; A</span><span class="toc-leader"></span></a>')
+  expect(page).toContain('<a class="toc-item toc-sub" href="#h-2" style="padding-left:2.35em">' +
+    '<span class="toc-label">Deep</span><span class="toc-leader"></span></a>')
+  expect(page).toContain('<a class="toc-item toc-d0" href="#h-4"><span class="toc-num">02</span>' +
+    '<span class="toc-label">夏</span><span class="toc-leader"></span></a>')
   for (const [id, title] of [[1, '春'], [3, 'Mid'], [4, '夏']]) expect(page).toContain(` id="h-${id}">${title}`)
   expect(renderText(nodes)).toBe('春 & A\n春 & A\n  Deep\n  Mid\n夏\nDeep\nMid\n夏')
   expect(plainToc(nodes)[1]).toMatchObject({ type: 'bulletList', content: [{ content: [{}, { type: 'bulletList',
@@ -79,7 +83,7 @@ test('print HTML is offline, escaped and made for A4 paper', () => {
   const text = renderHtml(snapshotNodes(source), '</title><script>')
   for (const part of ['<!doctype html>', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; " +
     "form-action 'none'", '@media print', '@page { size: A4; margin: 18mm }', '<h1>A &amp; B</h1>',
-    'local &lt;b&gt;picture&lt;/b&gt; and', '<th><p>a</p></th>', '<title>x^2</title>', 'evil',
+    'local &lt;b&gt;picture&lt;/b&gt; and', '<th class="num"><p>a</p></th>', '<title>x^2</title>', 'evil',
     '<title>&#60;/title&#62;&#60;script&#62;</title>', '<ul class="tasks"><li><input type="checkbox" disabled checked>'])
     expect(text).toContain(part)
   for (const part of ['<script', '<img', 'invalid.test', 'b.png', 'http-equiv="refresh"', 'var(', '<foreignObject'])
@@ -139,7 +143,7 @@ test('a single line break is a line of what is exported where Return writes one,
   } finally { configure({ returnKey: 'paragraph' }, false) }
 })
 
-test('footnotes export as linked raised labels and notes with a way back, and metadata as its source', () => {
+test('footnotes export as linked raised labels and notes with a way back, and metadata renders as an editorial masthead', () => {
   const text = '---\ntitle: 札记\ntags: [a]\n---\n\n正文[^1]与旁注[^note]。\n\n' +
     '[^1]: 见 [PC 版](https://example.org/pc) 与 **粗体**\n    第二行\n[^note]: `代码` <b>'
   const nodes = snapshotNodes(text), page = renderHtml(nodes, 'T')
@@ -148,8 +152,12 @@ test('footnotes export as linked raised labels and notes with a way back, and me
   expect(page).toContain('<div class="footnote first" id="fn-1"><b>1.</b>见 <a href="https://example.org/pc" ' +
     'rel="noopener noreferrer">PC 版</a> 与 <strong>粗体</strong> 第二行<a class="back" href="#fnref-1">↩</a></div>')
   expect(page).toContain('<div class="footnote" id="fn-note"><b>note.</b><code>代码</code> &lt;b&gt;')
-  expect(page).toContain('<pre class="frontmatter" data-language="YAML"><code class="language-yaml">')
-  expect(page).toContain('<span class="tk-property">title</span><span class="tk-operator">:</span> 札记')
+  // Recognized YAML front matter renders as a typographic masthead instead of raw YAML code.
+  expect(page).toContain('<header class="masthead"><div class="masthead-title">札记</div><div class="tags"><span class="tag">a</span></div></header>')
+  expect(page).not.toContain('<pre class="frontmatter"')
+  // Unrecognized custom-only front matter gracefully falls back to its highlighted source block.
+  const custom = renderHtml(snapshotNodes('---\ncustom_key: 42\n---\n\n正文'), 'T')
+  expect(custom).toContain('<pre class="frontmatter" data-language="YAML"><code class="language-yaml">')
   expect(renderText(nodes)).toBe('---\ntitle: 札记\ntags: [a]\n---\n正文[^1]与旁注[^note]。\n' +
     '[^1]: 见 [PC 版](https://example.org/pc) 与 **粗体**\n    第二行\n[^note]: `代码` <b>')
   // A page to print or a long picture shows a reference as its label and a note as a row led by its label.
@@ -506,4 +514,33 @@ test('#100 export settings support Letter size, header/footer toggle, 3x long-im
   } finally {
     configure({ bodyFont: '', monoFont: '' }, false)
   }
+})
+
+test('#105 CJK letter tracking keeps kinsoku punctuation off line edges and magazine TOC links resolve in PDF layers', () => {
+  const md = ['[TOC]', '# 第一章 开篇', '中文标点不在行首，也不在行尾（括号）。'.repeat(28),
+    ...Array.from({ length: 40 }, (_, i) => `段落 ${i + 1}：推动章节进入下一页。`),
+    '# 第二章 延续', '第二章正文内容。'].join('\n\n')
+  const nodes = snapshotNodes(md), print = printOf('editorial', 'pdf', { title: '测试' })
+  const pass1 = paginate(inInks(print.skin, () => layout(nodes, print.sheet, none(),
+    { title: print.title, placeholderPages: true })).slabs, print.sheet)
+  const tocPages = new Map<string, number>()
+  pass1.pages.forEach((placed, idx) => { for (const { slab } of placed)
+    if (slab.anchor && !tocPages.has(slab.anchor)) tocPages.set(slab.anchor, idx + 1) })
+  const pass2 = paginate(inInks(print.skin, () => layout(nodes, print.sheet, none(),
+    { title: print.title, tocPages })).slabs, print.sheet)
+  const layers: Layer[] = [], texts: string[] = []
+  pass2.pages.forEach((placed, idx) => {
+    const { ctx, of } = recorder(print.sheet.width, print.sheet.height)
+    inInks(print.skin, () => paint(ctx, placed, print.sheet, { text: `${idx + 1} · 测试` },
+      idx > 0 ? print.title : undefined, layers[idx] = { runs: [], areas: [], spots: new Map() }))
+    texts.push(...of('fillText').map(c => String(c[0])))
+  })
+  // Even with 0.28pt CJK tracking enabled, no fillText run starts with closing punctuation or ends with opening punctuation.
+  expect(texts.filter(s => /^[，。、；：！？）」』》】]|[（「『《【]$/.test(s))).toEqual([])
+  // TOC links on page 1 target h-0 and h-1, and chapter 2 spot lives on a later page matching tocPages.
+  expect(layers[0].areas.map(a => a.to)).toContain('h-0')
+  expect(layers[0].areas.map(a => a.to)).toContain('h-1')
+  const ch2Page = layers.findIndex(l => l.spots.has('h-1')) + 1
+  expect(ch2Page).toBeGreaterThan(1)
+  expect(ch2Page).toBe(tocPages.get('h-1'))
 })

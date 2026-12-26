@@ -1,9 +1,9 @@
 import { basename, extname } from 'path'
 import { Image, Overlay, Scroll, Text, View, batch, cleanup, computed, createMotion, effect, keymap,
   signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
-import { Editor, Input, RichEditor, setNodeAttribute, setSuggestionOpen, setTextSelection,
-  type RichDecoration,
-  type RichEditorSession as Session, type RichEditorStyles } from 'nsh/base'
+import { Editor, Input, RichEditor, chain, deleteTable, setMeta, setNodeAttribute, setSuggestionOpen,
+  setTextSelection, undo as undoCommand, type RichDecoration, type RichEditorSession as Session,
+  type RichEditorStyles, type RichNodeJSON } from 'nsh/base'
 import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, followCaret, gliding, restoreScroll, wordsIn, type Extent, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
@@ -101,9 +101,8 @@ function pageStyles(pane: Size): RichEditorStyles {
         backgroundColor: soft, borderRadius: 8 },
       horizontalRule: { backgroundColor: rule, height: 1, marginVertical: 16 }, bulletList: { paddingLeft: 24 },
       orderedList: { paddingLeft: 30 }, taskList: { paddingLeft: 26 },
-      // A table has as much room above it as below, the paragraph before it adding its own; its bar lies over
-      // that room while the caret is in it.
-      table: { borderColor: rule, marginTop: 5, marginBottom: 14 }, tableCell: cell,
+      // A table has room above it for its floating bar while the caret is in it.
+      table: { borderColor: rule, marginTop: 10, marginBottom: 14 }, tableCell: cell,
       tableHeader: { ...cell, backgroundColor: kami ? token('secondary') : soft, fontWeight: '600',
         ...(kami ? { fontFamily: headingFont() } : {}) },
       'paragraph[textAlign=center]': { textAlign: 'center' }, 'paragraph[textAlign=right]': { textAlign: 'right' },
@@ -394,39 +393,131 @@ function linkAt(editor: Session, page: Point) { if (!alive(editor)) return
     if (typeof href === 'string' && href.trim()) return { href, pos }
   } catch { /* Outside the document. */ }
 }; const hrefAt = (editor: Session, page: Point) => linkAt(editor, page)?.href
-// While the caret is in a table, a quiet bar rests over its right end: a row, a column, how the column's text
-// lines up, and the table gone. The table has no grips of its own; a right press in a cell opens its menu.
+// True when every cell in a table holds only whitespace and no inline media/formulas/footnotes.
+function isTableEmpty(node: RichNodeJSON | null | undefined): boolean {
+  if (!node) return false
+  const walk = (n: RichNodeJSON): boolean => {
+    if (n.text != null) return !n.text.trim()
+    if (n.type === 'image' || n.type === 'mathInline' || n.type === 'footnoteRef') return false
+    return (n.content ?? []).every(walk)
+  }
+  return walk(node)
+}
+// While the caret is in a table, a quiet bar rests above its right end: a row, a column, how the column's text
+// lines up, and a safe inline two-step delete for non-empty tables. A right press in a cell opens its menu.
 function useTableBar(editor: Session, refocus: () => void, scrollTop: () => number) {
   const box = signal<{ x: number; y: number; width: number; height: number } | undefined>(), align = signal('left')
-  function place() { let next: { x: number; y: number; width: number; height: number } | undefined
+  const armed = signal(false)
+  let tablePos = -1, armedCaret = '', armedAt = 0, confirmFocused = false
+  let armTimer: ReturnType<typeof setTimeout> | undefined
+  let leaveTimer: ReturnType<typeof setTimeout> | undefined
+  let blurTimer: ReturnType<typeof setTimeout> | undefined
+  function disarm() {
+    clearTimeout(armTimer); armTimer = undefined
+    clearTimeout(leaveTimer); leaveTimer = undefined
+    clearTimeout(blurTimer); blurTimer = undefined
+    confirmFocused = false
+    if (untracked(armed)) armed.set(false)
+  }
+  cleanup(disarm)
+  const caretKey = () => {
+    if (!alive(editor)) return ''
+    const { anchor = 0, head = 0 } = editor.selection
+    return `${tablePos}:${anchor}:${head}`
+  }
+  effect(() => {
+    if (!armed()) return
+    return keymap.bind('escape', disarm, { scope: 'app', when: 'always', overFocused: true })
+  })
+  effect(() => {
+    if (w.focus() || w.reading() || w.panel() || w.menuState() || w.settings() || w.renaming()) disarm()
+  })
+  { let wasEditing = untracked(w.editing)
+    effect(() => {
+      const ed = w.editing()
+      if (!ed && wasEditing && untracked(armed) && !confirmFocused && Date.now() - armedAt > 120) {
+        clearTimeout(blurTimer)
+        blurTimer = setTimeout(() => { if (!confirmFocused && !untracked(w.editing)) disarm() }, 120)
+      } else if (ed) { clearTimeout(blurTimer); blurTimer = undefined }
+      wasEditing = ed
+    }) }
+  cleanup(editor.on('transaction', value => {
+    const tr = value as { docChanged?: boolean }
+    if (!untracked(armed)) return
+    if (tr.docChanged || caretKey() !== armedCaret) disarm()
+  }))
+  function activeTable() {
+    if (!alive(editor)) return null
+    try {
+      const found = editor.findParentNode('table') as { pos: number; node?: RichNodeJSON } | null
+      if (!found) return null
+      return { pos: found.pos, node: found.node ?? (editor.nodeAt(found.pos) as RichNodeJSON | null) }
+    } catch { return null }
+  }
+  function place() { let next: { x: number; y: number; width: number; height: number } | undefined, nextPos = -1
     if (alive(editor)) try { const found = editor.findParentNode('table') as { pos: number } | null
       const rect = found ? editor.nodeRect(found.pos) as Box | null : null
-      if (rect) next = { x: rect.x, y: rect.y, width: rect.width, height: rect.height ?? 0 } } catch { /* Gone. */ }
+      if (found && rect) { nextPos = found.pos; next = { x: rect.x, y: rect.y, width: rect.width, height: rect.height ?? 0 } }
+    } catch { /* Gone. */ }
+    if (nextPos !== tablePos) { tablePos = nextPos; disarm() }
     const old = box(); if (!next) { if (old) box.set(undefined); return }; align.set(w.alignment())
     if (!old || old.x !== next.x || old.y !== next.y || old.width !== next.width || old.height !== next.height)
       box.set(next) }
+  function performDelete() {
+    disarm()
+    if (!alive(editor)) return
+    const ok = editor.run(chain([setMeta('closeHistory$', true), deleteTable()]))
+    refocus(); requestAnimationFrame(place)
+    if (ok) {
+      w.notify(t('已删除表格', 'Table deleted'), false, {
+        label: t('撤销', 'Undo'),
+        run: () => {
+          w.toast.set(undefined)
+          if (w.active().editor() === editor && alive(editor)) {
+            editor.run(undoCommand()); refocus(); requestAnimationFrame(place)
+          } else w.perform('undo')
+        },
+      }, 5000)
+    }
+  }
+  function requestDelete() {
+    const found = activeTable(); if (!found) return
+    if (isTableEmpty(found.node)) return performDelete()
+    clearTimeout(leaveTimer); leaveTimer = undefined
+    clearTimeout(blurTimer); blurTimer = undefined
+    clearTimeout(armTimer)
+    armedCaret = caretKey(); armedAt = Date.now(); armed.set(true)
+    refocus()
+    armTimer = setTimeout(disarm, 3000)
+  }
   const Button = (p: { id: string; icon: IconName; label: string; text?: string; on?: boolean }) =>
     <View testID={'table-' + p.id} role="button" accessibilityLabel={p.label} tooltip={tip(p.label)}
       accessibilityState={{ selected: !!p.on }}
-      onPress={() => { run(w, p.id); refocus(); requestAnimationFrame(place) }}
+      onPress={() => { disarm(); run(w, p.id); refocus(); requestAnimationFrame(place) }}
       class={`h-6 cursor-pointer flex-row items-center gap-1 rounded-md px-1.5 hover:bg-accent
         ${p.on ? 'bg-accent' : ''} ${ring}`}>
       <Image src={icons[p.icon]} class="size-3.5 tint-muted-foreground" />
       <If when={p.text}><Text class="text-[11px] text-muted-foreground">{p.text}</Text></If>
     </View>
-  // Clamp vertically inside the visible top of tall tables so the bar stays reachable while editing lower rows.
+  // Keep vertical clearance above the table (36px -> >=6px gap above top border) and clamp sticky inside the
+  // visible top of tall tables so actions stay reachable while editing lower rows.
   const barTop = () => {
-    const b = box()!, natural = b.y - 27, minTop = scrollTop() + 6
+    const b = box()!, natural = b.y - 36, minTop = scrollTop() + 6
     const maxTop = b.height > 36 ? b.y + b.height - 34 : natural
     return Math.min(Math.max(natural, maxTop), Math.max(natural, minTop))
   }
+  const sticky = () => { const b = box(); return !!b && barTop() > b.y - 36 + 0.5 }
   const bar = <If when={box() && !w.focus() && !w.reading()}>{() => <View class="flex-row justify-end"
     style={{ position: 'absolute', left: box()!.x, top: barTop(), width: box()!.width,
       pointerEvents: 'box-none' }}>
     <View testID="table-bar" role="toolbar" accessibilityLabel={t('表格', 'Table')}
       style={{ backdropFilter: 'blur(12px)' }}
-      class="flex-row items-center gap-0.5 rounded-lg border border-border/70 bg-background/85 p-0.5 opacity-80
-        transition duration-150 motion-reduce:transition-none hover:opacity-100">
+      onMouseEnter={() => { clearTimeout(leaveTimer); leaveTimer = undefined }}
+      onMouseLeave={() => { if (untracked(armed)) { clearTimeout(leaveTimer); leaveTimer = setTimeout(disarm, 180) } }}
+      class={`flex-row items-center gap-0.5 rounded-lg border p-0.5 transition duration-150
+        motion-reduce:transition-none hover:opacity-100 ${sticky() ?
+        'border-border bg-background/95 opacity-95 shadow-md' :
+        'border-border/75 bg-background/90 opacity-85 shadow-sm'} ${armed() ? 'opacity-100' : ''}`}>
       <Button id="addRowAfter" icon="plus" text={t('行', 'Row')} label={t('在下方插入行', 'Insert Row Below')} />
       <Button id="addColumnAfter" icon="plus" text={t('列', 'Column')} label={t('在右侧插入列', 'Insert Column Right')} />
       <View class="mx-0.5 h-3.5 w-px bg-border" />
@@ -434,7 +525,25 @@ function useTableBar(editor: Session, refocus: () => void, scrollTop: () => numb
       <Button id="alignCenter" icon="alignCenter" label={t('居中', 'Align Center')} on={align() === 'center'} />
       <Button id="alignRight" icon="alignRight" label={t('右对齐', 'Align Right')} on={align() === 'right'} />
       <View class="mx-0.5 h-3.5 w-px bg-border" />
-      <Button id="deleteTable" icon="trash" label={t('删除表格', 'Delete Table')} />
+      <If when={armed()} else={<View testID="table-deleteTable" role="button"
+        accessibilityLabel={t('删除表格', 'Delete Table')} tooltip={tip(t('删除表格', 'Delete Table'))}
+        onPress={requestDelete}
+        class={`h-6 cursor-pointer flex-row items-center gap-1 rounded-md px-1.5 hover:bg-accent ${ring}`}>
+        <Image src={icons.trash} class="size-3.5 tint-muted-foreground" />
+      </View>}>
+        <View testID="table-delete-confirm" role="button"
+          accessibilityLabel={t('确认删除表格', 'Confirm Delete Table')}
+          onTouchStart={() => { clearTimeout(blurTimer); blurTimer = undefined; confirmFocused = true }}
+          onFocus={() => { clearTimeout(blurTimer); blurTimer = undefined; confirmFocused = true }}
+          onBlur={() => { confirmFocused = false
+            if (untracked(armed)) { clearTimeout(blurTimer); blurTimer = setTimeout(disarm, 120) } }}
+          onPress={performDelete}
+          class={`h-6 cursor-pointer flex-row items-center gap-1 rounded-md border border-destructive/30
+            bg-destructive/12 px-2 hover:bg-destructive/20 ${glide} ${ring}`}>
+          <Image src={icons.trash} class="size-3 tint-destructive" />
+          <Text class="text-[11px] font-medium text-destructive">{t('确认删除', 'Confirm')}</Text>
+        </View>
+      </If>
     </View>
   </View>}</If>; return { bar, place }
 }
@@ -875,8 +984,9 @@ function Vacant() {
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const shutting = lingers(w.menuState, SHUTS), menu = computed(() => [shutting()].filter(Boolean))
   effect(() => { const state = windowState(); if (state) chrome.mode.set(state.mode) })
-  // A frame the app draws has a soft border all round and rounded corners, until the window fills the screen.
-  const frame = () => framed() ? 'rounded-[10px] border border-border/90 overflow-hidden' : ''
+  // A frame the app draws has a soft border all round; rounded corners stay on Linux's transparent frame, while
+  // Windows 10's opaque custom frame keeps crisp square corners so DWM can paint its native drop shadow.
+  const frame = () => framed() ? `${chrome.transparent() ? 'rounded-[10px] ' : ''}border border-border/90 overflow-hidden` : ''
   // The edges to resize by lie over the border, so they stand outside the bordered shell, in a view of its size.
   return <View class="flex-1"><View testID="shell" class={`flex-1 flex-row bg-background ${frame()}`}>
     <If when={there.files()}>

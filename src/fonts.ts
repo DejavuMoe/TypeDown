@@ -9,10 +9,18 @@ export const MONO = '"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consol
 // A book face for those who want one, with CJK serifs that render well on screen, never a Song bitmap face.
 export const SERIF = 'Georgia, "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "PingFang SC", ' +
   '"Microsoft YaHei UI", serif'
-export type FontKind = 'body' | 'mono'
-// The choices Preferences offer for each face. The empty value is the default: the body list, the code list.
+export type FontKind = 'ui' | 'body' | 'mono'
+// The choices Preferences offer for each face. The empty value is the default: the sans list, the code list.
 // Anything else typed is kept as typed, once cleaned.
 export const fontPresets: Record<FontKind, { id: string; zh: string; en: string; noteZh: string; noteEn: string; value: string }[]> = {
+  ui: [
+    { id: 'default', zh: '无衬线', en: 'Sans', noteZh: '本机无衬线：Inter · 苹方 · 微软雅黑',
+      noteEn: 'Local sans stack: Inter · PingFang SC · Segoe UI', value: '' },
+    { id: 'serif', zh: '衬线', en: 'Serif', noteZh: '本机衬线：Georgia · 思源宋体',
+      noteEn: 'Local serif stack: Georgia · Noto Serif CJK', value: SERIF },
+    { id: 'system', zh: '系统', en: 'System', noteZh: '系统默认界面字体（system-ui）',
+      noteEn: 'Operating system default UI font (system-ui)', value: 'system-ui, sans-serif' },
+  ],
   body: [
     { id: 'default', zh: '无衬线', en: 'Sans', noteZh: '本机无衬线：Inter · 苹方 · 微软雅黑',
       noteEn: 'Local sans stack: Inter · PingFang SC · Segoe UI', value: '' },
@@ -42,8 +50,9 @@ export function cleanFont(value: unknown) {
 // The list for a face, given what Preferences hold: the cleaned choice, or the default. A custom list without a
 // generic family appends the default fallback stack so missing fonts on another computer never leave text unreadable.
 const genericFamily = /(?:^|,)\s*(?:sans-serif|serif|monospace|system-ui|ui-monospace|cursive|fantasy)\s*$/i
-export function fontFor(kind: FontKind, chosen: { bodyFont?: string; monoFont?: string }) {
-  const base = kind === 'body' ? BODY : MONO, raw = cleanFont(kind === 'body' ? chosen.bodyFont : chosen.monoFont)
+export function fontFor(kind: FontKind, chosen: { uiFont?: string; bodyFont?: string; monoFont?: string }) {
+  const base = kind === 'mono' ? MONO : BODY
+  const raw = cleanFont(kind === 'ui' ? chosen.uiFont : kind === 'body' ? chosen.bodyFont : chosen.monoFont)
   if (!raw) return base
   return genericFamily.test(raw) ? raw : `${raw}, ${base}`
 }

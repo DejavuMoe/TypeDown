@@ -4,10 +4,11 @@ import process from 'process'
 import { keymap } from 'nsh'
 import { command, setNodeAttribute, setNodeSelection, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
-import { NSH_VERSION, PREFERENCES_IMPORT_LIMIT, PREFERENCES_SCHEMA, canonical, commands, configure,
-  exportPreferencesJson, fileMenu, follows, friendlyError, insertBlock, keysOf, loadPreferences, mac, menu,
-  menuGroups, menus, openMenu, ownerOf, palette, paperMenu, parsePreferencesJson, prefs, recording, reserved,
-  resetShortcut, rowOf, run, setShortcut, slashMatches, t, tableMenu, windows, type Item } from '../src/commands'
+import { NSH_VERSION, PREFERENCES_IMPORT_LIMIT, PREFERENCES_SCHEMA, bodyFont, canonical, commands, configure,
+  exportPreferencesJson, externalCommandId, fileMenu, follows, friendlyError, insertBlock, keysOf, loadPreferences,
+  mac, menu, menuGroups, menus, openMenu, ownerOf, palette, paperMenu, parsePreferencesJson, prefs, recording,
+  reserved, resetShortcut, rowOf, run, setShortcut, slashMatches, t, tableMenu, uiFont, windows, type Item } from '../src/commands'
+import { BODY, SERIF, fontFor, fontPresets, presetOf } from '../src/fonts'
 import { removeRecovery } from '../src/disk'
 import { trayOptions } from '../src/tray'
 import { icons } from '../src/icons'
@@ -63,7 +64,7 @@ test('commands have unique ids, unique bindable shortcuts on every platform and 
     expect(key('findNext')).toEqual([apple ? 'mod+g' : 'f3'])
     expect(key('replace')).toEqual([apple ? 'mod+alt+f' : 'mod+h'])
     // The low-frequency actions are left to the menu and the Command Palette: no default keys.
-    for (const id of ['reopen', 'exportPdf', 'exportPng', 'exportHtml', 'exportText', 'versions', 'compare', 'reload',
+    for (const id of ['reopen', 'exportPdf', 'exportPng', 'exportHtml', 'exportText', 'exportOther', 'versions', 'compare', 'reload',
       'closeFolder', 'zoomReset', 'copyMarkdown', 'duplicateParagraph', 'footnote', 'spacing', 'math'])
       expect([id, key(id)]).toEqual([id, []])
     for (const id of ['save', 'saveAs', 'find', 'bold', 'italic', 'underline', 'link', 'source', 'focus', 'typewriter',
@@ -333,15 +334,17 @@ test('settings are validated the same way from storage and from the panel', () =
   loadPreferences('{"fontSize":99,"width":100,"sideWidth":"wide","appearance":"neon","language":"en","autoSave":true,' +
     '"lineHeight":3,"restore":false,"exportAsk":false,"embedImages":"always","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
     '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"},"headingFont":"SimSun","monoFont":"Fira;}Code",' +
-    '"bodyFont":7,"showAllFiles":"yes","imageStore":"cloud","returnKey":"tab","whenClosed":"nap","updateEvery":"hour","updateSource":"cdn"}')
+    '"uiFont":"SimSun","bodyFont":7,"exportFontMode":"other","exportEditorialGround":"grey","exportSocialPalette":"neon",' +
+    '"exportSocialLayout":"grid","lastExporter":"bad/id","showAllFiles":"yes","imageStore":"cloud","returnKey":"tab","whenClosed":"nap","updateEvery":"hour","updateSource":"cdn"}')
   expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, followWindow: false, width: 520, sideWidth: 244,
     railWidth: 232, showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true, reading: false,
     showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
     exportDpi: 216, exportPageSize: 'a4', exportLongScale: 2, exportHeaderFooter: true,
-    bodyFont: '', monoFont: 'Fira Code', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
+    exportFontMode: 'template', exportEditorialGround: 'parchment', exportSocialPalette: 'parchment', exportSocialLayout: 'long',
+    uiFont: '', bodyFont: '', monoFont: 'Fira Code', ownUi: '', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
     returnKey: 'paragraph', whenClosed: 'quit', checkUpdates: false,
-    updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false, exporters: [] })
+    updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false, exporters: [], lastExporter: '' })
   // Where a note's pictures go is one of the four places, and anything else is `assets`.
   loadPreferences('{"imageStore":"sibling"}')
   expect(prefs().imageStore).toBe('sibling')
@@ -349,9 +352,12 @@ test('settings are validated the same way from storage and from the panel', () =
   expect(prefs().imageStore).toBe('original')
   // Switches that left Preferences are gone from the settings, so an old file cannot bring them back.
   for (const gone of ['restore', 'exportAsk', 'embedImages', 'imageTheme', 'headingFont']) expect(gone in prefs()).toBe(false)
-  // The new papers and templates are checked the same way: a name that is none of them falls back.
-  loadPreferences('{"appearance":"kami","systemLight":"kami","exportTemplate":"social"}')
-  expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate]).toEqual(['kami', 'kami', 'social'])
+  // The new papers, five templates and export prefs are checked the same way: invalid values fall back.
+  loadPreferences('{"appearance":"kami","systemLight":"kami","exportTemplate":"report","exportFontMode":"editor",' +
+    '"exportEditorialGround":"white","exportSocialPalette":"ink","exportSocialLayout":"cards","lastExporter":"pandoc-docx"}')
+  expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate, prefs().exportFontMode,
+    prefs().exportEditorialGround, prefs().exportSocialPalette, prefs().exportSocialLayout, prefs().lastExporter])
+    .toEqual(['kami', 'kami', 'report', 'editor', 'white', 'ink', 'cards', 'pandoc-docx'])
   loadPreferences('{"appearance":"washi","systemLight":"dark","exportTemplate":"poster"}')
   expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate]).toEqual(['system', 'light',
     'editorial'])
@@ -841,10 +847,11 @@ test('application menu shortcuts and actions pause while a modal overlay, record
 test('#64 preferences export and import JSON preserves portable settings, excludes machine-local keys, and validates input', () => {
   configure({
     appearance: 'kami', fontSize: 19, followWindow: false, width: 720, language: 'en',
-    exportTemplate: 'tech', exportDpi: 300, exportPageSize: 'letter', exportLongScale: 3, exportHeaderFooter: false,
-    bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono', keymap: { bold: 'mod+shift+j' },
+    exportTemplate: 'report', exportDpi: 300, exportPageSize: 'letter', exportLongScale: 3, exportHeaderFooter: false,
+    exportFontMode: 'editor', exportEditorialGround: 'white', exportSocialPalette: 'teal', exportSocialLayout: 'cards',
+    uiFont: 'Inter, sans-serif', bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono', keymap: { bold: 'mod+shift+j' },
     checkUpdates: true, updateEvery: 'day', updateSource: 'github',
-    updateChecked: 1700000000000, skippedUpdate: '0.9.9', log: true,
+    updateChecked: 1700000000000, skippedUpdate: '0.9.9', log: true, lastExporter: 'pandoc-docx',
     exporters: [{ id: 'pandoc-docx', name: 'Pandoc · DOCX', tool: 'pandoc', extension: 'docx', args: '{input} -o {output}' }],
   }, false)
   const raw = exportPreferencesJson()
@@ -854,8 +861,10 @@ test('#64 preferences export and import JSON preserves portable settings, exclud
   for (const local of ['updateChecked', 'skippedUpdate', 'log']) expect(local in parsed.preferences).toBe(false)
   expect(parsed.preferences).toMatchObject({
     appearance: 'kami', fontSize: 19, followWindow: false, width: 720, language: 'en',
-    exportTemplate: 'tech', exportDpi: 300, exportPageSize: 'letter', exportLongScale: 3, exportHeaderFooter: false,
-    bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono',
+    exportTemplate: 'report', exportDpi: 300, exportPageSize: 'letter', exportLongScale: 3, exportHeaderFooter: false,
+    exportFontMode: 'editor', exportEditorialGround: 'white', exportSocialPalette: 'teal', exportSocialLayout: 'cards',
+    uiFont: 'Inter, sans-serif', ownUi: 'Inter, sans-serif', bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono',
+    lastExporter: 'pandoc-docx',
   })
   // Reset and round-trip via parsePreferencesJson: portable keys restore, machine-local keys are ignored.
   const injected = JSON.stringify({
@@ -864,23 +873,68 @@ test('#64 preferences export and import JSON preserves portable settings, exclud
   })
   const restored = parsePreferencesJson(injected)
   expect(restored).toMatchObject({
-    appearance: 'kami', fontSize: 19, exportDpi: 300, exportPageSize: 'letter', exportLongScale: 3, exportHeaderFooter: false,
-    bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono',
+    appearance: 'kami', fontSize: 19, exportTemplate: 'report', exportDpi: 300, exportPageSize: 'letter',
+    exportLongScale: 3, exportHeaderFooter: false, exportFontMode: 'editor', exportEditorialGround: 'white',
+    exportSocialPalette: 'teal', exportSocialLayout: 'cards', uiFont: 'Inter, sans-serif', ownUi: 'Inter, sans-serif',
+    bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono', lastExporter: 'pandoc-docx',
   })
   for (const local of ['updateChecked', 'skippedUpdate', 'log', 'unknownField']) expect(local in restored).toBe(false)
-  // Missing portable keys reset cleanly to defaults and invalid values clamp safely.
+  // Missing v0.2.5 portable keys (v0.2.4 backup) restore cleanly with defaults, and invalid values clamp safely.
   const partial = parsePreferencesJson(JSON.stringify({
     app: 'TypeDown', schema: PREFERENCES_SCHEMA,
-    preferences: { fontSize: 99, exportDpi: 999, exportPageSize: 'b5', exportLongScale: 9, exportHeaderFooter: 'yes' },
+    preferences: { fontSize: 99, bodyFont: 'Lora, serif', exportDpi: 999, exportPageSize: 'b5', exportLongScale: 9, exportHeaderFooter: 'yes' },
   }))
-  expect(partial).toMatchObject({ fontSize: 28, appearance: 'system', exportDpi: 216, exportPageSize: 'a4',
-    exportLongScale: 2, exportHeaderFooter: true })
+  expect(partial).toMatchObject({ fontSize: 28, appearance: 'system', uiFont: '', ownUi: '', bodyFont: 'Lora, serif',
+    exportDpi: 216, exportPageSize: 'a4', exportLongScale: 2, exportHeaderFooter: true,
+    exportFontMode: 'template', exportEditorialGround: 'parchment', exportSocialPalette: 'parchment',
+    exportSocialLayout: 'long', lastExporter: '' })
   // Invalid payloads are rejected with readable errors.
   for (const bad of ['{', '[]', 'null', '{}', '{"app":"Other","schema":1,"preferences":{}}',
     '{"app":"TypeDown","schema":99,"preferences":{}}', '{"app":"TypeDown","schema":1,"preferences":[]}',
     'x'.repeat(PREFERENCES_IMPORT_LIMIT + 1)]) {
     expect(() => parsePreferencesJson(bad)).toThrow()
   }
+})
+
+test('#111 interface font is configured independently from body font with Sans, Serif, System and Custom presets', () => {
+  expect(fontPresets.ui.map(p => p.id)).toEqual(['default', 'serif', 'system'])
+  expect([fontFor('ui', {}), fontFor('ui', { uiFont: SERIF }), fontFor('ui', { uiFont: 'system-ui, sans-serif' }),
+    fontFor('ui', { uiFont: 'Fira Sans' })]).toEqual([BODY, SERIF, 'system-ui, sans-serif', `Fira Sans, ${BODY}`])
+  expect([presetOf('ui', ''), presetOf('ui', SERIF), presetOf('ui', 'system-ui, sans-serif'), presetOf('ui', 'Fira Sans')])
+    .toEqual(['default', 'serif', 'system', 'custom'])
+  // Setting bodyFont to Serif leaves uiFont on default Sans; setting uiFont leaves bodyFont untouched.
+  configure({ bodyFont: SERIF, uiFont: '' }, false)
+  expect([uiFont(), bodyFont()]).toEqual([BODY, SERIF])
+  configure({ uiFont: 'Lora, serif' }, false)
+  expect([uiFont(), bodyFont(), prefs().ownUi]).toEqual(['Lora, serif', SERIF, 'Lora, serif'])
+  // Switching UI font to a preset remembers the previous custom list in ownUi.
+  configure({ uiFont: 'system-ui, sans-serif' }, false)
+  expect([uiFont(), prefs().ownUi, bodyFont()]).toEqual(['system-ui, sans-serif', 'Lora, serif', SERIF])
+})
+
+test('#109 File menu consolidates external exporters under Export Other while Command Palette keeps them searchable', () => {
+  const { w } = editing('文档', 1)
+  configure({
+    language: 'en',
+    exporters: [
+      { id: 'pandoc-docx', name: 'Word (DOCX)', tool: 'pandoc', extension: 'docx', args: '{input} -o {output}' },
+      { id: 'weavon-pdf', name: 'Weavon PDF', tool: 'weavon', extension: 'pdf', args: '-f markdown+mark {input} -t pdf -o {output}' },
+    ],
+  }, false)
+  const fileIds = (paperMenu(w, 'file').filter(Boolean) as NonNullable<Item>[]).map(item => item.id)
+  const textAt = fileIds.indexOf('exportText')
+  expect(fileIds[textAt + 1]).toBe('exportOther')
+  expect(fileIds.some(id => id.startsWith('ext-'))).toBe(false)
+  const sysLabels = (menu(w, 'file') as { label?: string }[]).map(item => item.label)
+  expect(sysLabels[sysLabels.indexOf('Export Plain Text…') + 1]).toBe('Export Other…')
+  expect(sysLabels.includes('Export Word (DOCX)…')).toBe(false)
+  // Command Palette exposes both Export Other… and each configured external exporter directly.
+  const palIds = palette(w).map(item => item.id)
+  expect(palIds).toContain('exportOther')
+  expect(palIds).toContain(externalCommandId('pandoc-docx'))
+  expect(palIds).toContain(externalCommandId('weavon-pdf'))
+  run(w, 'exportOther')
+  expect(w.panel()).toBe('exportOther')
 })
 
 test('#104 underline and strikethrough are mutually exclusive, and inline formats are disabled inside code blocks', () => {

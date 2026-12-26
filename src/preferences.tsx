@@ -9,7 +9,8 @@ import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probe
   type ExporterError, type ExternalExporter, type ExternalPreset, type ExternalTool, type ToolProbe } from './external'
 import { chrome } from './chrome'
 import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle } from './panels'
-import { Paper } from './templates'; import { templateIds, templates, type TemplateId } from './themes'
+import { Paper } from './templates'; import { socialPaletteIds, socialPalettes, templateIds, templates,
+  type EditorialGround, type ExportFontMode, type SocialLayout, type TemplateId } from './themes'
 import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
 import { stays } from './tray'; import { updates, type NotePart } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
@@ -157,9 +158,10 @@ function General() { const versions = signal<number>(), path = w.active().path()
         change={() => configure({ log: !prefs().log })} />
     </Line>
   </Group>]
-} // A face of the document: a preset, or a family list typed in, which goes in once Return is pressed or the field
-// is left. A line in that face shows what it looks like.
-const fontKeys = { body: 'bodyFont', mono: 'monoFont' } as const, ownKey = { body: 'ownBody', mono: 'ownMono' } as const
+} // A face of the interface or document: a preset, or a family list typed in, which goes in once Return is pressed or
+// the field is left. A line in that face shows what it looks like.
+const fontKeys = { ui: 'uiFont', body: 'bodyFont', mono: 'monoFont' } as const
+const ownKey = { ui: 'ownUi', body: 'ownBody', mono: 'ownMono' } as const
 function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
   const key = fontKeys[p.kind], custom = signal(presetOf(p.kind, prefs()[key]) === 'custom')
   const chosen = () => custom() ? 'custom' : presetOf(p.kind, prefs()[key]), draft = signal(prefs()[key])
@@ -190,12 +192,15 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
     </If>
     <View class={`mb-3.5 rounded-lg border border-border/50 px-3.5 py-2.5 ${p.kind === 'mono' ? 'bg-muted/55' : 'bg-muted/35'}`}>
       <Text testID={'font-' + p.kind + '-sample'} class={`${p.kind === 'mono' ? 'text-[13.5px] leading-[21px]' :
-        'text-[15px] leading-[24px]'} text-foreground line-clamp-2`}
+        p.kind === 'ui' ? 'text-[13.5px] leading-[21px]' : 'text-[15px] leading-[24px]'} text-foreground line-clamp-2`}
         style={{ fontFamily: fontFor(p.kind, prefs()) }}>
         {p.kind === 'mono'
           ? 'const check = (n: number) => n !== 0 ? "1lI" : "0O" // {} []'
-          : t('文字落在纸面上，清晰从容。Markdown 中英混排 0123456789',
-              'Words rest cleanly on paper. Markdown & typography 0123456789')}</Text>
+          : p.kind === 'ui'
+            ? t('文件侧栏 · 大纲 · 偏好设置 · TypeDown 0123456789',
+                'Sidebar · Outline · Preferences · TypeDown 0123456789')
+            : t('文字落在纸面上，清晰从容。Markdown 中英混排 0123456789',
+                'Words rest cleanly on paper. Markdown & typography 0123456789')}</Text>
     </View>
   </View>
 } function Appearance() {
@@ -247,7 +252,8 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
         heights.find(([key]) => key === id)![1] })} options={heights.map(([id, , name]) => [id, name])} /></View>
     </Line>
   </Group>, <Group id="fonts" title={t('字体', 'Fonts')}>
-    <FontLine first kind="body" label={t('正文', 'Body')} />
+    <FontLine first kind="ui" label={t('界面', 'Interface')} />
+    <FontLine kind="body" label={t('正文', 'Body')} />
     <FontLine kind="mono" label={t('代码', 'Code')} />
   </Group>]
 } // Every command's keys, which a press on them records anew. A key another command has is taken from it only
@@ -399,7 +405,7 @@ function Update() { const u = updates, info = appInfo(), current = info.version 
           {current ? `TypeDown v${current}` : 'TypeDown'}</Text>
         <If when={u.phase() === 'current'} else={<Text class={hint}>
           {u.phase() === 'checking' ? t('正在检查新版本…', 'Checking for a newer version…') :
-            t('手动检查或开启下方的自动检查', 'Check manually or enable automatic checks below')}</Text>}>
+            t('手动检查或开启上方的自动检查', 'Check manually or enable automatic checks above')}</Text>}>
           <Text testID="update-current" class={hint}>{t('已是最新版本', 'TypeDown is up to date')}</Text>
         </If>
       </View>
@@ -413,7 +419,7 @@ function Update() { const u = updates, info = appInfo(), current = info.version 
             {current ? `v${current} → v${version()}` : `v${version()}`}</Text>
         </View>
         <If when={u.noteItems().length}>
-          <Scroll testID="update-notes" class="max-h-[260px]" contentClass="gap-2.5 pr-1">
+          <Scroll testID="update-notes" class="max-h-[264px]" contentClass="gap-2.5 pb-1 pr-1">
             <Each of={u.noteItems()}>{item => item().heading ?
               <Text class="text-xs font-semibold text-foreground">{noteSpans(item().parts)}</Text> :
               item().bullet ? <View class="flex-row items-start gap-2">
@@ -467,7 +473,7 @@ function Update() { const u = updates, info = appInfo(), current = info.version 
   </View>
 }
 function UpdatesPage() {
-  return [<Update />, <Group id="updates" title={t('自动更新', 'Automatic Updates')}>
+  return [<Group id="updates" title={t('自动更新', 'Automatic Updates')}>
     <Line first label={t('自动检查更新', 'Check for Updates Automatically')}>
       <Toggle id="check-updates" label={t('自动检查更新', 'Check for Updates Automatically')} on={prefs().checkUpdates}
         change={() => configure({ checkUpdates: !prefs().checkUpdates })} />
@@ -484,7 +490,7 @@ function UpdatesPage() {
         change={updateSource => configure({ updateSource })}
         options={[['mirror', t('官网镜像', 'Website')], ['github', 'GitHub']]} /></View>
     </Line>
-  </Group>]
+  </Group>, <Update />]
 }
 function About() { const info = appInfo(), version = info.version ?? '—'
   const linkClass = `group cursor-pointer rounded px-1 py-0.5 ${glide} hover:bg-accent/60 ${ring}`
@@ -512,8 +518,8 @@ function About() { const info = appInfo(), version = info.version ?? '—'
       <Text testID="about-runtime" class="text-[13px] tabular-nums text-muted-foreground">{`NSH ${NSH_VERSION}`}</Text>
     </View>
     <Text testID="about-credit" class="text-center text-xs leading-5 text-muted-foreground/85">{t(
-      '图标 Lucide · 图表 pele · 本地优先，没有账号、遥测或云同步',
-      'Icons Lucide · Diagrams pele · Local-first, no account, telemetry or cloud sync')}</Text>
+      '图标 Lucide · 图表 pele · 排版 Kami · 本地优先，没有账号、遥测或云同步',
+      'Icons Lucide · Diagrams pele · Typography Kami · Local-first, no account, telemetry or cloud sync')}</Text>
   </View>]
 } const exporterError = (code: ExporterError) => code === 'name' ?
   t('请输入 1–60 个字符的名称', 'Enter a name up to 60 characters') : code === 'extension' ?
@@ -525,7 +531,7 @@ function About() { const info = appInfo(), version = info.version ?? '—'
 function ExportPage() {
   const probes = signal<Partial<Record<ExternalTool, ToolProbe>>>({}), checking = signal(false)
   const editing = signal<string | null>(null), name = signal(''), tool = signal<ExternalTool>('pandoc')
-  const ext = signal('docx'), args = signal('{input} -o {output}'), problem = signal('')
+  const ext = signal(EXTERNAL_TOOLS.pandoc.defaultExtension), args = signal(EXTERNAL_TOOLS.pandoc.defaultArgs), problem = signal('')
   let alive = true; cleanup(() => { alive = false })
   async function detect(fresh = false) {
     checking.set(true)
@@ -580,15 +586,72 @@ function ExportPage() {
   }
   function removeItem(id: string) {
     if (editing() === id) editing.set(null)
-    configure({ exporters: prefs().exporters.filter(item => item.id !== id) })
+    const next = prefs().exporters.filter(item => item.id !== id)
+    configure(prefs().lastExporter === id ? { exporters: next, lastExporter: '' } : { exporters: next })
   }
   const box = 'h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[13px] text-foreground'
   return [<Group id="export-builtin" title={t('内置导出', 'Built-in Export')}>
-    <Line first label={t('默认版式', 'Default Template')}>
-      <View class="w-[312px]"><Segments id="export-default-template" value={prefs().exportTemplate}
-        change={exportTemplate => configure({ exportTemplate: exportTemplate as TemplateId })}
-        options={templateIds.map(id => [id, t(templates[id].zh, templates[id].en)] as [TemplateId, string])} /></View>
+    <View class="gap-2.5 py-3">
+      <View class="gap-1">
+        <Text class="text-[13px] text-foreground">{t('默认版式', 'Default Template')}</Text>
+        <Text class={hint}>{t(templates[prefs().exportTemplate].aboutZh, templates[prefs().exportTemplate].aboutEn)}</Text>
+      </View>
+      <View testID="export-default-template" role="radiogroup" accessibilityLabel={t('默认版式', 'Default Template')}
+        class="flex-row flex-wrap gap-1.5">
+        {templateIds.map(id => { const on = () => prefs().exportTemplate === id
+          return <View testID={'export-default-template-' + id} role="radio"
+            accessibilityLabel={t(templates[id].zh, templates[id].en)} accessibilityState={{ checked: on() }}
+            onPress={() => configure({ exportTemplate: id as TemplateId })}
+            class={`h-[28px] cursor-pointer flex-row items-center justify-center rounded-[7px] border px-3 ${glide} ${ring}
+              ${on() ? 'border-foreground bg-foreground' : 'border-border bg-background hover:bg-accent/50'}`}>
+            <Text class={`text-xs ${on() ? 'font-medium text-background' : 'text-muted-foreground'}`}>
+              {t(templates[id].zh, templates[id].en)}</Text>
+          </View> })}
+      </View>
+    </View>
+    <Line label={t('导出字体', 'Export Fonts')} note={prefs().exportFontMode === 'template' ?
+      t('使用各版式推荐的衬线/无衬线字体搭配，代码沿用编辑器等宽字体。',
+        'Uses each template’s curated serif/sans pairing; code follows Appearance → Code.') :
+      t('正文、标题、代码与图表字体全部跟随「外观 → 字体」设置。',
+        'Body, headings, code and diagrams all follow Appearance → Fonts.')}>
+      <View class="w-[264px]"><Segments id="export-font-mode" value={prefs().exportFontMode}
+        change={v => configure({ exportFontMode: v as ExportFontMode })}
+        options={[['template', t('模板推荐', 'Template')], ['editor', t('跟随编辑器字体', 'Editor Fonts')]]} /></View>
     </Line>
+    <Line label={t('纸墨长文底色', 'Editorial Ground')} note={t(
+      '默认使用温润和纸底色；打印为主时可切换为纯白底色。',
+      'Warm Kami parchment by default; switch to pure white for printing.')}>
+      <View class={column}><Segments id="export-editorial-ground" value={prefs().exportEditorialGround}
+        change={v => configure({ exportEditorialGround: v as EditorialGround })}
+        options={[['parchment', t('温润纸面', 'Parchment')], ['white', t('纯白打印', 'Pure White')]]} /></View>
+    </Line>
+    <Line label={t('社媒卡片版式', 'Social Card Layout')} note={t(
+      '长图适合单图分享；3:4 卡片适合多图轮播。',
+      'Long image for single-sheet sharing; 3:4 cards for multi-slide posts.')}>
+      <View class={column}><Segments id="export-social-layout" value={prefs().exportSocialLayout}
+        change={v => configure({ exportSocialLayout: v as SocialLayout })}
+        options={[['long', t('长图', 'Long Image')], ['cards', t('3:4 卡片', '3:4 Cards')]]} /></View>
+    </Line>
+    <View class="gap-2.5 border-t border-border py-3">
+      <View class="gap-1">
+        <Text class="text-[13px] text-foreground">{t('社媒卡片默认配色', 'Social Card Palette')}</Text>
+        <Text class={hint}>{t('八种高对比纸面色板，导出社媒卡片时可随时临时切换。',
+          'Eight high-contrast paper palettes; also switchable directly in the Export sheet.')}</Text>
+      </View>
+      <View testID="export-social-palette" role="radiogroup" accessibilityLabel={t('社媒卡片默认配色', 'Social Card Palette')}
+        class="flex-row flex-wrap gap-1.5">
+        {socialPaletteIds.map(id => { const pal = socialPalettes[id], on = () => prefs().exportSocialPalette === id
+          return <View testID={'export-social-palette-' + id} role="radio"
+            accessibilityLabel={t(pal.zh, pal.en)} accessibilityState={{ checked: on() }}
+            onPress={() => configure({ exportSocialPalette: id })}
+            class={`h-[28px] cursor-pointer flex-row items-center gap-1.5 rounded-[7px] border px-2.5 ${glide} ${ring}
+              ${on() ? 'border-foreground bg-accent' : 'border-border bg-background hover:bg-accent/50'}`}>
+            <View class="size-3 rounded-full border border-border/80" style={{ backgroundColor: pal.paper }} />
+            <Text class={`text-xs ${on() ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>
+              {t(pal.zh, pal.en)}</Text>
+          </View> })}
+      </View>
+    </View>
     <Line label={t('PDF 清晰度', 'PDF Resolution')} note={t(
       '216 DPI 兼顾高分屏清晰度与体积；300 DPI 适合放大阅读、图表细节与打印。',
       '216 DPI balances crisp HiDPI viewing and size; 300 DPI gives sharp zoom, diagrams and print.')}>
@@ -612,8 +675,6 @@ function ExportPage() {
       <Toggle id="export-header-footer" label={t('页眉与页码', 'Header & Page Numbers')}
         on={prefs().exportHeaderFooter} change={() => configure({ exportHeaderFooter: !prefs().exportHeaderFooter })} />
     </Line>
-    <Text class={hint + ' pt-1'}>{t('导出正文、代码与图表标签的字体默认跟随「外观」中的字体设置。',
-      'Body, code and diagram fonts in exports automatically follow Appearance → Fonts.')}</Text>
   </Group>, <View testID="export-tools" class="gap-2.5">
     <View class="flex-row items-center justify-between">
       <Text class="text-xs font-semibold text-muted-foreground">{t('外部工具', 'External Tools')}</Text>
@@ -635,12 +696,13 @@ function ExportPage() {
             {noteOf(id)}</Text>
         </View> })}
     </View>
-    <Text class={hint}>{t('仅调用本机已安装的 Pandoc 与 Weavon，传入当前文稿的临时 Markdown 快照，不修改原文。',
-      'Runs locally installed Pandoc or Weavon on a temp Markdown snapshot without modifying your document.')}</Text>
+    <Text class={hint}>{t(
+      '仅调用本机已安装的 Pandoc 与 Weavon，传入当前文稿的临时 Markdown 快照，不修改原文。未找到工具时，请确认已安装并在系统 PATH 中（Windows 可用 Scoop / winget，macOS 可用 Homebrew）。',
+      'Runs locally installed Pandoc or Weavon on a temp Markdown snapshot without modifying your document. If a tool is missing, install it into your system PATH (Scoop / winget on Windows, Homebrew on macOS).')}</Text>
   </View>, <Group id="export-presets" title={t('自定义导出', 'External Exports')}>
     <If when={prefs().exporters.length > 0} else={<Text testID="exporters-empty" class={hint + ' py-3'}>
-      {t('尚未添加外部导出。添加后会出现在「≡ → 文件」菜单和命令面板中。',
-        'No external exports yet. Added entries appear in the ≡ File menu and Command Palette.')}</Text>}>
+      {t('尚未添加外部导出。添加后可通过「≡ → 文件 → 导出其他格式…」或命令面板使用。',
+        'No external exports yet. Added entries are available via ≡ File → Export Other… or the Command Palette.')}</Text>}>
       <View class="overflow-hidden rounded-lg border border-border/75 bg-background">
         <Each of={prefs().exporters}>{(item, i) => <View testID={'exporter-row-' + item().id}
           class={`min-h-[54px] flex-row items-center gap-3 px-3 py-2.5 ${glide} hover:bg-accent/40
@@ -711,6 +773,11 @@ function ExportPage() {
       <Action compact id="exporter-add" disabled={prefs().exporters.length >= 24}
         label={t('+ 自定义…', '+ Custom…')} onPress={openNew} />
     </View>
+    <If when={prefs().exporters.length > 0}>
+      <Text class={hint + ' pt-2'}>{t(
+        '已添加的外部导出可通过「≡ → 文件 → 导出其他格式…」或命令面板快速调用。',
+        'Run configured exporters from ≡ File → Export Other… or directly from the Command Palette.')}</Text>
+    </If>
   </Group>]
 }
 const pages: Record<Section, () => JSX.Element> = { general: General, appearance: Appearance, export: ExportPage,

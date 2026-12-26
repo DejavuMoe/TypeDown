@@ -1,5 +1,5 @@
 import { expect, test } from 'nsh/test'
-import { framedIn, peBuild, resolveChrome, usesCustomFrame, windowsBuild } from '../src/chrome'
+import { framedIn, peBuild, resolveChrome, usesCustomFrame, usesTransparentFrame, windowsBuild } from '../src/chrome'
 
 // A file the size of a DLL with the version resource at its end: padding, noise that looks a little like the
 // signature, then VS_FIXEDFILEINFO naming `10.0.<build>.<revision>`.
@@ -36,6 +36,17 @@ test('a window fills its screen without the app’s border and edges', () => {
   expect(framedIn(true, 'normal')).toBe(true)
   for (const mode of ['maximized', 'fullScreen'] as const) expect([mode, framedIn(true, mode)]).toEqual([mode, false])
   expect([framedIn(false, 'normal'), framedIn(false, 'maximized')]).toEqual([false, false])
+})
+
+test('#112 only a Linux custom frame is transparent; Windows 10 keeps an opaque frameless window for native DWM shadow', () => {
+  expect(usesTransparentFrame('linux', true)).toBe(true)
+  expect(usesTransparentFrame('linux', false)).toBe(false)
+  expect(usesTransparentFrame('windows', true)).toBe(false)
+  expect(usesTransparentFrame('windows', false)).toBe(false)
+  expect(usesTransparentFrame('macos', true)).toBe(false)
+  expect(usesTransparentFrame('macos', false)).toBe(false)
+  for (const other of ['ios', 'android', 'web'])
+    expect([usesTransparentFrame(other, true), usesTransparentFrame(other, false)]).toEqual([false, false])
 })
 
 test('the build of a system file is read from its version resource, searching back from the end', () => {

@@ -7,6 +7,7 @@ import { createCarry, homeOf } from './carry'; import { chrome, framed } from '.
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
 import { isMarkdownFile, isOpenable, isTextFile, listFolders, nameOf, parentPath, searchFolder, type Hits,
   type Place } from './disk'
+import { ExportOtherSheet } from './external-sheet'
 import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, quick, steady } from './motion'
 import { measure } from './pages'; import { createSlides, type Slide } from './slide'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
@@ -821,7 +822,9 @@ function Growing(p: { children: JSX.Element }) { const tall = signal(0); let box
       {p.children}</View>
   </View>
 }
-export function Panels() { const kind = w.panel(), wide = kind === 'compare', plain = wide || kind === 'move'
+export function Panels() { const kind = w.panel()
+  if (kind === 'exportOther') return <ExportOtherSheet />
+  const wide = kind === 'compare', plain = wide || kind === 'move'
   return <Dialog testID="panel" animation="fade" backdropClass="bg-black/20"
     onOpenChange={e => { if (!e.open) w.showPanel(null) }}
     class={plain ? `${card} m-auto max-h-[88%] max-w-[94%] p-2 ${wide ? 'h-[88%] w-[880px]' : 'w-[380px]'}` :

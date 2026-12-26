@@ -5,7 +5,8 @@ import { bodyFont, configure, headingFont, look, loadPreferences, prefs } from '
 import { diagramPalettes, formula, loadPele, renderMermaidSvg } from '../src/diagram'
 import { codeColors, codeInk, createHighlighter, kamiColors, monoColors } from '../src/highlight'
 import { renderMathSvg } from '../src/math'
-import { looking, looks, palettes, paperOf, schemeOf, swatches, themeOf, type Appearance } from '../src/themes'
+import { isSocialPalette, isTemplate, looking, looks, palettes, paperOf, schemeOf, socialPaletteIds,
+  socialPalettes, swatches, templateIds, templates, themeOf, type Appearance } from '../src/themes'
 import { BODY, MONO, SERIF, canvasFontList, cleanFont, fontFor, presetOf } from '../src/fonts'
 
 const channel = (hex: string, at: number) => { const v = parseInt(hex.slice(at, at + 2), 16) / 255
@@ -166,4 +167,30 @@ test('diagrams, formulas and code take the Kami paper’s inks, and no look leav
   kami = true; const inked = decorate(run).map(d => d.attrs?.class)
   expect(plain[0]).toBe(`text-[${codeColors.keyword[0]}] dark:text-[${codeColors.keyword[1]}]`)
   expect(inked[0]).toBe(`text-[${kamiColors.keyword}] dark:text-[${codeColors.keyword[1]}]`)
+})
+
+test('#105 five templates, eight high-contrast social palettes (>= 8.8:1), zero bundled fonts, and Kami attribution', async () => {
+  expect(templateIds).toEqual(['editorial', 'tech', 'social', 'minimal', 'report'])
+  for (const id of templateIds) expect(isTemplate(id)).toBe(true)
+  expect(isTemplate('unknown')).toBe(false)
+  expect(Object.keys(templates)).toEqual(templateIds)
+  expect(socialPaletteIds).toEqual(['parchment', 'ink', 'pine', 'teal', 'olive', 'espresso', 'crimson', 'char'])
+  for (const id of socialPaletteIds) {
+    expect(isSocialPalette(id)).toBe(true)
+    const pal = socialPalettes[id]
+    expect([id, 'ink/paper', contrast(pal.ink, pal.paper) >= 8.8]).toEqual([id, 'ink/paper', true])
+    expect([id, 'ink/surface', contrast(pal.ink, pal.surface) >= 8.8]).toEqual([id, 'ink/surface', true])
+    expect([id, 'muted/paper', contrast(pal.muted, pal.paper) >= 4.5]).toEqual([id, 'muted/paper', true])
+    expect([id, 'accent/paper', contrast(pal.accent, pal.paper) >= 4.5]).toEqual([id, 'accent/paper', true])
+  }
+  expect(isSocialPalette('neon')).toBe(false)
+  // Zero bundled personal-use fonts or Song bitmap faces anywhere in export/template code.
+  for (const file of ['src/themes.ts', 'src/pages.ts', 'src/export.ts', 'src/templates.tsx', 'src/paper.tsx'])
+    expect(/tsangerjinkai|songti|simsun/i.test(await readFile(resolve(file), 'utf8'))).toBe(false)
+  // THIRD_PARTY_NOTICES.md credits Kami by exact project name with MIT license and repo URL.
+  const notices = await readFile(resolve('THIRD_PARTY_NOTICES.md'), 'utf8')
+  expect(notices).toContain('## Kami')
+  expect(notices).toContain('https://github.com/tw93/Kami')
+  expect(notices).toContain('MIT License')
+  expect(notices).not.toContain('## tw93/Kami')
 })

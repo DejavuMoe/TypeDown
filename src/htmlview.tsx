@@ -1,6 +1,6 @@
 import { Image, Text, View, cleanup, computed, signal, type InputRef, type JSX } from 'nsh'
 import { Input, type RichNodeViewProps } from 'nsh/base'
-import { monoFont, prefs, t } from './commands'; import { cardLook, pageHooks, useLiveSource } from './diagram'
+import { bodyFont, monoFont, prefs, t } from './commands'; import { cardLook, pageHooks, useLiveSource } from './diagram'
 import { htmlText, inlineTags, isElement, parseHtml, type HElement, type HNode } from './html'
 import { alive } from './live'; import { knownSize, rememberSize, type Natural } from './picture'
 // A block of HTML drawn as a reader of the file on the web would see it, with native views: paragraphs keep their
@@ -81,7 +81,7 @@ function flow(nodes: HNode[], align: string | undefined, c: Context, head = 0, p
     c.size()
   const textual = (list: Piece[]) => <Text class={`text-foreground ${head ? 'font-bold' : ''}`} style={{
     fontSize: size(), lineHeight: Math.round(size() * (head ? 1.35 : 1.6)), textAlign: textAlign(align),
-    ...pre ? { fontFamily: monoFont() } : {} }}>
+    fontFamily: pre ? monoFont() : bodyFont() }}>
     {list.map(piece => 'br' in piece ? '\n' : span(piece as Words, c))}</Text>
   if (!pieces.some(piece => 'image' in piece)) return textual(pieces)
   // Pictures sit in the line with the text beside them; a break starts a new line.

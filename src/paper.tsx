@@ -1,10 +1,11 @@
 import { Image, Overlay, Scroll, Text, View, computed, effect, keymap, signal, windowSize, type ViewRef } from 'nsh'
 import { Dialog, Input, Tab, Tabs } from 'nsh/base'
-import { fileMenu, menuGroups, mono, openMenu, paperMenu, prefs, t, tableMenu, type Item } from './commands'
+import { configure, fileMenu, menuGroups, mono, openMenu, paperMenu, prefs, t, tableMenu, type Item } from './commands'
 import { Grow, through } from './grow'; import { icons } from './icons'
-import { Action, card, glide, outlineMenu, tip } from './panels'
+import { Action, Segments, card, glide, outlineMenu, ring, tip } from './panels'
 import { TemplatePicker, chooseTemplate } from './templates'
-import { isTemplate, templates, type TemplateId } from './themes'
+import { isSocialPalette, isTemplate, socialPaletteIds, socialPalettes, templates, type EditorialGround,
+  type SocialLayout, type SocialPaletteId, type TemplateId } from './themes'
 import { w } from './workspace'
 // What TypeDown asks and offers is drawn on its own paper. Only a file, a folder or the place to save one is chosen in
 // the system's own dialog, which knows the bookmarks, the drives and the places a person was at last.
@@ -15,12 +16,16 @@ export function Confirm() {
   const asked = w.confirmDialog()!, value = signal(asked.input ?? asked.template ?? ''), named = asked.input != null
   const answer = (choice: 'primary' | 'discard' | 'cancel') => w.invoke(() => w.answer(choice, value()))
   const stem = () => asked.stem ?? value().length
+  const current = () => isTemplate(value()) ? value() as TemplateId : 'editorial'
+  const ground = () => (prefs().exportEditorialGround === 'white' ? 'white' : 'parchment') as EditorialGround
+  const palette = () => isSocialPalette(prefs().exportSocialPalette) ? prefs().exportSocialPalette : 'parchment' as SocialPaletteId
+  const socialLayout = () => (prefs().exportSocialLayout === 'cards' ? 'cards' : 'long') as SocialLayout
   if (!named) keymap.bind('enter', () => answer('primary'), { ...keys, overFocused: 'pointer' })
   return <Dialog testID="confirm" role="alertdialog" animation="fade" backdropClass="bg-black/25"
     backdropTestID="confirm-backdrop" accessibilityLabel={asked.title}
     accessibilityDescription={asked.description} autoFocus={false} closeOnEscape={false}
     closeOnBackdropPress={false} onCancel={() => answer('cancel')}
-    class={card + (asked.template ? ' m-auto w-[560px] max-w-[94%] gap-2.5 p-5' :
+    class={card + (asked.template ? ' m-auto w-[640px] max-w-[95%] gap-2.5 p-5' :
       ' m-auto w-[420px] max-w-[92%] gap-2.5 p-5')}>
     <Text testID="confirm-title" class="text-[15px] font-semibold leading-[22px] text-foreground">
       {asked.title}</Text>
@@ -30,17 +35,55 @@ export function Confirm() {
     </If>
     <If when={asked.template}>
       <View testID="export-sheet" class="gap-2 pt-1">
-        <TemplatePicker id="export-templates" value={isTemplate(value()) ? value() as TemplateId : 'editorial'}
+        <TemplatePicker id="export-templates" value={current()}
+          editorialGround={ground()} socialPalette={palette()}
           change={id => { value.set(id); chooseTemplate(id) }} />
-        <Text testID="template-about" class="min-h-[36px] px-1 text-xs leading-[18px] text-muted-foreground">
-          {isTemplate(value()) ?
-            t(templates[value() as TemplateId].aboutZh, templates[value() as TemplateId].aboutEn) : ''}
+        <Text testID="template-about" class="min-h-[34px] px-1 text-xs leading-[18px] text-muted-foreground">
+          {t(templates[current()].aboutZh, templates[current()].aboutEn)}
         </Text>
+        <If when={current() === 'editorial'}>
+          <View testID="export-editorial-controls" class="flex-row items-center justify-between gap-3 px-1">
+            <Text class="text-xs text-muted-foreground">{t('纸面底色', 'Paper Ground')}</Text>
+            <View class="w-[216px]">
+              <Segments id="export-editorial-ground" value={ground()}
+                change={v => configure({ exportEditorialGround: v as EditorialGround })}
+                options={[['parchment', t('温润和纸', 'Parchment')], ['white', t('纯白打印', 'White Paper')]]} />
+            </View>
+          </View>
+        </If>
+        <If when={current() === 'social'}>
+          <View testID="export-social-controls" class="flex-row flex-wrap items-center justify-between gap-2 px-1">
+            <View testID="export-social-palettes" role="radiogroup" accessibilityLabel={t('卡片纸色', 'Card Palette')}
+              class="flex-row items-center gap-1.5">
+              {socialPaletteIds.map(id => { const pal = socialPalettes[id], on = () => palette() === id
+                return <View testID={'social-palette-' + id} role="radio" accessibilityLabel={t(pal.zh, pal.en)}
+                  accessibilityState={{ checked: on() }} tooltip={tip(t(pal.zh, pal.en))}
+                  onPress={() => configure({ exportSocialPalette: id })}
+                  class={`size-6 cursor-pointer items-center justify-center rounded-full border ${glide} ${ring} ${on() ?
+                    'scale-110 border-foreground' : 'border-border/80 hover:scale-105'}`}
+                  style={{ backgroundColor: pal.paper }}>
+                  <View class="size-2 rounded-full" style={{ backgroundColor: pal.accent }} />
+                </View> })}
+            </View>
+            <If when={asked.exportFormat === 'png'}>
+              <View class="w-[184px]">
+                <Segments id="export-social-layout" value={socialLayout()}
+                  change={v => configure({ exportSocialLayout: v as SocialLayout })}
+                  options={[['long', t('长图', 'Long')], ['cards', t('3:4 卡片', '3:4 Cards')]]} />
+              </View>
+            </If>
+          </View>
+        </If>
         <View class="flex-row items-center justify-between gap-2 border-t border-border/60 px-1 pt-2">
           <Text testID="export-summary" class="text-xs text-muted-foreground">{(() => {
             const p = prefs(), page = p.exportPageSize === 'letter' ? 'Letter' : 'A4'
-            const font = t('跟随编辑器字体', 'Follows editor fonts')
-            if (asked.exportFormat === 'png') return `${p.exportLongScale}× · ${font}`
+            const font = p.exportFontMode === 'editor' ? t('跟随编辑器字体', 'Editor fonts') :
+              t('模板推荐字体', 'Template fonts')
+            if (asked.exportFormat === 'png') {
+              if (current() === 'social' && socialLayout() === 'cards')
+                return `${t('3:4 卡片 (1242×1660)', '3:4 Cards (1242×1660)')} · ${font}`
+              return `${p.exportLongScale}× · ${font}`
+            }
             if (asked.exportFormat === 'html') return `${page} · ${font}`
             return `${page} · ${p.exportDpi} DPI · ${font}`
           })()}</Text>

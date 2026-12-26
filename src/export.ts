@@ -10,88 +10,129 @@ import { HTML } from './syntax'; import { createDocument } from './markdown'; im
 import { breaksLines } from './breaks'; import { noteContent } from './notes'
 import { depths, hasToc, titlesOf } from './toc'
 import { buildPdfAsync } from './pdf'
-import { Cancelled, colophonOf, drawLong, drawPages, localPictures, prepareAssets, printOf, releaseAssets, skinOf,
-  yieldTurn, type Assets } from './pages'; import type { Look, TemplateId } from './themes'
+import { Cancelled, TEMPLATE_MONO, TEMPLATE_SANS, TEMPLATE_SERIF, colophonOf, drawCards, drawLong, drawPages,
+  localPictures, numericCell, parseFrontMatter, prepareAssets, printOf, releaseAssets, skinOf, yieldTurn,
+  type Assets, type FrontMatterMeta } from './pages'
+import { isSocialPalette, type EditorialGround, type ExportFontMode, type Look, type SocialLayout,
+  type SocialPaletteId, type TemplateId } from './themes'
 import type { Tab } from './workspace'
 // Exports are made from a snapshot of the document, in a copy of their own: what is edited meanwhile stays out,
 // and the open document keeps its caret, its selection and its history. Nothing is fetched while exporting:
 // local pictures are read only when the person chose to carry them, and a picture on the web stays its words.
 export type Format = 'pdf' | 'png' | 'html' | 'txt'
-// `template` asks which of the four templates a PDF, long picture or page is made in; no answer ends the export, and
-// without it the Editorial template is used.
 export type Asking = { overwrite: (path: string) => Promise<boolean>; near?: string
   embed?: (count: number) => Promise<boolean | undefined>; busy?: (text: string, cancel?: () => void) => void
   clearBusy?: () => void; dark?: boolean; dpi?: ExportDpi; pageSize?: ExportPageSize; longScale?: ExportLongScale
-  headerFooter?: boolean; template?: (format: 'pdf' | 'png' | 'html') => Promise<TemplateId | undefined> }
-// A string for CSS that is safe inside a style element: the characters that could close it or start an entity are
-// written as escapes.
+  headerFooter?: boolean; template?: (format: 'pdf' | 'png' | 'html') => Promise<TemplateId | undefined>
+  fontMode?: ExportFontMode; editorialGround?: EditorialGround; socialPalette?: SocialPaletteId
+  socialLayout?: SocialLayout }
+export type HtmlOptions = { fontMode?: ExportFontMode; editorialGround?: EditorialGround
+  socialPalette?: SocialPaletteId; socialLayout?: SocialLayout }
+// Numbered sibling paths for multi-card 3:4 PNG exports (`name-1.png`, `name-2.png`, ...).
+export function cardPaths(path: string, count: number): string[] {
+  if (count <= 1) return [path]
+  const dot = path.lastIndexOf('.'), sep = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  const hasExt = dot > sep + 1
+  const stem = hasExt ? path.slice(0, dot) : path, ext = hasExt ? path.slice(dot) : '.png'
+  return Array.from({ length: count }, (_, i) => `${stem}-${i + 1}${ext}`)
+}
 const cssString = (value: string) => '"' + value.replace(/[\\"]/g, c => '\\' + c).replace(/[\r\n\f]/g, ' ')
   .replace(/[<>&]/g, c => '\\' + c.charCodeAt(0).toString(16) + ' ') + '"'
-// The style of a page for one template. Every color is written out: nothing here is a variable, so the page reads the
-// same in any program that opens it. Editorial and Tech Spec print with a running header and `page / pages` in the
-// margin, in the browsers that draw page margin boxes.
-function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a4', headerFooter = true) {
-  // The faces Preferences chose; headings are in the heading face, which is the body's unless chosen otherwise.
-  const sansCss = cssFamily(bodyFont()), serifCss = cssFamily(headingFont()), monoCss = cssFamily(monoFont())
-  const k = skinOf(id, 'png'), social = id === 'social', tech = id === 'tech', minimal = id === 'minimal'
-  const width = tech ? '58em' : social ? '40em' : '46em', size = tech ? 15 : social ? 17 : 16
-  const heads = `font-family:${serifCss};`
+// Concrete, offline CSS stylesheet for one of the five publication templates.
+function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a4', headerFooter = true,
+  options: HtmlOptions = {}) {
+  const fontMode: ExportFontMode = options.fontMode === 'editor' ? 'editor' : 'template'
+  const editorialGround: EditorialGround = options.editorialGround === 'white' ? 'white' : 'parchment'
+  const socialPalette: SocialPaletteId = isSocialPalette(options.socialPalette) ? options.socialPalette : 'parchment'
+  const k = skinOf(id, 'png', false, { editorialGround, socialPalette, fontMode })
+  const bodyCss = fontMode === 'editor' ? cssFamily(bodyFont()) : cssFamily(k.bodySerif ? TEMPLATE_SERIF : TEMPLATE_SANS)
+  const headCss = fontMode === 'editor' ? cssFamily(headingFont()) : cssFamily(k.serif ? TEMPLATE_SERIF : TEMPLATE_SANS)
+  const monoCss = fontMode === 'editor' ? cssFamily(monoFont()) : cssFamily(TEMPLATE_MONO)
+  const social = id === 'social', tech = id === 'tech', minimal = id === 'minimal', report = id === 'report'
+  const socialDark = social && socialPalette !== 'parchment'
+  const width = tech ? '56em' : social ? '42em' : '44em', size = tech ? 14.5 : social ? 16 : 15.5
+  const printLh = id === 'tech' ? 1.45 : id === 'minimal' ? 1.52 : 1.54
   const tokens = Object.keys(codeColors).map(kind => `.tk-${kind}{color:${codeInk(kind as Kind, k.look)}` +
     `${kind === 'comment' ? ';font-style:italic' : ''}}`).join('')
-  const rule = k.h1 === 'accent' ? `h1{border-bottom:2px solid ${k.accent};padding-bottom:.3em}` +
-    `h2{border-bottom:1px solid ` +
-    `${k.border};padding-bottom:.3em}` : `h1,h2{border-bottom:1px solid ${k.border};padding-bottom:.3em}` +
-    (k.h1 === 'tab' ? `h1{position:relative}h1::after{content:"";position:absolute;left:0;bottom:-1px;width:3.4em;` +
-      `height:2px;background:${k.accent}}` : '')
-  const label = k.badge === 'pill' ? `pre[data-language]{padding-top:2.6em}pre[data-language]::before{content:` +
-    `attr(data-language);position:absolute;top:.7em;left:1em;background:${k.accent};color:#fff;border-radius:99px;` +
-    `padding:.1em .75em;font:600 11px/1.6 ${sansCss}}` : `pre[data-language]{padding-top:2em}` +
-    `pre[data-language]::before` +
-    `{content:attr(data-language);position:absolute;top:.5em;right:.9em;font:12px/1.4 sans-serif;color:${k.muted}}`
-  const card = social ? `main{background:${k.paper};padding:3.4em 3em 2em;border-radius:22px;box-shadow:0 1px 0 ` +
-    `rgba(120,100,60,.22),0 22px 44px -14px rgba(70,50,20,.32),0 3px 8px rgba(70,50,20,.1)}.colophon{margin-top:3em;` +
-    `padding-top:1em;border-top:1px solid ${k.border};text-align:center;color:${k.muted};font-size:.8em}` : ''
-  const ground = social ? 'background:radial-gradient(rgba(110,84,40,.10) 1px,transparent 1.2px) 0 0/9px 9px,' +
-    'radial-gradient(rgba(110,84,40,.07) 1px,transparent 1.2px) 4px 5px/13px 13px,#E6DCC6;' : `background:${k.paper};`
-  const margins = headerFooter && (id === 'editorial' || tech) ? `@page{@top-center{content:${cssString(title)};` +
-    `font:11px ${serifCss};color:${k.muted}}@bottom-center{content:counter(page) " / " ` +
-    `counter(pages);font:11px ${sansCss};color:${k.muted}}}` +
-    (id === 'editorial' ? '@page:first{@top-center{content:none}}' : '') : ''
-  const base = ':root{color-scheme:light}' + `body{margin:0 auto;max-width:${width};` +
-    `padding:${social ? '3em 1em' : '3em 1.5em'};` +
-    `${ground}color:${k.ink};font:${size}px/${k.lh} ${sansCss};overflow-wrap:anywhere}` +
-    `h1,h2,h3,h4,h5,h6{color:${k.head};` +
-    `${heads}line-height:1.3}${rule}h6{color:${k.muted}}a{color:${k.link}}img{max-width:100%}code,pre{font-family:` +
-    `${monoCss}}:not(pre)>code{background:${k.chip};border-radius:4px;padding:.1em .3em;font-size:.9em}` +
-    `pre{position:relative;` +
-    `background:${k.fill ?? 'none'};${k.outline ? `border:1px solid ${k.border};` : ''}border-radius:8px;` +
-    `padding:1em 1.2em;` +
-    `white-space:pre-wrap;color:${k.text}}${label}blockquote{margin:1em 0;padding-left:1em;border-left:3px solid ` +
-    `${minimal ? k.ink : k.accent};color:${k.quiet}}table{border-collapse:collapse${tech ? ';width:100%' : ''}}td,th{` +
-    `padding:${tech ? '.3em .6em' : '.4em .7em'};border:1px solid ${k.border}}th{background:${k.th};${minimal ?
-    `border-bottom:2px solid ${k.ink};` : ''}${tech ? `color:${k.head};` +
-    `` : ''}}mark{background:${k.marker};border-radius:3px}` +
-    `hr{border:0;border-top:1px solid ${k.rule};margin:2em 0}figure{margin:1.4em 0;text-align:center}figure svg{` +
-    `max-width:100%;height:auto}.math-display{margin:1em 0;text-align:center;overflow-x:auto}` +
-    `.math svg{display:inline}` +
-    `ul.tasks{list-style:none;padding-left:1.2em}ul.tasks input{margin:0 .5em 0 -1.3em}sup.fn{line-height:0}sup.fn a{` +
-    `text-decoration:none}.footnote{margin:.3em 0;font-size:.9em;color:${k.quiet}}.footnote.first{margin-top:2em;` +
-    `padding-top:1em;border-top:1px solid ${k.border}}.footnote b{color:${k.ink};margin-right:.4em}.footnote .back{` +
-    `margin-left:.4em}.toc{margin:1em 0}.toc a{display:block;text-decoration:none}pre.frontmatter{font-size:.85em}.missing{color:${k.muted};font-style:italic}.failed{color:` +
-    `${k.warning}}${card}${tokens}`
-  // Ink is spared where the template says so; the others keep their tints on paper.
+  const label = `pre[data-language]{padding-top:2.1em}pre[data-language]::before{content:attr(data-language);` +
+    `position:absolute;top:.55em;right:.95em;font:400 11px/1.4 ${monoCss};color:${k.muted};letter-spacing:0}`
+  const quoteCss = k.quoteRail ? `margin:1.1em 0;padding-left:1.1em;border-left:${k.quoteRailWidth}px solid ${k.bar};color:${k.quiet}` :
+    `margin:1.2em 0;padding-left:1.5em;border-left:none;color:${k.quiet}`
+  const inlineCode = k.chip ? `background:${k.chip};border-radius:3px;padding:.1em .32em;color:${k.code}` :
+    `background:none;border:0.5pt solid ${k.border};border-radius:3px;padding:.05em .28em;color:${k.code}`
+  const tagStyle = k.tagBg ? `background:${k.tagBg};color:${k.tagInk};border:none` :
+    `background:none;color:${k.tagInk};border:0.5pt solid ${k.border}`
+  const tableCss = `table{border-collapse:collapse;width:100%;margin:1.25em 0;font-variant-numeric:tabular-nums}` +
+    `th,td{padding:${tech ? '.38em .65em' : '.46em .75em'};border:0;text-align:left;vertical-align:top}` +
+    `th:first-child,td:first-child{padding-left:0}th:last-child,td:last-child{padding-right:0}` +
+    `tr:first-child th{border-top:.6pt solid ${k.tableHeadRule}}` +
+    `th{font-weight:${k.weight};color:${k.head};background:${k.th ?? 'transparent'};border-bottom:.6pt solid ${k.tableHeadRule}}` +
+    `td{border-bottom:.25pt solid ${k.border}}tr:last-child td{border-bottom:.6pt solid ${k.tableHeadRule}}` +
+    (k.zebra ? `tr:nth-child(odd) td{background:${k.zebra}}` : '') +
+    `th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;letter-spacing:0}`
+  const galleryCss = social ? `.gallery-meta{display:flex;justify-content:space-between;align-items:baseline;` +
+    `margin-bottom:2em;font-size:.78em;color:${k.muted};letter-spacing:.02em}.gallery-meta-right{color:${k.accent}}` +
+    `.colophon{margin-top:2.8em;padding-top:1em;border-top:1px solid ${k.border};text-align:center;` +
+    `color:${k.muted};font-size:.8em;letter-spacing:.01em}` : ''
+  const coverCss = report ? `.cover{min-height:82vh;display:flex;flex-direction:column;justify-content:space-between;` +
+    `padding:4.5em 0 2.5em;margin-bottom:3em;border-bottom:.6pt solid ${k.border};page:cover;break-after:page;page-break-after:always}` +
+    `.cover-eyebrow{font-size:.82em;font-weight:${k.weight};letter-spacing:.12em;text-transform:uppercase;color:${k.accent}}` +
+    `.cover-bar{width:28pt;height:1.5pt;background:${k.accent};margin:1em 0 2.2em}` +
+    `.cover-title{margin:0;font-family:${headCss};font-size:36pt;font-weight:${k.weight};line-height:1.16;color:${k.head};letter-spacing:.01em}` +
+    `.cover-subtitle{margin:1em 0 0;font-size:1.15em;line-height:1.52;color:${k.quiet}}` +
+    `.cover-meta{margin-top:3.5em;padding-top:1.2em;border-top:.6pt solid ${k.border};display:grid;gap:.45em;font-size:.9em}` +
+    `.cover-row{display:flex;gap:1.5em}.cover-key{min-width:4.5em;color:${k.muted}}.cover-val{color:${k.ink}}` +
+    `.toc-standalone{margin:0 0 2.5em;break-after:page;page-break-after:always}` +
+    `.chapter-break{break-before:page;page-break-before:always}` : ''
+  const mastheadCss = `.masthead{margin-bottom:2em;padding-bottom:1.4em;border-bottom:.6pt solid ${k.border}}` +
+    `.masthead-eyebrow{font-size:.78em;font-weight:${k.weight};letter-spacing:.1em;text-transform:uppercase;color:${k.accent};margin-bottom:.45em}` +
+    `.masthead-title{margin:0;font-family:${headCss};font-size:1.9em;font-weight:${k.weight};line-height:1.18;color:${k.head}}` +
+    `.masthead-sub{margin:.55em 0 0;font-size:1.05em;line-height:1.5;color:${k.quiet}}` +
+    `.masthead-info{margin:.75em 0 0;font-size:.84em;color:${k.muted}}` +
+    `.tags{display:flex;flex-wrap:wrap;gap:.45em;margin-top:.8em}` +
+    `.tag{display:inline-block;padding:.16em .6em;border-radius:3px;font-size:.78em;font-weight:${k.weight};${tagStyle};letter-spacing:0}`
+  const tocCss = `.toc{margin:1.4em 0}.toc-title{font-size:.8em;font-weight:${k.weight};letter-spacing:.1em;` +
+    `text-transform:uppercase;color:${k.muted};padding-bottom:.5em;margin-bottom:.7em;border-bottom:.6pt solid ${k.border}}` +
+    `.toc-item{display:flex;align-items:baseline;gap:.55em;padding:.24em 0;text-decoration:none;color:${k.ink}}` +
+    `.toc-d0{font-weight:${k.weight};font-family:${headCss}}.toc-sub{font-size:.92em;color:${k.quiet}}` +
+    `.toc-num{color:${k.accent};font-weight:${k.weight};font-variant-numeric:tabular-nums;min-width:1.8em;letter-spacing:0}` +
+    `.toc-label{flex:0 1 auto}.toc-leader{flex:1;border-bottom:1px dotted ${k.rule};min-width:1.2em;transform:translateY(-3px)}`
+  const margins = headerFooter && (id === 'editorial' || tech || report) ?
+    `@page{@top-right{content:${cssString(title)};font:400 8.5pt ${bodyCss};color:${k.muted}}` +
+    `@bottom-center{content:counter(page) " · " ${cssString(title)};font:400 8.5pt ${bodyCss};color:${k.muted}}}` +
+    `@page:first{@top-right{content:none}}` +
+    (report ? '@page cover{@top-right{content:none}@bottom-center{content:none}}' : '') : ''
+  const base = `:root{color-scheme:${socialDark ? 'dark' : 'light'}}` +
+    `body{margin:0 auto;max-width:${width};padding:${social ? '3.4em 3.2em 2.8em' : '3em 1.8em'};background:${k.paper};` +
+    `color:${k.ink};font:400 ${size}px/${k.lh} ${bodyCss};letter-spacing:0.025em;overflow-wrap:anywhere}` +
+    `h1,h2,h3,h4,h5,h6{color:${k.head};font-family:${headCss};font-weight:${k.weight};line-height:${k.hlh};` +
+    `margin:1.5em 0 .55em;letter-spacing:.015em}h1{font-size:1.75em;line-height:1.18}h2{font-size:1.38em}` +
+    `h3{font-size:1.18em}h4{font-size:1.06em}h5{font-size:1em}h6{font-size:.94em;color:${k.muted}}` +
+    `strong,b{font-weight:${k.weight}}a{color:${k.link};text-decoration-thickness:0.06em;text-underline-offset:0.16em}` +
+    `img{max-width:100%}code,pre{font-family:${monoCss};letter-spacing:0}` +
+    `:not(pre)>code{${inlineCode};font-size:.88em}` +
+    `pre{position:relative;background:${k.fill ?? 'none'};${k.outline ? `border:.6pt solid ${k.border};` : ''}` +
+    `border-radius:4px;padding:1em 1.2em;white-space:pre-wrap;color:${k.text};line-height:1.52}${label}` +
+    `blockquote{${quoteCss}}${tableCss}mark{background:${k.marker};border-radius:2px;padding:0 .15em}` +
+    `hr{border:0;border-top:.6pt solid ${k.rule};margin:2em 0}figure{margin:1.4em 0;text-align:center}` +
+    `figure svg{max-width:100%;height:auto}.math-display{margin:1em 0;text-align:center;overflow-x:auto}` +
+    `.math svg{display:inline}ul.tasks{list-style:none;padding-left:1.2em}ul.tasks input{margin:0 .5em 0 -1.3em}` +
+    `sup.fn{line-height:0}sup.fn a{text-decoration:none}.footnote{margin:.3em 0;font-size:.88em;color:${k.quiet}}` +
+    `.footnote.first{margin-top:2em;padding-top:1em;border-top:.6pt solid ${k.border}}.footnote b{color:${k.ink};` +
+    `margin-right:.4em;font-weight:${k.weight}}.footnote .back{margin-left:.4em}pre.frontmatter{font-size:.85em}` +
+    `.missing{color:${k.muted}}.failed{color:${k.warning}}${mastheadCss}${coverCss}${tocCss}${galleryCss}${tokens}`
   const print = `@media print{html{-webkit-print-color-adjust:${minimal ? 'economy' : 'exact'};print-color-adjust:` +
-    `${minimal ? 'economy' : 'exact'}}body{max-width:none;padding:0;background:${social ? '#E6DCC6' : '#fff'}}` +
-    `${social ? 'body{padding:1em}main{box-shadow:none}' : ''}a{color:inherit}h1,h2,h3{break-after:avoid}` +
-    'tr,img,figure,pre{break-inside:avoid} }'
+    `${minimal ? 'economy' : 'exact'}}body{max-width:none;padding:${social ? '2.4em 2.2em' : '0'};` +
+    `font-size:${tech ? '10pt' : '10.2pt'};line-height:${printLh};background:${minimal ? '#FFFFFF' : k.paper}}` +
+    `.cover{min-height:230mm;border-bottom:none;margin-bottom:0}a{color:${minimal ? 'inherit' : k.link}}` +
+    `p,li,blockquote{orphans:2;widows:2}h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}` +
+    `tr,img,figure,pre{break-inside:avoid;page-break-inside:avoid}}`
   return `@page { size: ${pageSize === 'letter' ? 'letter' : 'A4'}; margin: 18mm } ${margins}${base}${print}`
 }
 const csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 const escape = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const tags: Record<string, string> = { bold: 'strong', italic: 'em', underline: 'u', strike: 's', highlight: 'mark',
   code: 'code' }
-// A pair of HTML tags in a line is exported as its element when it is one of these, with no attribute but a
-// title; any other is written out as the text it was.
 const plain = /^(abbr|b|cite|code|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|u|var)$/
 function open(mark: { type: string; attrs?: Record<string, unknown> }) {
   if (mark.type === HTML) { const raw = String(mark.attrs?.open ?? ''), tag = String(mark.attrs?.tag ?? '')
@@ -107,12 +148,58 @@ const close = (mark: { type: string; attrs?: Record<string, unknown> }) => mark.
   plain.test(String(mark.attrs?.tag ?? '')) ? `</${String(mark.attrs?.tag)}>` :
     escape(String(mark.attrs?.close ?? '')) :
   mark.type === 'link' ? '</a>' : tags[mark.type] ? `</${tags[mark.type]}>` : ''
-type HtmlAssets = { images: Assets['images']; diagrams: number; look: Look; ink: string; muted: string }
-// The body of a page as HTML of its own: marks nest as the editor nests them, code is colored by the same
-// scanner, a diagram is its drawing and a formula its picture, both as SVG in the page.
-function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
-  // Only a page with a table of contents gives its headings names to be linked by.
-  const titles = hasToc(nodes) ? titlesOf(nodes) : undefined
+type HtmlAssets = { images: Assets['images']; diagrams: number; look: Look; ink: string; muted: string
+  template: TemplateId; title: string }
+const cellPlain = (n: Node): string => (n.content ?? []).map(p => (p.content ?? [])
+  .map(c => c.text ?? (c.type === 'hardBreak' ? ' ' : '')).join('')).join(' ').trim()
+function renderTagsHtml(tagList: string[]) {
+  if (!tagList.length) return ''
+  return `<div class="tags">${tagList.map(item => `<span class="tag">${escape(item)}</span>`).join('')}</div>`
+}
+function renderMastheadHtml(meta: FrontMatterMeta) {
+  const parts: string[] = []
+  if (meta.category) parts.push(`<div class="masthead-eyebrow">${escape(meta.category)}</div>`)
+  if (meta.title) parts.push(`<div class="masthead-title">${escape(meta.title)}</div>`)
+  if (meta.subtitle) parts.push(`<p class="masthead-sub">${escape(meta.subtitle)}</p>`)
+  const info = [meta.author, meta.date, meta.version].filter(Boolean).join(' · ')
+  if (info) parts.push(`<div class="masthead-info">${escape(info)}</div>`)
+  parts.push(renderTagsHtml(meta.tags))
+  return `<header class="masthead">${parts.join('')}</header>`
+}
+function renderCoverHtml(meta: FrontMatterMeta | null, fallbackTitle: string) {
+  const title = meta?.title || fallbackTitle || t('未命名文稿', 'Untitled')
+  const eyebrow = meta?.category || t('专刊报告', 'REPORT')
+  const rows: [string, string][] = []
+  if (meta?.author) rows.push([t('作者', 'Author'), meta.author])
+  if (meta?.date) rows.push([t('日期', 'Date'), meta.date])
+  if (meta?.version) rows.push([t('版本', 'Version'), meta.version])
+  const metaHtml = rows.length || meta?.tags.length ?
+    `<div class="cover-meta">${rows.map(([k, v]) => `<div class="cover-row"><span class="cover-key">${escape(k)}</span>` +
+      `<span class="cover-val">${escape(v)}</span></div>`).join('')}${renderTagsHtml(meta?.tags ?? [])}</div>` : ''
+  return `<section class="cover"><div class="cover-head"><div class="cover-eyebrow">${escape(eyebrow)}</div>` +
+    `<div class="cover-bar"></div><div class="cover-title">${escape(title)}</div>` +
+    `${meta?.subtitle ? `<p class="cover-subtitle">${escape(meta.subtitle)}</p>` : ''}</div>${metaHtml}</section>`
+}
+function renderTocHtml(titles: { level: number; title: string }[], standalone = false) {
+  if (!titles.length) return ''
+  const deep = depths(titles); let major = 0
+  const items = titles.map((h, i) => {
+    const d = deep[i] ?? 0, isMajor = d === 0
+    if (isMajor) major++
+    const num = isMajor ? `<span class="toc-num">${String(major).padStart(2, '0')}</span>` : ''
+    const indent = isMajor ? '' : ` style="padding-left:${(2.35 + Math.max(0, d - 1) * 1.2).toFixed(2)}em"`
+    return `<a class="toc-item ${isMajor ? 'toc-d0' : 'toc-sub'}" href="#h-${i + 1}"${indent}>${num}` +
+      `<span class="toc-label">${escape(h.title)}</span><span class="toc-leader"></span></a>`
+  }).join('')
+  return `<nav class="toc${standalone ? ' toc-standalone' : ''}"><div class="toc-title">${escape(t('目录', 'Contents'))}</div>${items}</nav>`
+}
+function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0, bodyBlocks = 0
+  const isReport = assets.template === 'report'
+  const leading = nodes[0]?.type === 'frontmatter' ? parseFrontMatter(String(nodes[0].attrs?.source ?? ''),
+    nodes[0].attrs?.format) : null
+  const bodyNodes = leading ? nodes.slice(1) : nodes
+  const allTitles = titlesOf(bodyNodes)
+  const titles = hasToc(bodyNodes) || isReport && allTitles.length > 0 ? allTitles : undefined
   function inline(content: Node[] = []) { let out = ''; const active: Node['marks'] & {} = []
     for (const n of content) { const marks = n.text != null || n.type === 'mathInline' || n.type === 'footnoteRef' ?
       n.marks ?? [] : []
@@ -139,21 +226,37 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
     return display ? `<div class="math-display">${svg}</div>` : `<span class="math">${svg}</span>` }
   function code(text: string, language: unknown, kind = '') {
     const lang = String(language ?? ''), label = lang ? ` data-language="${escape(languageLabel(lang))}"` : ''
-    let body = '', at = 0; for (const [from, to, kind] of text.length <= BLOCK_LIMIT ? tokenize(text, lang) : []) {
-      body += escape(text.slice(at, from)) + `<span class="tk-${kind}">${escape(text.slice(from, to))}</span>`
-      at = to }; body += escape(text.slice(at))
+    let body = '', pos = 0; for (const [from, to, tk] of text.length <= BLOCK_LIMIT ? tokenize(text, lang) : []) {
+      body += escape(text.slice(pos, from)) + `<span class="tk-${tk}">${escape(text.slice(from, to))}</span>`
+      pos = to }; body += escape(text.slice(pos))
     return `<pre${kind ? ` class="${kind}"` : ''}${label}><code${lang ? ` class="language-${escape(lang)}"` : ''}>` +
       `${body}</code></pre>` }
-  function block(n: Node): string { const inner = () => (n.content ?? []).map(block).join('')
+  function renderTable(n: Node) {
+    const rows = (n.content ?? []).map(r => r.content ?? []), cols = Math.max(1, ...rows.map(r => r.length))
+    const numericCol = Array<boolean>(cols).fill(false)
+    for (let c = 0; c < cols; c++) { let seen = 0, allNum = true
+      for (const r of rows) { const cell = r[c]; if (!cell || cell.type === 'tableHeader') continue
+        const txt = cellPlain(cell); if (!txt) continue; seen++
+        if (!numericCell.test(txt)) { allNum = false; break } }
+      numericCol[c] = seen > 0 && allNum }
+    return `<table>${rows.map(r => `<tr>${r.map((cell, c) => {
+      const tag = cell.type === 'tableHeader' ? 'th' : 'td'
+      const span = ['colspan', 'rowspan'].map(k => Number(cell.attrs?.[k] ?? 1) > 1 ? ` ${k}="${cell.attrs![k]}"` : '').join('')
+      const explicit = cell.attrs?.textAlign ?? cell.content?.[0]?.attrs?.textAlign
+      const cls = !explicit && numericCol[c] ? ' class="num"' : ''
+      const align = explicit ? ` style="text-align:${escape(String(explicit))}"` : ''
+      return `<${tag}${cls}${span}${align}>${(cell.content ?? []).map(c => block(c)).join('')}</${tag}>`
+    }).join('')}</tr>`).join('')}</table>`
+  }
+  function block(n: Node, topLevel = false): string { const inner = () => (n.content ?? []).map(c => block(c)).join('')
     const align = n.attrs?.textAlign ? ` style="text-align:${escape(String(n.attrs.textAlign))}"` : ''
     switch (n.type) {
       case 'paragraph': return `<p${align}>${inline(n.content) || '<br>'}</p>`
       case 'heading': { const level = Math.min(6, Math.max(1, Number(n.attrs?.level) || 1))
         const id = titles && titlesOf([n]).length ? ` id="h-${++at}"` : ''
-        return `<h${level}${id}${align}>${inline(n.content)}</h${level}>` }
-      case 'toc': { const deep = depths(titles ?? [])
-        return `<nav class="toc">${titles!.map((h, i) => `<a href="#h-${i + 1}" style="margin-left:${deep[i] * 1.4}em">` +
-          `${escape(h.title)}</a>`).join('')}</nav>` }
+        const brk = isReport && topLevel && level === 1 && bodyBlocks > 0 ? ' class="chapter-break"' : ''
+        return `<h${level}${id}${brk}${align}>${inline(n.content)}</h${level}>` }
+      case 'toc': return isReport ? '' : renderTocHtml(titles ?? [])
       case 'blockquote': return `<blockquote>${inner()}</blockquote>`
       case 'bulletList': return `<ul>${inner()}</ul>`
       case 'orderedList': { const start = Number(n.attrs?.start ?? 1)
@@ -163,7 +266,7 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
       case 'taskItem': return `<li><input type="checkbox" disabled${n.attrs?.checked ? ' checked' : ''}>${inner()}</li>`
       case 'codeBlock': return code((n.content ?? []).map(c => c.text ?? '').join(''), n.attrs?.language)
       case 'horizontalRule': return '<hr>'
-      case 'table': return `<table>${inner()}</table>`
+      case 'table': return renderTable(n)
       case 'tableRow': return `<tr>${inner()}</tr>`
       case 'tableHeader': case 'tableCell': { const tag = n.type === 'tableHeader' ? 'th' : 'td'
         const span = ['colspan', 'rowspan'].map(k => Number(n.attrs?.[k] ?? 1) > 1 ? ` ${k}="${n.attrs![k]}"` : '')
@@ -174,36 +277,48 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
         return drawn?.ok ? `<figure class="diagram">${drawn.svg}</figure>` :
           code(source, n.attrs?.language || 'mermaid') }
       case 'image': return `<p>${picture(n)}</p>`
-      // A note is a row led by its label, whose arrow goes back to where it is referenced; metadata is its source.
       case 'footnoteDef': { const label = escape(String(n.attrs?.label ?? ''))
         const text = inline(noteContent(String(n.attrs?.text ?? '')))
-        return `<div class="footnote${!nodes.includes(n) || notes++ ? '' : ' first'}" id="fn-${label}">` +
+        return `<div class="footnote${!bodyNodes.includes(n) || notes++ ? '' : ' first'}" id="fn-${label}">` +
           `<b>${label}.</b>${text}<a class="back" href="#fnref-${label}">↩</a></div>` }
       case 'frontmatter': { const source = String(n.attrs?.source ?? '')
         return code(source, n.attrs?.format || (source.startsWith('+++') ? 'toml' : 'yaml'), 'frontmatter') }
       default: return n.content ? inner() : n.text != null ? escape(n.text) : '' }
-  } return nodes.map(block).join('')
+  }
+  const prelude: string[] = []
+  if (assets.template === 'social') {
+    const left = leading?.category || assets.title, right = leading?.date || ''
+    if (left || right) prelude.push(`<header class="gallery-meta"><span>${escape(left)}</span>` +
+      `${right ? `<span class="gallery-meta-right">${escape(right)}</span>` : ''}</header>`)
+  }
+  if (isReport) {
+    prelude.push(renderCoverHtml(leading, allTitles[0]?.title || assets.title))
+    if (allTitles.length) prelude.push(renderTocHtml(allTitles, true))
+  } else if (leading) {
+    prelude.push(renderMastheadHtml(leading))
+  }
+  const rendered = bodyNodes.map(n => { const out = block(n, true); if (out) bodyBlocks++; return out }).join('')
+  return prelude.join('') + rendered
 }
-// The document as a page that opens anywhere offline: nothing in it loads, runs or sends. The template is marked on the
-// page (\`data-template\`), and sets its paper, rules, tables and code; a social card carries its colophon below.
 export function renderHtml(nodes: Node[], title: string, images: Assets['images'] = new Map(),
-  template: TemplateId = 'editorial', pageSize: ExportPageSize = 'a4', headerFooter = true) {
-  const k = skinOf(template, 'png'), mark = escape(template)
+  template: TemplateId = 'editorial', pageSize: ExportPageSize = 'a4', headerFooter = true,
+  options: HtmlOptions = {}) {
+  const editorialGround: EditorialGround = options.editorialGround === 'white' ? 'white' : 'parchment'
+  const socialPalette: SocialPaletteId = isSocialPalette(options.socialPalette) ? options.socialPalette : 'parchment'
+  const fontMode: ExportFontMode = options.fontMode === 'editor' ? 'editor' : 'template'
+  const k = skinOf(template, 'png', false, { editorialGround, socialPalette, fontMode }), mark = escape(template)
   const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">` +
     '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="generator" content="TypeDown">' +
     `<meta name="typedown-template" content="${mark}">` +
     `<title>${title.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)}</title>` +
-    `<style>${stylesheet(template, title, pageSize, headerFooter)}</style>`
-  const body = html(nodes, { images, diagrams: 0, look: k.look, ink: k.ink, muted: k.muted })
+    `<style>${stylesheet(template, title, pageSize, headerFooter, { fontMode, editorialGround, socialPalette })}</style>`
+  const body = html(nodes, { images, diagrams: 0, look: k.look, ink: k.ink, muted: k.muted, template, title })
   const colophon = template === 'social' ?
     `<footer class="colophon">${escape(colophonOf(title, wordsOf(nodes)))}</footer>` : ''
   return `<!doctype html><html data-template="${mark}"><head>${head}</head><body class="tpl-${mark}"><main>${body}` +
     `${colophon}</main></body></html>`
 }
-// The words of a document as the editor counts them: what a colophon says of its length.
 const wordsOf = (nodes: Node[]) => count(renderText(nodes.filter(n => n.type !== 'toc'))).words
-// The words of the document: one line a paragraph, a table row with its cells between tabs, code and formulas
-// as their source, a picture as its description.
 export function renderText(nodes: Node[]) { const lines: string[] = []
   const contents = () => { const list = titlesOf(nodes), deep = depths(list)
     lines.push(...list.map((h, i) => '  '.repeat(deep[i]) + h.title)) }
@@ -225,59 +340,66 @@ export function renderText(nodes: Node[]) { const lines: string[] = []
     default: for (const c of n.content ?? []) block(c) } }
   for (const n of nodes) block(n); return lines.join('\n')
 }
-// The nodes of a snapshot, read in a copy of their own that is let go at once.
 export function snapshotNodes(source: string, path = ''): Node[] {
   const copy = createDocument(source, path, true)
   try { return statics(copy.editor.doc.content ?? [], raw => copy.picture(raw)) } finally { copy.dispose() }
 }
-// Where Return writes a line break, a single one in the file is a line of the page, and so it is of what is exported.
 const broken = (content: Node[]) => content.flatMap(n => !n.text?.includes('\n') ? [n] : n.text.split('\n').flatMap(
   (text, i): Node[] => [...i ? [{ type: 'hardBreak' }] : [], ...text ? [{ ...n, text }] : []]))
-// A block of HTML becomes the blocks it draws, so every format writes it as it shows, and nothing of it runs.
 function statics(nodes: Node[], picture: (src: string) => Record<string, unknown>): Node[] {
   return nodes.flatMap(n => n.type === 'htmlBlock' ? htmlNodes(parseHtml(String(n.attrs?.source ?? '')), picture) :
     !n.content ? [n] : [{ ...n, content: n.type === 'paragraph' && breaksLines() ? broken(n.content) :
       statics(n.content, picture) }])
 }
-const labels: Record<Format, [string, string]> = { pdf: ['PDF', 'PDF'], png: ['长图', 'long image'],
+const labels: Record<Format, [string, string]> = { pdf: ['PDF', 'PDF'], png: ['图片', 'image'],
   html: ['HTML', 'HTML'], txt: ['纯文本', 'plain text'] }
-// Exports the document the tab shows. A closed tab, an answer of no, or a path that changes its kind ends it
-// quietly. The message says what was exported and what was left out.
 export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
   if (tab.closed || tab.composing) return
   let cancelled = false
   const alive = () => !tab.closed && !cancelled, stop = () => { cancelled = true }
   const source = tab.snapshot(), base = tab.path(), title = tab.title().replace(/\.[^.]+$/, '')
-  // The template comes first, so a person who changes their mind about it has not yet chosen a file.
   const template = format === 'txt' ? undefined : asking.template ? await asking.template(format) : 'editorial'
   if (format !== 'txt' && !template || !alive()) return
   const path = await pickSave(`${title}.${format}`, asking.near, [format]); if (!path || !alive()) return
   if (!path.toLowerCase().endsWith('.' + format)) throw Error(t('请保留导出文件的扩展名', 'Keep the export extension'))
   const expected = await exportStamp(path); if (expected && !await asking.overwrite(path) || !alive()) return
-  const nodes = snapshotNodes(source, base), count = format === 'txt' ? 0 : localPictures(nodes).size
-  const embed = count && asking.embed ? await asking.embed(count) : false; if (embed == null || !alive()) return
+  const nodes = snapshotNodes(source, base), picCount = format === 'txt' ? 0 : localPictures(nodes).size
+  const embed = picCount && asking.embed ? await asking.embed(picCount) : false; if (embed == null || !alive()) return
   const p = prefs(), dpi = asking.dpi ?? p.exportDpi, pageSize = asking.pageSize ?? p.exportPageSize
   const longScale = asking.longScale ?? p.exportLongScale, headerFooter = asking.headerFooter ?? p.exportHeaderFooter
-  const pdfScale = dpi / 72, svgScale = format === 'pdf' ? Math.ceil(pdfScale) : format === 'png' ? longScale : 1
-  const notes: string[] = []; let warn = false, data: Uint8Array
+  const fontMode: ExportFontMode = asking.fontMode ?? (p.exportFontMode === 'editor' ? 'editor' : 'template')
+  const editorialGround: EditorialGround = asking.editorialGround ?? (p.exportEditorialGround === 'white' ? 'white' : 'parchment')
+  const socialPalette: SocialPaletteId = asking.socialPalette ?? (isSocialPalette(p.exportSocialPalette) ? p.exportSocialPalette : 'parchment')
+  const socialLayout: SocialLayout = asking.socialLayout ?? (p.exportSocialLayout === 'cards' ? 'cards' : 'long')
+  const isCards = format === 'png' && template === 'social' && socialLayout === 'cards'
+  const pdfScale = dpi / 72, svgScale = format === 'pdf' ? Math.ceil(pdfScale) : format === 'png' ? (isCards ? 2 : longScale) : 1
+  const notes: string[] = []; let warn = false, data: Uint8Array | undefined, cardBytes: Uint8Array[] | undefined
   if (format === 'txt') data = new TextEncoder().encode(renderText(nodes))
   else {
     asking.busy?.(t(`正在导出 ${labels[format][0]}…`, `Exporting ${labels[format][1]}…`), stop)
     await yieldTurn()
     if (!alive()) { asking.clearBusy?.(); return }
-    // Only the Editorial template follows the editor onto the night page; the others are always on their own paper.
-    const dark = format === 'png' && template === 'editorial' && !!asking.dark
     const kind = format === 'pdf' ? 'pdf' as const : 'png' as const, words = template === 'social' ? wordsOf(nodes) : 0
-    const print = format === 'html' ? undefined : printOf(template!, kind, { title, words, dim: dark, pageSize })
-    const look = print?.skin.look ?? skinOf(template!, 'png').look
+    const print = format === 'html' ? undefined : printOf(template!, kind, { title, words, pageSize,
+      fontMode, editorialGround, socialPalette, socialLayout })
+    const look = print?.skin.look ?? skinOf(template!, 'png', false, { editorialGround, socialPalette, fontMode }).look
     let assets: Assets | undefined
     try {
       assets = await prepareAssets(nodes, embed, format !== 'html', look, svgScale, alive)
       if (!alive()) throw new Cancelled()
       if (format === 'html') {
-        data = new TextEncoder().encode(renderHtml(nodes, title, assets.images, template, pageSize, headerFooter))
+        data = new TextEncoder().encode(renderHtml(nodes, title, assets.images, template, pageSize, headerFooter,
+          { fontMode, editorialGround, socialPalette, socialLayout }))
+      } else if (isCards) {
+        const drawn = await drawCards(nodes, assets, alive, print!, {
+          onProgress: (done, total) => asking.busy?.(
+            t(`正在渲染社媒卡片（${done} / ${total} 张）…`, `Rendering social cards (${done} / ${total})…`), stop),
+        })
+        cardBytes = drawn.pictures
+        if (drawn.truncated) { warn = true; notes.push(t(`仅导出前 ${drawn.pages} 张卡片`, `first ${drawn.pages} cards only`)) }
+        if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`))
       } else if (format === 'png') {
-        const drawn = await drawLong(nodes, assets, print!.sheet, dark, print, longScale); data = drawn.bytes
+        const drawn = await drawLong(nodes, assets, print!.sheet, false, print, longScale); data = drawn.bytes
         if (drawn.truncated) { warn = true; notes.push(t('内容过长，长图已截断', 'too long: the picture is cut')) }
         if (drawn.omitted) notes.push(t(`${drawn.omitted} 张图表保留为源码`, `${drawn.omitted} diagrams kept as source`))
       } else {
@@ -304,9 +426,27 @@ export async function exportDocument(tab: Tab, format: Format, asking: Asking) {
     } finally { if (assets) await releaseAssets(assets) }
   }
   if (!alive()) { asking.clearBusy?.(); return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined }
-  await saveFile(path, data, expected, alive)
+  if (cardBytes) {
+    const targets = cardPaths(path, cardBytes.length)
+    if (targets.length === 1) {
+      await saveFile(targets[0], cardBytes[0], expected, alive)
+      return { text: t('已导出 ', 'Exported ') + basename(targets[0]) +
+        t(' · 1 张卡片', ' · 1 card') + (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
+    }
+    const stamps = await Promise.all(targets.map(p => exportStamp(p)))
+    const existing = targets.filter((_, i) => stamps[i])
+    if (existing.length && !await asking.overwrite(existing[0])) {
+      asking.clearBusy?.(); return undefined
+    }
+    if (!alive()) { asking.clearBusy?.(); return cancelled ? { text: t('已取消导出', 'Export cancelled'), warn: false } : undefined }
+    for (let i = 0; i < targets.length; i++) await saveFile(targets[i], cardBytes[i], stamps[i], alive)
+    const range = `${basename(targets[0])} … ${basename(targets.at(-1)!)}`
+    return { text: t(`已导出 ${targets.length} 张卡片（${range}）`, `Exported ${targets.length} cards (${range})`) +
+      (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
+  }
+  await saveFile(path, data!, expected, alive)
   return { text: t('已导出 ', 'Exported ') + basename(path) + (notes.length ? ' · ' + notes.join(' · ') : ''), warn }
-} // Documents as one block of text to paste into an assistant. Each fence outlasts the backticks of its file.
+}
 export function contextBundle(files: { name: string; text: string }[]) {
   return '# Context Bundle\n\n' + files.map(({ name, text }) => {
     const body = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').replace(/\s+$/, '')

@@ -9,7 +9,8 @@ import { openNext } from './diagram'; import { nameOf, parentPath, type ImageSto
 import { cleanExporters, exporterLabel, type ExternalExporter } from './external'
 import type { IconName } from './icons'
 import { blockPlace, resolve } from './markdown'; import { textWidth } from './picture'
-import { isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type Look, type TemplateId } from './themes'
+import { isSocialPalette, isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type EditorialGround,
+  type ExportFontMode, type Look, type SocialLayout, type SocialPaletteId, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
 import { MONO, cleanFont, fontFor, presetOf } from './fonts'; import { log, setLogging } from './log'
 type Run<T = unknown> = (w: Workspace) => T
@@ -43,13 +44,15 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   lineHeight: 1.72, remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
   // The light paper System pairs with Charcoal Ink, and the template exports start from: the last one chosen.
   systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId,
-  // Built-in PDF / long-image export parameters.
+  // Built-in PDF / PNG / HTML export parameters.
   exportDpi: 216 as ExportDpi, exportPageSize: 'a4' as ExportPageSize, exportLongScale: 2 as ExportLongScale,
-  exportHeaderFooter: true,
-  // The faces of the body and the code, empty for the defaults (headings follow the body); and whether the files
-  // sidebar lists non-Markdown files and folders without any Markdown. The last list typed in for each face is kept
-  // beside the choice, so a look at a preset does not cost it.
-  bodyFont: '', monoFont: '', ownBody: '', ownMono: '', showAllFiles: false,
+  exportHeaderFooter: true, exportFontMode: 'template' as ExportFontMode,
+  exportEditorialGround: 'parchment' as EditorialGround, exportSocialPalette: 'parchment' as SocialPaletteId,
+  exportSocialLayout: 'long' as SocialLayout,
+  // The faces of the interface, the body and the code, empty for the defaults (headings follow the body); and
+  // whether the files sidebar lists non-Markdown files and folders without any Markdown. The last list typed in for
+  // each face is kept beside the choice, so a look at a preset does not cost it.
+  uiFont: '', bodyFont: '', monoFont: '', ownUi: '', ownBody: '', ownMono: '', showAllFiles: false,
   // Where the pictures of a note in the open folder go: `assets/` beside it, a folder of its name, or where they lie.
   imageStore: 'assets' as ImageStore,
   // What Return writes in a paragraph: a new one, as Markdown has it, or a line break, and a paragraph the next time.
@@ -61,7 +64,7 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   // Whether what the app does is written to a file of its own, for finding a fault afterwards.
   log: false,
   // External Markdown converters configured in Preferences → Export (allowlisted CLI tools only).
-  exporters: [] as ExternalExporter[] }
+  exporters: [] as ExternalExporter[], lastExporter: '' }
 export type Preferences = typeof defaults
 export const PREFERENCES_SCHEMA = 1, PREFERENCES_IMPORT_LIMIT = 256 << 10
 const MACHINE_LOCAL = new Set<keyof Preferences>(['updateChecked', 'skippedUpdate', 'log'])
@@ -81,15 +84,17 @@ export const t = (zh: string, en: string) => chinese() ? zh : en
 // The paper the editor wears now. It decides what diagrams, formulas and code are drawn in, and what the editor's
 // own serif headings and callouts look like.
 export const look = computed<Look>(() => looking(prefs().appearance, prefs().systemLight, colorScheme()))
-// The faces the document is set in, as Preferences choose them. Headings are set in the body's face.
+// The faces the interface and the document are set in, as Preferences choose them. Headings follow the body.
+export const uiFont = computed(() => fontFor('ui', prefs()))
 export const bodyFont = computed(() => fontFor('body', prefs()))
 export const headingFont = bodyFont
 export const monoFont = computed(() => fontFor('mono', prefs()))
 let dressed = ''
-// Kami Editorial lives in the light section of the theme, put on while the app runs, and the faces chosen are the
-// theme's `font-sans` and `font-mono`. The theme is put on again only when the paper or a face changes.
+// Kami Editorial lives in the light section of the theme, put on while the app runs; the interface and code faces
+// drive the theme's `font-sans` and `font-mono` (the document body reads `bodyFont` directly). The theme is put on
+// again only when the paper or a face changes.
 function dress(p: Preferences) { const next = paperOf(p.appearance, p.systemLight)
-  const fonts = { sans: fontFor('body', p), mono: fontFor('mono', p) }, key = [next, fonts.sans, fonts.mono].join('|')
+  const fonts = { sans: fontFor('ui', p), mono: fontFor('mono', p) }, key = [next, fonts.sans, fonts.mono].join('|')
   if (key === dressed) return; dressed = key; setTheme(themeOf(next, fonts))
 }
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -104,6 +109,12 @@ export function persistPreferences() {
   if (!['a4', 'letter'].includes(p.exportPageSize)) p.exportPageSize = 'a4'
   if (![2, 3].includes(p.exportLongScale)) p.exportLongScale = 2
   if (typeof p.exportHeaderFooter !== 'boolean') p.exportHeaderFooter = true
+  if (!['template', 'editor'].includes(p.exportFontMode)) p.exportFontMode = 'template'
+  if (!['parchment', 'white'].includes(p.exportEditorialGround)) p.exportEditorialGround = 'parchment'
+  if (!isSocialPalette(p.exportSocialPalette)) p.exportSocialPalette = 'parchment'
+  if (!['long', 'cards'].includes(p.exportSocialLayout)) p.exportSocialLayout = 'long'
+  p.lastExporter = typeof p.lastExporter === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(p.lastExporter.trim())
+    ? p.lastExporter.trim() : ''
   if (!['assets', 'sibling', 'original', 'temp'].includes(p.imageStore)) p.imageStore = 'assets'
   if (!['paragraph', 'line'].includes(p.returnKey)) p.returnKey = 'paragraph'
   if (!['quit', 'tray'].includes(p.whenClosed)) p.whenClosed = 'quit'
@@ -116,7 +127,8 @@ export function persistPreferences() {
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
     sideWidth: clamp(p.sideWidth, 224, 390), railWidth: clamp(p.railWidth, 200, 480),
     lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
-  for (const [kind, key, own] of [['body', 'bodyFont', 'ownBody'], ['mono', 'monoFont', 'ownMono']] as const) {
+  for (const [kind, key, own] of [['ui', 'uiFont', 'ownUi'], ['body', 'bodyFont', 'ownBody'],
+    ['mono', 'monoFont', 'ownMono']] as const) {
     p[key] = cleanFont(p[key]); p[own] = presetOf(kind, p[key]) === 'custom' ? p[key] : cleanFont(p[own]) }
   return p
 }
@@ -277,6 +289,7 @@ export const commands: Row[] = [
   ['file', 'exportPng', '导出长图 PNG…', 'Export Long Image (PNG)…', '', w => w.exportFile('png')],
   ['file', 'exportHtml', '导出可打印 HTML…', 'Export Printable HTML…', '', w => w.exportFile('html')],
   ['file', 'exportText', '导出纯文本…', 'Export Plain Text…', '', w => w.exportFile('txt')],
+  ['file', 'exportOther', '导出其他格式…', 'Export Other…', '', w => w.showPanel('exportOther')],
   ['file', 'close', '关闭文稿', 'Close Document', 'mod+w', w => w.close()],
   ['file', 'reopen', '重新打开已关闭文稿', 'Reopen Closed Document', '', w => w.reopen()],
   ['file', 'settings', '偏好设置…', 'Preferences…', 'mod+,', w => w.showSettings()],
@@ -448,20 +461,12 @@ export function run(w: Workspace, id: string) {
   !!(w.panel() || w.menuState() || w.confirmDialog() || recording() || w.settings() && id !== 'settings')
 export function menu(w: Workspace, group: string): MenuItem[] {
   const list = commands.filter(row => row[0] === group), inCode = !!w.active().editor()?.isActive('codeBlock')
-  const rows: MenuItem[] = list.map(row => {
+  return list.map(row => {
     const off = blocked(w, row[1]) || inCode && inlineFormat.has(row[1])
     return { label: t(row[2], row[3]), when: 'always',
       shortcut: !off && held(w, row) ? keysOf(row)[0] : undefined, checked: row[6]?.(w),
       disabled: off || resting(w, row), onSelect: () => { if (!blocked(w, row[1])) run(w, row[1]) } }
   })
-  if (group !== 'file' || !prefs().exporters.length) return rows
-  const at = list.findIndex(row => row[1] === 'exportText')
-  const extra: MenuItem[] = prefs().exporters.map(item => {
-    const id = externalCommandId(item.id)
-    return { label: exporterLabel(item, t), when: 'always',
-      disabled: blocked(w, id) || w.vacant(), onSelect: () => { if (!blocked(w, id)) run(w, id) } }
-  })
-  return at < 0 ? [...rows, ...extra] : [...rows.slice(0, at + 1), ...extra, ...rows.slice(at + 1)]
 }; export function menus(w: Workspace, application = false): MenuItem[] {
   const edit = roles('undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', '')
   const app = { label: 'TypeDown', submenu: roles('about', '', 'hide', 'hideOthers', 'showAll', 'quit') }
@@ -484,12 +489,6 @@ export function paperMenu(w: Workspace, group: string): Item[] {
     label: t(row[2], row[3]), keys: keysOf(row)[0], checked: row[6]?.(w), disabled: off(row),
     run: () => run(w, row[1]) }))
   const keyless = rows.filter(row => !row.keys)
-  if (group === 'file' && prefs().exporters.length) {
-    const extra: NonNullable<Item>[] = prefs().exporters.map(item => ({ id: externalCommandId(item.id),
-      label: exporterLabel(item, t), disabled: w.vacant(), run: () => run(w, externalCommandId(item.id)) }))
-    const at = keyless.findIndex(row => row.id === 'exportText')
-    if (at < 0) keyless.push(...extra); else keyless.splice(at + 1, 0, ...extra)
-  }
   const sections = [group === 'edit' ? own : [], rows.filter(row => row.keys), keyless].filter(list => list.length)
   return sections.flatMap((list, i) => i ? [null, ...list] : list)
 } // A table's handle: how the column's text lines up, then the rows and columns to add or take away.

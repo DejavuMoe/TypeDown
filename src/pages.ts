@@ -7,84 +7,153 @@ import { canvasFontList } from './fonts'
 import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { drawMath, layoutMath, type MathBox } from './math'; import { plainNotes } from './notes'
-import { headingOf, plainToc, titlesOf } from './toc'
-import { type Look, type TemplateId } from './themes'
-// A document laid out on paper and drawn on a canvas: the pages of a PDF, or one long picture. Text wraps by
-// the platform's own measures, CJK at any character and other scripts at spaces, with punctuation kept off the
-// edge it may not stand at. A heading stays with what follows it, and a paragraph leaves no single line alone
-// at the foot of a page or the top of the next.
+import { depths, hasToc, headingOf, plainToc, titlesOf } from './toc'
+import { socialPalettes, type EditorialGround, type ExportFontMode, type Look, type SocialLayout,
+  type SocialPaletteId, type TemplateId } from './themes'
+// A document laid out on paper and drawn on a canvas: the pages of a PDF, a long picture, or 3:4 social cards.
+// Text wraps by the platform's own measures, CJK at any character and other scripts at spaces, with punctuation
+// kept off the edge it may not stand at. Headings stay with what follows, and no single line is left orphaned.
 export type Card = { outer: string; inset: number; radius: number; band: number }
+export type Gallery = { metaTop: number; footRule: number }
 export type Sheet = { width: number; height: number; top: number; right: number; bottom: number; left: number
-  size: number; paper: string; card?: Card }
+  size: number; paper: string; card?: Card; gallery?: Gallery }
 export const A4: Sheet = { width: 595, height: 842, top: 62, right: 64, bottom: 64, left: 64, size: 10.5,
   paper: '#FFFFFF' }
 export const LETTER: Sheet = { width: 612, height: 792, top: 62, right: 64, bottom: 64, left: 64, size: 10.5,
   paper: '#FFFFFF' }
 export const LONG: Sheet = { width: 780, height: 8192, top: 54, right: 58, bottom: 54, left: 58, size: 14.5,
   paper: '#FAF9F5' }
-export const PAGE_LIMIT = 60, IMAGE_LIMIT = 16 << 20, IMAGES_LIMIT = 64 << 20, IMAGES_PER_DOCUMENT = 32, CANVAS_EDGE = 16384
+// 3:4 social card logical dimensions (rendered at 2x = 1242 x 1660 px).
+export const SOCIAL_CARD_WIDTH = 621, SOCIAL_CARD_HEIGHT = 830, SOCIAL_CARD_SCALE = 2
+export const PAGE_LIMIT = 60, CARD_LIMIT = 40, IMAGE_LIMIT = 16 << 20, IMAGES_LIMIT = 64 << 20
+export const IMAGES_PER_DOCUMENT = 32, CANVAS_EDGE = 16384
 export const yieldTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0))
-// A skin is the inks a page is laid out and painted in, and a few habits of the template that wears it: whether its
-// headings are serif, how they are ruled, how tight the lines run, how a code block is framed and labeled. The
-// page being laid out and painted takes one skin; nothing waits between its layout and its painting.
-export type Skin = { ink: string; muted: string; quiet: string; soft: string; chip: string; border: string
+// Curated local OS font stacks for Template Recommended mode (strictly zero bundled fonts, zero bitmap Song).
+export const TEMPLATE_SERIF = 'Georgia, "Iowan Old Style", "Palatino Linotype", "Source Han Serif SC", ' +
+  '"Noto Serif CJK SC", "Noto Serif SC", "PingFang SC", "Microsoft YaHei UI", serif'
+export const TEMPLATE_SANS = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", ' +
+  '"Hiragino Sans GB", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif'
+export const TEMPLATE_MONO = '"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, ' +
+  '"PingFang SC", "Microsoft YaHei UI", monospace'
+// Parsed YAML/TOML front matter metadata rendered as an editorial masthead or a Report cover page.
+export type FrontMatterMeta = { title?: string; subtitle?: string; author?: string; date?: string; version?: string
+  category?: string; tags: string[]; raw: string; format: 'yaml' | 'toml' }
+const unquote = (raw: string) => { const s = raw.trim()
+  if (s.length >= 2 && (s[0] === '"' && s.at(-1) === '"' || s[0] === "'" && s.at(-1) === "'"))
+    return s.slice(1, -1).replace(/\\(["'\\])/g, '$1').trim()
+  return s }
+const parseInlineList = (raw: string) => {
+  const inner = raw.trim().replace(/^\[/, '').replace(/\]$/, ''), out: string[] = []
+  let cur = '', quote = ''
+  for (let i = 0; i < inner.length; i++) { const c = inner[i]
+    if (quote) { if (c === '\\' && i + 1 < inner.length) { cur += inner[++i]; continue }
+      if (c === quote) quote = ''; else cur += c; continue }
+    if (c === '"' || c === "'") { quote = c; continue }
+    if (c === ',') { const v = cur.trim(); if (v) out.push(v); cur = ''; continue }
+    cur += c }
+  const last = cur.trim(); if (last) out.push(last); return out
+}
+export function parseFrontMatter(source: string, formatHint?: unknown): FrontMatterMeta | null {
+  const raw = String(source ?? ''), lines = raw.replace(/\r\n?/g, '\n').split('\n')
+  const format: 'yaml' | 'toml' = formatHint === 'toml' || lines[0]?.trim() === '+++' ? 'toml' : 'yaml'
+  const start = lines[0]?.trim() === '---' || lines[0]?.trim() === '+++' ? 1 : 0
+  const end = lines.length > start && /^(?:---|\.\.\.|\+\+\+)$/.test(lines.at(-1)!.trim()) ? lines.length - 1 : lines.length
+  const body = lines.slice(start, end).slice(0, 160), map = new Map<string, string | string[]>()
+  for (let i = 0; i < body.length; i++) { const line = body[i]
+    if (!line.trim() || /^\s*#/.test(line)) continue
+    const match = format === 'toml' ? /^([A-Za-z_][\w-]*)\s*=\s*(.*)$/.exec(line) : /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line)
+    if (!match) continue
+    const key = match[1].toLowerCase(), rest = match[2].trim()
+    if (rest.startsWith('[')) {
+      let buf = rest
+      while (!buf.includes(']') && i + 1 < body.length) buf += ' ' + body[++i].trim()
+      map.set(key, parseInlineList(buf)); continue
+    }
+    if (!rest && format === 'yaml') { const list: string[] = []
+      while (i + 1 < body.length) { const next = body[i + 1], item = /^\s+-\s+(.*)$/.exec(next)
+        if (!item) break; i++; const v = unquote(item[1]); if (v) list.push(v) }
+      if (list.length) { map.set(key, list); continue }
+    }
+    const val = unquote(rest.replace(/\s+#[^"']*$/, ''))
+    if (val) map.set(key, val)
+  }
+  const str = (...keys: string[]) => { for (const k of keys) { const v = map.get(k)
+    if (typeof v === 'string' && v) return v
+    if (Array.isArray(v) && v.length) return v.join(' · ') } }
+  const arr = (...keys: string[]) => { const out: string[] = []
+    for (const k of keys) { const v = map.get(k)
+      if (Array.isArray(v)) out.push(...v); else if (typeof v === 'string' && v) out.push(...v.split(/[,，]/).map(s => s.trim())) }
+    return [...new Set(out.filter(Boolean))].slice(0, 12) }
+  const title = str('title'), subtitle = str('subtitle', 'description', 'summary')
+  const author = str('author', 'authors'), date = str('date', 'updated')
+  const version = str('version', 'rev', 'edition'), category = str('category', 'eyebrow', 'series', 'type')
+  const tags = arr('tags', 'keywords')
+  if (!title && !subtitle && !author && !date && !version && !category && !tags.length) return null
+  return { title, subtitle, author, date, version, category, tags, raw, format }
+}
+// A skin is the inks and typographic habits of a template: warm neutrals, ink-blue accent, medium 500 weight,
+// booktabs tables, magazine TOC, calm chrome, masthead/cover behavior and font mode.
+export type Skin = { ink: string; muted: string; quiet: string; soft: string; chip: string | null; border: string
   rule: string; link: string; marker: string; warning: string; box: string; code: string; text: string
   check: string; tick: string; bar: string; paper: string
-  // Headings' ink, the accent of rules and badges, a table head's fill, a code block's fill (none: outlined only).
-  head: string; accent: string; th: string; fill: string | null
-  serif: boolean; look: Look
-  // Room between blocks, the lines' height as a multiple of the text, the rule under a title (a hairline, a heavy
-  // accent line, or a hairline with a short accent tab), the language label (quiet or a pill), full-width tables,
-  // outlined code and a running header.
-  air: number; lh: number; h1: 'hair' | 'accent' | 'tab'; badge: 'quiet' | 'pill'; wide: boolean; outline: boolean
-  running: boolean }
-// The inks of warm paper, and of the night page a long picture may follow the editor onto.
+  head: string; accent: string; th: string | null; fill: string | null; zebra: string | null
+  tagBg: string | null; tagInk: string; tableHeadRule: string
+  serif: boolean; bodySerif: boolean; look: Look; fontMode: ExportFontMode
+  weight: number; air: number; lh: number; hlh: number; cjkTrack: number
+  h1: 'none' | 'hair' | 'accent' | 'tab'; badge: 'quiet' | 'pill'; wide: boolean; outline: boolean
+  running: boolean; booktabs: boolean; quoteRail: boolean; quoteRailWidth: number
+  magazineToc: boolean; masthead: boolean; cover: boolean; calmChrome: boolean }
+// Legacy editor skins kept for headless layout tests and dark-mode fallback.
 export const day: Skin = { ink: '#25282D', muted: '#676C75', quiet: '#565B63', soft: '#F1EFE9', chip: '#ECE9E1',
   border: '#DDD9CF', rule: '#D6D2C7', link: '#3B62A3', marker: '#F3E4A4', warning: '#B86E12', box: '#A3A7AD',
   code: '#3A3F47', text: '#33383F', check: '#4A6FA5', tick: '#FFFFFF', bar: 'rgba(74, 111, 165, 0.5)',
-  paper: '#FAF9F5', head: '#25282D', accent: '#4A6FA5', th: '#F1EFE9', fill: '#F1EFE9', serif: false, look: 'light',
-  air: 1, lh: 1.7, h1: 'hair', badge: 'quiet', wide: false, outline: false, running: false }
+  paper: '#FAF9F5', head: '#25282D', accent: '#4A6FA5', th: '#F1EFE9', fill: '#F1EFE9', zebra: null,
+  tagBg: '#ECE9E1', tagInk: '#3A3F47', tableHeadRule: '#DDD9CF',
+  serif: false, bodySerif: false, look: 'light', fontMode: 'editor', weight: 700, air: 1, lh: 1.7, hlh: 1.34,
+  cjkTrack: 0, h1: 'hair', badge: 'quiet', wide: false, outline: false, running: false, booktabs: false,
+  quoteRail: true, quoteRailWidth: 2.6, magazineToc: false, masthead: false, cover: false, calmChrome: false }
 export const night: Skin = { ink: '#E3E5E8', muted: '#9AA1AB', quiet: '#B9BEC6', soft: '#1F2227',
   chip: '#282C33', border: '#2F333B', rule: '#343943', link: '#7AA2F7', marker: '#5A4A20', warning: '#F0B45A',
   box: '#6B717A', code: '#D5D9DF', text: '#D0D4DA', check: '#7AA2F7', tick: '#16181C',
   bar: 'rgba(122, 162, 247, 0.5)', paper: '#16181C', head: '#E3E5E8', accent: '#7AA2F7', th: '#1F2227',
-  fill: '#1F2227', serif: false, look: 'dark', air: 1, lh: 1.7, h1: 'hair', badge: 'quiet', wide: false,
-  outline: false, running: false }
+  fill: '#1F2227', zebra: null, tagBg: '#282C33', tagInk: '#D5D9DF', tableHeadRule: '#2F333B',
+  serif: false, bodySerif: false, look: 'dark', fontMode: 'editor', weight: 700, air: 1, lh: 1.7, hlh: 1.34,
+  cjkTrack: 0, h1: 'hair', badge: 'quiet', wide: false, outline: false, running: false, booktabs: false,
+  quoteRail: true, quoteRailWidth: 2.6, magazineToc: false, masthead: false, cover: false, calmChrome: false }
 let skin: Skin = day
 let { ink, muted, quiet, chip, border, rule, link, marker, warning, box } = day
 function inks(next: Skin) { skin = next; ({ ink, muted, quiet, chip, border, rule, link, marker, warning,
   box } = next) }
 const inkset = () => skin
-// Lays out and paints in the skin of a template, or in the inks of the night page while `dim`, and gives the
-// paper its own back after.
 export function inInks<T>(dim: boolean | Skin, work: () => T) {
   inks(dim === true ? night : dim === false ? day : dim); try { return work() } finally { inks(day) } }
 const os = platform.os
-// The faces Preferences chose for the body, the headings and code, normalized for Canvas2D (multi-word names quoted,
-// `system-ui`/`ui-monospace` expanded, and the platform's CJK/emoji fallbacks appended).
 const ended = new Map<string, string>()
 const ending = (list: string, mono = false) => {
   const key = (mono ? 'm:' : 's:') + list, hit = ended.get(key)
   if (hit) return hit
-  if (ended.size > 24) ended.clear()
+  if (ended.size > 32) ended.clear()
   const full = canvasFontList(list, os, mono, true)
   ended.set(key, full); return full
 }
-const sans = () => ending(bodyFont(), false), fixed = () => ending(monoFont(), true), roman = () => ending(headingFont(), false)
+const activeBody = () => skin.fontMode === 'editor' ? ending(bodyFont(), false) :
+  ending(skin.bodySerif ? TEMPLATE_SERIF : TEMPLATE_SANS, false)
+const activeMono = () => skin.fontMode === 'editor' ? ending(monoFont(), true) : ending(TEMPLATE_MONO, true)
+const activeHead = () => skin.fontMode === 'editor' ? ending(headingFont(), false) :
+  ending(skin.serif ? TEMPLATE_SERIF : TEMPLATE_SANS, false)
 type Face = { size: number; weight?: number; italic?: boolean; mono?: boolean; serif?: boolean }
 const fontOf = (f: Face) => `${f.italic ? 'italic ' : ''}${f.weight ? f.weight + ' ' : ''}${+f.size.toFixed(2)}px ` +
-  (f.mono ? fixed() : f.serif ? roman() : sans())
+  (f.mono ? activeMono() : f.serif ? activeHead() : activeBody())
 const wide = (c: number) => c >= 0x1100 && (c <= 0x115f || c >= 0x2e80 && c <= 0xa4cf || c >= 0xac00 &&
   c <= 0xd7a3 || c >= 0xf900 && c <= 0xfaff || c >= 0xfe30 && c <= 0xfe4f || c >= 0xff00 && c <= 0xff60 ||
   c >= 0xffe0 && c <= 0xffe6 || c >= 0x1f000 && c <= 0x1faff || c >= 0x20000 && c <= 0x3fffd)
+const isHan = (c: number) => c >= 0x2e80 && c <= 0x2eff || c >= 0x3040 && c <= 0x30ff || c >= 0x3400 && c <= 0x9fff ||
+  c >= 0xac00 && c <= 0xd7af || c >= 0xf900 && c <= 0xfaff || c >= 0x20000 && c <= 0x3fffd
 function guess(text: string, f: Face) { let w = 0
   for (const ch of text) w += f.size * (wide(ch.codePointAt(0)!) ? 1 : f.mono ? 0.55 : ch === ' ' ? 0.27 :
     /[A-Z]/.test(ch) ? 0.64 : /[mwMW]/.test(ch) ? 0.8 : /[ilj.,;:!'|]/.test(ch) ? 0.26 : 0.52)
-  return w * (f.weight ? 1.04 : 1) }
+  return w * (f.weight && f.weight >= 600 ? 1.04 : f.weight && f.weight >= 500 ? 1.02 : 1) }
 let ruler: Context | null | undefined; const widths = new Map<string, number>()
-// Advances come from the platform's text engine, so lines break where the drawn text ends. It answers in whole
-// points, so text is measured sixteen times as large. Without one (a headless test) advances are estimated
-// from the kinds of characters.
 export function measure(text: string, f: Face) {
   const font = fontOf(f), key = font + '\u0000' + text, known = widths.get(key); if (known != null) return known
   if (ruler === undefined) try { ruler = new OffscreenCanvas(4, 4).getContext('2d'); ruler.font = '16px sans-serif'
@@ -92,14 +161,15 @@ export function measure(text: string, f: Face) {
   let w = 0; if (ruler) { ruler.font = fontOf({ ...f, size: f.size * 16 }); w = ruler.measureText(text).width / 16 }
   if (!(w > 0) && text) w = guess(text, f); if (widths.size > 40000) widths.clear(); widths.set(key, w); return w
 }
-type Style = { face: Face; color: string; back?: string; under?: boolean; strike?: boolean }
-// `to` is where it leads and `at` the name it is led to by.
+type Style = { face: Face; color: string; back?: string; under?: boolean; strike?: boolean; outline?: boolean }
 type Atom = { w: number; text?: string; style?: Style; math?: MathBox; ink?: string; space?: boolean; wide?: boolean
-  to?: string; at?: string; brk?: boolean; hard?: boolean; lead?: number; back?: number }
+  han?: boolean; track?: number; to?: string; at?: string; brk?: boolean; hard?: boolean; lead?: number; back?: number }
 type Line = { atoms: Atom[]; w: number; above: number; below: number; more?: boolean }
 export type Frame = { id: number; kind: 'quote' | 'code'; left: number; width: number; label?: string }
 export type Slab = { h: number; gap: number; frames: Frame[]; keep?: boolean; starts?: number[]; ends?: number[]
-  header?: Slab; paint: (ctx: Context, x: number, y: number) => void }
+  header?: Slab; pageBreak?: boolean; anchor?: string; section?: string
+  suppressHeader?: boolean; suppressFooter?: boolean
+  paint: (ctx: Context, x: number, y: number) => void }
 type Marker = (ctx: Context, x: number, baseline: number) => void
 type Env = { left: number; width: number; frames: Frame[]; color: string; depth: number; tight?: boolean
   marker?: Marker }
@@ -113,9 +183,8 @@ const cjk = '\\u1100-\\u115f\\u2e80-\\ua4cf\\uac00-\\ud7a3\\uf900-\\ufaff\\ufe30
 const pict = '\\u{1F000}-\\u{1FAFF}\\u2600-\\u27bf\\u2b00-\\u2bff', tone = '(?:\\ufe0f|[\\u{1F3FB}-\\u{1F3FF}])?'
 const glyph = new RegExp(`(\\s+)|([${cjk}\\u{20000}-\\u{3FFFD}]|[\\u{1F1E6}-\\u{1F1FF}]{2}|[${pict}]${tone}` +
   `(?:\\u200d[${pict}]${tone})*)|([^\\s${cjk}${pict}\\u{1F1E6}-\\u{1F1FF}\\u{20000}-\\u{3FFFD}]+)|([\\s\\S])`, 'gu')
-// What a page says and where it leads, noted while it is painted: a PDF carries it over the picture, unseen, so its
-// text can be chosen and its links followed. A run is the text of one face on one line, in the pieces a reader takes
-// it in, each with its width as a share of the size; `w` is the room the line gives it, where that is not their sum.
+// Numeric cell detector for right-aligned booktabs table columns.
+export const numericCell = /^[+\-\u2212]?(?:[$€£¥₩])?\d[\d,._ ]*(?:\.\d+)?(?:%|‰|\s*(?:ms|s|px|pt|em|KB|MB|GB|KiB|MiB|GiB|×|x))?$/i
 export type Run = { x: number; y: number; size: number; w: number; parts: [string, number][] }
 export type Area = { x: number; y: number; w: number; h: number; to: string }
 export type Layer = { runs: Run[]; areas: Area[]; spots: Map<string, number> }
@@ -128,7 +197,6 @@ function say(text: string, x: number, y: number, face: Face, w = 0) { if (!layer
 const spot = (name: string, y: number) => { if (!layer?.spots.has(name)) layer?.spots.set(name, y) }
 const sum = (list: number[]) => list.reduce((a, b) => a + b, 0)
 const kinds = Object.keys(codeColors) as Kind[]
-// Where a local picture is: a path, or a file URL. Network and shared-drive places are none.
 export function picturePath(src: string) {
   if (/^file:/i.test(src)) try { const path = fileURLToPath(src); return local(path) ? path : undefined } catch {
     return undefined }; return isAbsolute(src) && local(src) ? src : undefined
@@ -136,7 +204,6 @@ export function picturePath(src: string) {
 const tag = (b: Uint8Array, at: number, text: string) => [...text].every((c, i) => b[at + i] === c.charCodeAt(0))
 const le = (b: Uint8Array, at: number, n: number) => {
   let v = 0; for (let i = n - 1; i >= 0; i--) v = v * 256 + b[at + i]; return v }
-// The kind and size of a PNG, JPEG, GIF or WebP picture, read from its header.
 export function pictureSize(b: Uint8Array) {
   if (b[0] === 0x89 && b[1] === 0x50 && b.length > 24) return { mime: 'image/png',
     width: (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0,
@@ -161,13 +228,10 @@ export function pictureSize(b: Uint8Array) {
 }
 function walk(nodes: Node[] | undefined, visit: (n: Node) => void) { for (const n of nodes ?? []) {
   visit(n); walk(n.content, visit) } }
-// The local pictures a document shows that an export could carry, counted before anything is read.
 export function localPictures(nodes: Node[]) { const found = new Set<string>()
   walk(nodes, n => { const src = String(n.attrs?.src ?? ''); if (n.type === 'image' &&
     (picturePath(src) || /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(src))) found.add(src) }); return found
 }
-// What the pages draw besides text: each diagram as a picture file, and the local pictures when they are to
-// be carried. Files written here go when the export is done (`releaseAssets`).
 export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
   dim: boolean | Look = false, svgScale = 1, alive = () => true): Promise<Assets> {
   const assets: Assets = { diagrams: new Map(), images: new Map(), files: [], skipped: 0 }
@@ -203,31 +267,43 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
   return assets
 }
 export const releaseAssets = (assets: Assets) => Promise.all(assets.files.map(path => unlink(path).catch(() => {})))
-export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titles = titlesOf(nodes)
-  nodes = plainNotes(plainToc(nodes)); let headings = 0
+export type LayoutOptions = { title?: string; tocPages?: Map<string, number>; placeholderPages?: boolean }
+const plainTextOf = (nodes?: Node[]): string => (nodes ?? []).map(n =>
+  n.text ?? (n.type === 'hardBreak' ? ' ' : plainTextOf(n.content))).join('').trim()
+export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: LayoutOptions = {}) {
+  const titles = titlesOf(nodes), deep = depths(titles)
+  const leading = nodes[0]?.type === 'frontmatter' ? parseFrontMatter(String(nodes[0].attrs?.source ?? ''),
+    nodes[0].attrs?.format) : null
+  const consumeFront = !!(leading && (skin.masthead || skin.cover))
+  const bodySource = consumeFront ? nodes.slice(1) : nodes
+  const prepared = skin.magazineToc ? plainNotes(bodySource) : plainNotes(plainToc(bodySource))
+  let headings = 0, bodySlabs = 0, nextBreak = false
   const S = sheet.size, room = sheet.height - sheet.top - sheet.bottom, slabs: Slab[] = []
-  const air = skin.air, LH = S * skin.lh
+  const air = skin.air, LH = S * skin.lh, colW = sheet.width - sheet.left - sheet.right
   let pending = 0, frames = 0, omitted = 0; const styles = new Map<string, Style>()
   function add(slab: Omit<Slab, 'gap'>, top: number) {
-    slabs.push({ ...slab, gap: slabs.length ? Math.max(pending, top * air) : 0 }); pending = 0; return slabs.at(-1)!
-  } const after = (bottom: number) => { pending = Math.max(pending, bottom * air) }
+    const brk = nextBreak || !!slab.pageBreak; nextBreak = false
+    const gap = slabs.length && !brk ? Math.max(pending, top * air) : 0
+    slabs.push({ ...slab, gap, ...brk ? { pageBreak: true } : {} }); pending = 0; return slabs.at(-1)!
+  }
+  const after = (bottom: number) => { pending = Math.max(pending, bottom * air) }
   function styleOf(marks: Node['marks'], face: Face, color: string): Style {
     const on = (type: string) => marks?.some(m => m.type === type), code = on('code')
     const key = `${face.size}/${face.weight}/${+!!face.serif}/${color}/` + (marks ?? []).map(m => m.type).sort().join()
     let style = styles.get(key); if (style) return style
-    style = { face: { size: code ? face.size * 0.88 : face.size, weight: on('bold') ? 700 : face.weight,
+    style = { face: { size: code ? face.size * 0.88 : face.size, weight: on('bold') ? skin.weight : face.weight,
       italic: on('italic') || face.italic, mono: code, serif: !code && face.serif },
       color: on('link') ? link : code ? inkset().code : color,
-      back: code ? chip : on('highlight') ? marker : undefined, under: on('underline') || on('link'),
-      strike: on('strike') }; styles.set(key, style); return style
+      back: code ? (chip ?? undefined) : on('highlight') ? marker : undefined,
+      outline: code && chip === null && skin.outline,
+      under: on('underline') || on('link'), strike: on('strike') }
+    styles.set(key, style); return style
   }
-  // Where a piece of the line leads: an address for the system's browser, or a place of these pages.
   function leads(marks: Node['marks']) { const go = marks?.find(m => m.type === 'goto')?.attrs
     const href = String(marks?.find(m => m.type === 'link')?.attrs?.href ?? '').trim()
     const found = href[0] === '#' ? headingOf(titles, href.slice(1)) : -1
     return { at: go?.at as string | undefined, to: (go?.to as string | undefined) ??
       (found >= 0 ? 'h-' + found : /^(?:https?|mailto):/i.test(href) ? href : undefined) } }
-  // Inline content as atoms, each a run of text that may not be broken, with the places a line may end.
   function atoms(content: Node[], face: Face, color: string): Atom[] {
     const out: Atom[] = []
     for (let n of content) { if (n.type === 'hardBreak') { out.push({ w: 0, hard: true }); continue }
@@ -235,7 +311,6 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
         if (set.ok) { out.push({ w: set.box.w + 2, math: set.box, ink: color, lead: 1, text: `$${tex}$`,
           ...leads(n.marks) }); continue }
         n = { type: 'text', text: `$${tex}$`, marks: [...n.marks ?? [], { type: 'code' }] } }
-      // The way back from a note: an arrow drawn as lines, which no face has to hold.
       if (n.type === 'noteBack') { out.push({ w: face.size * 1.25, back: face.size, ink: muted, lead: face.size * 0.3,
         wide: true, to: String(n.attrs?.to ?? '') }); continue }
       if (n.type === 'image') { const alt = String(n.attrs?.alt ?? '') || t('图片', 'Image')
@@ -246,15 +321,20 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
       for (const [all, space, broad, word] of n.text.matchAll(glyph)) {
         if (space) { const text = space.replace(/[\t\r\n]/g, ' '); out.push({ w: measure(text, style.face), text,
           style, space: true, to: way?.to }); continue }
-        out.push({ w: measure(all, style.face), text: all, style, wide: !!broad || !word && !space, ...way }) }
+        const cp = all.codePointAt(0) ?? 0
+        out.push({ w: measure(all, style.face), text: all, style, wide: !!broad || !word && !space,
+          han: !style.face.mono && !!broad && isHan(cp), ...way }) }
       if (pad && out.length > first) { out[first].lead = pad; out[first].w += pad; out[out.length - 1].w += pad }
     }
+    // Subtle CJK letter tracking (0.25-0.3pt) between ideographs, kept tight before closing punctuation.
+    if (skin.cjkTrack > 0) for (let i = 0; i < out.length - 1; i++) { const a = out[i], next = out[i + 1]
+      if (a.han && a.style && !next.space && !next.hard && !noStart.has(next.text?.[0] ?? '')) {
+        const tr = skin.cjkTrack * (a.style.face.size / S); a.track = tr; a.w += tr } }
     for (let i = 1; i < out.length; i++) { const a = out[i], p = out[i - 1]
       a.brk = !a.space && !a.hard && (p.space || p.hard || (a.wide || p.wide || !!a.math || !!p.math) &&
         !noStart.has(a.text?.[0] ?? '') && !noEnd.has(p.text?.at(-1) ?? '')) }
     return out
   }
-  // A run too wide for any line is cut where it reaches the edge.
   function fit(list: Atom[], avail: number) { return list.flatMap(a => {
     if (a.w <= avail || !a.text || a.space || a.math) return [a]; const parts: Atom[] = []; let text = '', w = 0
     for (const ch of a.text) { const step = measure(ch, a.style!.face)
@@ -268,7 +348,8 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
       const above0 = lh / 2 + face.size * 0.34, below0 = lh - above0
       let above = above0, below = below0; for (const a of row) if (a.math) {
         above = Math.max(above, a.math.h + 2); below = Math.max(below, a.math.d + 2) }
-      out.push({ atoms: row, w: sum(row.map(a => a.w)), above, below, more }) }
+      const trail = row.at(-1)?.track ?? 0
+      out.push({ atoms: row, w: sum(row.map(a => a.w)) - trail, above, below, more }) }
     for (const atom of fit(list, avail)) {
       if (atom.hard) { close(cur); cur = []; x = 0; continue }; if (atom.space && !cur.length) continue
       if (!atom.space && cur.length && x + atom.w > avail + 0.01) {
@@ -280,7 +361,6 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
       }; cur.push(atom); x += atom.w
     }; if (cur.length || !out.length) close(cur); return out
   }
-  // Notes what a line says, with the space it was broken at, and the ways it leads.
   function tell(line: Line, x: number, base: number) { let at = x, area: Area | undefined, end = 0
     const all = line.atoms; for (let i = 0; i < all.length;) { const a = all[i], from = at; let j = i
       let text = '', size = S; do { const b = all[j]; text += b.text ?? ''; at += b.w
@@ -296,18 +376,21 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
       if (a.math) { drawMath(ctx, a.math, at + (a.lead ?? 0), base, a.ink ?? ink); at += a.w; i++; continue }
       if (a.back) { returnArrow(ctx, at + (a.lead ?? 0), base, a.back, a.ink ?? ink); at += a.w; i++; continue }
       let j = i + 1, text = a.text ?? '', w = a.w
-      while (j < line.atoms.length && line.atoms[j].style === a.style && !line.atoms[j].lead) {
+      while (j < line.atoms.length && line.atoms[j].style === a.style && !line.atoms[j].lead && !line.atoms[j - 1].track) {
         text += line.atoms[j].text ?? ''; w += line.atoms[j++].w }
-      const s = a.style!, z = s.face.size; if (s.back) { ctx.fillStyle = s.back; ctx.beginPath()
-        ctx.roundRect(at, base - z * 0.98, w, z * 1.3, 2.5); ctx.fill() }
+      const s = a.style!, z = s.face.size
+      if (s.back) { ctx.fillStyle = s.back; ctx.beginPath()
+        ctx.roundRect(at, base - z * 0.96, w, z * 1.28, 2.5); ctx.fill() }
+      else if (s.outline) { ctx.strokeStyle = border; ctx.lineWidth = 0.5; ctx.beginPath()
+        ctx.roundRect(at + 0.25, base - z * 0.94, w - 0.5, z * 1.24, 2.5); ctx.stroke() }
       ctx.font = fontOf(s.face); ctx.fillStyle = s.color; ctx.fillText(text, at + (a.lead ?? 0), base)
-      if (s.under) ctx.fillRect(at, base + z * 0.14, w, Math.max(0.5, z * 0.06))
-      if (s.strike) ctx.fillRect(at, base - z * 0.3, w, Math.max(0.5, z * 0.06))
+      if (s.under) ctx.fillRect(at, base + z * 0.14, w, Math.max(0.5, z * 0.055))
+      if (s.strike) ctx.fillRect(at, base - z * 0.3, w, Math.max(0.5, z * 0.055))
       at += w; i = j }
   }
   const take = (env: Env) => { const m = env.marker; env.marker = undefined; return m }
   type TextOptions = { face: Face; color: string; lh: number; align?: unknown; top: number; bottom: number
-    heading?: number; title?: string }
+    heading?: number; title?: string; section?: string; pageBreak?: boolean }
   function text(content: Node[] | undefined, env: Env, o: TextOptions) {
     const segments: Node[][] = [[]]
     for (const n of content ?? []) if (n.type === 'image' && assets.images.has(String(n.attrs?.src ?? '')))
@@ -315,26 +398,185 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
     let first = true; for (const part of segments) {
       if (part.length === 1 && part[0].type === 'image' && assets.images.has(String(part[0].attrs?.src))) {
         picture(part[0], env, first ? o.top : S * 0.3); first = false; continue }
-      // An empty line of the page is one on paper.
       const list = atoms(part, o.face, o.color), bare = !content?.length && !env.tight
       if (!list.length && (!first || !env.marker && !bare)) continue
       const rows = lines(list, env.width, o.face, o.lh), made: Slab[] = [], mark = take(env)
       const title = first ? o.title : undefined
-      rows.forEach((row, i) => { const ruled = o.heading && o.heading <= 2 && i === rows.length - 1
+      rows.forEach((row, i) => {
+        const ruled = skin.h1 !== 'none' && !!o.heading && o.heading <= 2 && i === rows.length - 1
         const offset = o.align === 'center' ? (env.width - row.w) / 2 : o.align === 'right' ? env.width - row.w : 0
         made.push(add({ h: row.above + row.below + (ruled ? S * 0.55 : 0), frames: env.frames,
-          keep: !!o.heading, paint(ctx, x, y) { const base = y + row.above
+          keep: !!o.heading, anchor: first && i === 0 ? title : undefined,
+          section: first && i === 0 ? o.section : undefined,
+          pageBreak: first && i === 0 && o.pageBreak,
+          paint(ctx, x, y) { const base = y + row.above
             if (i === 0) { if (title) spot(title, y); mark?.(ctx, x, base) }
             drawLine(ctx, row, x + env.left + offset, base)
             if (ruled) { const at = y + row.above + row.below + S * 0.5, heavy = skin.h1 === 'accent' && o.heading === 1
               ctx.fillStyle = heavy ? skin.accent : border
               ctx.fillRect(x + env.left, at - (heavy ? 0.8 : 0.4), env.width, heavy ? 1.6 : 0.8)
-              // A short ink-blue tab over the hairline, as a book's title is underscored.
               if (skin.h1 === 'tab' && o.heading === 1) { ctx.fillStyle = skin.accent
                 ctx.fillRect(x + env.left, at - 0.9, S * 3.4, 1.8) } } } }, first && i === 0 ? o.top : 0)) })
       if (!o.heading && made.length >= 2) made[0].keep = true
       if (!o.heading && made.length >= 3) made[made.length - 2].keep = true; first = false }
     after(o.bottom)
+  }
+  function drawTags(ctx: Context, tagList: string[], left: number, y: number, width: number, face: Face) {
+    let cx = left, cy = y; const padX = face.size * 0.65, h = face.size * 1.68, gapX = face.size * 0.55, gapY = face.size * 0.5
+    for (const item of tagList) {
+      const tw = measure(item, face), pw = Math.min(width, tw + 2 * padX)
+      if (cx > left && cx + pw > left + width) { cx = left; cy += h + gapY }
+      if (skin.tagBg) { rounded(ctx, cx, cy, pw, h, 3); ctx.fillStyle = skin.tagBg; ctx.fill() }
+      else { rounded(ctx, cx + 0.25, cy + 0.25, pw - 0.5, h - 0.5, 3); ctx.strokeStyle = border; ctx.lineWidth = 0.5; ctx.stroke() }
+      ctx.font = fontOf(face); ctx.fillStyle = skin.tagInk
+      const shown = clip(item, face, pw - 2 * padX), base = cy + h / 2 + face.size * 0.34
+      ctx.fillText(shown, cx + padX, base); say(shown + ' ', cx + padX, base, face, tw)
+      cx += pw + gapX
+    }
+    return cy - y + h
+  }
+  function measureTagsHeight(tagList: string[], width: number, face: Face) {
+    if (!tagList.length) return 0
+    let cx = 0, rows = 1; const padX = face.size * 0.65, h = face.size * 1.68, gapX = face.size * 0.55, gapY = face.size * 0.5
+    for (const item of tagList) { const pw = Math.min(width, measure(item, face) + 2 * padX)
+      if (cx > 0 && cx + pw > width) { cx = 0; rows++ }; cx += pw + gapX }
+    return rows * h + (rows - 1) * gapY
+  }
+  // Typographic masthead for Editorial / Tech / Social / Minimal from parsed YAML/TOML front matter.
+  function emitMasthead(meta: FrontMatterMeta) {
+    if (meta.category) {
+      const face: Face = { size: S * 0.8, weight: skin.weight }
+      const label = meta.category.toUpperCase()
+      add({ h: face.size * 1.45, frames: [], keep: true, paint(ctx, x, y) {
+        const base = y + face.size * 1.05; ctx.font = fontOf(face); ctx.fillStyle = skin.accent
+        ctx.fillText(clip(label, face, colW), x, base); say(label, x, base, face) } }, 0)
+      after(S * 0.45)
+    }
+    if (meta.title) {
+      const z = S * 1.9, face: Face = { size: z, weight: skin.weight, serif: skin.serif }
+      const rows = lines(atoms([{ type: 'text', text: meta.title }], face, skin.head), colW, face, z * 1.18)
+      rows.forEach((row, i) => add({ h: row.above + row.below, frames: [], keep: true,
+        paint: (ctx, x, y) => drawLine(ctx, row, x, y + row.above) }, i === 0 ? 0 : 0))
+      after(S * 0.55)
+    }
+    if (meta.subtitle) {
+      const z = S * 1.08, face: Face = { size: z }
+      const rows = lines(atoms([{ type: 'text', text: meta.subtitle }], face, quiet), colW, face, z * 1.5)
+      rows.forEach((row, i) => add({ h: row.above + row.below, frames: [], keep: i === 0,
+        paint: (ctx, x, y) => drawLine(ctx, row, x, y + row.above) }, i === 0 ? S * 0.25 : 0))
+      after(S * 0.65)
+    }
+    const info = [meta.author, meta.date, meta.version].filter(Boolean).join('  ·  ')
+    if (info) {
+      const face: Face = { size: S * 0.86 }
+      const rows = lines(atoms([{ type: 'text', text: info }], face, muted), colW, face, face.size * 1.45)
+      rows.forEach((row, i) => add({ h: row.above + row.below, frames: [], keep: true,
+        paint: (ctx, x, y) => drawLine(ctx, row, x, y + row.above) }, i === 0 ? S * 0.25 : 0))
+      after(S * 0.55)
+    }
+    if (meta.tags.length) {
+      const face: Face = { size: S * 0.78, weight: skin.weight }, th = measureTagsHeight(meta.tags, colW, face)
+      add({ h: th + 2, frames: [], keep: true, paint(ctx, x, y) { drawTags(ctx, meta.tags, x, y + 1, colW, face) } }, S * 0.35)
+      after(S * 0.6)
+    }
+    add({ h: 1, frames: [], paint(ctx, x, y) { ctx.fillStyle = border; ctx.fillRect(x, y, colW, 0.6) } }, S * 0.55)
+    after(S * 1.35)
+  }
+  // Dedicated cover page for Report template (full cover page on finite PDF sheets; hero cover on long PNG).
+  function emitCover(meta: FrontMatterMeta | null) {
+    const finite = sheet.height <= 2000
+    const title = meta?.title || titles[0]?.title || options.title || t('未命名文稿', 'Untitled')
+    const eyebrow = (meta?.category || t('专刊报告', 'REPORT')).toUpperCase()
+    const subtitle = meta?.subtitle ?? ''
+    const titleSize = finite ? 36 : 34, subSize = finite ? 13 : 16, eyeSize = finite ? 9.5 : 12
+    const metaSize = finite ? 9.5 : 12.5, tagSize = finite ? 8.5 : 11
+    const titleFace: Face = { size: titleSize, weight: skin.weight, serif: skin.serif }
+    const subFace: Face = { size: subSize }, eyeFace: Face = { size: eyeSize, weight: skin.weight }
+    const metaFace: Face = { size: metaSize }, tagFace: Face = { size: tagSize, weight: skin.weight }
+    const titleRows = lines(atoms([{ type: 'text', text: title }], titleFace, skin.head), colW, titleFace, titleSize * 1.16)
+    const subRows = subtitle ? lines(atoms([{ type: 'text', text: subtitle }], subFace, quiet), colW, subFace, subSize * 1.52) : []
+    const metaPairs: [string, string][] = []
+    if (meta?.author) metaPairs.push([t('作者', 'Author'), meta.author])
+    if (meta?.date) metaPairs.push([t('日期', 'Date'), meta.date])
+    if (meta?.version) metaPairs.push([t('版本', 'Version'), meta.version])
+    const tagsH = meta?.tags.length ? measureTagsHeight(meta.tags, colW, tagFace) : 0
+    const metaBlockH = (metaPairs.length ? metaPairs.length * metaSize * 1.9 + 14 : 0) + (tagsH ? tagsH + 14 : 0)
+    const titleH = sum(titleRows.map(r => r.above + r.below)), subH = sum(subRows.map(r => r.above + r.below))
+    const heroH = eyeSize * 1.8 + 18 + titleH + (subH ? 18 + subH : 0) + (metaBlockH ? 34 + metaBlockH : 0) + 28
+    const coverH = finite ? room : heroH
+    add({ h: coverH, frames: [], suppressHeader: true, suppressFooter: true, paint(ctx, x, y) {
+      let at = finite ? y + Math.min(room * 0.14, 96) : y + 12
+      ctx.font = fontOf(eyeFace); ctx.fillStyle = skin.accent
+      ctx.fillText(clip(eyebrow, eyeFace, colW), x, at + eyeSize); say(eyebrow, x, at + eyeSize, eyeFace)
+      at += eyeSize * 1.6
+      ctx.fillStyle = skin.accent; ctx.fillRect(x, at, 28, 1.5)
+      at += finite ? 30 : 20
+      for (const row of titleRows) { drawLine(ctx, row, x, at + row.above); at += row.above + row.below }
+      if (subRows.length) { at += finite ? 20 : 14
+        for (const row of subRows) { drawLine(ctx, row, x, at + row.above); at += row.above + row.below } }
+      if (metaPairs.length || meta?.tags.length) {
+        let foot = finite ? Math.max(at + 36, y + coverH - metaBlockH - 12) : at + 26
+        ctx.fillStyle = border; ctx.fillRect(x, foot, colW, 0.6); foot += 14
+        for (const [k, v] of metaPairs) {
+          const base = foot + metaSize * 1.05
+          ctx.font = fontOf(metaFace); ctx.fillStyle = muted; ctx.fillText(k, x, base); say(k + ' ', x, base, metaFace)
+          ctx.fillStyle = ink; const vx = x + (finite ? 64 : 84)
+          ctx.fillText(clip(v, metaFace, colW - (vx - x)), vx, base); say(v, vx, base, metaFace)
+          foot += metaSize * 1.9
+        }
+        if (meta?.tags.length) { foot += 6; drawTags(ctx, meta.tags, x, foot, colW, tagFace) }
+      }
+      if (!finite) { ctx.fillStyle = border; ctx.fillRect(x, y + coverH - 2, colW, 0.6) }
+    } }, 0)
+    if (finite) nextBreak = true; else after(S * 1.8)
+  }
+  // Magazine-style numbered [TOC] with ink-blue numbers, dotted warm leaders and right-aligned PDF page numbers.
+  function emitMagazineToc(env: Env, standalone = false) {
+    if (!titles.length) return
+    const headFace: Face = { size: S * 0.82, weight: skin.weight }
+    const label = t('目录', 'CONTENTS')
+    add({ h: headFace.size * 2.1, frames: env.frames, keep: true, suppressHeader: standalone, paint(ctx, x, y) {
+      const base = y + headFace.size * 1.1; ctx.font = fontOf(headFace); ctx.fillStyle = muted
+      ctx.fillText(label, x + env.left, base); say(label, x + env.left, base, headFace)
+      ctx.fillStyle = border; ctx.fillRect(x + env.left, base + headFace.size * 0.65, env.width, 0.6) } },
+      standalone ? 0 : S * 0.6)
+    after(S * 0.5)
+    let major = 0
+    titles.forEach((h, i) => {
+      const d = deep[i] ?? 0, isMajor = d === 0
+      if (isMajor) major++
+      const num = isMajor ? String(major).padStart(2, '0') : ''
+      const numFace: Face = { size: S * 0.9, weight: skin.weight }
+      const titleFace: Face = { size: isMajor ? S : S * 0.92, weight: isMajor ? skin.weight : 400,
+        serif: isMajor && skin.serif }
+      const pageFace: Face = { size: S * 0.88 }
+      const pageStr = options.tocPages ? String(options.tocPages.get('h-' + i) ?? '') :
+        options.placeholderPages ? '99' : ''
+      const rowH = isMajor ? S * 2.05 : S * 1.72
+      const numCol = S * 2.1, indent = isMajor ? 0 : numCol + Math.max(0, d - 1) * S * 1.15
+      const pageW = pageStr ? measure(pageStr, pageFace) : 0
+      const maxTitleW = Math.max(40, env.width - (isMajor ? numCol : indent) - (pageW ? pageW + S * 1.6 : 0))
+      const shown = clip(h.title, titleFace, maxTitleW), titleW = measure(shown, titleFace)
+      add({ h: rowH, frames: env.frames, keep: i === 0 && titles.length > 1, suppressHeader: standalone, paint(ctx, x, y) {
+        const left = x + env.left, base = y + rowH / 2 + titleFace.size * 0.34
+        if (num) { ctx.font = fontOf(numFace); ctx.fillStyle = skin.accent; ctx.fillText(num, left, base)
+          say(num + ' ', left, base, numFace, numCol) }
+        const tx = left + (isMajor ? numCol : indent)
+        ctx.font = fontOf(titleFace); ctx.fillStyle = isMajor ? ink : quiet; ctx.fillText(shown, tx, base)
+        say(shown, tx, base, titleFace, titleW)
+        if (pageStr) {
+          const dotFrom = tx + titleW + S * 0.55, dotTo = left + env.width - pageW - S * 0.55
+          if (dotTo > dotFrom + 4) { ctx.fillStyle = rule
+            for (let dx = dotFrom; dx < dotTo; dx += 4.2) ctx.fillRect(dx, base - 1.2, 0.9, 0.9) }
+          ctx.font = fontOf(pageFace); ctx.fillStyle = muted; ctx.textAlign = 'right'
+          ctx.fillText(pageStr, left + env.width, base); ctx.textAlign = 'left'
+          say(' ' + pageStr, left + env.width - pageW, base, pageFace, pageW)
+        }
+        layer?.areas.push({ x: left, y: y + 1, w: env.width, h: rowH - 2, to: 'h-' + i })
+      } }, isMajor && i > 0 ? S * 0.16 : 0)
+    })
+    if (standalone && sheet.height <= 2000) nextBreak = true
+    else after(S * 1.2)
   }
   function picture(n: Node, env: Env, top: number) {
     const pic = assets.images.get(String(n.attrs?.src ?? ''))!, mark = take(env), { to } = leads(n.marks)
@@ -344,7 +586,7 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
       if (to) layer?.areas.push({ x: left, y: y + 2, w, h, to }) } }, top); after(S * 0.6)
   }
   function code(value: string, language: unknown, env: Env, label = '', note = '') {
-    const face: Face = { size: S * 0.86, mono: true }, lh = face.size * 1.55, padX = S * 1.05, padY = S * 0.8
+    const face: Face = { size: S * 0.85, mono: true }, lh = face.size * 1.52, padX = S * 1.05, padY = S * 0.8
     const frame: Frame = { id: ++frames, kind: 'code', left: env.left, width: env.width, label }
     const src = value.replace(/\t/g, '    '), avail = env.width - 2 * padX, mark = take(env)
     const tone = new Uint8Array(src.length); if (src.length <= BLOCK_LIMIT)
@@ -357,7 +599,7 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
         const last = row.at(-1); if (last && last.tone === k) last.text += ch; else row.push({ text: ch, tone: k, x })
         x += w; i += ch.length }
       rows.push(row); start = at + 1 }
-    const top = label ? S * 1.35 : padY, plain = fontOf(face), slant = fontOf({ ...face, italic: true })
+    const top = label ? S * 1.45 : padY, plain = fontOf(face), slant = fontOf({ ...face, italic: true })
     rows.forEach((row, i) => { const head = i === 0, foot = i === rows.length - 1
       const slab = add({ h: lh + (head ? top : 0) + (foot ? padY : 0), frames: [...env.frames, frame],
         starts: head ? [frame.id] : [], ends: foot ? [frame.id] : [], paint(ctx, x, y) {
@@ -406,38 +648,62 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
   }
   function table(n: Node, env: Env) {
     const rows = (n.content ?? []).map(r => r.content ?? []), cols = Math.max(1, ...rows.map(r => r.length))
-    const face: Face = { size: S * 0.94 }, lh = face.size * 1.55, padX = S * 0.7, padY = S * 0.42
-    const cells = rows.map(r => r.map(cell => { const header = cell.type === 'tableHeader'
+    const face: Face = { size: S * 0.92 }, lh = face.size * 1.5, padX = S * 0.7, padY = S * 0.45
+    const books = skin.booktabs
+    const padL = (c: number) => books && c === 0 ? 0 : padX
+    const padR = (c: number) => books && c === cols - 1 ? 0 : padX
+    const rawCells = rows.map(r => r.map(cell => { const header = cell.type === 'tableHeader'
       const content = (cell.content ?? []).flatMap((p, i) => [...i ? [{ type: 'hardBreak' }] : [], ...p.content ?? []])
-      return { atoms: atoms(content, header ? { ...face, weight: 600 } : face, env.color), header,
-        align: cell.attrs?.textAlign } }))
+      const explicit = cell.attrs?.textAlign ?? cell.content?.[0]?.attrs?.textAlign
+      const rawText = plainTextOf(cell.content)
+      return { atoms: atoms(content, header ? { ...face, weight: skin.weight } : face, header ? skin.head : env.color),
+        header, explicit, rawText } }))
+    // Auto-detect numeric columns for tabular right-alignment when no explicit Markdown alignment is given.
+    const numericCol = Array<boolean>(cols).fill(false)
+    if (books) for (let c = 0; c < cols; c++) { let seen = 0, allNum = true
+      for (const r of rawCells) { const cell = r[c]; if (!cell || cell.header || !cell.rawText) continue
+        seen++; if (!numericCell.test(cell.rawText)) { allNum = false; break } }
+      numericCol[c] = seen > 0 && allNum }
+    const cells = rawCells.map(r => r.map((cell, c) => ({ ...cell,
+      align: cell.explicit || (numericCol[c] ? 'right' : undefined) })))
     const natural = Array<number>(cols).fill(0), least = Array<number>(cols).fill(0)
     for (const r of cells) r.forEach((cell, c) => { let line = 0
       for (const a of cell.atoms) if (a.hard) { natural[c] = Math.max(natural[c], line); line = 0 } else {
         line += a.w; if (!a.space) least[c] = Math.max(least[c], Math.min(a.w, env.width / cols)) }
       natural[c] = Math.max(natural[c], line) })
-    let widths = natural.map(w => w + 2 * padX + 1); if (sum(widths) > env.width) {
-      const mins = least.map(w => w + 2 * padX + 1), spare = env.width - sum(mins)
+    let widths = natural.map((w, c) => w + padL(c) + padR(c) + 1)
+    if (sum(widths) > env.width) {
+      const mins = least.map((w, c) => w + padL(c) + padR(c) + 1), spare = env.width - sum(mins)
       if (spare <= 0) widths = mins.map(w => w * env.width / sum(mins))
       else { const grow = widths.map((w, i) => Math.max(0, w - mins[i])), total = sum(grow)
         widths = mins.map((m, i) => m + (total ? spare * grow[i] / total : spare / cols)) } }
-    // A tech table spans the whole column, its spare room shared in proportion.
     else if (skin.wide) { const k = env.width / sum(widths); widths = widths.map(w => w * k) }
     const lefts = widths.map((_, i) => sum(widths.slice(0, i))), full = sum(widths), mark = take(env)
-    let header: Slab | undefined
-    cells.forEach((r, ri) => { const laid = r.map((cell, c) => lines(cell.atoms, widths[c] - 2 * padX, face, lh))
+    let header: Slab | undefined, dataRow = 0
+    cells.forEach((r, ri) => {
+      const laid = r.map((cell, c) => lines(cell.atoms, Math.max(12, widths[c] - padL(c) - padR(c)), face, lh))
       const h = Math.max(lh, ...laid.map(ls => sum(ls.map(l => l.above + l.below)))) + 2 * padY
-      const shaded = r.length > 0 && r.every(cell => cell.header)
+      const shaded = r.length > 0 && r.every(cell => cell.header), isLast = ri === cells.length - 1
+      const zebra = !shaded && ++dataRow % 2 === 0 && skin.zebra
       const slab = add({ h, frames: env.frames, header, keep: shaded && ri === 0, paint(ctx, x, y) {
         const left = x + env.left; if (ri === 0 && mark) mark(ctx, x, y + padY + lh / 2 + face.size * 0.34)
-        if (shaded) { ctx.fillStyle = skin.th; ctx.fillRect(left, y, full, h) }
-        ctx.fillStyle = border; ctx.fillRect(left, y, full, 0.75); ctx.fillRect(left, y + h - 0.75, full, 0.75)
-        for (let c = 0; c <= cols; c++)
-          ctx.fillRect(left + Math.min(full - 0.75, c < cols ? lefts[c] : full), y, 0.75, h)
-        laid.forEach((ls, c) => { let top = y + padY
-          for (const line of ls) { const space = widths[c] - 2 * padX, align = r[c].align
+        if (shaded && skin.th) { ctx.fillStyle = skin.th; ctx.fillRect(left, y, full, h) }
+        else if (zebra) { ctx.fillStyle = zebra; ctx.fillRect(left, y, full, h) }
+        if (books) {
+          // Booktabs: zero vertical rules, 0.6pt header midrule & outer rules, 0.25pt warm row hairlines.
+          if (ri === 0) { ctx.fillStyle = skin.tableHeadRule; ctx.fillRect(left, y, full, 0.6) }
+          if (shaded) { ctx.fillStyle = skin.tableHeadRule; ctx.fillRect(left, y + h - 0.6, full, 0.6) }
+          else if (isLast) { ctx.fillStyle = skin.tableHeadRule; ctx.fillRect(left, y + h - 0.6, full, 0.6) }
+          else { ctx.fillStyle = border; ctx.fillRect(left, y + h - 0.25, full, 0.25) }
+        } else {
+          ctx.fillStyle = border; ctx.fillRect(left, y, full, 0.75); ctx.fillRect(left, y + h - 0.75, full, 0.75)
+          for (let c = 0; c <= cols; c++)
+            ctx.fillRect(left + Math.min(full - 0.75, c < cols ? lefts[c] : full), y, 0.75, h)
+        }
+        laid.forEach((ls, c) => { let top = y + padY, pL = padL(c), pR = padR(c)
+          for (const line of ls) { const space = widths[c] - pL - pR, align = r[c].align
             const shift = align === 'center' ? (space - line.w) / 2 : align === 'right' ? space - line.w : 0
-            drawLine(ctx, line, left + lefts[c] + padX + shift, top + line.above); top += line.above + line.below } })
+            drawLine(ctx, line, left + lefts[c] + pL + shift, top + line.above); top += line.above + line.below } })
       } }, ri === 0 ? S * 0.45 : 0); if (ri === 0 && shaded) header = slab })
     after(S * 0.95)
   }
@@ -465,16 +731,23 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
     const level = Math.min(6, Math.max(1, Number(n.attrs?.level ?? 1) || 1))
     switch (n.type) {
       case 'paragraph': return text(n.content, env, { face: { size: S }, color: env.color, lh: LH,
-        align: n.attrs?.textAlign, top: 0, bottom: env.tight ? S * 0.3 : S * 0.8 })
-      case 'heading': { const z = S * [1.85, 1.5, 1.25, 1.1, 1, 0.95][level - 1]
-        return text(n.content, env, { face: { size: z, weight: 700, serif: true },
-          color: level === 6 ? muted : skin.head, lh: z * 1.34,
+        align: n.attrs?.textAlign, top: 0, bottom: env.tight ? S * 0.3 : S * 0.78 })
+      case 'heading': {
+        const z = S * [1.75, 1.38, 1.18, 1.06, 1, 0.94][level - 1]
+        const headingText = plainTextOf(n.content)
+        const hlh = z * (level === 1 ? Math.max(1.15, skin.hlh - 0.02) : skin.hlh)
+        const chapterBreak = skin.cover && level === 1 && bodySlabs > 0 && sheet.height <= 2000
+        return text(n.content, env, { face: { size: z, weight: skin.weight, serif: skin.serif },
+          color: level === 6 ? muted : skin.head, lh: hlh,
           title: titlesOf([n]).length ? 'h-' + headings++ : undefined,
-          align: n.attrs?.textAlign, top: S * (level <= 2 ? 1.55 : 1.2), bottom: S * (level <= 2 ? 0.8 : 0.5),
+          section: level <= 2 && headingText ? headingText : undefined,
+          pageBreak: chapterBreak,
+          align: n.attrs?.textAlign, top: S * (level <= 2 ? 1.5 : 1.15), bottom: S * (level <= 2 ? 0.65 : 0.45),
           heading: level }) }
+      case 'toc': if (skin.cover) return; return emitMagazineToc(env, false)
       case 'blockquote': { const frame: Frame = { id: ++frames, kind: 'quote', left: env.left, width: env.width }
-        const from = slabs.length; after(S * 0.2)
-        blocks(n.content, { ...env, left: env.left + S * 1.15, width: env.width - S * 1.15, color: quiet,
+        const from = slabs.length, indent = skin.quoteRail ? S * 1.15 : S * 1.5; after(S * 0.25)
+        blocks(n.content, { ...env, left: env.left + indent, width: env.width - indent, color: quiet,
           frames: [...env.frames, frame], marker: take(env) })
         if (slabs.length > from) {
           (slabs[from].starts ??= []).push(frame.id); (slabs.at(-1)!.ends ??= []).push(frame.id) }
@@ -484,8 +757,8 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
         n.attrs?.language ? languageLabel(n.attrs.language) : '')
       case 'table': return table(n, env)
       case 'horizontalRule': { const mark = take(env); add({ h: 1, frames: env.frames, paint(ctx, x, y) {
-        if (mark) mark(ctx, x, y); ctx.fillStyle = rule; ctx.fillRect(x + env.left, y, env.width, 0.8) } }, S * 1.2)
-        return after(S * 1.2) }
+        if (mark) mark(ctx, x, y); ctx.fillStyle = rule; ctx.fillRect(x + env.left, y, env.width, 0.6) } }, S * 1.15)
+        return after(S * 1.15) }
       case 'diagram': return diagram(n, env)
       case 'mathBlock': return display(n, env)
       case 'image': return assets.images.has(String(n.attrs?.src ?? '')) ? picture(n, env, S * 0.5) :
@@ -494,21 +767,33 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets) { const titl
         color: env.color, lh: LH, top: 0, bottom: S * 0.8 })
     }
   }
-  function blocks(list: Node[] | undefined, env: Env) { for (const n of list ?? []) block(n, env)
+  function blocks(list: Node[] | undefined, env: Env) { for (const n of list ?? []) {
+      const before = slabs.length; block(n, env); if (env.depth === 0 && slabs.length > before) bodySlabs++ }
     if (env.marker) { const mark = take(env)!; add({ h: LH, frames: env.frames, paint: (ctx, x, y) =>
       mark(ctx, x, y + S * 1.2) }, 0) } }
-  blocks(nodes, { left: 0, width: sheet.width - sheet.left - sheet.right, frames: [], color: ink, depth: 0 })
+  const rootEnv: Env = { left: 0, width: colW, frames: [], color: ink, depth: 0 }
+  if (skin.cover) {
+    emitCover(leading)
+    if (titles.length) emitMagazineToc(rootEnv, true)
+  } else if (consumeFront && leading) {
+    emitMasthead(leading)
+  }
+  blocks(prepared, rootEnv)
   return { slabs, omitted }
 }
 export type Placed = { slab: Slab; y: number }
-// Pages of the slabs: a heading or a line that keeps with the next moves on when the next would not fit, and
-// a table carries its header row onto each page it continues on.
+// Paginates slabs with strict widow/orphan keeping, table header repetition, and explicit chapter/cover breaks.
 export function paginate(slabs: Slab[], sheet: Sheet, limit = PAGE_LIMIT) {
   const top = sheet.top, bottom = sheet.height - sheet.bottom, room = bottom - top, pages: Placed[][] = [[]]
   let y = top, truncated = false; for (let i = 0; i < slabs.length; i++) {
-    const s = slabs[i]; let page = pages.at(-1)!, need = (page.length ? s.gap : 0) + s.h
+    const s = slabs[i]; let page = pages.at(-1)!
+    if (s.pageBreak && page.length) {
+      if (pages.length >= limit) { truncated = true; break }
+      pages.push(page = []); y = top
+    }
+    let need = (page.length ? s.gap : 0) + s.h
     if (s.keep && page.length) { let chain = need
-      for (let j = i; slabs[j].keep && j + 1 < slabs.length && j < i + 4; j++)
+      for (let j = i; slabs[j].keep && j + 1 < slabs.length && j < i + 6 && !slabs[j + 1].pageBreak; j++)
         chain += slabs[j + 1].gap + slabs[j + 1].h
       if (chain <= room) need = chain }
     if (page.length && y + need > bottom + 0.01) {
@@ -517,7 +802,6 @@ export function paginate(slabs: Slab[], sheet: Sheet, limit = PAGE_LIMIT) {
     if (page.length) y += s.gap; page.push({ slab: s, y }); y += s.h
   }; return { pages, truncated }
 }
-// One column for a long picture, cut where it would pass `limit` points.
 export function column(slabs: Slab[], sheet: Sheet, limit = sheet.height) {
   const placed: Placed[] = [], note = sheet.size * 3; let y = sheet.top, truncated = false
   for (const s of slabs) { const at = placed.length ? y + s.gap : y
@@ -528,7 +812,6 @@ export function column(slabs: Slab[], sheet: Sheet, limit = sheet.height) {
 }
 function rounded(ctx: Context, x: number, y: number, w: number, h: number, r: number | number[]) {
   ctx.beginPath(); ctx.roundRect(x, y, w, h, r) }
-// A line of text cut with an ellipsis to fit `room` points.
 function clip(text: string, face: Face, room: number) {
   if (measure(text, face) <= room) return text; let out = ''
   for (const ch of text) { if (measure(out + ch + '…', face) > room) break; out += ch }
@@ -543,74 +826,81 @@ function frame(ctx: Context, placed: Placed[], sheet: Sheet) {
     s.end ||= !!slab.ends?.includes(f.id); spans.set(f.id, s) })
   for (const s of [...spans.values()].sort((a, b) => a.depth - b.depth)) {
     const x = sheet.left + s.frame.left, w = s.frame.width
-    if (s.frame.kind === 'quote') { ctx.fillStyle = skin.bar
-      ctx.fillRect(x, s.top, 2.6, s.bottom - s.top); continue }
-    const top = s.start ? s.top : s.top - 5, bottom = s.end ? s.bottom : s.bottom + 5, r = 6
+    if (s.frame.kind === 'quote') {
+      if (skin.quoteRail) { ctx.fillStyle = skin.bar; ctx.fillRect(x, s.top, skin.quoteRailWidth, s.bottom - s.top) }
+      continue
+    }
+    const top = s.start ? s.top : s.top - 5, bottom = s.end ? s.bottom : s.bottom + 5, r = 4
     const corners = [s.start ? r : 0, s.start ? r : 0, s.end ? r : 0, s.end ? r : 0]
-    // A block of code is filled, outlined, or both, by the template; Minimal paints no background at all.
     if (skin.fill) { rounded(ctx, x, top, w, bottom - top, corners); ctx.fillStyle = skin.fill; ctx.fill() }
-    if (skin.outline) { rounded(ctx, x + 0.4, top + 0.4, w - 0.8, bottom - top - 0.8, corners)
-      ctx.strokeStyle = border; ctx.lineWidth = 0.8; ctx.stroke() }
+    if (skin.outline) { rounded(ctx, x + 0.3, top + 0.3, w - 0.6, bottom - top - 0.6, corners)
+      ctx.strokeStyle = border; ctx.lineWidth = 0.6; ctx.stroke() }
     if (s.start && s.frame.label) { const label = s.frame.label
-      if (skin.badge === 'pill') { const z = sheet.size * 0.7, face: Face = { size: z, weight: 600 }
+      if (skin.badge === 'pill') { const z = sheet.size * 0.7, face: Face = { size: z, weight: 500 }
         const pw = measure(label, face) + z * 1.5, ph = z * 1.62
         const px = x + sheet.size * 0.9, py = top + sheet.size * 0.34
         rounded(ctx, px, py, pw, ph, ph / 2); ctx.fillStyle = skin.accent; ctx.fill()
         ctx.font = fontOf(face); ctx.fillStyle = '#FFFFFF'; ctx.fillText(label, px + z * 0.75, py + ph * 0.72)
-      } else { const face = { size: sheet.size * 0.72 }
+      } else { const face: Face = { size: sheet.size * 0.7, mono: true }
         ctx.font = fontOf(face); ctx.fillStyle = muted
-        ctx.fillText(label, x + w - measure(label, face) - sheet.size * 0.9, top + sheet.size * 1.05) } }
+        ctx.fillText(label, x + w - measure(label, face) - sheet.size * 0.95, top + sheet.size * 1.05) } }
   }
 }
-// The frame a social card stands on: a warm sheet speckled like handmade paper outside the card, a soft raised shadow
-// of stacked translucent rounded rectangles, and the card itself. The speckles come from a fixed seed, so the same
-// document always makes the same picture, and none falls where the card is.
-function backdrop(ctx: Context, width: number, height: number, card: Card, paper: string) {
-  const { inset, radius, outer } = card; ctx.fillStyle = outer; ctx.fillRect(0, 0, width, height)
-  let seed = 20260101; const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
-  for (let i = 0, n = Math.min(24000, Math.round(width * height / 64)); i < n; i++) {
-    const x = next() * width, y = next() * height, size = next() < 0.12 ? 1.6 : 0.9, alpha = 0.035 + next() * 0.07
-    if (x > inset - 8 && x < width - inset + 8 && y > inset - 8 && y < height - inset + 8) continue
-    ctx.fillStyle = `rgba(110, 84, 40, ${alpha.toFixed(3)})`; ctx.fillRect(x, y, size, size) }
-  for (let k = 9; k >= 1; k--) { ctx.fillStyle = 'rgba(70, 50, 20, 0.03)'
-    rounded(ctx, inset - k, inset - k + 5, width - 2 * inset + 2 * k, height - 2 * inset + 2 * k, radius + k)
-    ctx.fill() }
-  rounded(ctx, inset, inset, width - 2 * inset, height - 2 * inset, radius); ctx.fillStyle = paper; ctx.fill()
-  rounded(ctx, inset + 0.4, inset + 0.4, width - 2 * inset - 0.8, height - 2 * inset - 0.8, radius)
-  ctx.strokeStyle = 'rgba(120, 100, 60, 0.22)'; ctx.lineWidth = 0.8; ctx.stroke()
-}
-export type Footer = { text: string; warn?: boolean }
-// What a page or the long picture paints: paper (or a card on its frame), the frames under the text, the text, the
-// running header, and the foot: the page's number, or a card's colophon.
+export type Footer = { text: string; right?: string; warn?: boolean }
+export type GalleryMeta = { left?: string; right?: string }
 export function paint(ctx: Context, placed: Placed[], sheet: Sheet, footer?: Footer, header?: string,
-  notes?: Layer) {
-  const { width, height } = ctx.canvas, card = sheet.card
-  if (card) backdrop(ctx, width, height, card, sheet.paper); else { ctx.fillStyle = sheet.paper
-    ctx.fillRect(0, 0, width, height) }
+  notes?: Layer, meta?: GalleryMeta) {
+  const { width, height } = ctx.canvas, gallery = sheet.gallery
+  ctx.fillStyle = sheet.paper; ctx.fillRect(0, 0, width, height)
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; frame(ctx, placed, sheet)
-  // The running header and the page's number are not of the text, so what is chosen across pages reads on.
   try { layer = notes; for (const { slab, y } of placed) slab.paint(ctx, sheet.left, y) } finally { layer = undefined }
   const span = width - sheet.left - sheet.right
-  if (header) { const face: Face = { size: sheet.size * 0.78, serif: skin.serif }, base = sheet.top * 0.52
-    ctx.font = fontOf(face); ctx.fillStyle = muted; ctx.textAlign = 'center'
-    ctx.fillText(clip(header, face, span), width / 2, base); ctx.fillStyle = border
-    ctx.fillRect(sheet.left, base + 8, span, 0.7); ctx.textAlign = 'left' }
-  if (footer) { const face: Face = { size: Math.max(8, sheet.size * 0.76) }
-    ctx.font = fontOf(face); ctx.fillStyle = footer.warn ? warning : muted; ctx.textAlign = 'center'
-    const text = clip(footer.text, face, span)
-    if (card) { const mid = height - card.inset - card.band / 2
-      ctx.fillStyle = border; ctx.fillRect(sheet.left, height - card.inset - card.band, span, 0.8)
-      ctx.fillStyle = footer.warn ? warning : muted; ctx.fillText(text, width / 2, mid + face.size * 0.35)
-    } else ctx.fillText(text, width / 2, height - sheet.bottom / 2 + 3)
-    ctx.textAlign = 'left' }
+  // Flat gallery card top meta bar (Social Card).
+  if (gallery && (meta?.left || meta?.right)) {
+    const face: Face = { size: Math.max(9, sheet.size * 0.72), weight: 400 }, base = gallery.metaTop
+    ctx.font = fontOf(face)
+    if (meta.left) { ctx.fillStyle = muted; ctx.textAlign = 'left'
+      ctx.fillText(clip(meta.left, face, span * (meta.right ? 0.72 : 1)), sheet.left, base) }
+    if (meta.right) { ctx.fillStyle = skin.accent; ctx.textAlign = 'right'
+      ctx.fillText(meta.right, width - sheet.right, base); ctx.textAlign = 'left' }
+  }
+  // Calm running header: top-right current section/title in warm stone, no synthetic italic.
+  if (header) {
+    const face: Face = skin.calmChrome ? { size: sheet.size * 0.76 } : { size: sheet.size * 0.78, serif: skin.serif }
+    const base = sheet.top * 0.54
+    ctx.font = fontOf(face); ctx.fillStyle = muted
+    if (skin.calmChrome) {
+      ctx.textAlign = 'right'; ctx.fillText(clip(header, face, span * 0.78), width - sheet.right, base)
+      ctx.fillStyle = border; ctx.fillRect(sheet.left, base + 7, span, 0.45)
+    } else {
+      ctx.textAlign = 'center'; ctx.fillText(clip(header, face, span), width / 2, base)
+      ctx.fillStyle = border; ctx.fillRect(sheet.left, base + 8, span, 0.7)
+    }
+    ctx.textAlign = 'left'
+  }
+  if (footer) {
+    const face: Face = { size: Math.max(8, sheet.size * 0.75) }
+    ctx.font = fontOf(face); ctx.fillStyle = footer.warn ? warning : muted
+    if (gallery) {
+      const ruleY = height - gallery.footRule, mid = ruleY + (gallery.footRule / 2) + face.size * 0.3
+      ctx.fillStyle = border; ctx.fillRect(sheet.left, ruleY, span, 0.75)
+      ctx.fillStyle = footer.warn ? warning : muted
+      if (footer.right) {
+        ctx.textAlign = 'left'; ctx.fillText(clip(footer.text, face, span * 0.75), sheet.left, mid)
+        ctx.textAlign = 'right'; ctx.fillStyle = skin.accent; ctx.fillText(footer.right, width - sheet.right, mid)
+      } else { ctx.textAlign = 'center'; ctx.fillText(clip(footer.text, face, span), width / 2, mid) }
+    } else {
+      ctx.textAlign = 'center'
+      ctx.fillText(clip(footer.text, face, span), width / 2, height - sheet.bottom / 2 + 3)
+    }
+    ctx.textAlign = 'left'
+  }
 }
 async function render(draw: (ctx: Context) => void, width: number, height: number, scale: number) {
   const canvas = new OffscreenCanvas(width, height); draw(canvas.getContext('2d'))
   return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png', scale })).arrayBuffer())
 }
 export class Cancelled extends Error {}
-// A return arrow, a hook from the upper right that turns back to the left, drawn in strokes at a text size `z` on
-// the baseline `base`.
 export function returnArrow(ctx: Context, x: number, base: number, z: number, color: string) {
   const right = x + z * 0.78, left = x + z * 0.06, top = base - z * 0.7, mid = base - z * 0.3, r = z * 0.16
   ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = Math.max(0.7, z * 0.075); ctx.lineCap = 'round'
@@ -618,84 +908,143 @@ export function returnArrow(ctx: Context, x: number, base: number, z: number, co
   ctx.arcTo(right, mid, right - r, mid, r); ctx.lineTo(left, mid); ctx.moveTo(left + z * 0.24, mid - z * 0.21)
   ctx.lineTo(left, mid); ctx.lineTo(left + z * 0.24, mid + z * 0.21); ctx.stroke(); ctx.restore()
 }
-// The four print templates as pages: each is a sheet (the paper, its margins, a card to stand on) and a skin (inks,
-// serif or sans headings, rules, code frames), for a PDF's A4 pages or a long picture, and the words that fill its
-// running header and colophon. PDF and PNG share a template's inks; a long picture of the Editorial template
-// follows the editor onto the night page when `dim`.
 export type Format = 'pdf' | 'png'
-export type Print = { id: TemplateId; format: Format; skin: Skin; sheet: Sheet; title: string; colophon: string }
-// Editorial prints deep ink #1E2229 on near-white paper, ruled in a quiet stone #E5E3DC, with one ink-blue #2B4C7E.
-const editorial: Omit<Skin, 'paper' | 'soft' | 'chip' | 'th' | 'fill' | 'running'> = { ink: '#1E2229', muted: '#696A6E',
-  quiet: '#464A52', border: '#E5E3DC', rule: '#D6D3CA', link: '#2B4C7E', marker: '#F3E6A8', warning: '#A5600E',
-  box: '#9A9A94', code: '#2A2E36', text: '#262A31', check: '#2B4C7E', tick: '#FFFFFF',
-  bar: 'rgba(43, 76, 126, 0.85)', head: '#191D24', accent: '#2B4C7E', serif: true, look: 'kami', air: 1.06, lh: 1.74,
-  h1: 'tab', badge: 'quiet', wide: false, outline: false }
-const stone = { soft: '#F6F5F1', chip: '#EFEDE7', th: '#F4F3EE', fill: '#F6F5F1' }
-const parchment = { paper: '#FBF8F1', soft: '#F3EDDD', chip: '#ECE5D2', th: '#F1EBDB', fill: '#F3EDDD' }
-export function skinOf(id: TemplateId, format: Format, dim = false): Skin {
+export type PrintOptions = { title?: string; words?: number; dim?: boolean; pageSize?: ExportPageSize
+  fontMode?: ExportFontMode; editorialGround?: EditorialGround; socialPalette?: SocialPaletteId
+  socialLayout?: SocialLayout }
+export type Print = { id: TemplateId; format: Format; skin: Skin; sheet: Sheet; title: string; colophon: string
+  editorialGround: EditorialGround; socialPalette: SocialPaletteId; socialLayout: SocialLayout; fontMode: ExportFontMode }
+// Kami warm neutrals and single ink-blue accent (#1B365D): no cool grays, no heavy 700 bold, no decorative H1 rules.
+const kamiBase: Omit<Skin, 'paper' | 'running' | 'lh' | 'cover' | 'fontMode'> = {
+  ink: '#141413', muted: '#6B6A64', quiet: '#4E5346', soft: '#FAF9F5', chip: '#EDEBE2',
+  border: '#E8E6DC', rule: '#D6D3C7', link: '#1B365D', marker: '#F3E7B8', warning: '#9E5A14',
+  box: '#9C9A91', code: '#2C2B28', text: '#3D3D3A', check: '#1B365D', tick: '#FFFFFF',
+  bar: '#D6D3C7', head: '#141413', accent: '#1B365D', th: null, fill: '#FAF9F5', zebra: null,
+  tagBg: '#FAF9F5', tagInk: '#3D3D3A', tableHeadRule: '#504E49',
+  serif: true, bodySerif: true, look: 'kami', weight: 500, air: 1, hlh: 1.2, cjkTrack: 0.28,
+  h1: 'none', badge: 'quiet', wide: true, outline: false, booktabs: true, quoteRail: false, quoteRailWidth: 1,
+  magazineToc: true, masthead: true, calmChrome: true }
+export type SkinOptions = { editorialGround?: EditorialGround; socialPalette?: SocialPaletteId; fontMode?: ExportFontMode }
+export function skinOf(id: TemplateId, format: Format, dim = false, o: SkinOptions = {}): Skin {
+  const fontMode: ExportFontMode = o.fontMode === 'editor' ? 'editor' : 'template'
+  const ground: EditorialGround = o.editorialGround === 'white' ? 'white' : 'parchment'
+  const pal = socialPalettes[o.socialPalette && o.socialPalette in socialPalettes ? o.socialPalette : 'parchment']
+  const socialDark = (o.socialPalette ?? 'parchment') !== 'parchment'
   switch (id) {
-    case 'editorial': return dim && format === 'png' ? { ...night, serif: true, h1: 'tab', air: 1.06, lh: 1.74 } :
-      format === 'pdf' ? { ...editorial, ...stone, paper: '#FFFFFF', running: true } :
-        { ...editorial, ...stone, paper: '#FDFCF9', running: false }
-    case 'social': return { ...editorial, ...parchment, air: 1.22, lh: 1.82, running: false }
-    case 'tech': return { ink: '#15181E', muted: '#5B6370', quiet: '#3A414D', soft: '#F3F5F8', chip: '#E9EDF3',
-      border: '#D5DBE3', rule: '#C5CDD8', link: '#0B5FC4', marker: '#FFF0A8', warning: '#B45309', box: '#8A93A0',
-      code: '#2A303A', text: '#222833', check: '#0B5FC4', tick: '#FFFFFF', bar: 'rgba(11, 95, 196, 0.7)',
-      paper: '#FFFFFF', head: '#0F1319', accent: '#0B5FC4', th: '#E8EFF9', fill: '#F3F5F8', serif: false,
-      look: 'light', air: 0.86, lh: 1.55, h1: 'accent', badge: 'pill', wide: true, outline: true, running: false }
-    case 'minimal': return { ink: '#111111', muted: '#555555', quiet: '#333333', soft: '#FFFFFF', chip: '#FFFFFF',
-      border: '#8A8A8A', rule: '#666666', link: '#111111', marker: '#E4E4E4', warning: '#333333', box: '#555555',
-      code: '#111111', text: '#111111', check: '#111111', tick: '#FFFFFF', bar: 'rgba(0, 0, 0, 0.75)',
-      paper: '#FFFFFF', head: '#000000', accent: '#000000', th: '#FFFFFF', fill: null, serif: false, look: 'mono',
-      air: 1, lh: 1.62, h1: 'hair', badge: 'quiet', wide: false, outline: true, running: false }
+    case 'editorial':
+      if (dim && format === 'png' && !o.editorialGround) return { ...night, fontMode, weight: 500, serif: true,
+        bodySerif: true, h1: 'none', hlh: 1.2, lh: 1.62, cjkTrack: 0.28, booktabs: true, wide: true,
+        quoteRail: false, magazineToc: true, masthead: true, calmChrome: true }
+      return { ...kamiBase, fontMode, paper: ground === 'white' ? '#FFFFFF' : '#F5F4ED',
+        lh: format === 'pdf' ? 1.54 : 1.62, running: format === 'pdf', cover: false }
+    case 'report':
+      return { ...kamiBase, fontMode, paper: '#F5F4ED', lh: format === 'pdf' ? 1.54 : 1.62,
+        running: format === 'pdf', cover: true }
+    case 'tech':
+      return { ink: '#141413', muted: '#6B6A64', quiet: '#504E49', soft: '#FAF9F5', chip: '#E4ECF5',
+        border: '#E8E6DC', rule: '#D6D3C7', link: '#1B365D', marker: '#F3E7B8', warning: '#9E5A14',
+        box: '#9C9A91', code: '#1B365D', text: '#2C2B28', check: '#1B365D', tick: '#FFFFFF',
+        bar: '#D6D3C7', paper: '#FFFFFF', head: '#141413', accent: '#1B365D', th: '#FAF9F5', fill: '#FAF9F5',
+        zebra: '#FAF9F5', tagBg: '#E4ECF5', tagInk: '#1B365D', tableHeadRule: '#504E49',
+        serif: false, bodySerif: false, look: 'light', fontMode, weight: 500, air: 0.86,
+        lh: format === 'pdf' ? 1.45 : 1.48, hlh: 1.2, cjkTrack: 0.25, h1: 'none', badge: 'quiet', wide: true,
+        outline: false, running: format === 'pdf', booktabs: true, quoteRail: true, quoteRailWidth: 1.4,
+        magazineToc: true, masthead: true, cover: false, calmChrome: true }
+    case 'social':
+      return { ink: pal.ink, muted: pal.muted, quiet: pal.muted, soft: pal.surface, chip: pal.surface,
+        border: pal.rule, rule: pal.rule, link: pal.accent, marker: socialDark ? '#4B3E1E' : '#F3E7B8',
+        warning: socialDark ? '#E8AE68' : '#9E5A14', box: pal.muted, code: pal.ink, text: pal.ink,
+        check: pal.accent, tick: pal.paper, bar: pal.rule, paper: pal.paper, head: pal.ink, accent: pal.accent,
+        th: null, fill: pal.surface, zebra: null, tagBg: pal.surface, tagInk: pal.accent, tableHeadRule: pal.muted,
+        serif: true, bodySerif: false, look: socialDark ? 'dark' : 'kami', fontMode, weight: 500, air: 1.14,
+        lh: format === 'pdf' ? 1.54 : 1.66, hlh: 1.2, cjkTrack: 0.28, h1: 'none', badge: 'quiet', wide: true,
+        outline: false, running: false, booktabs: true, quoteRail: false, quoteRailWidth: 1,
+        magazineToc: true, masthead: true, cover: false, calmChrome: true }
+    case 'minimal':
+      return { ink: '#141413', muted: '#6B6A64', quiet: '#504E49', soft: '#FFFFFF', chip: null,
+        border: '#D9D7CE', rule: '#6B6A64', link: '#141413', marker: '#E8E6DC', warning: '#3D3D3A',
+        box: '#6B6A64', code: '#141413', text: '#262624', check: '#141413', tick: '#FFFFFF',
+        bar: '#B8B5AA', paper: '#FFFFFF', head: '#141413', accent: '#141413', th: null, fill: null, zebra: null,
+        tagBg: null, tagInk: '#3D3D3A', tableHeadRule: '#141413',
+        serif: false, bodySerif: false, look: 'mono', fontMode, weight: 500, air: 0.96,
+        lh: format === 'pdf' ? 1.52 : 1.55, hlh: 1.2, cjkTrack: 0.25, h1: 'none', badge: 'quiet', wide: true,
+        outline: true, running: false, booktabs: true, quoteRail: true, quoteRailWidth: 1,
+        magazineToc: true, masthead: true, cover: false, calmChrome: true }
   }
 }
-const frame_ = '#E6DCC6'
-export function sheetOf(id: TemplateId, format: Format, dim = false, pageSize: ExportPageSize = 'a4'): Sheet {
-  const paper = skinOf(id, format, dim).paper, pdf = format === 'pdf', base = pageSize === 'letter' ? LETTER : A4
+export type SheetOptions = { editorialGround?: EditorialGround; socialPalette?: SocialPaletteId; socialLayout?: SocialLayout }
+export function sheetOf(id: TemplateId, format: Format, dim = false, pageSize: ExportPageSize = 'a4',
+  o: SheetOptions = {}): Sheet {
+  const paper = skinOf(id, format, dim, o).paper, pdf = format === 'pdf', base = pageSize === 'letter' ? LETTER : A4
   switch (id) {
-    case 'editorial': return pdf ? { ...base, top: 76, paper } :
-      { ...LONG, top: 62, right: 64, bottom: 62, left: 64, paper }
-    case 'tech': return pdf ? { ...base, top: 56, right: 52, bottom: 58, left: 52, size: 9.8, paper } :
-      { width: 860, height: 8192, top: 50, right: 52, bottom: 50, left: 52, size: 13.4, paper }
-    case 'social': return pdf ? { ...base, top: 74, right: 66, bottom: 80, left: 66, size: 10.8, paper,
-      card: { outer: frame_, inset: 22, radius: 14, band: 34 } } : { width: 780, height: 8192, top: 96, right: 82,
-      bottom: 110, left: 82, size: 15, paper, card: { outer: frame_, inset: 30, radius: 22, band: 46 } }
-    case 'minimal': return pdf ? { ...base, top: 58, right: 58, bottom: 62, left: 58, paper } : { ...LONG, paper }
+    case 'editorial': return pdf ? { ...base, top: 72, right: 64, bottom: 64, left: 64, size: 10.2, paper } :
+      { ...LONG, top: 60, right: 64, bottom: 60, left: 64, size: 14.5, paper }
+    case 'report': return pdf ? { ...base, top: 72, right: 64, bottom: 64, left: 64, size: 10.2, paper } :
+      { ...LONG, top: 60, right: 64, bottom: 60, left: 64, size: 14.5, paper }
+    case 'tech': return pdf ? { ...base, top: 62, right: 54, bottom: 58, left: 54, size: 10, paper } :
+      { width: 860, height: 8192, top: 50, right: 54, bottom: 50, left: 54, size: 13.8, paper }
+    case 'social':
+      if (pdf) return { ...base, top: 74, right: 64, bottom: 78, left: 64, size: 10.5, paper,
+        gallery: { metaTop: 34, footRule: 42 } }
+      if (o.socialLayout === 'cards') return { width: SOCIAL_CARD_WIDTH, height: SOCIAL_CARD_HEIGHT,
+        top: 76, right: 56, bottom: 78, left: 56, size: 14.5, paper, gallery: { metaTop: 34, footRule: 46 } }
+      return { width: 780, height: 8192, top: 88, right: 76, bottom: 96, left: 76, size: 15.5, paper,
+        gallery: { metaTop: 38, footRule: 52 } }
+    case 'minimal': return pdf ? { ...base, top: 58, right: 58, bottom: 60, left: 58, size: 10, paper } :
+      { ...LONG, top: 54, right: 58, bottom: 54, left: 58, size: 14.5, paper }
   }
 }
-// What a social card signs itself with: the title and the length of the document, in the reader's words.
 export const colophonOf = (title: string, words: number) => `${title} · ${t(`${words} 字`, `${words} words`)}`
-export function printOf(id: TemplateId, format: Format,
-  o: { title?: string; words?: number; dim?: boolean; pageSize?: ExportPageSize } = {}): Print {
-  const title = o.title ?? ''
-  return { id, format, skin: skinOf(id, format, o.dim), sheet: sheetOf(id, format, o.dim, o.pageSize), title,
-    colophon: id === 'social' ? colophonOf(title, o.words ?? 0) : '' }
+export function printOf(id: TemplateId, format: Format, o: PrintOptions = {}): Print {
+  const title = o.title ?? '', fontMode: ExportFontMode = o.fontMode === 'editor' ? 'editor' : 'template'
+  const editorialGround: EditorialGround = o.editorialGround === 'white' ? 'white' : 'parchment'
+  const socialPalette: SocialPaletteId = o.socialPalette && o.socialPalette in socialPalettes ? o.socialPalette : 'parchment'
+  const socialLayout: SocialLayout = o.socialLayout === 'cards' ? 'cards' : 'long'
+  const skin = skinOf(id, format, o.dim, { editorialGround, socialPalette, fontMode })
+  const sheet = sheetOf(id, format, o.dim, o.pageSize, { editorialGround, socialPalette, socialLayout })
+  return { id, format, skin, sheet, title, colophon: id === 'social' ? colophonOf(title, o.words ?? 0) : '',
+    editorialGround, socialPalette, socialLayout, fontMode }
 }
 export type DrawPagesOptions = { scale?: number; headerFooter?: boolean; onProgress?: (done: number, total: number) => void }
-// The PNG of each page, drawn at the requested pixel scale (default 2× = 144 DPI; 3× = 216 DPI; 300/72 ≈ 4.17× =
-// 300 DPI), yielding between pages so the desktop UI stays interactive and cancellable throughout export.
+// Renders PDF pages with two-pass pagination for real TOC page numbers and section-aware calm running headers.
 export async function drawPages(nodes: Node[], assets: Assets, alive = () => true, sheet = A4, limit = PAGE_LIMIT,
   print?: Print, options: DrawPagesOptions = {}) {
   const style = print?.skin ?? day, scale = options.scale ?? 2, showChrome = options.headerFooter ?? true
   if (!alive()) throw new Cancelled()
   await yieldTurn(); if (!alive()) throw new Cancelled()
-  const { slabs, omitted } = inInks(style, () => layout(nodes, sheet, assets))
-  const { pages, truncated } = paginate(slabs, sheet, limit), total = pages.length, pictures: Uint8Array[] = []
+  const needsToc = style.magazineToc && (style.cover && titlesOf(nodes).length > 0 || hasToc(nodes))
+  let laid = inInks(style, () => layout(nodes, sheet, assets, { title: print?.title, placeholderPages: needsToc }))
+  let paged = paginate(laid.slabs, sheet, limit)
+  if (needsToc) {
+    const tocPages = new Map<string, number>()
+    paged.pages.forEach((placed, idx) => { for (const { slab } of placed)
+      if (slab.anchor && !tocPages.has(slab.anchor)) tocPages.set(slab.anchor, idx + 1) })
+    laid = inInks(style, () => layout(nodes, sheet, assets, { title: print?.title, tocPages }))
+    paged = paginate(laid.slabs, sheet, limit)
+  }
+  const { pages, truncated } = paged, { omitted } = laid, total = pages.length, pictures: Uint8Array[] = []
   const layers: Layer[] = []
+  let currentSection = ''
   for (let n = 0; n < total; n++) {
     if (!alive()) throw new Cancelled()
     if (n > 0) await yieldTurn()
     if (!alive()) throw new Cancelled()
-    const placed = pages[n], number = `${n + 1} / ${total}`
-    const footText = print?.colophon ? (showChrome ? `${print.colophon} · ${number}` : print.colophon) :
-      showChrome ? number : ''
+    const placed = pages[n], suppressHeader = placed.some(p => p.slab.suppressHeader)
+    const suppressFooter = placed.some(p => p.slab.suppressFooter)
+    const sectionsOnPage = placed.map(p => p.slab.section).filter((s): s is string => !!s)
+    const pageSection = sectionsOnPage[0] || currentSection
+    if (sectionsOnPage.length) currentSection = sectionsOnPage.at(-1)!
+    const number = `${n + 1} / ${total}`
+    const calmFoot = print?.title ? `${n + 1} · ${print.title}` : number
+    const footText = suppressFooter ? '' : print?.colophon ? (showChrome ? `${print.colophon} · ${number}` : print.colophon) :
+      showChrome ? (style.calmChrome ? calmFoot : number) : ''
     const last = truncated && n === total - 1
     const footer: Footer | undefined = last ? { text: t(`${number} · 仅导出前 ${limit} 页`,
       `${number} · first ${limit} pages only`), warn: true } : footText ? { text: footText } : undefined
-    const header = showChrome && style.running && n > 0 ? print?.title : undefined
+    const header = showChrome && style.running && n > 0 && !suppressHeader ? (pageSection || print?.title || undefined) : undefined
+    const meta: GalleryMeta | undefined = sheet.gallery ? { left: print?.title, right: showChrome ? `${String(n + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}` : undefined } : undefined
     const picture = await inInks(style, () => render(
-      ctx => paint(ctx, placed, sheet, footer, header, layers[n] = { runs: [], areas: [], spots: new Map() }),
+      ctx => paint(ctx, placed, sheet, footer, header, layers[n] = { runs: [], areas: [], spots: new Map() }, meta),
       sheet.width, sheet.height, scale))
     if (!alive()) throw new Cancelled()
     pictures.push(picture)
@@ -703,19 +1052,54 @@ export async function drawPages(nodes: Node[], assets: Assets, alive = () => tru
   }
   return { pictures, layers, truncated, omitted, pages: total }
 }
-// The document as one picture on warm paper, or on the night page with `dim`, or on a template's sheet, cut with a
-// note when it is longer than a picture may be. Respects NSH's 16,384 px canvas edge limit at any scale (2× / 3×).
+// Renders 3:4 paginated social gallery cards at exact 1242 x 1660 pixels each.
+export async function drawCards(nodes: Node[], assets: Assets, alive = () => true, print?: Print,
+  options: { limit?: number; onProgress?: (done: number, total: number) => void } = {}) {
+  const activePrint = print ?? printOf('social', 'png', { socialLayout: 'cards' })
+  const style = activePrint.skin, sheet = activePrint.sheet, limit = options.limit ?? CARD_LIMIT
+  if (!alive()) throw new Cancelled()
+  await yieldTurn(); if (!alive()) throw new Cancelled()
+  const { slabs, omitted } = inInks(style, () => layout(nodes, sheet, assets, { title: activePrint.title }))
+  const { pages, truncated } = paginate(slabs, sheet, limit), total = pages.length, pictures: Uint8Array[] = []
+  const leading = nodes[0]?.type === 'frontmatter' ? parseFrontMatter(String(nodes[0].attrs?.source ?? ''),
+    nodes[0].attrs?.format) : null
+  const topLeft = leading?.category || activePrint.title
+  for (let n = 0; n < total; n++) {
+    if (!alive()) throw new Cancelled()
+    if (n > 0) await yieldTurn()
+    if (!alive()) throw new Cancelled()
+    const tag = `${String(n + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`
+    const last = truncated && n === total - 1
+    const footer: Footer = last ? { text: t(`仅导出前 ${limit} 张卡片`, `First ${limit} cards only`), right: tag, warn: true } :
+      { text: activePrint.colophon || activePrint.title, right: tag }
+    const meta: GalleryMeta = { left: topLeft, right: tag }
+    const picture = await inInks(style, () => render(
+      ctx => paint(ctx, pages[n], sheet, footer, undefined, undefined, meta),
+      sheet.width, sheet.height, SOCIAL_CARD_SCALE))
+    if (!alive()) throw new Cancelled()
+    pictures.push(picture)
+    options.onProgress?.(n + 1, total)
+  }
+  return { pictures, truncated, omitted, pages: total, width: Math.round(sheet.width * SOCIAL_CARD_SCALE),
+    height: Math.round(sheet.height * SOCIAL_CARD_SCALE) }
+}
 export async function drawLong(nodes: Node[], assets: Assets, sheet = LONG, dim = false, print?: Print, scale = 2) {
   const { drawing, truncated, omitted, height } = sketch(nodes, assets, sheet, dim, print, scale)
   return { bytes: await drawing, truncated, omitted, width: Math.round(sheet.width * scale),
     height: Math.round(height * scale) }
-} const sketch = (nodes: Node[], assets: Assets, sheet: Sheet, dim: boolean, print: Print | undefined, scale: number) =>
+}
+const sketch = (nodes: Node[], assets: Assets, sheet: Sheet, dim: boolean, print: Print | undefined, scale: number) =>
   inInks(print?.skin ?? dim, () => {
-  const maxLogical = Math.min(sheet.height, Math.floor(CANVAS_EDGE / scale))
-  const { slabs, omitted } = layout(nodes, sheet, assets), { placed, height, truncated } = column(slabs, sheet, maxLogical)
-  const note = truncated ? { text: t('⋯ 内容过长，长图在此截断', '⋯ Too long for one picture: cut here'),
-    warn: true } : print?.colophon ? { text: print.colophon } : undefined
-  const page = dim && !print ? { ...sheet, paper: night.paper } : sheet
-  const drawing = render(ctx => paint(ctx, placed, page, note), sheet.width, height, scale)
-  return { drawing, truncated, omitted, height }
-})
+    const maxLogical = Math.min(sheet.height, Math.floor(CANVAS_EDGE / scale))
+    const { slabs, omitted } = layout(nodes, sheet, assets, { title: print?.title })
+    const { placed, height, truncated } = column(slabs, sheet, maxLogical)
+    const note = truncated ? { text: t('⋯ 内容过长，长图在此截断', '⋯ Too long for one picture: cut here'),
+      warn: true } : print?.colophon ? { text: print.colophon } : undefined
+    const page = dim && !print ? { ...sheet, paper: night.paper } : sheet
+    const leading = nodes[0]?.type === 'frontmatter' ? parseFrontMatter(String(nodes[0].attrs?.source ?? ''),
+      nodes[0].attrs?.format) : null
+    const meta: GalleryMeta | undefined = page.gallery ? { left: leading?.category || print?.title,
+      right: leading?.date || undefined } : undefined
+    const drawing = render(ctx => paint(ctx, placed, page, note, undefined, undefined, meta), sheet.width, height, scale)
+    return { drawing, truncated, omitted, height }
+  })
