@@ -37,8 +37,8 @@
 | **Pictures** | Paste a screenshot without saving first: loose notes keep it in a TypeDown temp folder, notes in an open folder put it in `assets/`, beside the note or leave it where it is, as you choose. A picture is shown at its own size, at most as wide as the text. Press it to expand an in-flow single-line Markdown bar right above the image and edit it in place without covering preceding text. |
 | **Code** | Local syntax colours for 24 languages, a one-click icon-only copy button revealed on block hover or focus (the icon swaps once copied) and a small language chip at the block's foot while the caret is in it. The source view keeps the page's font, size and line height, and draws Markdown markers (`#`, fences, bullets, `>`, `**`, backticks, link brackets and addresses) in the secondary ink and headings in bold. |
 | **Themes and fonts** | Warm Paper, Charcoal Ink and Kami Editorial, or follow the system. Body and code faces are chosen separately from locally installed font stacks (no bundled or web fonts), exports use the same faces, and no bitmap Song face is ever used. |
-| **Export** | Four templates (Editorial, Technical, Share, Minimal) for PDF, 2× long-image PNG, printable A4 HTML, plus plain text. The text of a PDF can be selected, copied and searched, and its links, contents and footnotes can be clicked. In *Preferences → Export*, side-by-side status cards detect locally installed `pandoc` and `weavon` (for DOCX, EPUB, vector PDF and more, with `-f markdown+mark` enabled by default for Weavon) and support custom argument templates; they run without a shell on a temporary Markdown snapshot and appear in the `≡` File menu and Command Palette. |
-| **Keyboard first** | `/` slash commands, a command palette, a quick open that looks through note names and the text inside them at once, folder-wide search, find and replace with regex, and every shortcut remappable with group filters and keycap badges in *Preferences → Shortcuts*. Enter starts a paragraph, or writes a single line break if you choose that in *Preferences → General*. |
+| **Export** | Four templates (Editorial, Technical, Share, Minimal) for non-blocking, cancellable PDF (default `216 DPI`, selectable `144 / 216 / 300 DPI`, `A4` or `Letter`, toggleable running header and page numbers), `2×` / `3×` long-image PNG (capped safely at 16,384 px), printable HTML, plus plain text—all following *Appearance → Fonts* with high-DPI diagram rendering. The text of a PDF can be selected, copied and searched, and its links, contents and footnotes can be clicked. In *Preferences → Export*, built-in export options sit above side-by-side status cards detecting locally installed `pandoc` and `weavon` (for DOCX, EPUB, vector PDF and more, with `-f markdown+mark` enabled by default for Weavon) and custom argument templates; they run without a shell on a temporary Markdown snapshot and appear in the `≡` File menu and Command Palette. |
+| **Keyboard first** | `/` slash commands, a command palette, a quick open that looks through note names and the text inside them at once, folder-wide search, find and replace with regex, every shortcut remappable with group filters and keycap badges in *Preferences → Shortcuts*, and portable JSON preferences export/import in *Preferences → General* (excluding machine-local logs and open sessions). Enter starts a paragraph, or writes a single line break if you choose that in *Preferences → General*. |
 | **The system's own dialogs and tray** | Notes, folders and places to save are chosen in the system's file dialog, with your bookmarks, network places and recent files; it starts beside the note you are in. Drag a folder onto the page or pass its path at launch to open it in the sidebar. Closing the window quits, or leaves TypeDown in the tray (the menu bar on a Mac) if you choose that in *Preferences → General*. |
 | **Copy for AI** | Gather a selection, a document or a folder into one clean context bundle on the clipboard. |
 | **Safe saving** | Atomic writes, recovery drafts and local version history. After a restart every open document is back where you left it, caret and page. A document without unsaved edits follows what other programs write into its file; with unsaved edits it asks first. |
@@ -63,7 +63,7 @@
 </tr>
 </table>
 
-The screenshots come from the packaged Windows app, rendered from an isolated sample note ([English](docs/sample.en.md), [中文](docs/sample.md)).
+The screenshots are rendered offscreen on Windows via `mise run shots` from isolated sample notes ([English](docs/sample.en.md), [中文](docs/sample.md)).
 
 ## Download and install
 
@@ -113,9 +113,10 @@ TypeDown is NSH, TypeScript and TSX. Node is only the build-time bootstrap for t
 mise install        # Node 24.22.1
 mise run setup      # download and verify the pinned NSH tools
 mise run dev        # run the app
-mise run check      # type check + headless tests
+mise run check      # type check + headless tests + docs consistency checks
 mise run native     # native UI tests on the current platform
 mise run bench      # release-mode 100k-word and writing benchmarks
+mise run shots      # refresh docs screenshots offscreen via the native host
 mise run build      # package this platform and verify the final permissions
 ```
 

@@ -1,6 +1,20 @@
-# TypeDown 0.2.3 功能与验证清单
+# TypeDown 0.2.4 功能与验证清单
 
-这是 `0.2.3`（build 32）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.4`（build 33）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.4 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 偏好设置导出与导入（[#64](https://github.com/DejavuMoe/TypeDown/issues/64)） | 「偏好设置 → 通用 → 配置备份」支持导出与导入带版本号（`schema: 1`）的便携 JSON 配置文件，自动剥离 `updateChecked`、`skippedUpdate`、`log` 等本机状态与当前会话，先读取校验再纸面确认；自定义字体自动追加本机回退字体栈 |
+| 显示非 Markdown 文件与防卡顿重扫（[#98](https://github.com/DejavuMoe/TypeDown/issues/98)） | `entryShown()` 在开启「显示非 Markdown 文件」后显示图片、PDF 等所有非隐藏文件及目录，点击非文本资产在系统文件管理器中定位；`rescan()` 改为按展开目录限并发分批扫描、代次取消并清理陈旧预取缓存，切换时取消在途滑动动画避免 `tree-fill` 错位 |
+| 异步不阻塞与可取消 PDF 导出（[#99](https://github.com/DejavuMoe/TypeDown/issues/99)） | `src/pdf.ts` 新增异步分片 `buildPdfAsync()`（异步 `zlib.inflate`/`deflate` + 256 行分块去透明通道），`drawPages()` 与 `prepareAssets()` 逐页/逐图让出主线程并响应 `alive()` 取消；导出期间使用独立忙碌提示（无完成勾选图标）展示实时页码进度与「取消」按钮 |
+| 高清晰度导出、字体跟随与内置导出参数（[#100](https://github.com/DejavuMoe/TypeDown/issues/100)） | 默认 PDF 清晰度提升至 `216 DPI`（支持 `144 / 216 / 300 DPI`）并按倍率高清栅格化 Mermaid SVG；「偏好设置 → 导出」新增「内置导出」分组（默认版式、PDF 清晰度、`A4 / Letter`、`2× / 3×` 长图安全限高、页眉页码开关），导出卡片展示当前参数摘要与直达入口；`canvasFontList()` 统一同步编辑器正文/代码字体到 PDF 与图表 |
+| 链接编辑卡片就近锚定与状态修复（[#102](https://github.com/DejavuMoe/TypeDown/issues/102)） | `LinkCard` 改用 `<Overlay>` 锚定到当前选区/光标（自动上下翻转、点击外部关闭、延迟武装避免点击选区链接图标当帧误关），修复纯文本空 URL 时按钮误显「移除链接」及行内展开语法编辑链接被静默还原的问题 |
+| 上下文浮动条边界与交互加固（[#103](https://github.com/DejavuMoe/TypeDown/issues/103)） | 代码块内禁用 `SelectionBar`，首行与边缘选区通过 `bubbleMenuPlacement` 自动翻转与布局内边距偏移严格留在正文列内；`TableBar` 在超长表格滚动时随视口吸顶；`LanguagePill` 候选列表迁入 `<Overlay>` 不被顶栏裁切并支持 `↑/↓/Esc` 与自适应宽度 |
+| 格式与瞬态界面互斥状态机（[#104](https://github.com/DejavuMoe/TypeDown/issues/104)） | 下划线（`U`）与删除线（`S`）互相清除且一步可撤销；代码块内禁用行内格式命令与菜单项；`LinkCard`、行内标题重命名（`TitleInput`）与菜单等瞬态弹层互斥，退出重命名后自动归还编辑器焦点 |
+| 三级 QA 保障与按需自动截图（[#101](https://github.com/DejavuMoe/TypeDown/issues/101)） | 新增配置导入导出、异步 PDF 事件循环响应度与取消、高 DPI 导出、非 Markdown 重扫、浮动条与互斥状态机的单元与原生端到端用例；`mise run check` 内置文档相对链接、零孤图与快捷键表一致性检查；新增 `mise run shots` 刷新全部 23 张文档截图 |
+| 验证范围 | 无界面全量测试 36/36 通过（0 类型错误），Windows 原生界面测试全部通过，发布模式基准 5/5 通过，官网 21/21 与 `--preview` 构建通过，`mise run shots` 刷新全部 23 张文档图；macOS 与 Linux 由 CI 验证 |
 
 ## 0.2.3 新增
 

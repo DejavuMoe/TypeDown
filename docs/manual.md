@@ -1,8 +1,8 @@
-# TypeDown 0.2.3 用户手册
+# TypeDown 0.2.4 用户手册
 
-TypeDown 0.2.3（build 32）是一款本地 Markdown 编辑器，面向 macOS、Windows 和 Linux。打开 `.md` 就能直接排版、勾选任务、编辑表格，Mermaid 与 Pele 图表、TeX 公式、代码着色和 README 里常见的 HTML 都在本机绘制。正文里的网络图片默认直接显示，按住 `⌘` 或 `Ctrl` 点按链接会交给系统浏览器，两者都能在偏好设置里关闭。按 `⌘/` 或 `Ctrl+/` 查看原文，再按一次回到正文。保存的仍是普通 UTF-8 文本，其他编辑器也能接着写。
+TypeDown 0.2.4（build 33）是一款本地 Markdown 编辑器，面向 macOS、Windows 和 Linux。打开 `.md` 就能直接排版、勾选任务、编辑表格，Mermaid 与 Pele 图表、TeX 公式、代码着色和 README 里常见的 HTML 都在本机绘制。正文里的网络图片默认直接显示，按住 `⌘` 或 `Ctrl` 点按链接会交给系统浏览器，两者都能在偏好设置里关闭。按 `⌘/` 或 `Ctrl+/` 查看原文，再按一次回到正文。保存的仍是普通 UTF-8 文本，其他编辑器也能接着写。
 
-![暖纸浅色主题：侧栏与正文同一张纸，里面只有「已打开文稿」，名字左边的蓝点说明它打开着，侧栏的开关在右上角；大纲的开关在窗口右上角；正文有标题、`[TOC]` 标记、公式、着色的 Python 代码和流程图的开头，右侧是用圆角底标出当前一节的大纲，左上角是 `≡`，左下角的胶囊里是阅读、源码、专注、打字机和设置，右下角是一行小字的字数](typedown.png)
+![暖纸浅色主题：侧栏与正文同一张纸，里面只有「已打开文稿」，干净已打开文稿不显示蓝点，侧栏的开关在右上角；大纲的开关在窗口右上角；正文有标题、`[TOC]` 标记、公式、着色的 Python 代码和流程图的开头，右侧是用圆角底标出当前一节的大纲，左上角是 `≡`，左下角的胶囊里是带分隔线的阅读、源码、专注、打字机和设置，右下角是一行小字的字数](typedown.png)
 
 ![炭墨深色主题](dark.png)
 
@@ -16,7 +16,16 @@ TypeDown 0.2.3（build 32）是一款本地 Markdown 编辑器，面向 macOS、
 
 ![分享长图 PNG：纹理外框、圆角卡片和底部落款](export-social.png)
 
-*界面截图来自 Windows 11 上 0.1.27 的打包应用；导出结果来自 0.1.11，版式没有变化；内容均来自隔离的示例文稿。*
+*界面与导出截图均由 0.2.4 的 `mise run shots` 在 Windows 原生离屏宿主渲染，内容来自隔离的示例文稿；纸墨长文 PDF 示例为 216 DPI。*
+
+## 0.2.4 的变化
+
+- **偏好设置导出与导入**　「偏好设置 → 通用 → 配置备份」支持将外观、字体、快捷键、导出参数与更新策略导出为便携 JSON 并在其他电脑导入；自动排除本机日志、更新检查状态与打开中的会话，自定义字体缺失时自动安全回退。
+- **显示非 Markdown 文件与防卡顿重扫**　打开「显示非 Markdown 文件」后列出图片、PDF 等所有非隐藏文件与资源目录（点击非文本资产时在文件管理器中显示）；仅限并发扫描已展开目录并支持代次取消与清理陈旧缓存，避免切换卡顿和侧栏高亮错位。
+- **异步不阻塞与可取消 PDF 导出**　PDF 逐页绘制、去透明通道与 zlib 重压缩全面改为异步分片让出主线程，导出期间显示独立忙碌提示、实时页码进度与可用「取消」按钮。
+- **高清晰度导出、字体跟随与内置导出参数**　默认 PDF 清晰度提升至 `216 DPI`（可选 `144 / 216 / 300 DPI`）并高清栅格化 Mermaid 图表；「偏好设置 → 导出」新增「内置导出」分组（默认版式、PDF 清晰度、`A4 / Letter`、`2× / 3×` 长图倍率、页眉页码开关），导出弹窗提供当前参数摘要与设置直达入口；PDF 与图表字体同步跟随「外观 → 字体」。
+- **链接卡片、浮动工具条与互斥状态机**　链接卡片就近锚定选区或光标并自动翻转与外部点击关闭，修复空链接按钮文案与展开语法编辑链接被还原问题；代码块内禁用选区格式栏与行内格式命令，选区栏严格限制在正文列内，长表格工具栏随视口吸顶，代码语言列表迁入不裁切浮层并支持方向键；强制下划线与删除线互斥、瞬态弹层互斥。
+- **三级 QA 保障与自动截图**　扩展单元、事件循环响应度与原生端到端回归测试，`mise run check` 新增文档链接/图片/快捷键一致性检查，新增按需离线截图命令 `mise run shots` 刷新全部 23 张文档图。
 
 ## 0.2.3 的变化
 
@@ -450,9 +459,10 @@ mise run dev
 
 | 命令 | 作用 |
 | --- | --- |
-| `mise run check` | TypeScript 检查及无界面回归测试 |
+| `mise run check` | TypeScript 检查、无界面回归测试与文档一致性校验 |
 | `mise run native` | 当前平台原生宿主的离屏交互测试 |
 | `mise run bench` | 发布模式下的十万词编辑基准和写作命令基准 |
+| `mise run shots` | 通过原生离屏宿主按需刷新 `docs/` 文档与导出截图 |
 | `mise run build` | 打包当前桌面平台并检查最终权限 |
 
 建议在目标系统上构建。macOS 需要命令行开发工具，默认生成本地临时签名的 `dist/macos/TypeDown.app`；`node scripts/nsh.mjs package macos --arch x86_64` 在 Apple 芯片的机器上为英特尔 Mac 打包到 `dist/macos-x86_64`，先用 `rustup target add x86_64-apple-darwin` 装好目标。在 Windows 上用本机 Rust、MSVC 及 Windows SDK 构建：脚本让 NSH 经 `scripts/cargo.mjs` 调用 Cargo，只为运行器去掉语法着色（syntect）与数学排版两个模块，代码着色和公式排版由 TypeDown 自己的 TypeScript 完成；读网络图片的 `net` 和解码 WebP 的 `webp` 照常保留。打包后检查 `TypeDown.exe` 不含 syntect、能读网络图片、能解码 WebP。因为去掉了语法着色模块，宿主的 Markdown 着色在 Windows 上不可用，源码视图的标记着色由 TypeDown 自己的 TypeScript 完成。Windows 的便携包在 `dist/windows/TypeDown.zip`，安装 Inno Setup 6 后可额外生成安装程序。Linux 使用 GTK 4，产物在 `dist/linux/TypeDown.tar.gz`；在 x86-64 的 Linux 上还会得到 `TypeDown-<版本>-x86_64.AppImage`（要装 `fcitx5-frontend-gtk4`、`ibus-gtk4` 和 `libglib2.0-dev-bin`），脚本下载固定版本的 appimagetool 和运行时并核对 SHA-256，再把成品解开与包逐个文件比对。AppImage 自带 GTK 4，系统里有 4.14 或更新版本时用系统的；第一次运行后出现在文件管理器的「打开方式」里；路径里带 `%` 时例外。移动文件后再运行一次即可更新位置。没有 FUSE 时用 `--appimage-extract-and-run` 运行。改用归档时，先删掉 `~/.local/share/applications/com.packr2.typedown.desktop`，归档版才会登记自己。Windows 和 Linux 需保留解压后的完整目录。
