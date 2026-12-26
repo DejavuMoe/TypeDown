@@ -255,16 +255,16 @@ function LanguagePill(p: { badge: () => Badge; editor: Session; typing: Signal<B
   const value = signal(p.badge().language), focused = signal(false), active = signal(0)
   const chip = signal<ViewRef | undefined>(undefined)
   let timer: ReturnType<typeof setTimeout> | undefined, leave: ReturnType<typeof setTimeout> | undefined
-  let pos = p.badge().pos; cleanup(() => { clearTimeout(timer); clearTimeout(leave) })
+  let pos = p.badge().pos, initial = p.badge().language; cleanup(() => { clearTimeout(timer); clearTimeout(leave) })
   holdKeys(focused)
   effect(() => { const b = p.badge(); untracked(() => { if (b.pos !== pos || !focused()) {
-    pos = b.pos; value.set(b.language) } }) })
+    pos = b.pos; initial = b.language; value.set(b.language) } }) })
   const matches = computed(() => focused() ? languageMatches(value()) : [])
   effect(() => { matches(); active.set(0) })
   function close(save = true, picked?: string) {
-    clearTimeout(leave)
+    clearTimeout(leave); clearTimeout(timer)
     if (save) commit(picked ?? value())
-    else value.set(p.badge().language)
+    else { value.set(initial); commit(initial) }
     focused.set(false); p.typing.set(undefined); p.refocus()
   }
   effect(() => {
@@ -307,7 +307,7 @@ function LanguagePill(p: { badge: () => Badge; editor: Session; typing: Signal<B
       'border-border bg-background/95' : 'border-border/50 bg-background/70 hover:border-border'}`}>
       <Input testID="code-language" value={value()} placeholder={t('语言', 'language')} autoCorrect={false}
         autoCapitalize="none" accessibilityLabel={t('代码语言', 'Code language')}
-        onFocus={() => { clearTimeout(leave); focused.set(true); p.typing.set(p.badge()) }}
+        onFocus={() => { clearTimeout(leave); if (!focused()) initial = p.badge().language; focused.set(true); p.typing.set(p.badge()) }}
         onBlur={() => { if (!focused()) return; clearTimeout(leave)
           leave = setTimeout(() => { if (!focused()) return; commit(); focused.set(false); p.typing.set(undefined) }, 120) }}
         onChange={e => { value.set(e.value); clearTimeout(timer)
