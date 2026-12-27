@@ -1,11 +1,14 @@
 // How things of the interface move: where they start, where they end, and when they do not move at all.
 import { readFile } from 'fs/promises'
-import { resolve } from 'path'
+import { basename, resolve } from 'path'
 import { AnimatedValue, reduceMotion, signal } from 'nsh'
 import { expect, open, test } from 'nsh/test'
 import { lessOf } from '../src/grow'
-import { MENU_CLOSE, MENU_OPEN, SHUTS, menuMotion } from '../src/motion'
+import { MENU_CLOSE, MENU_OPEN, PROGRESS_CREEP_CAP, PROGRESS_CREEP_DELAY, PROGRESS_CREEP_DURATION,
+  PROGRESS_CREEP_EASING, PROGRESS_FINISH, PROGRESS_SPRING, SHEET_CLOSE, SHEET_EXIT, SHEET_OPEN, SHUTS,
+  menuMotion, progressCeiling, progressMotion, sheetMotion } from '../src/motion'
 import { createSlides } from '../src/slide'
+import { inFolder } from './kit'
 
 test('rows glide only while some of them go and the others keep their order', () => {
   const rows = ['a', 'b', 'c', 'd'], cases: [string, boolean][] = [['bd', true], ['', true], ['abcd', true], ['db', false], ['abx', false]]
@@ -103,3 +106,145 @@ test('menu motion uses composite scale, translateY and opacity with Option A tim
     AnimatedValue.prototype.set = realSet
   }
 })
+
+test('#150 sheetMotion drives Preferences on a single composite layer with clean reversal and reduced motion support', () => {
+  expect(SHEET_OPEN).toEqual({ duration: 200, easing: [0.22, 1, 0.36, 1] })
+  expect(SHEET_CLOSE).toEqual({ duration: 150, easing: 'easeIn' })
+  expect(SHEET_EXIT).toBe(150)
+
+  const realInterp = AnimatedValue.prototype.interpolate
+  const realTiming = AnimatedValue.prototype.timing
+  const calls: { to: number; options?: unknown }[] = []
+  AnimatedValue.prototype.interpolate = ((range: unknown) => range) as unknown as typeof realInterp
+  AnimatedValue.prototype.timing = (function (to: number, options?: unknown) {
+    calls.push({ to, options }); return Promise.resolve({ finished: true })
+  }) as unknown as typeof realTiming
+  try {
+    const leaving = signal(false)
+    const m = sheetMotion(leaving)
+    expect(calls).toEqual([{ to: 1, options: SHEET_OPEN }])
+    expect(m.style()).toEqual({
+      opacity: m.progress,
+      transform: [
+        { translateY: { inputRange: [0, 1], outputRange: [8, 0] } },
+        { scale: { inputRange: [0, 1], outputRange: [0.985, 1] } },
+      ],
+    })
+    leaving.set(true)
+    expect(calls.at(-1)).toEqual({ to: 0, options: SHEET_CLOSE })
+    leaving.set(false)
+    expect(calls.at(-1)).toEqual({ to: 1, options: SHEET_OPEN })
+  } finally {
+    AnimatedValue.prototype.interpolate = realInterp
+    AnimatedValue.prototype.timing = realTiming
+  }
+})
+
+test('#151 progressMotion retargets continuously on critically-damped springs, creeps below 100%, and snaps on reset', async () => {
+  // Ceiling stays strictly below 100% until real completion.
+  expect(progressCeiling(0, 0.12)).toBeCloseTo(0.078, 3)
+  expect(progressCeiling(0.333, 0.333)).toBeLessThan(0.6)
+  expect(progressCeiling(0.92, 0.2)).toBe(PROGRESS_CREEP_CAP)
+  expect(progressCeiling(0.99, 0.1)).toBe(PROGRESS_CREEP_CAP)
+  expect(progressCeiling(1, 0.1)).toBe(1)
+
+  const realSpring = AnimatedValue.prototype.spring
+  const realTiming = AnimatedValue.prototype.timing
+  const realSet = AnimatedValue.prototype.set
+  const springs: { to: number; options?: unknown }[] = []
+  const timings: { to: number; options?: unknown }[] = []
+  const sets: number[] = []
+  const resolvers: ((v: { finished: boolean }) => void)[] = []
+  AnimatedValue.prototype.spring = (function (to: number, options?: unknown) {
+    springs.push({ to, options })
+    return new Promise<{ finished: boolean }>(done => { resolvers.push(done) })
+  }) as unknown as typeof realSpring
+  AnimatedValue.prototype.timing = (function (to: number, options?: unknown) {
+    timings.push({ to, options })
+    return Promise.resolve({ finished: false })
+  }) as unknown as typeof realTiming
+  AnimatedValue.prototype.set = (function (v: number) { sets.push(v) }) as unknown as typeof realSet
+  try {
+    const ratio = signal(0)
+    const m = progressMotion(ratio)
+    // Before layout measures width, uses left-anchored scaleX; once width > 0, uses composited translateX.
+    expect(m.style(() => 0)).toEqual({ transformOrigin: 'left center', transform: [{ scaleX: m.value }] })
+    const laidOut = m.style(() => 240)
+    expect('translateX' in (laidOut.transform[0] as object)).toBe(true)
+
+    // Fine network chunks retarget continuously via PROGRESS_SPRING without triggering creep.
+    ratio.set(0.12)
+    ratio.set(0.25)
+    ratio.set(0.38)
+    expect(springs).toEqual([
+      { to: 0.12, options: PROGRESS_SPRING },
+      { to: 0.25, options: PROGRESS_SPRING },
+      { to: 0.38, options: PROGRESS_SPRING },
+    ])
+    expect(timings).toEqual([])
+
+    // When a coarse interval pauses and the spring finishes, asymptotic creep starts below 100%.
+    resolvers.at(-1)?.({ finished: true })
+    await new Promise<void>(done => setTimeout(done, 100))
+    expect(timings.length).toBe(1)
+    expect(timings[0].to).toBeGreaterThan(0.38)
+    expect(timings[0].to).toBeLessThanOrEqual(PROGRESS_CREEP_CAP)
+    expect(timings[0].options).toEqual({ duration: PROGRESS_CREEP_DURATION, easing: PROGRESS_CREEP_EASING })
+
+    // Reaching 1.0 cancels creep and glides cleanly with PROGRESS_FINISH.
+    ratio.set(1)
+    expect(springs.at(-1)).toEqual({ to: 1, options: PROGRESS_FINISH })
+
+    // Resetting to 0 (e.g. fallback retry) snaps back to 0 cleanly.
+    ratio.set(0)
+    expect(sets.at(-1)).toBe(0)
+    expect(PROGRESS_CREEP_DELAY).toBeGreaterThan(0)
+  } finally {
+    AnimatedValue.prototype.spring = realSpring
+    AnimatedValue.prototype.timing = realTiming
+    AnimatedValue.prototype.set = realSet
+  }
+})
+
+test('#151 progressMotion glides non-linearly under normal motion and snaps instantaneously under reducedMotion', async () => {
+  await inFolder({
+    'progress-app.tsx': `
+import { Text, View, mount, signal } from 'nsh'
+import { progressMotion } from '../src/motion'
+const target = signal(0), told = signal('')
+mount(() => {
+  const motion = progressMotion(target)
+  const tell = async () => { told.set('val ' + (await motion.value.getValue()).toFixed(4)) }
+  return <View class="gap-2 p-4">
+    <View testID="track" class="h-2 w-40 overflow-hidden">
+      <View testID="fill" class="h-full w-full" style={motion.style(() => 160)} />
+    </View>
+    <View testID="step" role="button" class="h-6" onPress={() => { told.set(''); target.set(0.5); setTimeout(() => void tell(), 0) }}><Text>step</Text></View>
+    <View testID="done" role="button" class="h-6" onPress={() => { told.set(''); target.set(1); setTimeout(() => void tell(), 0) }}><Text>done</Text></View>
+    <View testID="tell" role="button" class="h-6" onPress={() => { told.set(''); void tell() }}><Text>tell</Text></View>
+    <Text>{told()}</Text>
+  </View>
+})
+`,
+  }, async dir => {
+    const rel = '../' + basename(dir) + '/progress-app.tsx'
+    const read = async (app: Awaited<ReturnType<typeof open>>, id: string) => {
+      await app.press('id:' + id)
+      await app.waitUntil(() => app.texts().some(t => t.startsWith('val ')))
+      return Number(app.texts().find(t => t.startsWith('val '))!.slice(4))
+    }
+    const smooth = await open(rel, { reducedMotion: false })
+    const mid = await read(smooth, 'step')
+    expect(mid >= 0 && mid < 0.5).toBe(true)
+    await smooth.wait(550)
+    const settled = await read(smooth, 'tell')
+    expect(settled >= 0.45 && settled < PROGRESS_CREEP_CAP).toBe(true)
+    await read(smooth, 'done')
+    await smooth.wait(450)
+    expect(await read(smooth, 'tell')).toBeCloseTo(1, 2)
+
+    const calm = await open(rel, { reducedMotion: true })
+    expect(await read(calm, 'step')).toBe(0.5)
+    expect(await read(calm, 'done')).toBe(1)
+  })
+}, 20000)

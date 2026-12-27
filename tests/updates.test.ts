@@ -1,7 +1,8 @@
+import { effect } from 'nsh'
 import { expect, test } from 'nsh/test'
 import project from '../nsh.json'
 import { configure, prefs } from '../src/commands'
-import { RELEASES, SITE, createUpdates, parseReleaseNotes } from '../src/updates'
+import { RELEASES, SITE, createUpdates, parseReleaseNotes, type RestartVerdict, type UpdatePhase } from '../src/updates'
 import { box, launch, type App } from './kit'
 
 // A newer TypeDown as NSH's updater reports it. What is signed, fetched and replaced is NSH's, and is tried with a
@@ -11,24 +12,36 @@ const newer = { version: '9.9.9', notes: '## 9.9.9\n\n- **第一项**：支持 `
   url: 'https://example.com/a.zip', canInstall: true, shell: false }
 type Progress = (p: { received: number; total?: number | null }) => void
 // An updater whose download waits to be let through, and counts what was asked of it.
-function fake(found: typeof newer | null = newer) {
-  const calls = { check: [] as unknown[], download: 0, stage: 0, restart: 0, left: 0, opened: [] as string[] }
+function fake(found: typeof newer | null = newer, options: {
+  confirmRestart?: () => RestartVerdict | Promise<RestartVerdict>
+  blockLeave?: boolean
+} = {}) {
+  const calls = { check: [] as unknown[], download: 0, stage: 0, restart: 0, left: 0, discards: [] as boolean[],
+    confirm: 0, opened: [] as string[] }
   let pass = () => {}, fail = (_: Error) => {}, progress: Progress = () => {}
-  const state = { found, offline: false, down: '', stuck: false }
+  let releaseStage: (() => void) | undefined, releaseRestart: (() => void) | undefined
+  const state = { found, offline: false, down: '', stuck: false, holdStage: false, holdRestart: false,
+    blockLeave: !!options.blockLeave }
   const api = {
-    check: async (options: { channel?: string }) => { calls.check.push(options)
-      if (state.offline || state.down === (options.channel ?? 'github')) throw Error('offline')
+    check: async (opts: { channel?: string }) => { calls.check.push(opts)
+      if (state.offline || state.down === (opts.channel ?? 'github')) throw Error('offline')
       return state.found },
-    download: (report: Progress, options: { signal: AbortSignal }) => new Promise<void>((done, refuse) => {
+    download: (report: Progress, opts: { signal: AbortSignal }) => new Promise<void>((done, refuse) => {
       calls.download++; progress = report; pass = done; fail = refuse
-      options.signal.addEventListener('abort', () => refuse(Object.assign(Error('stopped'), { name: 'AbortError' })))
+      opts.signal.addEventListener('abort', () => refuse(Object.assign(Error('stopped'), { name: 'AbortError' })))
     }),
-    stage: async () => { calls.stage++ },
-    restart: async () => { calls.restart++; if (state.stuck) throw Error('in use') },
-    leave: async (go: () => unknown) => { calls.left++; await go() },
+    stage: async () => { calls.stage++
+      if (state.holdStage) await new Promise<void>(done => { releaseStage = done }) },
+    restart: async () => { calls.restart++
+      if (state.holdRestart) await new Promise<void>(done => { releaseRestart = done })
+      if (state.stuck) throw Error('in use') },
+    ...(options.confirmRestart ? { confirmRestart: async () => { calls.confirm++; return options.confirmRestart!() } } : {}),
+    leave: async (go: () => unknown, discard = false) => { calls.left++; calls.discards.push(discard)
+      if (!state.blockLeave) await go() },
     open: (url: string) => { calls.opened.push(url) },
   }
   return { calls, state, updates: createUpdates(api as never), pass: () => pass(), fail: (e: Error) => fail(e),
+    finishStage: () => releaseStage?.(), finishRestart: () => releaseRestart?.(),
     progress: (received: number, total?: number) => progress({ received, total }) }
 }
 const turn = () => new Promise<void>(done => setTimeout(done, 0))
@@ -404,3 +417,92 @@ test('#126 Updates release notes expand naturally without a nested scroll cap', 
   // Without the old `max-h-[264px]` nested Scroll, a 20-item changelog expands naturally past 264pt inside the outer Scroll.
   expect(box(app, 'update-notes').height).toBeGreaterThan(360)
 })
+
+test('#149 install(true) flows loading → restarting without ever entering waiting, and confirms unsaved files upfront', async () => {
+  configure({ language: 'zh' }, false)
+  let verdict: RestartVerdict = 'cancel'
+  const { calls, state, updates, pass, finishStage, finishRestart } = fake(newer, { confirmRestart: () => verdict })
+  const seen: UpdatePhase[] = []
+  effect(() => { const p = updates.phase(); if (seen.at(-1) !== p) seen.push(p) })
+  await updates.check()
+  // Cancelling upfront confirmation aborts before starting any download.
+  await updates.install(true)
+  expect([calls.confirm, calls.download, calls.stage, calls.restart, updates.phase()]).toEqual([1, 0, 0, 0, 'found'])
+  // Choosing Discard proceeds through loading → restarting (NEVER 'waiting') and forwards discard=true to leave().
+  verdict = 'discard'; state.holdStage = true; state.holdRestart = true
+  const going = updates.install(true)
+  await turn()
+  expect([updates.phase(), calls.confirm, calls.download]).toEqual(['loading', 2, 1])
+  pass(); await turn()
+  expect([updates.phase(), updates.pending(), calls.stage]).toEqual(['restarting', true, 1])
+  // Cannot cancel, skip, re-check, or double-install while restarting.
+  updates.cancel(); updates.skip(); await updates.check(); await updates.install(true)
+  expect([updates.phase(), calls.download, calls.restart]).toEqual(['restarting', 1, 0])
+  finishStage(); await turn()
+  expect([updates.phase(), calls.left, calls.discards, calls.restart]).toEqual(['restarting', 1, [true], 1])
+  finishRestart(); await going
+  expect(seen).not.toContain('waiting')
+  expect(seen.slice(-3)).toEqual(['found', 'loading', 'restarting'])
+  // If leave() refuses to quit (e.g. composing), phase recovers to 'waiting' rather than hanging in 'restarting'.
+  const blocked = fake(newer, { confirmRestart: () => 'ok', blockLeave: true })
+  await blocked.updates.check()
+  const attempt = blocked.updates.install(true); await turn(); blocked.pass(); await attempt
+  expect([blocked.calls.stage, blocked.calls.left, blocked.calls.restart, blocked.updates.phase()])
+    .toEqual([1, 1, 0, 'waiting'])
+  // Clicking Restart Now from 'waiting' also checks confirmRestart upfront; cancelling stays in 'waiting'.
+  let waitVerdict: RestartVerdict = 'cancel'
+  const staged = fake(newer, { confirmRestart: () => waitVerdict })
+  await staged.updates.check()
+  const onQuit = staged.updates.install(false); await turn(); staged.pass(); await onQuit
+  expect([staged.calls.confirm, staged.updates.phase()]).toEqual([0, 'waiting'])
+  await staged.updates.install(true)
+  expect([staged.calls.confirm, staged.calls.restart, staged.updates.phase()]).toEqual([1, 0, 'waiting'])
+  waitVerdict = 'ok'
+  await staged.updates.install(true)
+  expect([staged.calls.confirm, staged.calls.restart, staged.updates.phase()]).toEqual([2, 1, 'restarting'])
+  configure({ language: 'system' }, false)
+})
+
+test('#149 Install and Restart confirms dirty edits via paper card and never flashes waiting UI', async () => {
+  let finishDownload = () => {}, finishRestart = () => {}
+  const calls = { download: 0, stage: 0, restart: 0 }
+  const modules = { 'nsh/updater': {
+    checkForUpdate: () => newer,
+    downloadUpdate: () => new Promise<void>(done => { calls.download++; finishDownload = done }),
+    installOnQuit: () => { calls.stage++ },
+    installAndRestart: () => new Promise<void>(done => { calls.restart++; finishRestart = done }),
+  } }
+  const app = await updating(modules)
+  try {
+    // Make the active document dirty before opening Preferences → Updates.
+    await app.type('id:rich', 'unsaved update draft')
+    await updatesTab(app)
+    await app.press('id:update-check')
+    await app.waitFor('id:update-now')
+    // Clicking Install and Restart prompts upfront via TypeDown's paper confirmation card.
+    await app.press('id:update-now')
+    await app.waitFor('id:confirm')
+    expect([calls.download, app.shows('id:confirm-primary'), app.shows('id:confirm-discard'),
+      app.shows('id:confirm-cancel')]).toEqual([0, true, true, true])
+    expect(app.texts().some(text => text.includes('自动重启'))).toBe(true)
+    // Cancelling aborts before downloading.
+    await app.press('id:confirm-cancel')
+    await app.waitFor('id:confirm', { state: 'gone' })
+    expect([calls.download, app.shows('id:update-now')]).toEqual([0, true])
+    // Choosing Discard starts download, then transitions straight to restarting (never showing waiting/restart-now).
+    await app.press('id:update-now')
+    await app.waitFor('id:confirm')
+    await app.press('id:confirm-discard')
+    await app.waitFor('id:confirm', { state: 'gone' })
+    await app.waitFor('id:update-progress')
+    expect(calls.download).toBe(1)
+    finishDownload()
+    await app.waitFor('id:update-restarting')
+    await app.waitUntil(() => calls.restart === 1)
+    expect([app.shows('id:update-waiting'), app.shows('id:update-restart'),
+      app.texts().includes('正在安装更新并重启…'), calls.stage, calls.restart]).toEqual([false, false, true, 1, 1])
+    finishRestart()
+  } finally {
+    finishDownload(); finishRestart()
+  }
+}, 25000)

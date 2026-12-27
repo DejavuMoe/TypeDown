@@ -2140,12 +2140,15 @@ mount(() => <View class="flex-1">
   const card = box(app, 'toast-busy-card'), track = box(app, 'toast-progress'), fill = box(app, 'toast-progress-fill')
   expect(track.height >= 2 && track.height <= 3).toBe(true)
   expect(fill.height >= 2 && fill.height <= 3).toBe(true)
-  expect(Math.abs(fill.width / track.width - 0.5)).toBeLessThan(0.03)
+  // Composited fill spans the full track width and translates via AnimatedValue (zero integer-% layout snapping).
+  expect(Math.abs(fill.width - track.width)).toBeLessThan(1.5)
+  expect([app.accessibility('id:toast-progress')?.role, app.accessibility('id:toast-progress')?.value]).toEqual(['progressbar', '50%'])
   expect(Math.abs((track.y + track.height) - (card.y + card.height - 1))).toBeLessThan(2)
   expect(app.viewStyle('id:status')?.opacity).toBe(0)
-  // Advancing progress to 100% fills the track cleanly.
+  // Advancing progress to 100% updates accessible progress cleanly without altering track geometry.
   await app.press('id:probe-full')
   await app.waitUntil(() => app.texts().includes('正在组装 PDF（4 / 4 页）…'))
+  expect(app.accessibility('id:toast-progress')?.value).toBe('100%')
   expect(Math.abs(box(app, 'toast-progress-fill').width - box(app, 'toast-progress').width)).toBeLessThan(1.5)
   // Pressing Cancel invokes cancel handler, clears busy card, and surfaces cancellation notice.
   await app.press('id:toast-busy-action')
@@ -2153,6 +2156,50 @@ mount(() => <View class="flex-1">
   await app.waitFor('id:toast')
   expect([app.accessibility('id:probe-count')?.label, app.texts().includes('已取消导出')]).toEqual(['1', true])
 }, 20000)
+
+test('#149 confirmUpdateRestart prompts for dirty tabs, saves all on primary, cancels cleanly, and discards recovery on discard', async () => {
+  const a = join(root, 'upd-a.md'), b = join(root, 'upd-b.md')
+  await writeFile(a, 'alpha'); await writeFile(b, 'beta')
+  const ws = createWorkspace(); await ws.start()
+  // Clean workspace proceeds immediately without prompting.
+  expect(await ws.confirmUpdateRestart()).toBe('ok')
+  expect(ws.confirmDialog()).toBeUndefined()
+
+  await ws.open(a); ws.active().editor()?.insertContent('!'); ws.changed(ws.active())
+  await ws.open(b); ws.active().editor()?.insertContent('?'); ws.changed(ws.active())
+  expect(ws.tabs().filter(tab => tab.dirty()).length).toBe(2)
+
+  // Cancel leaves files dirty and aborts update restart.
+  const cancelled = ws.confirmUpdateRestart()
+  await until(() => !!ws.confirmDialog())
+  expect(ws.confirmDialog()?.discard).toBeTruthy()
+  await ws.answer('cancel')
+  expect(await cancelled).toBe('cancel')
+  expect(ws.tabs().every(tab => tab.dirty())).toBe(true)
+
+  // Save All saves every dirty file to disk and returns 'ok'.
+  const saved = ws.confirmUpdateRestart()
+  await until(() => !!ws.confirmDialog())
+  await ws.answer('primary')
+  expect(await saved).toBe('ok')
+  expect(ws.tabs().every(tab => !tab.dirty())).toBe(true)
+  expect(await readFile(a, 'utf8')).toContain('!')
+  expect(await readFile(b, 'utf8')).toContain('?')
+
+  // Discard returns 'discard', and quit(leave, true) clears recovery drafts instead of persisting them.
+  ws.active().editor()?.insertContent(' discarded')
+  ws.changed(ws.active())
+  await ws.active().checkpoint()
+  expect((await listRecoveries()).some(r => r.id === ws.active().id)).toBe(true)
+  const discarded = ws.confirmUpdateRestart()
+  await until(() => !!ws.confirmDialog())
+  await ws.answer('discard')
+  expect(await discarded).toBe('discard')
+  let left = 0
+  await ws.quit(() => { left++ }, true)
+  expect(left).toBe(1)
+  expect((await listRecoveries()).some(r => r.id === ws.active().id)).toBe(false)
+})
 
 test('#134 Source.previous RichEditorSession counts toward AWAKE budget and hibernates cleanly when over budget', async () => {
   const paths = ['s1.md', 's2.md', 's3.md'].map(name => join(root, name)), { bytes } = AWAKE

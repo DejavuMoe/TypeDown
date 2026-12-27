@@ -8,7 +8,7 @@ import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Targe
 import { isMarkdownFile, isOpenable, isTextFile, listFolders, nameOf, parentPath, searchFolder, type Hits,
   type Place } from './disk'
 import { ExportOtherSheet } from './external-sheet'
-import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, popoverMotion, quick, steady } from './motion'
+import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, popoverMotion, progressMotion, quick, steady } from './motion'
 import { measure } from './measure'; import { createSlides, type Slide } from './slide'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
@@ -157,6 +157,20 @@ export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean
   return <View testID={p.id} class={p.class} accessibilityElementsHidden={leaving()}
     style={{ transformOrigin: up() ? 'bottom center' : 'top center', ...motion.style(),
       pointerEvents: leaving() ? 'none' : 'auto' }}>{p.children}</View>
+}
+// Silky-smooth, GPU-composited progress bar: drives a full-width fill via `progressMotion` (`translateX` inside an
+// `overflow-hidden` track with zero integer-% layout snaps), preserves accessible progress metadata, and snaps under
+// reduced motion.
+export function ProgressBar(p: { id: string; fillId?: string; value: () => number; label: string
+  trackClass: string; fillClass: string }) {
+  const width = signal(0), motion = progressMotion(p.value)
+  const pct = () => Math.round(Math.max(0, Math.min(1, p.value())) * 100)
+  return <View testID={p.id} role="progressbar" accessibilityLabel={p.label}
+    accessibilityValue={{ min: 0, max: 100, now: pct(), text: `${pct()}%` }}
+    onLayout={e => { const next = e.bounds.size.width; if (next !== untracked(width)) width.set(next) }}
+    class={`overflow-hidden ${p.trackClass}`}>
+    <View testID={p.fillId} class={`h-full w-full ${p.fillClass}`} style={motion.style(width)} />
+  </View>
 } // Which sections of each document's outline are folded, by level, title and the how-manieth such heading
 // they are, so a fold stays on its heading while the text around it changes.
 const folds = new WeakMap<Doc, Signal<string[]>>()
