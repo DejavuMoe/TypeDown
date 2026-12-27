@@ -269,7 +269,10 @@ test('Preferences keep every control of the right column on one grid, and the sh
     app.shows('id:about-website'), app.shows('id:about-link'), app.shows('id:about-notices')])
     .toEqual([false, false, false, true, true, true, true, true, true])
   expect(app.accessibility('id:about-version')?.role).toBe('link')
-  expect(app.accessibility('id:about-license')?.label).toBe('基于 MIT 许可开源')
+  expect(app.accessibility('id:about-license')?.label).toBe('MIT License')
+  expect(app.texts()).toContain(' · Under ')
+  expect(app.texts()).toContain('MIT License')
+  expect(app.texts()).not.toContain('基于 MIT 许可开源')
   expect(app.accessibility('id:about-website')?.label).toBe('官方网站')
   expect(app.accessibility('id:about-link')?.label).toBe('开放源码')
   expect(app.accessibility('id:about-notices')?.label).toBe('第三方开源许可')
@@ -292,6 +295,43 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.keyboard.press('escape')
   await app.waitFor('id:preferences', { state: 'gone' })
 }, 30000)
+
+test('#150 Preferences open/close transition respects reducedMotion, supports interruption, and restores editor focus', async () => {
+  const app = await launch({ reducedMotion: false })
+  await app.type('id:rich', '前文')
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:preferences')
+  // Switching sections glides without blocking layout or controls.
+  await app.press('id:prefs-about')
+  await app.waitFor('id:about-license')
+  expect([app.accessibility('id:about-license')?.label, app.texts().includes(' · Under ')]).toEqual(['MIT License', true])
+  // Closing Preferences hides it from accessibility while exiting, unmounts cleanly, and restores editor focus.
+  await app.press('id:prefs-back')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  await app.keyboard.press('x')
+  expect(await source(app)).toContain('前文x')
+
+  // Opening and interrupting exit mid-flight keeps Preferences open cleanly on the active section.
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:preferences')
+  await app.waitFor('id:about-license')
+  await app.keyboard.press('escape')
+  await app.keyboard.press('mod+,')
+  await app.wait(220)
+  expect([app.shows('id:preferences'), app.shows('id:about-license')]).toEqual([true, true])
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+
+  // Under reducedMotion, closing unmounts immediately and restores editor focus.
+  const calm = await launch({ reducedMotion: true })
+  await calm.type('id:rich', '静')
+  await calm.keyboard.press('mod+,')
+  await calm.waitFor('id:preferences')
+  await calm.keyboard.press('escape')
+  expect(calm.shows('id:preferences')).toBe(false)
+  await calm.keyboard.press('z')
+  expect(await source(calm)).toContain('静z')
+}, 25000)
 
 test('the ≡ menu is TypeDown’s own: five clean groups, semantic File sections, and arrows that walk and choose its rows', async () => {
   const app = await launch()

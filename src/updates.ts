@@ -64,14 +64,27 @@ export function parseReleaseNotes(raw: string): NoteItem[] {
     return { bullet, heading, parts }
   })
 }
-// `found` is an update a person may take, `loading` its download, `waiting` one that goes in as the app quits.
-type Phase = 'idle' | 'checking' | 'current' | 'found' | 'loading' | 'waiting'
-const native = { check: checkForUpdate, download: downloadUpdate, stage: installOnQuit, restart: installAndRestart,
-  // The app leaves as it does on quit, its documents and session kept first.
-  leave: (go: () => unknown): Promise<unknown> => w.quit(go), open: (url: string): unknown => w.openLink(url) }
-export function createUpdates(api = native) {
-  const phase = signal<Phase>('idle'), found = signal<AppUpdate | null>(null), share = signal(0), problem = signal('')
-  let stop: AbortController | undefined, spare: Source | undefined
+// `found` is an update a person may take, `loading` its download, `waiting` one staged to go in on quit,
+// and `restarting` an immediate install-and-restart already underway.
+export type UpdatePhase = 'idle' | 'checking' | 'current' | 'found' | 'loading' | 'waiting' | 'restarting'
+export type RestartVerdict = 'ok' | 'discard' | 'cancel'
+type UpdaterApi = {
+  check: typeof checkForUpdate
+  download: typeof downloadUpdate
+  stage: typeof installOnQuit
+  restart: typeof installAndRestart
+  confirmRestart?: () => RestartVerdict | Promise<RestartVerdict>
+  leave: (go: () => unknown, discard?: boolean) => Promise<unknown>
+  open: (url: string) => unknown
+}
+const native: UpdaterApi = { check: checkForUpdate, download: downloadUpdate, stage: installOnQuit, restart: installAndRestart,
+  confirmRestart: () => w.confirmUpdateRestart(),
+  // The app leaves as it does on quit, its documents and session kept first (or discarded if chosen upfront).
+  leave: (go: () => unknown, discard = false): Promise<unknown> => w.quit(go, discard),
+  open: (url: string): unknown => w.openLink(url) }
+export function createUpdates(api: UpdaterApi = native) {
+  const phase = signal<UpdatePhase>('idle'), found = signal<AppUpdate | null>(null), share = signal(0), problem = signal('')
+  let stop: AbortController | undefined, spare: Source | undefined, confirming = false
   const ask = (source: Source) => api.check({ locale: t('zh', 'en'), ...source === 'mirror' ? { channel: source } : {} })
   // Structured items for the Updates view, and a clean plain-text form with no raw Markdown markers.
   const noteItems = computed(() => parseReleaseNotes(found()?.notes ?? ''))
@@ -79,7 +92,7 @@ export function createUpdates(api = native) {
     (item.bullet ? '· ' : '') + item.parts.map(part => part.text).join('')).join('\n'))
   // Whether a newer version waits to be looked at: the mark on the way to Preferences.
   effect(() => log('update', phase(), found()?.version ?? ''))
-  const pending = computed(() => phase() === 'found' || phase() === 'loading' || phase() === 'waiting')
+  const pending = computed(() => phase() === 'found' || phase() === 'loading' || phase() === 'waiting' || phase() === 'restarting')
   async function check(asked = true) {
     if (phase() !== 'idle' && phase() !== 'current' && phase() !== 'found') return
     const before = found(); problem.set(''); phase.set('checking')
@@ -106,20 +119,50 @@ export function createUpdates(api = native) {
       if ((await ask(other))?.version !== update.version) throw e
       if (signal.aborted) throw Object.assign(Error('stopped'), { name: 'AbortError' })
       await load() }
+  } // Upfront unsaved-file confirmation before restarting into an update.
+  async function confirmNow(): Promise<RestartVerdict> {
+    if (!api.confirmRestart) return 'ok'
+    if (confirming) return 'cancel'
+    confirming = true
+    try { return await api.confirmRestart() } finally { confirming = false }
   } // The new version starts once this one is gone. A restart that cannot be made leaves the app as it was, with the
   // update still there to take.
-  const restart = () => api.leave(() => api.restart().catch(e => { console.warn(e); phase.set('found')
-    problem.set(t('没能替换应用，请从发布页下载', 'The app could not be replaced. Get it from the releases page')) }))
+  async function restart(discard = false) {
+    let ran = false
+    await api.leave(async () => {
+      ran = true
+      try { await api.restart() } catch (e) { console.warn(e); phase.set('found')
+        problem.set(t('没能替换应用，请从发布页下载', 'The app could not be replaced. Get it from the releases page')) }
+    }, discard)
+    if (!ran && phase() === 'restarting') phase.set('waiting')
+  }
   async function install(now: boolean) { const update = found(); if (!update) return
     // Where the system keeps the app, only the system replaces it.
     if (!update.canInstall) return api.open(prefs().updateSource === 'github' ? RELEASES : SITE)
-    if (phase() === 'waiting') return now ? restart() : undefined
+    if (phase() === 'waiting') {
+      if (!now) return
+      const verdict = await confirmNow()
+      if (verdict === 'cancel' || phase() !== 'waiting' || found() !== update) return
+      problem.set(''); phase.set('restarting')
+      await restart(verdict === 'discard')
+      return
+    }
     if (phase() !== 'found') return
+    const verdict = now ? await confirmNow() : 'ok'
+    if (verdict === 'cancel' || phase() !== 'found' || found() !== update) return
     const mine = stop = new AbortController(); problem.set(''); share.set(0); phase.set('loading')
     try {
       await fetch(update, mine.signal)
-      // Checked and unpacked now, it goes in when the app quits, whether or not the restart asked for can be made.
-      await api.stage(); phase.set('waiting'); if (now) await restart()
+      share.set(1)
+      if (now) {
+        // Flow directly from download into installing & restarting without flashing the install-on-quit state.
+        phase.set('restarting')
+        await api.stage()
+        await restart(verdict === 'discard')
+      } else {
+        // Checked and unpacked now, it goes in when the app quits.
+        await api.stage(); phase.set('waiting')
+      }
     } catch (e) { phase.set('found'); if ((e as Error | null)?.name === 'AbortError') return
       console.warn(e); problem.set(t('更新没有完成，请再试一次', 'The update did not finish. Try again')) }
   } function cancel() { if (phase() === 'loading') stop?.abort() }

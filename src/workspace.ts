@@ -407,6 +407,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   }
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
   let rootRequest = 0, scanRequest = 0, switchRequest = 0, compareRequest = 0, quitting = false, confirming = false
+  let discardConfirmed = new Map<string, number>()
   let settle: ((choice: Choice, value: string) => void) | undefined, answering = false, used: Tab[] = []
   // Last reading positions of clean in-tree files that were auto-closed on switch, kept bounded in memory and session.
   const savedPlaces = new Map<string, Left>()
@@ -462,12 +463,15 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   const held = () => !!(menuState() || confirmDialog() || panel() || settings() || finder.typing || naming() ||
     renaming() || linkPeek())
   // Preferences cover the window and keep the document under them as it was: its caret, its scrolling and its
-  // history. Closing them gives it the keyboard back. They open at the page they were left on.
+  // history. Closing them gives it the keyboard back cleanly. They open at the page they were left on.
   function showSettings(next: Section | null = settings() ? null : section) {
     if (next === settings()) return; if (next) section = next
     if (next && !settings()) { finder.close(false); active().view().ref?.blur() }
     batch(() => { menuState.set(undefined); panel.set(null); settings.set(next) })
-    if (!next) active().view().ref?.focus()
+    if (!next) {
+      active().view().ref?.focus()
+      queueMicrotask(() => { if (!held()) active().view().ref?.focus() })
+    }
   }
   // Paths that are gone are dropped. One the system cannot answer for is kept: its disk may only be away.
   const present = async (list: string[]) => (await Promise.all(list.map(async path =>
@@ -981,17 +985,55 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     await Promise.all([remember(true), persistPreferences()]) }
   // The window goes out of sight and TypeDown stays: nothing is asked, since nothing is closed.
   async function putAway(hide: () => unknown) { if (!quitting && ready()) await keep(); hide() }
+  // Before downloading & restarting into an update, confirm any unsaved documents upfront via TypeDown's paper card.
+  async function confirmUpdateRestart(): Promise<'ok' | 'discard' | 'cancel'> {
+    if (confirming || quitting) return 'cancel'
+    confirming = true
+    discardConfirmed.clear()
+    try {
+      await Promise.all(tabs().map(tab => tab.saveTask))
+      const dirty = tabs().filter(tab => !tab.closed && tab.dirty())
+      if (!dirty.length) return 'ok'
+      const many = dirty.length > 1
+      const { choice } = await ask({
+        title: many ? t(`保存 ${dirty.length} 份未保存文稿并更新？`, `Save ${dirty.length} unsaved documents before updating?`) :
+          t(`保存对「${dirty[0].title()}」的修改并更新？`, `Save changes to “${dirty[0].title()}” before updating?`),
+        description: many ?
+          t('更新安装完成后 TypeDown 将自动重启。放弃更改将丢弃这些文稿中未保存的编辑。',
+            'TypeDown will restart automatically once the update is installed. Discarding loses the unsaved edits in these documents.') :
+          t('更新安装完成后 TypeDown 将自动重启。放弃更改将丢弃这份文稿中未保存的编辑。',
+            'TypeDown will restart automatically once the update is installed. Discarding loses the unsaved edits in this document.'),
+        primary: many ? t('全部保存', 'Save All') : t('保存', 'Save'),
+        discard: t('放弃更改', 'Discard'),
+      })
+      if (choice === 'cancel') return 'cancel'
+      if (choice === 'discard') {
+        discardConfirmed = new Map(dirty.map(tab => [tab.id, tab.serial]))
+        return 'discard'
+      }
+      for (const tab of dirty) {
+        if (tab.closed || !tab.dirty()) continue
+        if (!await save(tab) || tab.dirty()) return 'cancel'
+      }
+      return 'ok'
+    } finally { confirming = false }
+  }
   // `leave` is how the app goes once everything is kept: a quit, or the restart into an update.
-  async function quit(leave: () => unknown = () => Application.quit()) {
+  async function quit(leave: () => unknown = () => Application.quit(), discard = false) {
     if (quitting) return; if (confirming || !ready() || active().composing) return Application.cancelQuitRequest()
     quitting = true
     try {
       const list = tabs(), serials = list.map(tab => tab.serial); await Promise.all(list.map(tab => tab.saveTask))
-      await keep()
+      const confirmed = discard ? discardConfirmed : undefined
+      if (confirmed?.size) {
+        await Promise.all(list.filter(tab => tab.dirty()).map(tab =>
+          confirmed.get(tab.id) === tab.serial ? tab.checkpoint(true) : tab.checkpoint()))
+        await Promise.all([remember(true), persistPreferences()])
+      } else await keep()
       if (list !== tabs() || list.some((tab, i) => tab.serial !== serials[i] || tab.composing || tab.saving()))
         throw Error(t('文档仍在修改，请稍后再退出。', 'A document changed during quit. Try again.')); await leave()
     } catch (e) { fail(e); Application.cancelQuitRequest()
-    } finally { quitting = false } }; function edit(command: RichCommand) { const editor = active().editor()
+    } finally { if (discard) discardConfirmed.clear(); quitting = false } }; function edit(command: RichCommand) { const editor = active().editor()
     if (reading()) return tell()
     if (editor && !active().composing && editor.run(command)) editor.focus()
   }; function paragraph() { const editor = active().editor(), found = editor?.findParentNode('paragraph') as {
@@ -1372,7 +1414,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, remember, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
-    exportFile, exportWith, close, closeOthers, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
+    exportFile, exportWith, close, closeOthers, confirmUpdateRestart, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
     copyAiContext, copyPath, perform,
     pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
     createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, askPlace, move, trash, detach,

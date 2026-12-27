@@ -12,10 +12,10 @@ import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, m
   rowOf, run, slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
-import { Action, CONTROLS, ChromeBar, bar, Do, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
+import { Action, CONTROLS, ChromeBar, bar, Do, FindBar, LinkCard, LinkPeek, Outline, Panels, ProgressBar, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './measure'
-import { Grow, through } from './grow'; import { LEAVES, POPOVER_EXIT, SHUTS, lingers, pageTurn, steady } from './motion'
+import { Grow, through } from './grow'; import { LEAVES, POPOVER_EXIT, SHEET_EXIT, SHUTS, lingers, pageTurn, steady } from './motion'
 import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE, isAlertKind, richTree, sizeOf } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
@@ -1196,6 +1196,7 @@ function Vacant() {
   const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
   const shutting = lingers(w.menuState, SHUTS), menu = computed(() => [shutting()].filter(Boolean))
   const toastShown = lingers(w.toast, POPOVER_EXIT), busyShown = lingers(w.busyTask, POPOVER_EXIT)
+  const settingsShown = lingers(() => w.settings() ?? undefined, SHEET_EXIT)
   effect(() => { const state = windowState(); if (state) chrome.mode.set(state.mode) })
   // A frame the app draws has a soft border all round; rounded corners stay on Linux's transparent frame, while
   // Windows 10's opaque custom frame keeps crisp square corners so DWM can paint its native drop shadow.
@@ -1271,7 +1272,7 @@ function Vacant() {
       </View>
     </If>
     <Dock /><Status pane={() => pane().width} /><Faces />
-    <If when={w.settings()}><Preferences /></If>
+    <If when={settingsShown()}><Preferences section={() => settingsShown()!} leaving={() => !w.settings()} /></If>
     <If when={toastShown() || busyShown()}>
       <View testID="toast-stack" class="absolute bottom-3 right-3 z-30 items-end gap-2"
         style={{ pointerEvents: 'box-none' }}>
@@ -1307,11 +1308,9 @@ function Vacant() {
             </If>
           </View>
           <If when={task().progress != null}>
-            <View testID="toast-progress" role="progressbar" accessibilityLabel={t('进度', 'Progress')}
-              class="absolute inset-x-0 bottom-0 h-[2.5px] bg-primary/15">
-              <View testID="toast-progress-fill" class={`h-[2.5px] bg-primary ${settle}`}
-                style={{ width: `${Math.round(task().progress! * 100)}%` }} />
-            </View>
+            <ProgressBar id="toast-progress" fillId="toast-progress-fill" value={() => task().progress ?? 0}
+              label={t('进度', 'Progress')}
+              trackClass="absolute inset-x-0 bottom-0 h-[2.5px] bg-primary/15" fillClass="bg-primary" />
           </If>
         </Rise>}</If>
       </View>

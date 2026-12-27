@@ -22,11 +22,122 @@ export function lingers<T>(now: () => T | undefined, time: number) {
 }
 // A bar that comes down from the upper edge of the page and goes back up to it, turning round where it is when it is
 // asked for again on its way.
-export const LEAVES = 120, SHUTS = 150, POPOVER_EXIT = 110
+export const LEAVES = 120, SHUTS = 150, POPOVER_EXIT = 110, SHEET_EXIT = 150
 export const MENU_OPEN = { duration: 220, easing: [0.22, 1, 0.36, 1] as [number, number, number, number] } as const
 export const MENU_CLOSE = { duration: 150, easing: 'easeIn' as const } as const
 export const POPOVER_OPEN = { duration: 180, easing: [0.22, 1, 0.36, 1] as [number, number, number, number] } as const
 export const POPOVER_CLOSE = { duration: POPOVER_EXIT, easing: 'easeIn' as const } as const
+export const SHEET_OPEN = { duration: 200, easing: [0.22, 1, 0.36, 1] as [number, number, number, number] } as const
+export const SHEET_CLOSE = { duration: SHEET_EXIT, easing: 'easeIn' as const } as const
+// A full-window sheet (such as Preferences) enters and leaves on a single composite layer with restrained opacity,
+// subtle 8pt lift and 0.985→1 scale, reversing cleanly if interrupted and snapping immediately under reduced motion.
+export function sheetMotion(leaving: () => boolean) {
+  const calm = untracked(reduceMotion), progress = new AnimatedValue(calm ? 1 : 0)
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] })
+  const lift = progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] })
+  effect(() => { const goes = leaving(), still = reduceMotion()
+    untracked(() => { if (still) { progress.set(goes ? 0 : 1); return }
+      progress.timing(goes ? 0 : 1, goes ? SHEET_CLOSE : SHEET_OPEN) }) })
+  return { progress, style: () => ({ opacity: progress, transform: [{ translateY: lift }, { scale }] }) }
+}
+// Continuous, non-linear progress motion for downloads and multi-step exports: retargets mid-flight via a critically
+// damped spring (preserving velocity with zero overshoot), creeps asymptotically below 100% across slow intervals on
+// the native UI thread, glides cleanly to 100% on completion, and snaps at once under reduced motion.
+export const PROGRESS_SPRING = { stiffness: 180, damping: 27, mass: 1 } as const
+export const PROGRESS_FINISH = { stiffness: 260, damping: 32, mass: 1 } as const
+export const PROGRESS_CREEP_CAP = 0.95
+export const PROGRESS_CREEP_DELAY = 280
+export const PROGRESS_CREEP_DURATION = 4200
+export const PROGRESS_CREEP_EASING = [0.08, 0.82, 0.18, 1] as [number, number, number, number]
+const clamp01 = (n: number) => Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0
+export function progressCeiling(ratio: number, step: number) {
+  const clamped = clamp01(ratio)
+  if (clamped >= 1) return 1
+  const lead = Math.min(0.18, Math.max(0.06, step * 0.65))
+  return Math.min(PROGRESS_CREEP_CAP, clamped + lead)
+}
+export function progressMotion(target: () => number) {
+  const initial = clamp01(untracked(target)), calm = untracked(reduceMotion)
+  const start = calm || initial >= 1 ? initial : 0
+  const value = new AnimatedValue(start)
+  let run = 0, alive = true, lastRaw = initial, step = initial > 0 && initial < 1 ? initial : 0.12
+  let floor = start, creepFrom = 0, creepTo = 0, creepAt = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stopTimer = () => { clearTimeout(timer); timer = undefined }
+  cleanup(() => { alive = false; run++; stopTimer() })
+  function estimatedCreep(now = Date.now()) {
+    if (!creepAt || creepTo <= creepFrom) return floor
+    const u = Math.min(1, Math.max(0, (now - creepAt) / PROGRESS_CREEP_DURATION))
+    return creepFrom + (creepTo - creepFrom) * (1 - Math.pow(1 - u, 3.2))
+  }
+  function startCreep(gen: number, from: number, raw: number) {
+    if (!alive || gen !== run || untracked(reduceMotion) || raw >= 1) return
+    const ceiling = progressCeiling(raw, step)
+    if (ceiling <= from + 0.004) return
+    creepFrom = from; creepTo = ceiling; creepAt = Date.now()
+    value.timing(ceiling, { duration: PROGRESS_CREEP_DURATION, easing: PROGRESS_CREEP_EASING })
+      .then(({ finished }) => { if (finished && gen === run) { floor = ceiling; creepAt = 0 } })
+  }
+  function drive(raw: number, first = false) {
+    const gen = ++run; stopTimer()
+    if (reduceMotion()) {
+      creepAt = 0; floor = raw; lastRaw = raw; step = raw > 0 && raw < 1 ? raw : 0.12
+      value.set(raw); return
+    }
+    if (raw < lastRaw || raw === 0 && floor > 0) {
+      creepAt = 0; floor = 0; lastRaw = 0; step = raw > 0 && raw < 1 ? raw : 0.12
+      value.set(0)
+      if (raw === 0) {
+        timer = setTimeout(() => startCreep(gen, 0, 0), PROGRESS_CREEP_DELAY)
+        return
+      }
+    }
+    const visual = Math.max(floor, estimatedCreep())
+    creepAt = 0
+    if (raw > lastRaw && raw < 1) {
+      const delta = raw - lastRaw
+      if (delta >= 0.005) step = delta
+    }
+    lastRaw = raw
+    if (raw >= 1) {
+      floor = 1
+      if (first && start >= 1) { value.set(1); return }
+      value.spring(1, PROGRESS_FINISH)
+      return
+    }
+    if (raw === 0 && visual === 0) {
+      timer = setTimeout(() => startCreep(gen, 0, 0), PROGRESS_CREEP_DELAY)
+      return
+    }
+    const goal = Math.max(raw, visual)
+    floor = goal
+    value.spring(goal, PROGRESS_SPRING).then(({ finished }) => {
+      if (finished && alive && gen === run) {
+        timer = setTimeout(() => startCreep(gen, goal, raw), 60)
+      }
+    })
+  }
+  let mounted = false
+  effect(() => {
+    const raw = clamp01(target()), still = reduceMotion()
+    untracked(() => {
+      if (!mounted) {
+        mounted = true
+        if (still) { value.set(raw); floor = raw; lastRaw = raw; return }
+        drive(raw, true); return
+      }
+      drive(raw, false)
+    })
+  })
+  return {
+    value,
+    style: (trackWidth: () => number) => {
+      const w = trackWidth()
+      return w > 0 ? { transform: [{ translateX: value.sub(1).mul(w) }] } :
+        { transformOrigin: 'left center', transform: [{ scaleX: value }] }
+    },
+  }
+}
 // A menu enters and leaves on a single composite layer (scale, vertical shift and opacity together), reversing cleanly
 // if interrupted, and jumping at once where the system asks for less motion.
 export function menuMotion(leaving: () => boolean, up: () => boolean = () => false) {

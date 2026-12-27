@@ -11,7 +11,8 @@ import { UPLOAD_TOOLS, cleanPailAccount, cleanPailBucket, cleanPailPrefix, isUpl
   probeUploader, testUploader, uploadConfigOf, type ImageUploader, type PailConflict, type PailUrlKind,
   type UploadCli, type UploadProbe } from './upload'
 import { chrome } from './chrome'
-import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle, tip } from './panels'
+import { Action, ChromeBar, ProgressBar, Segments, Tool, WindowControls, glide, ring, settle, tip } from './panels'
+import { pageTurn, sheetMotion } from './motion'
 import { Paper, TemplatePicker } from './templates'; import { socialPaletteIds, socialPalettes, templates,
   type EditorialGround, type ExportFontMode, type SocialLayout } from './themes'
 import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
@@ -602,10 +603,16 @@ function Update() { const u = updates, info = appInfo(), current = (info.version
               <Text class={hint}>{t('正在下载更新…', 'Downloading update…')}</Text>
               <Text testID="update-percent" class="text-xs tabular-nums text-muted-foreground">{percent()}</Text>
             </View>
-            <View testID="update-progress" role="progressbar" accessibilityLabel={t('下载进度', 'Download progress')}
-              class="h-1.5 w-full overflow-hidden rounded-full bg-border">
-              <View class={`h-1.5 rounded-full bg-primary ${settle}`} style={{ width: percent() }} />
-            </View>
+            <ProgressBar id="update-progress" fillId="update-progress-fill" value={u.share}
+              label={t('下载进度', 'Download progress')}
+              trackClass="h-1.5 w-full rounded-full bg-border" fillClass="rounded-full bg-primary" />
+          </View>
+        </If>
+        <If when={u.phase() === 'restarting'}>
+          <View testID="update-restarting" class="flex-row items-center gap-2 pt-0.5">
+            <View class="size-2 shrink-0 rounded-full bg-primary/85" />
+            <Text role="status" class={hint + ' flex-1'}>
+              {t('正在安装更新并重启…', 'Installing update and restarting…')}</Text>
           </View>
         </If>
         <If when={u.phase() === 'waiting'}>
@@ -671,11 +678,10 @@ function About() { const info = appInfo(), rawVersion = (info.version ?? '').tri
         onPress={() => w.invoke(() => w.openLink(AUTHOR))} class={linkClass}>
         <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">Dejavu Moe</Text>
       </View>
-      <Text class="text-[13px] text-muted-foreground">{t(' · ', ' · Under ')}</Text>
-      <View testID="about-license" role="link" accessibilityLabel={t('基于 MIT 许可开源', 'MIT License')}
+      <Text class="text-[13px] text-muted-foreground"> · Under </Text>
+      <View testID="about-license" role="link" accessibilityLabel="MIT License"
         onPress={() => w.invoke(() => w.openLink(LICENSE))} class={linkClass}>
-        <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">
-          {t('基于 MIT 许可开源', 'MIT License')}</Text>
+        <Text class="text-[13px] font-medium text-foreground group-hover:text-primary">MIT License</Text>
       </View>
     </View>
     <View class="flex-row flex-wrap items-center justify-center gap-2">
@@ -990,9 +996,22 @@ function ExportPage() {
 }
 const pages: Record<Section, () => JSX.Element> = { general: General, appearance: Appearance, export: ExportPage,
   shortcuts: Shortcuts, updates: UpdatesPage, about: About }
-export function Preferences() { const section = () => w.settings() ?? 'general'
+export function Preferences(p: { section?: () => Section; leaving?: () => boolean } = {}) {
+  const leaving = p.leaving ?? (() => false)
+  const section = () => p.section?.() ?? w.settings() ?? 'general'
   const title = () => { const [, , zh, en] = sections.find(([id]) => id === section())!; return t(zh, en) }
-  return <View testID="preferences" class="absolute inset-0 z-30 flex-row bg-background">
+  const sheet = sheetMotion(leaving), turn = pageTurn()
+  let prevIdx = sections.findIndex(([id]) => id === untracked(section))
+  effect(() => {
+    const idx = sections.findIndex(([id]) => id === section())
+    if (idx === prevIdx) return
+    const side = Math.sign(idx - prevIdx)
+    prevIdx = idx
+    untracked(() => turn.turn(side))
+  })
+  return <View testID="preferences" accessibilityElementsHidden={leaving()}
+    style={{ ...sheet.style(), pointerEvents: leaving() ? 'none' : 'auto' }}
+    class="absolute inset-0 z-30 flex-row bg-background">
     <View class="w-[216px] border-r border-border/45">
       <ChromeBar>
         <View class="flex-1 flex-row items-center px-2.5">
@@ -1023,14 +1042,16 @@ export function Preferences() { const section = () => w.settings() ?? 'general'
     </View>
     <View class="flex-1">
       <ChromeBar><View class="flex-1" /><If when={chrome.custom()}><WindowControls /></If></ChromeBar>
-      <Each of={[section()]}>{page => <Scroll testID="preferences-content" smoothWheel class="flex-1"
-        contentClass="items-center px-8 pb-16 pt-2">
-        <View class="w-full max-w-[620px] gap-6">
-          <Text testID="preferences-title" role="header" class="text-[20px] font-semibold tracking-[-0.01em] text-foreground">
-            {title()}</Text>
-          {pages[page()]()}
-        </View>
-      </Scroll>}</Each>
+      <View class="flex-1" style={turn.style}>
+        <Each of={[section()]}>{page => <Scroll testID="preferences-content" smoothWheel class="flex-1"
+          contentClass="items-center px-8 pb-16 pt-2">
+          <View class="w-full max-w-[620px] gap-6">
+            <Text testID="preferences-title" role="header" class="text-[20px] font-semibold tracking-[-0.01em] text-foreground">
+              {title()}</Text>
+            {pages[page()]()}
+          </View>
+        </Scroll>}</Each>
+      </View>
     </View>
   </View>
 }
