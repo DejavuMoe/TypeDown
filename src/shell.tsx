@@ -1127,7 +1127,7 @@ function Header() { const doc = () => w.active()
           at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
         style={shifts.page(railWidth)} class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row
           items-center justify-center gap-2 rounded-lg px-3 ${settle} hover:bg-accent/70 ${ring}`}>
-        <Text testID="doc-title-text" class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
+        <Text testID="doc-title-text" style={{ textOverflow: 'ellipsis-middle' }} class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
           {doc().title()}</Text>
       </View>}><TitleInput /></If></If>
       {space(() => -lean())}
