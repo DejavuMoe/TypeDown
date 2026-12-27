@@ -25,6 +25,8 @@ function sources(texts: string[]) { if (!texts.length) return { words: 0, charac
   const { words, characters } = count(texts.join('\n'))
   return { words, characters: characters - (texts.length - 1) - texts.length }
 }
+const headingTitle = (content?: Node[]) =>
+  content ? titleOf(content.filter(n => !n.marks?.some(m => m.type === MARKER)).map(n => n.text ?? ' ').join('')) : ''
 function richIndex(editor: Editor): DocumentIndex {
   const runs: Run[] = [], headings: Heading[] = [], offsets: number[] = []
   const atoms: { pos: number; text: string }[] = []
@@ -50,13 +52,32 @@ function richIndex(editor: Editor): DocumentIndex {
         formula(content[i]))
       if (content[i]?.type === 'mathInline') atom(content[i].attrs?.tex)
       from = i + 1; if (content[i]) pos++
-    }; const title = type === 'heading' && content &&
-      titleOf(content.filter(n => !n.marks?.some(m => m.type === MARKER)).map(n => n.text ?? ' ').join(''))
+    }; const title = type === 'heading' ? headingTitle(content) : ''
     if (title) headings.push({ level: Number(attrs?.level ?? 1), title, pos: start }); pos++
   } richTree(editor).content?.forEach(visit); const flat = runs.map(r => r.text).join('\n')
   const extra = sources(atoms.map(a => a.text))
   return { runs, headings, offsets, flat, atoms, lines: lines || 1, words: editor.words() + extra.words,
     get characters() { return editor.characters() - pairs(flat) + extra.characters } }
+}
+function richHeadings(editor: Editor): Heading[] {
+  const headings: Heading[] = []
+  let pos = 0
+  function visit(node: Node) {
+    const { type, content, attrs } = node
+    if (type === 'paragraph' || type === 'heading' || type === 'codeBlock') {
+      if (type === 'heading') {
+        const title = headingTitle(content)
+        if (title) headings.push({ level: Number(attrs?.level ?? 1), title, pos: pos + 1 })
+      }
+      pos += sizeOf(node)
+      return
+    }
+    const end = pos + sizeOf(node)
+    if (content?.length) { pos++; content.forEach(visit) }
+    pos = end
+  }
+  richTree(editor).content?.forEach(visit)
+  return headings
 } // Front matter at the head of a file, YAML between --- and TOML between +++, holds no heading, and its closing
 // line underlines none. It is read as the editor reads it: closed, and not text with headings after a blank line.
 function frontMatter(flat: string) {
@@ -65,10 +86,12 @@ function frontMatter(flat: string) {
   close.lastIndex = open[0].length; const found = close.exec(flat); if (!found) return 0
   const body = flat.slice(open[0].length, found.index)
   return /^[ \t\r]*(?:\n|$)/.test(body) && /^#{1,6}[^\S\n]/m.test(body) ? 0 : found.index + found[0].length
-} function sourceIndex(flat: string, counts = count(flat)): DocumentIndex {
-  const headings: Heading[] = [], lineStarts = [0], head = frontMatter(flat); let fence = '', above = -1
+}
+function scanSource(flat: string, withLines: boolean) {
+  const headings: Heading[] = [], lineStarts = withLines ? [0] : undefined
+  const head = frontMatter(flat); let fence = '', above = -1
   for (let pos = 0, end = 0; end < flat.length; pos = end + 1) {
-    end = flat.indexOf('\n', pos); if (end < 0) end = flat.length; else lineStarts.push(end + 1)
+    end = flat.indexOf('\n', pos); if (end < 0) end = flat.length; else lineStarts?.push(end + 1)
     if (pos < head) continue
     const first = flat.charCodeAt(pos), line = first === 35 || first === 96 || first === 126 || first === 61 ||
       first === 45 || first === 32 ? flat.slice(pos, end) : ''
@@ -79,8 +102,14 @@ function frontMatter(flat: string) {
     else if (line && !fence && above >= 0 && /^ {0,3}(=+|-+)[ \t]*$/.test(line))
       headings.push({ level: line.includes('=') ? 1 : 2, title: titleOf(flat.slice(above, pos - 1)), pos: above })
     above = !fence && !line && end > pos ? pos : -1
-  }; return { flat, offsets: [0], runs: [{ pos: 0, text: flat }], headings, lineStarts, lines: lineStarts.length,
-    words: counts.words, characters: counts.characters } }
+  }
+  return { headings, lineStarts }
+}
+function sourceIndex(flat: string, counts = count(flat)): DocumentIndex {
+  const { headings, lineStarts } = scanSource(flat, true)
+  return { flat, offsets: [0], runs: [{ pos: 0, text: flat }], headings, lineStarts, lines: lineStarts!.length,
+    words: counts.words, characters: counts.characters }
+}
 export const buildIndex = (input: Editor | string, counts?: { words: number; characters: number }) =>
   typeof input === 'string' ? sourceIndex(input, counts) : richIndex(input)
 // What the source of a document counts: what the page counts, and not the marks of its Markdown. It starts from the
@@ -113,6 +142,118 @@ export function wordsIn(index: DocumentIndex, from: number, to: number) {
   for (const { pos, text } of atoms) if (pos >= from && pos < to) parts.push(text)
   return parts.length ? count(parts.join('\n')).words : 0
 }; export const activeHeading = (list: Heading[], pos: number) => bound(list.length, i => list[i].pos <= pos) - 1
+function headingKeys(list: Heading[]) {
+  const seen = new Map<string, number>()
+  return list.map(h => {
+    const name = `${h.level}:${h.title}`, n = (seen.get(name) ?? 0) + 1
+    seen.set(name, n)
+    return `${name}#${n}`
+  })
+}
+function mapLiveHeading(cached: Heading[], live: Heading[], pos: number) {
+  const k = activeHeading(live, pos)
+  if (k < 0) return -1
+  if (live.length === cached.length) return k
+  const byKey = new Map(headingKeys(cached).map((key, i) => [key, i])), liveKeys = headingKeys(live)
+  for (let i = k; i >= 0; i--) {
+    const found = byKey.get(liveKeys[i])
+    if (found != null) return found
+  }
+  return -1
+}
+function isRichHeading(editor: Editor, pos: number, h: Heading, total: number, strict: boolean) {
+  if (pos < 1 || pos > total) return false
+  try {
+    const node = editor.nodeAt(pos - 1)
+    if (!node || node.type !== 'heading' || Number(node.attrs?.level ?? 1) !== h.level) return false
+    return !strict || headingTitle(node.content) === h.title
+  } catch { return false }
+}
+// Resolves the active row in `cached` against a live rich editor whose index has not been rebuilt yet, shifting
+// cached heading offsets by the live document delta in O(log n) and falling back to a heading-only scan if ambiguous.
+export function activeRichHeading(editor: Editor, cached: Heading[], indexedSize: number, pos: number) {
+  if (!cached.length) return -1
+  const total = contentSize(editor), delta = total - indexedSize
+  let lo = 0, hi = cached.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1, h = cached[mid]
+    let at = -1
+    if (delta === 0) {
+      if (isRichHeading(editor, h.pos, h, total, false)) at = h.pos
+    } else {
+      const a = isRichHeading(editor, h.pos, h, total, true)
+      const b = isRichHeading(editor, h.pos + delta, h, total, true)
+      if (a !== b) at = a ? h.pos : h.pos + delta
+      else if (!a) {
+        const a2 = isRichHeading(editor, h.pos, h, total, false)
+        const b2 = isRichHeading(editor, h.pos + delta, h, total, false)
+        if (a2 !== b2) at = a2 ? h.pos : h.pos + delta
+      }
+    }
+    if (at < 0) return mapLiveHeading(cached, richHeadings(editor), pos)
+    if (at <= pos) lo = mid + 1; else hi = mid
+  }
+  return lo - 1
+}
+function isSourceHeading(text: string, pos: number, h: Heading, strict: boolean) {
+  if (pos < 0 || pos >= text.length || (pos > 0 && text.charCodeAt(pos - 1) !== 10)) return false
+  const end = text.indexOf('\n', pos), line = text.slice(pos, end < 0 ? text.length : end)
+  const atx = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]#+)?\s*$/.exec(line)
+  if (atx) {
+    const title = titleOf(atx[2])
+    return !!title && atx[1].length === h.level && (!strict || title === h.title)
+  }
+  if (h.level <= 2 && end >= 0) {
+    const nextEnd = text.indexOf('\n', end + 1), next = text.slice(end + 1, nextEnd < 0 ? text.length : nextEnd)
+    if (/^ {0,3}(=+|-+)[ \t]*$/.test(next) && (next.includes('=') ? 1 : 2) === h.level) {
+      const title = titleOf(line)
+      return !!title && (!strict || title === h.title)
+    }
+  }
+  return false
+}
+// Resolves the active row in `cached` against live source text before the debounced source index rebuilds.
+export function activeSourceHeading(text: string, cached: Heading[], indexedLength: number, pos: number) {
+  if (!cached.length) return -1
+  const delta = text.length - indexedLength
+  let lo = 0, hi = cached.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1, h = cached[mid]
+    let at = -1
+    if (delta === 0) {
+      if (isSourceHeading(text, h.pos, h, false)) at = h.pos
+    } else {
+      const a = isSourceHeading(text, h.pos, h, true)
+      const b = isSourceHeading(text, h.pos + delta, h, true)
+      if (a !== b) at = a ? h.pos : h.pos + delta
+      else if (!a) {
+        const a2 = isSourceHeading(text, h.pos, h, false)
+        const b2 = isSourceHeading(text, h.pos + delta, h, false)
+        if (a2 !== b2) at = a2 ? h.pos : h.pos + delta
+      }
+    }
+    if (at < 0) return mapLiveHeading(cached, scanSource(text, false).headings, pos)
+    if (at <= pos) lo = mid + 1; else hi = mid
+  }
+  return lo - 1
+}
+// Converts a live (line, column) position in Source Mode into a UTF-16 offset clamped to that line, using cached
+// `lineStarts` when the index matches `text` and scanning newlines directly while `text` is ahead of the index.
+export function sourceOffset(text: string, line: number, column: number, cached?: DocumentIndex) {
+  let start = 0
+  if (cached && cached.flat === text && cached.lineStarts) {
+    start = cached.lineStarts[line] ?? text.length
+  } else {
+    for (let i = 0; i < line; i++) {
+      const nl = text.indexOf('\n', start)
+      if (nl < 0) return text.length
+      start = nl + 1
+    }
+  }
+  const end = text.indexOf('\n', start)
+  const limit = end < 0 ? text.length : end
+  return Math.min(start + Math.max(0, column), limit)
+}
 function fold(s: string) { const lower = s.toLowerCase()
   return lower.length === s.length ? lower : s.replace(/[A-Z]+/g, c => c.toLowerCase())
 }

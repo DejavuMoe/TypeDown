@@ -1,8 +1,8 @@
 import { expect, test } from 'nsh/test'
 import { createRichEditor, RichEditorPlugin, StarterKit, TableKit, undo, type EditorRef, type EditorSelection,
   type RichNodeJSON } from 'nsh/base'
-import { activeHeading, buildIndex, cancelReach, count, findMatches, gliding, highlightMatches, jumpTo,
-  recount, replaceMatches, restoreScroll, spaceCjk, type Tally, wordsIn } from '../src/analysis'
+import { activeHeading, activeRichHeading, activeSourceHeading, buildIndex, cancelReach, count, findMatches, gliding, highlightMatches, jumpTo,
+  recount, replaceMatches, restoreScroll, sourceOffset, spaceCjk, type Tally, wordsIn } from '../src/analysis'
 import { contentSize, createDocument } from '../src/markdown'
 
 const editorFor = (doc: RichNodeJSON) => createRichEditor({ doc,
@@ -404,4 +404,60 @@ test('findMatches wholeWord handles surrogate pairs and monotonic multi-run jump
   expect(whole.length).toBe(83)
   expect(whole.every(h => doc.editor.textBetween(h.from, h.to) === 'word')).toBe(true)
   doc.dispose()
+})
+
+test('#145 activeRichHeading and activeSourceHeading resolve live positions before index rebuilds', () => {
+  const md = '---\ntitle: Test\n---\n\nIntro\n\n# Pail\n\nSection one\n\n## Next\n\nEnd\n'
+  const doc = createDocument(md), editor = doc.editor
+  const idx = buildIndex(editor), indexedSize = contentSize(editor)
+  expect(idx.headings.map(h => h.title)).toEqual(['Pail', 'Next'])
+  // Typing in intro paragraph pushes caret past stale # Pail offset: active heading stays -1.
+  const introEnd = idx.runs[0].pos + idx.runs[0].text.length
+  editor.dispatch({ steps: [{ stepType: 'replace', from: introEnd, to: introEnd,
+    slice: { content: [{ type: 'text', text: ' added words before heading' }] } }] })
+  const afterIntro = introEnd + ' added words before heading'.length
+  expect(afterIntro).toBeGreaterThan(idx.headings[0].pos)
+  expect(activeRichHeading(editor, idx.headings, indexedSize, afterIntro)).toBe(-1)
+  // Deleting before # Pail shifts # Pail left: moving into shifted # Pail immediately resolves to 0.
+  const idx2 = buildIndex(editor), size2 = contentSize(editor)
+  const delFrom = idx2.runs[0].pos + 5, delTo = idx2.runs[0].pos + idx2.runs[0].text.length
+  editor.dispatch({ steps: [{ stepType: 'replace', from: delFrom, to: delTo }] })
+  const shiftedPail = idx2.headings[0].pos - (delTo - delFrom)
+  expect(activeRichHeading(editor, idx2.headings, size2, delFrom)).toBe(-1)
+  expect(activeRichHeading(editor, idx2.headings, size2, shiftedPail)).toBe(0)
+  // Typing inside # Pail keeps row 0 active; typing near ## Next boundary stays on row 0.
+  const idx3 = buildIndex(editor), size3 = contentSize(editor)
+  editor.dispatch({ steps: [{ stepType: 'replace', from: idx3.headings[0].pos + 4, to: idx3.headings[0].pos + 4,
+    slice: { content: [{ type: 'text', text: ' extended' }] } }] })
+  expect(activeRichHeading(editor, idx3.headings, size3, idx3.headings[0].pos + 13)).toBe(0)
+  // Duplicate identical headings shifted by exact gap fall back cleanly to live scan.
+  const dup = createDocument('x\n\n# A\n\n# A\n'), dupIdx = buildIndex(dup.editor), dupSize = contentSize(dup.editor)
+  const gap = dupIdx.headings[1].pos - dupIdx.headings[0].pos
+  dup.editor.dispatch({ steps: [{ stepType: 'replace', from: 2, to: 2,
+    slice: { content: [{ type: 'text', text: 'z'.repeat(gap) }] } }] })
+  expect(activeRichHeading(dup.editor, dupIdx.headings, dupSize, 2 + gap)).toBe(-1)
+  expect(activeRichHeading(dup.editor, dupIdx.headings, dupSize, dupIdx.headings[0].pos + gap)).toBe(0)
+  expect(activeRichHeading(dup.editor, dupIdx.headings, dupSize, dupIdx.headings[1].pos + gap)).toBe(1)
+  dup.dispose(); doc.dispose()
+
+  // Source mode: activeSourceHeading + sourceOffset across insertions, newlines and deletions.
+  const srcIdx = buildIndex(md)
+  const inserted = md.replace('Intro', 'Intro with lots of extra text before heading')
+  const caretPos = inserted.indexOf('\n\n# Pail')
+  expect(caretPos).toBeGreaterThan(srcIdx.headings[0].pos)
+  expect(activeSourceHeading(inserted, srcIdx.headings, md.length, caretPos)).toBe(-1)
+  expect(activeSourceHeading(inserted, srcIdx.headings, md.length, inserted.indexOf('# Pail'))).toBe(0)
+  // Deleting text before # Pail shifts # Pail earlier; stepping into # Pail resolves to 0 immediately.
+  const shorter = inserted.replace(' with lots of extra text before heading', '')
+  const insIdx = buildIndex(inserted)
+  expect(activeSourceHeading(shorter, insIdx.headings, inserted.length, shorter.indexOf('# Pail'))).toBe(0)
+  expect(activeSourceHeading(shorter, insIdx.headings, inserted.length, shorter.indexOf('Intro') + 5)).toBe(-1)
+  // Creating a new heading above # Pail does not falsely highlight # Pail before refresh.
+  const withNew = md.replace('Intro', '# Brand New')
+  expect(activeSourceHeading(withNew, srcIdx.headings, md.length, withNew.indexOf('# Brand New') + 4)).toBe(-1)
+  expect(activeSourceHeading(withNew, srcIdx.headings, md.length, withNew.indexOf('# Pail'))).toBe(0)
+  // sourceOffset uses live newlines when text is ahead of index and clamps column to line end.
+  const multiline = md.replace('Intro', 'Intro\nLine two\nLine three')
+  expect(sourceOffset(multiline, 5, 4, srcIdx)).toBe(multiline.indexOf('Line two') + 4)
+  expect(sourceOffset(multiline, 4, 999, srcIdx)).toBe(multiline.indexOf('Intro') + 5)
 })

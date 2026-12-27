@@ -5,6 +5,7 @@ import { pathToFileURL } from 'url'
 import { afterEach, beforeEach, expect, open, test } from 'nsh/test'
 import { Storage, effect } from 'nsh'
 import { insertContentAt, redo, setTextSelection, undo } from 'nsh/base'
+import { sourceOffset } from '../src/analysis'
 import { configure, loadPreferences, prefs, resting, rowOf } from '../src/commands'
 import { editorKey, pageHooks } from '../src/diagram'
 import { basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
@@ -2238,4 +2239,104 @@ test('#137 switching root folders, rescanning, moving and trashing prune cached 
   await deleting
   expect(calls).toEqual(['trash ' + join(dirA, 'sub')])
   expect([w.folders().has(join(dirA, 'sub')), w.tree().map(r => r.label)]).toEqual([false, ['a.md']])
+})
+
+test('#145 tab.select() and tab.follow() stay accurate while index is stale in Rich and Source modes', async () => {
+  const md = '---\ntitle: Pail\n---\n\nIntro\n\n# Pail\n\nSection one\n\n## Next\n\nBody\n'
+  await writeFile(file, md)
+  await w.open(file)
+  const tab = w.active(), editor = tab.editor()!
+  const initial = tab.refresh()
+  expect([initial.headings.map(h => h.title), tab.outlineRow()]).toEqual([['Pail', 'Next'], -1])
+
+  // Rich mode: typing in intro paragraph past stale # Pail offset never highlights heading 0.
+  const introEnd = initial.runs[0].pos + initial.runs[0].text.length
+  editor.run(setTextSelection(introEnd))
+  tab.select(introEnd)
+  expect(tab.outlineRow()).toBe(-1)
+  const seen: number[] = []
+  for (const ch of ' typing past old heading pos') {
+    editor.insertContent(ch)
+    w.changed(tab)
+    tab.select(editor.selection.head!)
+    seen.push(tab.outlineRow())
+  }
+  expect(editor.selection.head!).toBeGreaterThan(initial.headings[0].pos)
+  expect(seen.every(row => row === -1)).toBe(true)
+  // After debounced refresh settles, outlineRow remains -1.
+  tab.refresh()
+  expect(tab.outlineRow()).toBe(-1)
+
+  // Rich mode: typing at the end of section 0 near ## Next boundary never flickers to section 1.
+  const afterIntro = tab.refresh()
+  const secOneRun = afterIntro.runs.find(r => r.text === 'Section one')!
+  const secOneEnd = secOneRun.pos + secOneRun.text.length
+  editor.run(setTextSelection(secOneEnd))
+  tab.select(secOneEnd)
+  expect(tab.outlineRow()).toBe(0)
+  for (const ch of ' more text crossing boundary') {
+    editor.insertContent(ch)
+    w.changed(tab)
+    tab.select(editor.selection.head!)
+    expect(tab.outlineRow()).toBe(0)
+  }
+  expect(editor.selection.head!).toBeGreaterThan(afterIntro.headings[1].pos)
+  tab.refresh()
+  expect(tab.outlineRow()).toBe(0)
+
+  // Rich mode: deleting before # Pail keeps -1 in intro and immediately resolves 0 when entering # Pail before refresh.
+  const beforeDel = tab.refresh()
+  const delFrom = beforeDel.runs[0].pos + 5, delTo = beforeDel.runs[0].pos + beforeDel.runs[0].text.length
+  editor.dispatch({ steps: [{ stepType: 'replace', from: delFrom, to: delTo }] })
+  w.changed(tab)
+  tab.select(delFrom)
+  expect(tab.outlineRow()).toBe(-1)
+  const shiftedPail = beforeDel.headings[0].pos - (delTo - delFrom)
+  tab.select(shiftedPail)
+  expect(tab.outlineRow()).toBe(0)
+  // follow() while stale also resolves against live positions.
+  tab.jumped = 0
+  tab.follow(delFrom)
+  expect(tab.outlineRow()).toBe(-1)
+  tab.follow(shiftedPail)
+  expect(tab.outlineRow()).toBe(0)
+  tab.refresh()
+
+  // Source mode: typing before # Pail (chars and newlines) never flickers heading 0.
+  w.toggleSource()
+  const src = tab.view()
+  if (src.kind !== 'source') throw Error('Expected source view')
+  const srcIdx = tab.refresh()
+  const introLine = 4
+  let col = 'Intro'.length
+  tab.select(sourceOffset(src.text, introLine, col, srcIdx))
+  expect(tab.outlineRow()).toBe(-1)
+  for (const ch of ' typing past heading offset in source') {
+    const pos = sourceOffset(src.text, introLine, col, tab.index())
+    src.text = src.text.slice(0, pos) + ch + src.text.slice(pos)
+    col++
+    w.changed(tab, src)
+    const nextPos = sourceOffset(src.text, introLine, col, tab.index())
+    tab.select(nextPos)
+    expect(tab.outlineRow()).toBe(-1)
+  }
+  // Inserting newlines before # Pail also stays at -1.
+  const at = sourceOffset(src.text, introLine, col, tab.index())
+  src.text = src.text.slice(0, at) + '\n\nMore intro lines' + src.text.slice(at)
+  w.changed(tab, src)
+  tab.select(sourceOffset(src.text, introLine + 2, 16, tab.index()))
+  expect(tab.outlineRow()).toBe(-1)
+  tab.refresh()
+  expect(tab.outlineRow()).toBe(-1)
+
+  // Source mode: deleting before ## Next and moving into ## Next before refresh resolves 1 immediately.
+  const beforeSrcDel = tab.refresh()
+  const cutStart = src.text.indexOf('Section one'), cutEnd = src.text.indexOf('\n\n## Next')
+  src.text = src.text.slice(0, cutStart + 3) + src.text.slice(cutEnd)
+  w.changed(tab, src)
+  expect(src.text.indexOf('## Next')).toBeLessThan(beforeSrcDel.headings[1].pos)
+  tab.select(src.text.indexOf('## Next'))
+  expect(tab.outlineRow()).toBe(1)
+  tab.refresh()
+  expect(tab.outlineRow()).toBe(1)
 })
