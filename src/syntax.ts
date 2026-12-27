@@ -62,14 +62,19 @@ function written(run: Piece[], puts: { at: number; text: string }[]) { let out =
   const starts = new Map(puts.map(put => [put.at, put.text]))
   for (const piece of run) out += (starts.get(piece.from) ?? '') + piece.node.text
   return out + (starts.get(run.at(-1)!.to) ?? '') }
-// The run of styled text an offset touches: its pieces, when all of them are text and nothing styled goes on
-// beyond it through something that is not.
+// The run of styled text an offset falls strictly inside: its pieces, when all of them are text and nothing styled
+// goes on beyond it through something that is not. Outer start and end boundaries stay quiet so lines do not jump;
+// single-character runs (which have no strict interior offset) reveal at their end so they remain editable.
 function runAt(list: Piece[], offset: number) {
   const on = (piece?: Piece) => !!piece && piece.node.text != null && styled(piece.node).length > 0
   let first = list.findIndex(piece => on(piece) && piece.from <= offset && offset <= piece.to); if (first < 0) return
   let last = first; while (on(list[first - 1])) first--; while (on(list[last + 1])) last++
   const beyond = (piece?: Piece) => !!piece && piece.node.text == null && styled(piece.node).length > 0
-  return beyond(list[first - 1]) || beyond(list[last + 1]) ? undefined : list.slice(first, last + 1) }
+  if (beyond(list[first - 1]) || beyond(list[last + 1])) return
+  const run = list.slice(first, last + 1), runStart = run[0].from, runEnd = run.at(-1)!.to
+  const single = runEnd - runStart <= 1 || [...run.map(piece => piece.node.text ?? '').join('')].length <= 1
+  if (single ? offset !== runEnd : !(runStart < offset && offset < runEnd)) return
+  return run }
 // What is open in a textblock: from its first shown inline delimiter to its last, with the styled text that touches them.
 function shownIn(list: Piece[]) {
   let first = list.findIndex(piece => inlineMarked(piece.node)); if (first < 0) return

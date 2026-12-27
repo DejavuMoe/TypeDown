@@ -1,6 +1,19 @@
-# TypeDown 0.2.7 功能与验证清单
+# TypeDown 0.2.8 功能与验证清单
 
-这是 `0.2.7`（build 36）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.8`（build 37）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.8 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 纯粹 4 模式底栏胶囊与右上角设置按钮（[#130](https://github.com/DejavuMoe/TypeDown/issues/130)） | 左下角磨砂胶囊收拢为纯粹的 4 枚视图模式（阅读、源码、专注、打字机）；将设置按钮（保留更新红点）迁至右上角紧邻大纲开关（大纲展开与收起态均位于同一位置，平衡两侧留白保持文稿名居中），专注模式下同步隐藏 |
+| 精简 5 组菜单、macOS 应用菜单与快捷键分组对齐（[#131](https://github.com/DejavuMoe/TypeDown/issues/131)、[#132](https://github.com/DejavuMoe/TypeDown/issues/132)） | macOS 原生 `TypeDown` 应用菜单收纳「关于 TypeDown」「检查更新…」与「偏好设置…」；「文件」菜单移除重复的偏好设置并按文档、文件夹、版本与磁盘、导出重排为 4 组语义分区；Windows / Linux `≡` 菜单与「偏好设置 → 快捷键」筛选标签收敛为 5 组（文件、编辑、段落、格式、视图），表格命令按上下文在段落内呈现（macOS 段落末尾另设表格子菜单） |
+| 空白页无占位提示与紧凑自适应链接卡片（[#133](https://github.com/DejavuMoe/TypeDown/issues/133)、[#144](https://github.com/DejavuMoe/TypeDown/issues/144)） | 移除空白文稿的占位提示文字，仅留安静闪烁的光标；`LinkPeek` 改用 `min-w-[180px] max-w-[440px]` 单行自适应卡片（两行截断加完整地址悬停提示、行内复制与按需打开图标），去掉禁用外链时的常驻提示语 |
+| 平滑打字机居中、严格内部行内语法展开与行内嵌字图片（[#134](https://github.com/DejavuMoe/TypeDown/issues/134)、[#140](https://github.com/DejavuMoe/TypeDown/issues/140)、[#141](https://github.com/DejavuMoe/TypeDown/issues/141)） | 打字机模式改用可随时打断的 rAF 三次缓出居中（忽略 `<4pt` 抖动并遵循减少动态效果）；行内 Markdown 标记（含 8 类行内样式与成对 HTML 标签）改为仅在光标严格位于样式内部时展开，点按起止边界不跳行，已展开态在边界保持开启、单字符样式在末尾可展开、标题仍保持从行首展开 `# `；与正文文字混排的行内图片（`isInlineWithText`）按行高基线对齐显示，悬停浮出放大预览卡，点击弹出浮动单行编辑浮层（阅读模式不弹出），独立图片与纯徽章行保持不变，导出端同步行内排版 |
+| Icy 风格 GFM 告警块、自然荧光高亮与块级对齐属性（[#136](https://github.com/DejavuMoe/TypeDown/issues/136)、[#142](https://github.com/DejavuMoe/TypeDown/issues/142)、[#143](https://github.com/DejavuMoe/TypeDown/issues/143)） | 解析并无损往返五类 GitHub Markdown 告警块（`NOTE`、`TIP`、`IMPORTANT`、`WARNING`、`CAUTION`）、可选自定义标题与空 `>` 分隔行，新增 4 枚 1.75px Lucide 告警图标（共计 67 枚）、斜杠命令与编辑器内彩色图标+标题栏叠加渲染，完整支持 HTML / PDF / 长图 / 3:4 社媒卡片 / 纯文本 / 极简打印导出；`==高亮==` / `<mark>` 升级为自然双层水彩荧光笔质感并提升深色对比度；支持段落末尾 `{.align-left|center|right|justify}` 块级对齐无损往返及导出端中英文两端对齐；补齐 3:4 社媒卡片 `drawCards()` 与 `report` 模板回归测试 |
+| 按需懒加载、有界缓存与内存泄漏治理（[#137](https://github.com/DejavuMoe/TypeDown/issues/137)、[#134](https://github.com/DejavuMoe/TypeDown/issues/134)） | 新增轻量化共享有界文本测量模块 `src/measure.ts` 取代多处重复 `OffscreenCanvas` 实例；`pages.ts`、`math.ts` 与外部导出重路径改为按需懒加载；将 `Source.previous` 纳入 48 MiB 休眠池；清除导航历史对已关闭标签的强引用、清理目录树缓存、为代码着色缓存增加字节上限，并在外部文件同步时压缩已替换的 `blocks[]` 条目 |
+| Windows 零注册表便携包、安装程序可选项、Linux AppImage 清理与 macOS CI 稳定性（[#135](https://github.com/DejavuMoe/TypeDown/issues/135)、[#138](https://github.com/DejavuMoe/TypeDown/issues/138)） | Windows 打包剥离 `app.json` 中的 `fileTypes` 使便携 ZIP 零注册表写入；Inno Setup 安装程序直接以可选任务（默认勾选）管理 Markdown 文件关联与文件夹右键「Open with TypeDown」并在卸载时完整清理（同步清理 `0.2.7` 及以前遗留键）；移除 Linux `AppRun` 中的 `inode/directory`；稳定 macOS CI 小屏窗口下的重启滚动恢复测试 |
+| 验证范围 | 无界面全量测试 37/37 文件（584 项 NSH 测试 + 4 项打包测试）通过（0 类型错误，含 Lucide 67/67 图标与声明核对、文档/链接/孤图/快捷键校验），Windows 原生界面测试 9/9 文件（137/137 项）全部通过，发布模式基准 5/5 通过（`editP50` `0.166 ms` / `P95` `0.516 ms`、`syntaxMoveP50` `0.296 ms`），官网 21/21 与 `--preview` 构建通过，`mise run shots` 刷新全部文档截图，Windows 打包（`TypeDown.exe` 31,638,016 字节、便携 ZIP 13,355,819 字节 / 79 项 SHA-256 零 `fileTypes`、`.iss` 补丁核对）与隔离实机视觉及零注册表残留验证（`#130`–`#138`、`#140`–`#144`）全部通过；macOS 与 Linux 由 CI 验证 |
 
 ## 0.2.7 新增
 

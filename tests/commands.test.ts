@@ -94,7 +94,30 @@ test('commands have unique ids, unique bindable shortcuts on every platform and 
 test('menus and the palette read one table, and formatting keys wait for the editor to have the focus', () => {
   const { w } = editing()
   configure({ language: 'en' }, false)
-  expect(entries(w).map(item => item.label)).toEqual(['File', 'Edit', 'Paragraph', 'Format', 'Table', 'View'])
+  expect(entries(w).map(item => item.label)).toEqual(['File', 'Edit', 'Paragraph', 'Format', 'View'])
+  // macOS application menu holds About TypeDown, Check for Updates…, and Preferences… (removed from File),
+  // while Paragraph includes a nested Table submenu.
+  const macMenus = menus(w, true, true) as { label?: string; submenu?: ({ type?: string; label?: string; role?: string; shortcut?: string; disabled?: boolean; onSelect?: () => void; submenu?: unknown[] })[] }[]
+  expect(macMenus.map(item => item.label)).toEqual(['TypeDown', 'File', 'Edit', 'Paragraph', 'Format', 'View'])
+  const appMenu = macMenus[0].submenu!
+  expect(appMenu.map(item => item.type === 'separator' ? null : item.label ?? item.role)).toEqual([
+    'About TypeDown', 'Check for Updates…', null, 'Preferences…', null, 'hide', 'hideOthers', 'showAll', null, 'quit'])
+  expect(appMenu.find(item => item.label === 'Preferences…')?.shortcut).toBe('mod+,')
+  appMenu.find(item => item.label === 'About TypeDown')!.onSelect?.()
+  expect(w.settings()).toBe('about')
+  appMenu.find(item => item.label === 'Check for Updates…')!.onSelect?.()
+  expect(w.settings()).toBe('updates')
+  w.showSettings(null)
+  const fileMenuItems = menu(w, 'file') as { type?: string; label?: string }[]
+  expect(fileMenuItems.some(item => item.label === 'Preferences…')).toBe(false)
+  expect(fileMenuItems.map(item => item.type === 'separator' ? null : item.label)).toEqual([
+    'New', 'Open File…', 'Quick Open…', 'Save', 'Save As…', 'Close Document', 'Reopen Closed Document', null,
+    'Open Folder…', 'Close Folder', null,
+    'Local Versions…', 'Compare with Disk…', 'Reload from Disk', null,
+    'Export PDF…', 'Export Long Image (PNG)…', 'Export Printable HTML…', 'Export Plain Text…', 'Export Other…'])
+  const paraMenu = macMenus.find(item => item.label === 'Paragraph')!.submenu!
+  expect(paraMenu.at(-2)?.type).toBe('separator')
+  expect(paraMenu.at(-1)?.label).toBe('Table')
   const key = (id: string) => keysOf(rowOf(id))[0]
   expect(entries(w, 'format').map(item => [item.label, item.shortcut])).toEqual(['Bold', 'Italic', 'Underline',
     'Strikethrough', 'Highlight', 'Inline Code', 'Inline Math', 'Link…', 'Insert Image…', 'Clear Formatting',
@@ -117,8 +140,10 @@ test('menus and the palette read one table, and formatting keys wait for the edi
   configure({ language: 'zh' }, false)
   const items = palette(w)
   // The palette leaves out what shapes the text under the caret: the menu, the selection's bar and the keys have it.
+  // Preferences stays searchable in the Command Palette even after leaving the File menu.
   expect(items.map(item => item.id)).toEqual(commands.filter(row => !['paragraph', 'format', 'table'].includes(row[0]))
     .map(row => row[1]))
+  expect(items.some(item => item.id === 'settings')).toBe(true)
   expect(['bold', 'heading1', 'tableRowAfter'].filter(id => items.some(item => item.id === id))).toEqual([])
   expect(items.find(item => item.id === 'focus')).toMatchObject({ label: '专注模式', group: '视图', checked: true,
     keywords: ['Focus Mode'], shortcut: 'f8' })
@@ -450,58 +475,65 @@ test('a shortcut chosen in Preferences stands in for the default, takes its key 
 })
 
 const own = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']
-test('the menu TypeDown draws shows every command with its key, and dims what cannot act where the caret is', () => {
+test('the menu TypeDown draws shows five clean groups, semantic File sections, and table actions inside Paragraph when in a table', () => {
   const { w, editor } = editing('文档\n\n' + table, 2)
   configure({ language: 'en' }, false)
   expect(menuGroups().map(g => [g.id, g.label])).toEqual([['file', 'File'], ['edit', 'Edit'],
-    ['paragraph', 'Paragraph'], ['format', 'Format'], ['table', 'Table'], ['view', 'View']])
+    ['paragraph', 'Paragraph'], ['format', 'Format'], ['view', 'View']])
   const rows = (group: string) => paperMenu(w, group).filter(Boolean) as NonNullable<Item>[]
   const row = (group: string, id: string) => rows(group).find(item => item.id === id)!
   const off = (group: string) => rows(group).filter(item => item.disabled).map(item => item.id)
-  // The commands of a group as the menu draws them: those with keys, then the others.
+  // File is grouped into four semantic sections (Document | Folder | Versions & Disk | Export) with no Preferences row.
+  expect(paperMenu(w, 'file').map(item => item?.id ?? null)).toEqual([
+    'new', 'openFile', 'open', 'save', 'saveAs', 'close', 'reopen', null,
+    'openFolder', 'closeFolder', null,
+    'versions', 'compare', 'reload', null,
+    'exportPdf', 'exportPng', 'exportHtml', 'exportText', 'exportOther'])
+  expect(rows('file').some(item => item.id === 'settings')).toBe(false)
+  // The commands of non-file groups as the menu draws them: those with keys, then the others.
   const drawn = (group: string) => { const mine = commands.filter(c => c[0] === group)
     return [...mine.filter(c => keysOf(c).length), ...mine.filter(c => !keysOf(c).length)].map(c => c[1]) }
-  // Every command is drawn once, in its group, with the first key of this platform beside it.
-  expect(menuGroups().flatMap(g => rows(g.id).map(item => item.id)).filter(id => !own.includes(id)))
-    .toEqual(menuGroups().flatMap(g => drawn(g.id)))
-  for (const c of commands) expect([row(c[0], c[1]).label, row(c[0], c[1]).keys]).toEqual([c[3], keysOf(c)[0]])
+  for (const g of ['edit', 'paragraph', 'format', 'view']) {
+    expect(rows(g).map(item => item.id).filter(id => !own.includes(id))).toEqual(drawn(g))
+  }
+  for (const c of commands.filter(c => c[0] !== 'table' && c[1] !== 'settings'))
+    expect([row(c[0], c[1]).label, row(c[0], c[1]).keys]).toEqual([c[3], keysOf(c)[0]])
   // The system's own edits lead the edit group, and a gap parts them from the commands.
   const edit = paperMenu(w, 'edit')
   expect(edit.slice(0, 7).map(item => item?.id ?? null)).toEqual([...own, null])
   expect(edit.slice(0, 6).map(item => [item!.label, item!.keys])).toEqual([['Undo', 'mod+z'],
     ['Redo', mac ? 'mod+shift+z' : 'mod+y'], ['Cut', 'mod+x'], ['Copy', 'mod+c'], ['Paste', 'mod+v'],
     ['Select All', 'mod+a']])
-  // The column of keys runs unbroken: one gap at most parts the commands with keys from those without.
-  for (const g of menuGroups()) {
-    const list = paperMenu(w, g.id).slice(g.id === 'edit' ? 7 : 0), gap = list.indexOf(null)
+  // Non-file groups keep keyed commands above keyless commands separated by a single gap.
+  for (const id of ['edit', 'paragraph', 'format', 'view']) {
+    const list = paperMenu(w, id).slice(id === 'edit' ? 7 : 0), gap = list.indexOf(null)
     const keyed = list.filter(item => item?.keys).length, bare = list.filter(item => item && !item.keys).length
     expect([list.filter(item => item === null).length, gap]).toEqual(keyed && bare ? [1, keyed] : [0, -1])
   }
-  expect(menuGroups().filter(g => paperMenu(w, g.id).includes(null)).map(g => g.id)).toEqual(['file', 'edit',
-    'paragraph', 'format', 'table', 'view'])
   // An untitled document has no versions and no disk to compare with, and no folder is open to leave.
   expect(off('file')).toEqual(['closeFolder', 'versions', 'compare', 'reload'])
   w.folder.set(resolve('.'))
   w.active().path.set(join(resolve('.'), 'nowhere.md'))
   expect(off('file')).toEqual([])
   expect([off('edit'), off('paragraph'), off('format')]).toEqual([[], [], []])
-  expect(off('table')).toEqual(drawn('table'))
   // Only what is on or off carries a mark.
   expect(menuGroups().flatMap(g => rows(g.id)).filter(item => item.checked != null).map(item => [item.id,
     item.checked])).toEqual([['sidebar', true], ['outline', false], ['reading', false], ['source', false], ['focus', false],
     ['typewriter', false]])
   row('view', 'typewriter').run()
   expect(row('view', 'typewriter').checked).toBe(true)
-  // In a table the paragraph commands are out of reach and the table's own come alive.
+  // Inside a table, Paragraph surfaces active table actions while keeping Format active.
   editor.run(setTextSelection(8))
   expect(editor.isActive('table')).toBe(true)
-  expect(off('paragraph')).toEqual(drawn('paragraph'))
-  expect([off('table'), off('format')]).toEqual([[], []])
+  expect(rows('paragraph').map(item => item.id)).toEqual(drawn('table'))
+  expect([off('paragraph'), off('format')]).toEqual([[], []])
+  for (const c of commands.filter(c => c[0] === 'table'))
+    expect([row('paragraph', c[1]).label, row('paragraph', c[1]).keys]).toEqual([c[3], keysOf(c)[0]])
   // The source is plain text: the edits go in, the rest waits for the live view.
   w.toggleSource()
   expect(row('view', 'source').checked).toBe(true)
   expect(off('edit')).toEqual([])
-  for (const group of ['paragraph', 'table']) expect(off(group).length).toBe(rows(group).length)
+  expect(off('paragraph')).toEqual(drawn('paragraph'))
   // A picture goes into the source as its Markdown.
   expect(row('format', 'image').disabled).toBeFalsy()
   expect(off('format').length).toBe(rows('format').length - 1)
@@ -535,7 +567,10 @@ test('a table’s handle lines its column up from a row of icons, then adds and 
 test('a slash at the start of a line offers blocks by either name, and the one chosen replaces it in one step', () => {
   const ids = (query: string) => slashMatches(query).map(block => block.id)
   expect(ids('')).toEqual(['heading1', 'heading2', 'heading3', 'taskList', 'bulletList', 'orderedList', 'quote',
-    'codeBlock', 'mathBlock', 'mermaid', 'table', 'rule'])
+    'codeBlock', 'mathBlock', 'mermaid', 'table', 'rule',
+    'alertNote', 'alertTip', 'alertImportant', 'alertWarning', 'alertCaution'])
+  expect([ids('note'), ids('tip'), ids('warning'), ids('callout').length, ids('提示').length])
+    .toEqual([['alertNote'], ['alertTip'], ['alertWarning'], 5, 5])
   expect([ids('table'), ids('TAB'), ids('表格'), ids('表')[0]]).toEqual([['table'], ['table'], ['table'], 'table'])
   expect([ids('math'), ids('公式'), ids('$$'), ids('mermaid'), ids('图')]).toEqual([['mathBlock'], ['mathBlock'],
     ['mathBlock'], ['mermaid'], ['mermaid']])
@@ -548,7 +583,10 @@ test('a slash at the start of a line offers blocks by either name, and the one c
     ['table', '/tab', `${cells}\n| --- | --- | --- |\n${cells}\n${cells}`], ['heading2', '/h2', '## '],
     ['quote', '/引用', '>'], ['taskList', '/todo', '- [ ] '], ['codeBlock', '/code', '```\n\n```'],
     ['mathBlock', '/公式', '$$\nE = mc^2\n$$'], ['mermaid', '/图', '```mermaid\nflowchart LR\n  A[Start] --> B[Finish]\n```'],
-    ['rule', '/hr', '---\n\n']]
+    ['rule', '/hr', '---\n\n'],
+    ['alertNote', '/note', '> [!NOTE]'], ['alertTip', '/tip', '> [!TIP]'],
+    ['alertImportant', '/important', '> [!IMPORTANT]'], ['alertWarning', '/warning', '> [!WARNING]'],
+    ['alertCaution', '/caution', '> [!CAUTION]']]
   const got = cases.map(([id, typed]) => {
     // The caret may be anywhere: the block goes where the query was.
     const { w, tab, editor } = editing('前文\n\n' + typed, 1)
@@ -769,13 +807,13 @@ test('with no document open only what makes or opens one, the folder and the win
   expect(w.vacant()).toBe(true)
   const live = (group: string) => (paperMenu(w, group).filter(Boolean) as NonNullable<Item>[]).filter(item => !item.disabled)
     .map(item => item.id)
-  expect(menuGroups().map(g => live(g.id))).toEqual([['new', 'openFile', 'open', 'settings', 'openFolder', 'reopen'], ['findInFolder'],
-    [], [], [], ['palette', 'sidebar', 'outline', 'zoomIn', 'zoomOut', 'zoomReset']])
-  expect(palette(w).filter(item => !item.disabled).map(item => item.id).sort()).toEqual([...live('file'), ...live('edit'),
+  expect(menuGroups().map(g => live(g.id))).toEqual([['new', 'openFile', 'open', 'reopen', 'openFolder'], ['findInFolder'],
+    [], [], ['palette', 'sidebar', 'outline', 'zoomIn', 'zoomOut', 'zoomReset']])
+  expect(palette(w).filter(item => !item.disabled).map(item => item.id).sort()).toEqual([...live('file'), 'settings', ...live('edit'),
     ...live('view'), 'closeFolder', 'back', 'forward'].sort())
   // The rest does nothing, from wherever it is run.
   const size = prefs().fontSize, reading = prefs().reading
-  for (const row of commands.filter(row => !menuGroups().some(g => live(g.id).includes(row[1])) && row[1] !== 'closeFolder'))
+  for (const row of commands.filter(row => !menuGroups().some(g => live(g.id).includes(row[1])) && !['closeFolder', 'settings'].includes(row[1])))
     run(w, row[1])
   expect([w.vacant(), w.tabs(), w.toast(), w.panel(), w.finder.visible(), w.focus(), w.typewriter(), prefs().fontSize, prefs().reading])
     .toEqual([true, [], undefined, null, false, false, false, size, reading])
@@ -812,11 +850,15 @@ test('application menu shortcuts and actions pause while a modal overlay, record
   configure({ language: 'en' }, false)
   const findItem = () => (menu(w, 'edit') as { label: string; shortcut?: string; disabled?: boolean; onSelect?: () => void }[])
     .find(item => item.label === 'Find')!
-  const prefsItem = () => (menu(w, 'file') as { label: string; shortcut?: string; disabled?: boolean }[])
-    .find(item => item.label === 'Preferences…')!
+  const appMenu = () => (menus(w, true, true)[0] as { submenu: { label?: string; shortcut?: string; disabled?: boolean; onSelect?: () => void }[] }).submenu
+  const prefsItem = () => appMenu().find(item => item.label === 'Preferences…')!
+  const updatesItem = () => appMenu().find(item => item.label === 'Check for Updates…')!
+  const aboutItem = () => appMenu().find(item => item.label === 'About TypeDown')!
 
+  expect((menu(w, 'file') as { label?: string }[]).some(item => item.label === 'Preferences…')).toBe(false)
   expect(findItem()).toMatchObject({ shortcut: 'mod+f', disabled: false })
   expect(prefsItem()).toMatchObject({ shortcut: 'mod+,', disabled: false })
+  expect([updatesItem().disabled, aboutItem().disabled]).toEqual([false, false])
 
   // Quick Open (or any modal panel) blocks Find and other menu shortcuts.
   w.showPanel('open')

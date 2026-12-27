@@ -481,16 +481,29 @@ export type Part = { pos: number; text: string; language?: unknown; from?: numbe
 // Each colored token costs the native editor a little on every keystroke in a code block, so a document wears at
 // most this many: given the parts nearest the view first, the colors go where they are seen.
 export const TOKEN_LIMIT = 600
+export const HIGHLIGHT_CACHE = 256, HIGHLIGHT_CACHE_BYTES = 4 << 20
 // Decorations for parts of a document's code, in the order given, up to `limit` tokens. A block over 64 KiB stays
-// plain, and so does what comes after 256 KiB of code. The tokens of the last 256 blocks colored are kept by text
-// and language, so scrolling back and recoloring after an edit scan only what changed.
+// plain, and so does what comes after 256 KiB of code. The tokens of recent blocks are kept by text and language
+// within both entry-count and byte budgets, so scrolling back and recoloring after an edit scan only what changed.
 // `scans` counts the blocks it had to scan, for a check that the same blocks again are not scanned again.
-export function createHighlighter(limit = TOKEN_LIMIT, kami: () => boolean = () => false) {
-  const kept = new Map<string, Token[]>()
-  function tokensOf(part: Part, lang: Language) { const key = lang.id + '\n' + part.text
-    let tokens = kept.get(key); if (tokens) kept.delete(key)
-    else { decorate.scans++; tokens = tokenizeFor(part.text, lang, false) }
-    kept.set(key, tokens); if (kept.size > 256) kept.delete(kept.keys().next().value!); return tokens }
+export function createHighlighter(limit = TOKEN_LIMIT, kami: () => boolean = () => false,
+  maxEntries = HIGHLIGHT_CACHE, maxBytes = HIGHLIGHT_CACHE_BYTES) {
+  const kept = new Map<string, { tokens: Token[]; bytes: number }>()
+  let usedBytes = 0
+  const drop = (key: string) => { const hit = kept.get(key); if (hit) { usedBytes -= hit.bytes; kept.delete(key) } }
+  const weigh = (key: string, tokens: Token[]) => 64 + key.length * 2 + tokens.length * 32
+  function tokensOf(part: Part, lang: Language) {
+    const key = lang.id + '\n' + part.text, hit = kept.get(key)
+    if (hit) { kept.delete(key); kept.set(key, hit); return hit.tokens }
+    decorate.scans++
+    const tokens = tokenizeFor(part.text, lang, false)
+    const bytes = weigh(key, tokens)
+    if (bytes <= maxBytes) {
+      kept.set(key, { tokens, bytes }); usedBytes += bytes
+      for (const [old] of kept) if (kept.size > maxEntries || usedBytes > maxBytes) drop(old); else break
+    }
+    return tokens
+  }
   function decorate(parts: Part[]): RichDecoration[] {
     const out: RichDecoration[] = [], classMap = kami() ? kamiClasses : classes
     let budget = DOCUMENT_LIMIT, room = limit
@@ -505,5 +518,9 @@ export function createHighlighter(limit = TOKEN_LIMIT, kami: () => boolean = () 
         out.push({ from: part.pos + from, to: part.pos + to, kind: 'inline', attrs: { class: classMap[kind] } })
       }
     }; return out.sort((a, b) => a.from! - b.from!)
-  }; decorate.scans = 0; return decorate
+  }
+  decorate.scans = 0
+  decorate.cacheSize = () => kept.size
+  decorate.cacheBytes = () => usedBytes
+  return decorate
 }

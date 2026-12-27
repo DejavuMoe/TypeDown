@@ -18,7 +18,7 @@ import { basename, collectMarkdown, createEntry, documentStamp, entryName, entry
   stashImage, unfitting, uniqueId, writeRecovery,
   type Entry, type Hit, type Stamp, type Version } from './disk'
 import type { Format } from './export'
-import { exportExternal, type ExternalExporter } from './external'
+import type { ExternalExporter } from './external'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alike, alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { log, named } from './log'; import { findReference } from './notes'
@@ -54,9 +54,10 @@ export type BusyTask = { text: string; progress?: number; action?: { label: stri
 // A link shown under the pointer, to be copied or opened, when it is not followed at once.
 export type Peek = { href: string; at?: Point }
 // Where the reader was before a jump: the caret, the text in the middle of the page and how long the document was.
-type Place = { tab: Tab; path: string; kind: Mode['kind']; from: number; to: number; seen: number; size: number }
+// Keeps only `tabId` and `path` (never a strong `Tab` reference) so closed tabs can be garbage-collected immediately.
+type Place = { tabId: string; path: string; kind: Mode['kind']; from: number; to: number; seen: number; size: number }
 // Where a document was left: what the session keeps of a place, as numbers alone.
-type Left = Omit<Place, 'tab' | 'path'>
+type Left = Omit<Place, 'tabId' | 'path'>
 const PLACES = 64, ARRIVES = 3000
 const leftAt = (value: unknown): Left | undefined => { if (!Array.isArray(value) || value.length !== 5 ||
   !value.every(n => Number.isSafeInteger(n) && n >= 0)) return
@@ -301,18 +302,28 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
         return writeRecovery({ id, path: path(), source, stamp: state.stamp, ...name && !path() ? { name } : {} })
       if (source != null) dirty.set(false); return removeRecovery(id) }) }
   // A clean document out of sight gives its editor back. Its text, caret, scrolling and outline stay, and the
-  // editor is made again from the text when the document is shown; its history of edits goes with it.
+  // editor is made again from the text when the document is shown; its history of edits goes with it. A clean
+  // document left in Source Mode releases its retained `previous` RichEditorSession while staying in Source Mode.
   function hibernate() { const v = mode()
-    if (v?.kind !== 'rich' || v.ref || state.closed || state.composing || dirty() || conflict() || saving() ||
-      state.saveTask) return false
+    if (!v || state.closed || state.composing || dirty() || conflict() || saving() || state.saveTask) return false
+    if (v.kind === 'source') {
+      if (!v.previous || v.ref || v.previous.ref) return false
+      const prev = v.previous; v.previous = undefined; release(prev); return true
+    }
+    if (v.ref) return false
     outlineHold = null; scrolledPos = null; pending = v.doc.snapshot(); asleep = true; stale = true; mode.set(undefined); release(v); return true
   } // What its live editor takes, told from the file: what was typed since adds little to it, and it is weighed once.
-  function takes() { if (mode()?.kind !== 'rich') return 0; const source = state.saved
+  function takes() { if (!owner(mode())) return 0; const source = state.saved
     if (weighed?.source !== source) weighed = { source, bytes: footprint(source ?? '') }
     return weighed!.bytes
   }; function dispose() {
     state.closed = true; for (const timer of [indexing, state.autoTimer, state.recoveryTimer]) clearTimeout(timer)
-    release(mode())
+    const old = mode()
+    pending = undefined; state.saved = null; weighed = undefined
+    state.unfit = undefined; state.reveal = undefined; state.sent = undefined
+    outlineHold = null; scrolledPos = null
+    batch(() => { mode.set(undefined); index.set(undefined) })
+    release(old)
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName, fresh, locked,
     deferred, load, guard, title, view, editor, snapshot, changeMode, reload, changed, refresh, select, holdOutline, follow, jump, place, carryPlaces, comeBack, whereabouts,
     checkpoint, hibernate, takes, renew, shifted, asleep: () => asleep, plain, dispose })
@@ -373,19 +384,23 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   // The places jumps were made from, the last one last, and those gone back from. A jump by the outline, a link, a
   // footnote, a table of contents or a search leaves one; typing, scrolling and changing documents leave none.
   const behind: Place[] = [], beyond: Place[] = []
-  const here = (settle?: boolean): Place => { const tab = active(); carried(tab); return { tab, path: tab.path(), ...tab.place(settle) } }
-  const carried = (tab: Tab) => tab.carryPlaces([...behind, ...beyond].filter(p => p.tab === tab))
-  function leave(at = here()) { if (at.tab === none) return; const last = behind.at(-1); beyond.length = 0
-    if (last?.tab === at.tab && last.kind === at.kind && last.from === at.from && last.seen === at.seen) return
+  const byId = (id: string) => tabs().find(tab => tab.id === id)
+  const here = (settle?: boolean): Place => { const tab = active(); carried(tab)
+    return { tabId: tab.id, path: tab.path(), ...tab.place(settle) } }
+  const carried = (tab: Tab) => tab.carryPlaces([...behind, ...beyond].filter(p => p.tabId === tab.id))
+  function leave(at = here()) { if (at.tabId === none.id) return; const last = behind.at(-1); beyond.length = 0
+    if (last?.tabId === at.tabId && last.kind === at.kind && last.from === at.from && last.seen === at.seen) return
     behind.push(at); if (behind.length > PLACES) behind.shift()
   } async function travel(from: Place[], to: Place[]) { if (active().composing) return; carried(active())
     for (let p = from.pop(); p; p = from.pop()) { const now = here()
       // A document closed since is opened again when it has a file. A draft that is gone has no place to go to.
-      let tab: Tab | undefined = p.tab.closed ? byPath(p.path) : p.tab
+      let tab: Tab | undefined = byId(p.tabId) ?? byPath(p.path)
       if (!tab && !(p.path && await exists(p.path).catch(() => false))) continue
       if (tab) await activate(tab); else { await open(p.path, false); tab = byPath(p.path) }
       if (!tab || tab !== active()) return
-      if (now.tab !== none) to.push(now); if (tab === p.tab && tab !== now.tab) tab.carryPlaces([p]); return tab.comeBack(p, tab === now.tab)
+      if (now.tabId !== none.id) to.push(now)
+      if (tab.id === p.tabId && tab.id !== now.tabId) tab.carryPlaces([p])
+      return tab.comeBack(p, tab.id === now.tabId)
     }
   }
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
@@ -507,7 +522,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   }; function record(path: string) {
     recent.update(list => [path, ...list.filter(p => p !== path)].slice(0, 20)); remember()
   } // A restored tab whose file went away meanwhile leaves quietly. It never held anything unsaved.
-  function discard(tab: Tab) { tabs.update(list => list.filter(item => item !== tab)); tab.dispose()
+  function discard(tab: Tab) { tabs.update(list => list.filter(item => item !== tab))
+    used = used.filter(other => other !== tab); tab.dispose()
     forget(tab.path()); invoke(() => tab.checkpoint(true))
   }; function add(tab: Tab, replaceEmpty = true) {
     const old = active(), idle = !old.path() && !old.dirty() && !old.saving() && !old.composing
@@ -590,7 +606,12 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const rows: TreeItem[] = [...typing ? [{ id: dir + '\0naming', label: '' }] : [],
       ...list.map((e, i) => ({ id: e.path, label: e.name, expandable: e.directory, children: kids[i] })),
       ...list.length < 1000 ? [] : [{ id: dir + '\0', label: more, disabled: true }]]
-    made.set(dir, { list, kids, key, rows }); return rows
+    made.set(dir, { list, kids, key, rows })
+    if (made.size > Math.max(512, folders().size * 2)) {
+      const live = folders()
+      for (const k of [...made.keys()]) if (!live.has(k)) made.delete(k)
+    }
+    return rows
   }; const tree = () => folder() ? items(folder()) : []
   // The paths of its rows from top to bottom, as they stand with these folders open.
   function rowsWith(open: string[]) { const rows: string[] = [], opened = new Set(open)
@@ -618,7 +639,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   function follow() { const path = active().path(), root = folder(); if (!inTree(path)) return
     for (let at = parentPath(path); at !== root; at = parentPath(at)) if (!expanded().includes(at)) return
     revealed.set(path) }
-  function closeFolder() { rootRequest++; scanRequest++; made.clear(); savedPlaces.clear(); untracked(folders).clear()
+  function closeFolder() { rootRequest++; scanRequest++; made.clear(); madeFolders.clear(); savedPlaces.clear(); untracked(folders).clear()
     batch(() => { folder.set(''); folders.set(new Map()); expanded.set([]); chosen.set(null); naming.set(undefined)
       namingProblem.set('') }); remember()
   } // Leaving the folder takes its documents along: those as they are on disk close without a word, and one with
@@ -638,6 +659,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (request !== rootRequest || scan !== scanRequest) return
     // Listed again and found as it was, a folder keeps its rows.
     const known = folders().get(dir); if (!root && known && sameList(known, list)) { batch(also); return ahead(known, request, scan) }
+    if (root) { made.clear(); madeFolders.clear() }
     batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list)); also()
       if (root) { naming.set(undefined); expanded.set([]) }
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
@@ -694,6 +716,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         const parent = next.get(parentPath(dir))
         return !!parent?.some(e => e.directory && e.path === dir)
       })
+      for (const dir of [...made.keys()]) if (!next.has(dir)) made.delete(dir)
       batch(() => {
         folders.set(next)
         if (kept.length !== expanded().length) expanded.set(kept)
@@ -852,6 +875,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     Object.assign(tab, { stamp, saved: source }); batch(() => { tab.conflict.set(false); tab.gone.set(false) })
     owner(tab.mode())?.doc.setPath(path); batch(() => { tab.path.set(path); tab.dirty.set(tab.serial !== serial)
       tab.draftName.set('') })
+    for (const p of [...behind, ...beyond]) if (p.tabId === tab.id) p.path = path
     record(path); if (folders().has(parentPath(path))) invoke(() => browse(parentPath(path)))
     await Promise.all([recordVersion(path, source, undefined, stamp).catch(fail),
       tab.checkpoint(!tab.dirty()).catch(fail)]); return true
@@ -894,6 +918,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   } async function exportWith(exporter: ExternalExporter) {
     if (prefs().lastExporter !== exporter.id) configure({ lastExporter: exporter.id })
     try {
+      const { exportExternal } = await import('./external')
       const done = await exportExternal(active(), exporter, { overwrite, busy: text => busy(text),
         near: near(active()), folder: folder(), t })
       clearBusy()
@@ -942,7 +967,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
           if (await next.load().then(() => false, e => isMissing(e) || Promise.reject(e))) { discard(next)
             continue }; if (!current() || tab.saving() || list !== tabs() || next.deferred()) return
         }; batch(() => { tabs.set(rest); if (tab === active()) activate(next) }); break
-      }; const path = tab.path(); tab.dispose()
+      }; const path = tab.path(); used = used.filter(other => other !== tab); tab.dispose()
       if (path) { savedPlaces.delete(path); closed.update(list => [path, ...list.filter(item => item !== path)].slice(0, 20)) }
       remember()
       await tab.checkpoint(true) } finally { confirming = false } }
@@ -1111,12 +1136,17 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     textAlign?: string }; return textAlign === 'center' || textAlign === 'right' ? textAlign : 'left'
   } // What the tree's menu does. A name is asked for in a card that stays open until the disk takes the name.
   // Folders made in this session stay in the tree while they are still empty, so a new folder never vanishes.
+  const MADE_FOLDERS_LIMIT = 256
   const madeFolders = new Set<string>()
+  function keepMadeFolder(dir: string) {
+    madeFolders.delete(dir); madeFolders.add(dir)
+    while (madeFolders.size > MADE_FOLDERS_LIMIT) madeFolders.delete(madeFolders.values().next().value!)
+  }
   async function createIn(dir: string, directory = false) { let made = ''
     const { choice } = await ask({ title: directory ? t('新建文件夹', 'New Folder') : t('新建文稿', 'New Note'),
       description: dir, primary: t('创建', 'Create'), input: '',
       placeholder: directory ? t('文件夹名称', 'Folder name') : t('文稿名称', 'Note name'),
-      act: async name => { made = await createEntry(dir, name, directory); if (directory) madeFolders.add(made) } })
+      act: async name => { made = await createEntry(dir, name, directory); if (directory) keepMadeFolder(made) } })
     if (choice !== 'primary' || !made) return
     await browse(dir); batch(() => { chosen.set(made); revealed.set(made) }); if (!directory) await open(made)
   } // A new note or folder inside the open folder is named in a row of its own in the tree, the part before the
@@ -1133,7 +1163,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   } // The row the name was typed in stays until its folder is listed with the new entry, and both change at once.
   let making: Naming | undefined
   async function finishNaming(input: string) { const at = naming(); if (!at || at === making) return; let made = ''
-    making = at; try { made = await createEntry(at.dir, input, at.directory); if (at.directory) madeFolders.add(made)
+    making = at; try { made = await createEntry(at.dir, input, at.directory); if (at.directory) keepMadeFolder(made)
     } catch (e) { making = undefined; if (naming() === at) namingProblem.set(friendlyError(e)); return }
     const done = () => { if (naming() === at) { naming.set(undefined); namingProblem.set('') } }
     try { await browse(at.dir, false, () => { done(); chosen.set(made); revealed.set(made) }) } finally { batch(done) }
@@ -1144,7 +1174,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const { choice } = await ask({ title: t(`重命名「${old}」`, `Rename “${old}”`), primary: t('重命名', 'Rename'),
       input: old, stem: target.directory ? old.length : old.length - extname(old).length, act: async name => {
         await Promise.all(within().map(tab => tab.saveTask)); to = await renameEntry(from, name) } })
-    if (choice !== 'primary' || !to || to === from) return; if (madeFolders.delete(from)) madeFolders.add(to)
+    if (choice !== 'primary' || !to || to === from) return; if (madeFolders.delete(from)) keepMadeFolder(to)
     await moved(from, to, target.directory)
   } // A folder is asked for by name, for an entry that is not dragged there.
   function askPlace(target: Target) { placing.set(target); showPanel('move')
@@ -1176,8 +1206,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   // shows the entry where it is now without opening the folder that took it.
   async function resettle(from: string, to: string, directory: boolean) { const left = parentPath(from), root = folder()
     for (const dir of [...madeFolders]) if (under(dir, from)) { madeFolders.delete(dir)
-      madeFolders.add(to + dir.slice(from.length)) }
-    for (let dir = left; root && dir !== root && under(dir, root); dir = parentPath(dir)) madeFolders.add(dir)
+      keepMadeFolder(to + dir.slice(from.length)) }
+    for (let dir = left; root && dir !== root && under(dir, root); dir = parentPath(dir)) keepMadeFolder(dir)
     await moved(from, to, directory, false); if (!root) return; if (under(left, root)) await browse(left)
     // A folder that was out of the tree for being empty joins it with what it took.
     for (let dir = parentPath(to); dir !== root && under(dir, root); dir = parentPath(dir)) {
@@ -1191,6 +1221,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const entry = folders().get(left)?.find(e => e.path === from)
     const now = entry && entryShown(name, directory, prefs().showHidden, prefs().showAllFiles) ?
       [{ ...entry, path: to, name }] : []
+    for (const dir of [...made.keys()]) if (under(dir, from) || dir === left || dir === home) made.delete(dir)
+    for (const dir of [...madeFolders]) if (under(dir, from)) { madeFolders.delete(dir); keepMadeFolder(swap(dir)) }
+    for (const p of [...behind, ...beyond]) if (p.path && under(p.path, from)) p.path = swap(p.path)
     batch(() => { for (const tab of own) { const next = swap(tab.path())
         owner(tab.mode())?.doc.setPath(next); tab.path.set(next) }
       for (const list of [recent, closed, recentFolders]) list.update(all => all.map(swap)); expanded.update(all => all.map(swap))
@@ -1248,6 +1281,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       t(`移到${bin}`, `Move to ${bin}`)); if (!sure) return
     await Promise.all(within().map(tab => tab.saveTask)); await system.trash(path)
     for (const tab of within()) if (tab.dirty()) detach(tab); else await close(tab)
+    for (const dir of [...made.keys()]) if (under(dir, path)) made.delete(dir)
+    for (const dir of [...madeFolders]) if (under(dir, path)) madeFolders.delete(dir)
     batch(() => { folders.set(new Map([...folders()].filter(([dir]) => !under(dir, path))))
       if (under(chosen() ?? '', path)) chosen.set(null) }); forget(path)
     await browse(parentPath(path)).catch(fail)

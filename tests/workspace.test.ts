@@ -2153,3 +2153,89 @@ mount(() => <View class="flex-1">
   await app.waitFor('id:toast')
   expect([app.accessibility('id:probe-count')?.label, app.texts().includes('已取消导出')]).toEqual(['1', true])
 }, 20000)
+
+test('#134 Source.previous RichEditorSession counts toward AWAKE budget and hibernates cleanly when over budget', async () => {
+  const paths = ['s1.md', 's2.md', 's3.md'].map(name => join(root, name)), { bytes } = AWAKE
+  const body = '# Heading\n\nParagraph text for budget check.'
+  for (const path of paths) await writeFile(path, body)
+  try {
+    // Allow room for only ~1.5 awake RichEditorSessions out of sight.
+    AWAKE.bytes = 1.5 * footprint(body)
+    await w.open(paths[0])
+    const tab1 = w.active()
+    // Switch clean tab1 to Source Mode: `previous` retains its RichEditorSession and MUST be counted by `takes()`.
+    w.toggleSource()
+    const v1 = tab1.view()
+    expect(v1.kind).toBe('source')
+    if (v1.kind !== 'source') throw Error('Expected source')
+    expect(v1.previous).toBeDefined()
+    expect(tab1.takes()).toBe(footprint(body))
+    // Open two more tabs so tab1 is pushed past the AWAKE budget.
+    await w.open(paths[1])
+    await w.open(paths[2])
+    await until(() => tab1.takes() === 0)
+    // tab1 stayed in Source Mode (no forced view switch), released `previous`, and reports 0 bytes.
+    expect([tab1.mode()?.kind, v1.previous, tab1.takes(), tab1.snapshot()]).toEqual(['source', undefined, 0, body])
+    // Switching back to tab1 and toggling to Rich Mode rebuilds the editor seamlessly from source.
+    await w.activate(tab1)
+    w.toggleSource()
+    expect([tab1.view().kind, tab1.snapshot()]).toEqual(['rich', body])
+    // A dirty Source tab drops `previous` on edit anyway, and a clean tab with active ref cannot hibernate.
+    w.toggleSource()
+    const v1Again = tab1.view()
+    if (v1Again.kind !== 'source') throw Error('Expected source')
+    v1Again.ref = {} as typeof v1Again.ref
+    expect(tab1.hibernate()).toBe(false)
+    v1Again.ref = undefined
+    expect(tab1.hibernate()).toBe(true)
+    expect([v1Again.previous, tab1.takes()]).toEqual([undefined, 0])
+  } finally { AWAKE.bytes = bytes }
+})
+
+test('#137 tab.dispose() releases heavy document payloads and navigation history resolves by tabId/path without pinning closed tabs', async () => {
+  const other = join(root, 'b.md')
+  await writeFile(file, '# One\n\n[B](b.md)\n\nBody text')
+  await writeFile(other, '# Two\n\nTarget text')
+  await w.start()
+  await w.open(file)
+  const tabA = w.active()
+  tabA.refresh()
+  expect([tabA.mode()?.kind, !!tabA.index(), tabA.saved]).toEqual(['rich', true, '# One\n\n[B](b.md)\n\nBody text'])
+  // Jump to b.md so a.md is recorded in `behind`, then close a.md.
+  tabA.editor()!.run(setTextSelection(6))
+  await w.openLink('b.md')
+  expect(w.active().path()).toBe(other)
+  await w.close(tabA)
+  // dispose() cleared heavy mode, DocumentIndex, and saved string payload immediately.
+  expect([tabA.closed, tabA.mode(), tabA.index(), tabA.saved, tabA.takes()]).toEqual([true, undefined, undefined, null, 0])
+  // Navigating back reopens the file cleanly in a fresh Tab instance (never reviving the disposed one).
+  await w.back()
+  expect([w.active() !== tabA, w.active().path(), w.active().editor()!.selection.head]).toEqual([true, file, 6])
+})
+
+test('#137 switching root folders, rescanning, moving and trashing prune cached tree rows and empty-folder pins', async () => {
+  const dirA = join(root, 'root-a'), dirB = join(root, 'root-b')
+  await mkdir(join(dirA, 'sub'), { recursive: true })
+  await mkdir(dirB, { recursive: true })
+  await writeFile(join(dirA, 'a.md'), '# A')
+  await writeFile(join(dirA, 'sub', 's.md'), '# S')
+  await writeFile(join(dirB, 'b.md'), '# B')
+  await w.browse(dirA, true)
+  const rowsA1 = w.tree()
+  expect(rowsA1.map(r => r.label)).toEqual(['sub', 'a.md'])
+  // Switching root clears `made` and `madeFolders`, so returning to dirA builds fresh row objects instead of stale ones.
+  await w.browse(dirB, true)
+  expect(w.tree().map(r => r.label)).toEqual(['b.md'])
+  await w.browse(dirA, true)
+  const rowsA2 = w.tree()
+  expect([rowsA2.map(r => r.label), rowsA2 === rowsA1]).toEqual([['sub', 'a.md'], false])
+  // Trashing a subfolder prunes its cached rows cleanly.
+  const { calls } = fake()
+  await w.browse(dirA, true)
+  await w.browse(join(dirA, 'sub'))
+  const deleting = w.trash({ path: join(dirA, 'sub'), directory: true })
+  await w.answer('primary')
+  await deleting
+  expect(calls).toEqual(['trash ' + join(dirA, 'sub')])
+  expect([w.folders().has(join(dirA, 'sub')), w.tree().map(r => r.label)]).toEqual([false, ['a.md']])
+})

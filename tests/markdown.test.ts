@@ -1,7 +1,7 @@
 import { command, deleteRange, insertContentAt, insertText, setNodeAttribute, setTextSelection, undo } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { buildIndex, findMatches } from "../src/analysis";
-import { blocksOf, createDocument, sizeOf } from "../src/markdown";
+import { alertNode, blocksOf, createDocument, sizeOf } from "../src/markdown";
 import { findNote } from "../src/notes";
 import { launch } from "./kit";
 
@@ -1139,4 +1139,150 @@ test("standalone template shortcodes sit outside adjacent list items and round-t
   expect(demote.snapshot()).toBe("1. 第一步\n\n普通段落\n");
   expect(createDocument(demote.snapshot()).editor.doc.content!.map(n => n.type)).toEqual(["orderedList", "paragraph"]);
   demote.dispose();
+});
+
+test("#136 GFM alerts parse all 5 types case-insensitively with custom titles, blank > separators, nested blocks, and clean round-trip", () => {
+  const cases: [string, string, string | null, boolean][] = [
+    ["> [!NOTE]\n> Useful info.\n", "note", null, false],
+    ["> [!tip]\n> Helpful tip.\n", "tip", null, false],
+    ["> [!Important]\n> Key detail.\n", "important", null, false],
+    ["> [!WARNING] 先备份\n> 操作前请先备份数据。\n", "warning", "先备份", false],
+    ["> [!CAUTION] Danger Zone\n>\n> 第一段中文。\n>\n> 第二段 **加粗** 与 `code`。\n", "caution", "Danger Zone", true],
+  ];
+  for (const [source, kind, title, blank] of cases) {
+    const doc = createDocument(source);
+    const bq = doc.editor.doc.content![0];
+    expect([bq.type, bq.attrs?.alert, bq.attrs?.alertTitle, bq.attrs?.alertBlank]).toEqual(["blockquote", kind, title, blank]);
+    // Untouched alert round-trips byte-for-byte.
+    expect(doc.snapshot()).toBe(source);
+    // Text edit preserves original alert marker, casing, custom title, and blank > separator.
+    const pos = findMatches(buildIndex(doc.editor), bq.content![0].content![0].text!.slice(0, 4))[0];
+    doc.editor.run(setTextSelection(pos.from, pos.from));
+    doc.editor.run(insertText("✓ "));
+    expect(doc.snapshot()).toContain("✓ ");
+    expect(doc.snapshot().startsWith(source.split("\n")[0])).toBe(true);
+    const reopened = createDocument(doc.snapshot());
+    expect([reopened.editor.doc.content![0].attrs?.alert, reopened.editor.doc.content![0].attrs?.alertTitle]).toEqual([kind, title]);
+    reopened.dispose();
+    doc.dispose();
+  }
+
+  // Structural edit inside an alert (bold + nested blockquote + new alert node) serializes cleanly back to > [!TYPE].
+  const structured = createDocument("> [!WARNING] 先备份\n> 原始内容\n");
+  const m = findMatches(buildIndex(structured.editor), "原始内容")[0];
+  structured.editor.run(setTextSelection(m.from, m.to));
+  structured.editor.run(command("toggleBold"));
+  expect(structured.snapshot()).toBe("> [!WARNING] 先备份\n> **原始内容**\n");
+  const re = createDocument(structured.snapshot());
+  expect(re.editor.doc.content![0].attrs).toMatchObject({ alert: "warning", alertTitle: "先备份" });
+  expect(re.editor.doc.content![0].content![0].content![0]).toMatchObject({ text: "原始内容", marks: [{ type: "bold" }] });
+  re.dispose();
+  structured.dispose();
+
+  // Blank > separator alert survives structural edit (e.g. bolding) with blank > preserved.
+  const blankEdit = createDocument("> [!NOTE] 提示\n>\n> 中文段落\n");
+  const bm = findMatches(buildIndex(blankEdit.editor), "中文段落")[0];
+  blankEdit.editor.run(setTextSelection(bm.from, bm.to));
+  blankEdit.editor.run(command("toggleBold"));
+  expect(blankEdit.snapshot()).toBe("> [!NOTE] 提示\n>\n> **中文段落**\n");
+  blankEdit.dispose();
+
+  // Programmatically inserted alert via alertNode() serializes cleanly and re-parses identically.
+  const fresh = createDocument("前文\n");
+  fresh.editor.run(insertContentAt(fresh.editor.doc.content![0].content![0].text!.length + 2, [
+    { ...alertNode("tip", "快捷建议"), content: [{ type: "paragraph", content: [{ type: "text", text: "试试快捷键。" }] }] },
+  ]));
+  expect(fresh.snapshot()).toBe("前文\n\n> [!TIP] 快捷建议\n> 试试快捷键。\n");
+  expect(createDocument(fresh.snapshot()).editor.doc.content![1].attrs).toMatchObject({ alert: "tip", alertTitle: "快捷建议" });
+  fresh.dispose();
+
+  // Nested blockquote inside an alert, and unknown [!UNKNOWN] stays a plain blockquote.
+  const nested = "> [!NOTE]\n> 外层说明\n>\n> > 内层普通引用\n\n> [!UNKNOWN]\n> 普通引用\n";
+  const ndoc = createDocument(nested);
+  expect(ndoc.snapshot()).toBe(nested);
+  expect(ndoc.editor.doc.content![0].attrs?.alert).toBe("note");
+  expect(ndoc.editor.doc.content![0].content![1].type).toBe("blockquote");
+  expect(ndoc.editor.doc.content![0].content![1].attrs?.alert).toBeNull();
+  expect(ndoc.editor.doc.content![1].attrs?.alert).toBeNull();
+  ndoc.dispose();
+});
+
+test("#143 trailing {.align-*} block attribute classes parse into paragraph textAlign and round-trip cleanly", () => {
+  const aligns = ["left", "center", "right", "justify"] as const;
+  for (const dir of aligns) {
+    const source = `一段需要 ${dir} 对齐的正文。\n{.align-${dir}}\n`;
+    const doc = createDocument(source);
+    const p = doc.editor.doc.content![0];
+    expect([p.type, p.attrs?.textAlign]).toEqual(["paragraph", dir]);
+    expect(doc.editor.getText()).toBe(`一段需要 ${dir} 对齐的正文。`);
+    // Untouched aligned paragraph round-trips byte-for-byte.
+    expect(doc.snapshot()).toBe(source);
+    // Text edit preserves trailing {.align-*}.
+    doc.editor.run(setTextSelection(1));
+    doc.editor.run(insertText("新"));
+    expect(doc.snapshot()).toBe(`新一段需要 ${dir} 对齐的正文。\n{.align-${dir}}\n`);
+    // Structural edit (bold) also preserves trailing {.align-*}.
+    doc.editor.run(setTextSelection(1, 3));
+    doc.editor.run(command("toggleBold"));
+    expect(doc.snapshot()).toBe(`**新一**段需要 ${dir} 对齐的正文。\n{.align-${dir}}\n`);
+    const reopened = createDocument(doc.snapshot());
+    expect(reopened.editor.doc.content![0].attrs?.textAlign).toBe(dir);
+    reopened.dispose();
+    doc.dispose();
+  }
+
+  // Changing textAlign programmatically serializes the updated {.align-*} attribute.
+  const switched = createDocument("居中段落\n{.align-center}\n");
+  switched.editor.run(setNodeAttribute(0, "textAlign", "right"));
+  expect(switched.snapshot()).toBe("居中段落\n{.align-right}\n");
+  switched.dispose();
+
+  // Standalone {.align-center} with no preceding paragraph stays literal text; table alignment never emits {.align-*}.
+  const standalone = "{.align-center}\n\n| A | B |\n| :---: | ---: |\n| 1 | 2 |\n";
+  const sdoc = createDocument(standalone);
+  expect(sdoc.editor.doc.content![0].attrs?.textAlign).toBeNull();
+  expect(sdoc.snapshot()).toBe(standalone);
+  // Edit table cell to force table re-serialization and verify no {.align-*} leaks into table.
+  const cellHit = findMatches(buildIndex(sdoc.editor), "1")[0];
+  sdoc.editor.run(setTextSelection(cellHit.from, cellHit.to));
+  sdoc.editor.run(insertText("99"));
+  expect(sdoc.snapshot()).not.toContain("{.align-right}");
+  expect(sdoc.snapshot()).not.toContain("99\n{");
+  sdoc.dispose();
+
+  // Aligned paragraph inside a blockquote round-trips cleanly.
+  const quotedAlign = "> 居中引用\n> {.align-center}\n";
+  const qdoc = createDocument(quotedAlign);
+  expect(qdoc.editor.doc.content![0].content![0].attrs?.textAlign).toBe("center");
+  expect(qdoc.snapshot()).toBe(quotedAlign);
+  const qm = findMatches(buildIndex(qdoc.editor), "居中引用")[0];
+  qdoc.editor.run(setTextSelection(qm.from, qm.to));
+  qdoc.editor.run(command("toggleBold"));
+  expect(qdoc.snapshot()).toBe("> **居中引用**\n> {.align-center}\n");
+  qdoc.dispose();
+});
+
+test("#137 blocks[] compacts dead replaced entries across repeated external adopt() syncs while preserving undo", () => {
+  const make = (n: number) => ["Section 0: stable", ...Array.from({ length: 9 }, (_, i) => `Section ${i + 1}: version ${n}`)].join("\n\n") + "\n";
+  const doc = createDocument(make(0));
+  expect(doc.blockCount()).toBe(10);
+  // Make a local edit first to verify undo remains intact across compaction.
+  doc.editor.run(setTextSelection(1));
+  doc.editor.run(insertText("Local "));
+  expect(doc.snapshot().startsWith("Local Section 0: stable")).toBe(true);
+  // Simulate 200 external file syncs replacing middle/tail blocks repeatedly.
+  for (let i = 1; i <= 200; i++) {
+    const next = "Local " + make(i);
+    expect(doc.adopt(next)).toBeTruthy();
+    expect(doc.snapshot()).toBe(next);
+    // Compaction keeps blocks strictly bounded (threshold active * 2 + 64 = 84).
+    expect(doc.blockCount()).toBeLessThanOrEqual(84);
+  }
+  expect(doc.blockCount()).toBeLessThanOrEqual(84);
+  // Undo after compaction still reverts cleanly without corrupting any block.
+  expect(doc.editor.can(undo())).toBe(true);
+  doc.editor.run(undo());
+  expect(doc.snapshot().startsWith("Section 0: stable")).toBe(true);
+  expect(doc.snapshot()).toContain("Section 9: version 200");
+  doc.dispose();
 });

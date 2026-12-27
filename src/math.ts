@@ -1,5 +1,6 @@
-import { OffscreenCanvas, Path2D, platform, type CanvasRenderingContext2D as Context } from 'nsh'
+import { Path2D, platform, type CanvasRenderingContext2D as Context } from 'nsh'
 import { t } from './commands'
+import { measureRaw } from './measure'
 // TeX set in TypeScript: a formula is parsed into atoms, laid out in boxes as TeX lays them out (styles, classes and
 // their spacing, scripts, fractions, radicals, delimiters, arrays), and drawn either as an SVG with nothing but
 // shapes, text and concrete colors, or on a canvas for the exported pages. Nothing here throws to its caller.
@@ -55,22 +56,26 @@ const families = Object.fromEntries((Object.keys(shared) as Face[]).map(face =>
 // throughout, so the SVG renderer never falls back to another face, which it reports glyph run by glyph run.
 export const cjkFaces = families.cjk.filter(name => name !== 'sans-serif')
 const italic = (f: Face) => f === 'it' || f === 'bi', bold = (f: Face) => f === 'bf' || f === 'bi'
+const faceFamilies = Object.fromEntries((Object.keys(families) as Face[]).map(face =>
+  [face, families[face].map(n => n.includes(' ') ? `"${n}"` : n).join(', ')])) as Record<Face, string>
 // What a canvas is told to draw a face in: `italic 700 17px Cambria, "Times New Roman", serif`.
 export const canvasFont = (face: Face, z: number) => `${italic(face) ? 'italic ' : ''}${bold(face) ? '700 ' : ''}` +
-  `${+z.toFixed(2)}px ${families[face].map(n => n.includes(' ') ? `"${n}"` : n).join(', ')}`
-let probe: Context | null | undefined; const widths = new Map<string, number>()
+  `${+z.toFixed(2)}px ${faceFamilies[face]}`
+function guessMathWidth(s: string, z: number) {
+  let w = 0
+  for (const ch of s) w += z * (/[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(ch) ? 1 :
+    /[A-Z]/.test(ch) ? 0.68 : /[mw]/.test(ch) ? 0.75 : /[a-z0-9]/.test(ch) ? 0.5 : / /.test(ch) ? 0.25 :
+    /[il.,;:!'|]/.test(ch) ? 0.28 : 0.78)
+  return w
+}
 // Advances come from the platform's text engine where there is one, so the layout matches what is drawn. Without
 // one (a headless test) they are estimated from the shapes of the characters.
 function measure(s: string, face: Face, z: number) {
-  const key = face + z.toFixed(2) + s, known = widths.get(key); if (known != null) return known
-  if (probe === undefined) try { probe = new OffscreenCanvas(4, 4).getContext('2d')
-    probe.font = '16px serif'; if (!(probe.measureText('M').width > 0)) probe = null } catch { probe = null }
-  // The text engine answers in whole points: measured sixteen times as large, the advance keeps its fraction.
-  let w = 0; if (probe) { probe.font = canvasFont(face, z * 16); w = probe.measureText(s).width / 16 }
-  if (!(w > 0)) for (const ch of s) w += z * (/[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(ch) ? 1 :
-    /[A-Z]/.test(ch) ? 0.68 : /[mw]/.test(ch) ? 0.75 : /[a-z0-9]/.test(ch) ? 0.5 : / /.test(ch) ? 0.25 :
-    /[il.,;:!'|]/.test(ch) ? 0.28 : 0.78)
-  if (widths.size > 4096) widths.clear(); widths.set(key, w); return w
+  return measureRaw(s, z, faceFamilies[face], {
+    italic: italic(face),
+    weight: bold(face) ? 700 : undefined,
+    fallback: () => guessMathWidth(s, z),
+  }) ?? 0
 }
 // How far a string of glyphs reaches above and below its baseline, in ems.
 function extent(s: string, face: Face): [number, number] {

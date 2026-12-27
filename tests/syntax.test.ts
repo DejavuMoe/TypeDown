@@ -68,19 +68,80 @@ test("the caret keeps its place among the letters while their Markdown comes and
   doc.dispose();
 });
 
+test("outer start and end boundaries stay quiet while strict interior reveals, open runs stay open on outer edges, and 1-char runs reveal at their end (#140)", () => {
+  const cases: [string, string, string][] = [
+    ["bold", "a **bold** z\n", "bold"],
+    ["italic", "a *slant* z\n", "slant"],
+    ["strike", "a ~~gone~~ z\n", "gone"],
+    ["highlight", "a ==seen== z\n", "seen"],
+    ["underline", "a <u>under</u> z\n", "under"],
+    ["code", "a `let x` z\n", "let x"],
+    ["link", "a [site](http://x.y) z\n", "site"],
+    ["htmlSpan", "a <kbd>Ctrl</kbd> z\n", "Ctrl"],
+  ];
+  for (const [, source, word] of cases) {
+    const doc = createDocument(source), plain = shown(doc);
+    const start = at(doc, word), end = start + word.length;
+    // Outer start and outer end boundaries stay quiet so lines do not jump.
+    caret(doc, start);
+    expect([shown(doc), doc.syntax.shown()]).toEqual([plain, false]);
+    caret(doc, end);
+    expect([shown(doc), doc.syntax.shown()]).toEqual([plain, false]);
+    // Strictly inside reveals the raw Markdown delimiters.
+    caret(doc, start + 1);
+    expect(doc.syntax.shown()).toBe(true);
+    expect(shown(doc)).toBe(source.trimEnd());
+    // Once open, moving to the outer opening or closing delimiter keeps it open for editing/deleting.
+    const openStart = at(doc, shown(doc).slice(2, -2)), openEnd = openStart + shown(doc).length - 4;
+    caret(doc, openStart);
+    expect(doc.syntax.shown()).toBe(true);
+    caret(doc, openEnd);
+    expect(doc.syntax.shown()).toBe(true);
+    // Moving one step outside collapses it cleanly.
+    caret(doc, openEnd + 1);
+    expect([shown(doc), doc.syntax.shown()]).toEqual([plain, false]);
+    expect(doc.snapshot()).toBe(source);
+    expect([doc.editor.undoDepth, doc.editor.redoDepth]).toEqual([0, 0]);
+    doc.dispose();
+  }
+
+  // Single-character runs (ASCII, CJK, surrogate-pair emoji) stay quiet at outer start and reveal at outer end.
+  for (const [source, ch] of [["a **x** z\n", "x"], ["a `k` z\n", "k"], ["a **名** z\n", "名"], ["a **😀** z\n", "😀"]]) {
+    const doc = createDocument(source), plain = shown(doc);
+    const start = at(doc, ch), end = start + ch.length;
+    caret(doc, start);
+    expect([shown(doc), doc.syntax.shown()]).toEqual([plain, false]);
+    caret(doc, end);
+    expect([shown(doc), doc.syntax.shown()]).toEqual([source.trimEnd(), true]);
+    caret(doc, 1);
+    expect([shown(doc), doc.syntax.shown()]).toEqual([plain, false]);
+    doc.dispose();
+  }
+
+  // Headings remain the explicit exception: offset 0 still reveals `# ` immediately.
+  const h = createDocument("## Title\n\nbody\n");
+  caret(h, 1);
+  expect([shown(h, 0), h.syntax.shown()]).toEqual(["## Title", true]);
+  h.dispose();
+});
+
 test("typing at the end of a run goes on in its style, before the Markdown that closes it", () => {
   const doc = createDocument("a **bold** z\n"), e = doc.editor;
+  // Directly landing on the outer end stays quiet; entering strictly inside reveals, then moving to the end of the words stays inside before `**`.
   caret(doc, 7);
+  expect([shown(doc), doc.syntax.shown()]).toEqual(["a bold z", false]);
+  caret(doc, 5);
   expect(shown(doc)).toBe("a **bold** z");
+  caret(doc, 9);
   expect(e.selection.head).toBe(9);
   e.run(insertText("er"));
   doc.syntax.sync();
   expect(shown(doc)).toBe("a **bolder** z");
   caret(doc, 1);
   expect(doc.snapshot()).toBe("a **bolder** z\n");
-  // Before the run, the caret stays outside it.
+  // Before the run, the caret stays outside it and quiet.
   caret(doc, 3);
-  expect(e.selection.head).toBe(3);
+  expect([e.selection.head, doc.syntax.shown()]).toEqual([3, false]);
   e.run(insertText("x"));
   doc.syntax.sync();
   caret(doc, 1);
@@ -90,8 +151,9 @@ test("typing at the end of a run goes on in its style, before the Markdown that 
 
 test("a line broken at the end of an open run leaves both lines as they read, with no Markdown left over", () => {
   const doc = createDocument("a **bold**\n"), e = doc.editor;
-  caret(doc, 7);
+  caret(doc, 5);
   expect(shown(doc)).toBe("a **bold**");
+  caret(doc, 9);
   e.run(command("splitBlock"));
   doc.syntax.sync();
   e.run(insertText("next"));
@@ -259,8 +321,10 @@ test("a pair of HTML tags shows itself around its text at the caret, and what is
   expect([shown(doc), markers(doc)]).toEqual(["a <kbd>Ctrl</kbd> 名 z", "<kbd>|</kbd>"]);
   doc.editor.run(insertText("X")); doc.syntax.sync();
   expect(shown(doc)).toBe("a <kbd>CXtrl</kbd> 名 z");
-  // The inner pair shows inside the outer one, each as it was written.
+  // The inner single-char pair stays quiet at its start and shows at its end, each as it was written.
   caret(doc, at(doc, "名"));
+  expect(shown(doc)).toBe("a CXtrl 名 z");
+  caret(doc, at(doc, "名") + 1);
   expect(shown(doc)).toBe('a CXtrl <abbr title="T">**名**</abbr> z');
   caret(doc, at(doc, "z"));
   expect([shown(doc), markers(doc), doc.snapshot()]).toEqual(["a CXtrl 名 z", "",

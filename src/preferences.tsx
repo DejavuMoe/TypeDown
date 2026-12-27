@@ -267,6 +267,7 @@ function Shortcuts() {
   const clash = signal<{ id: string; key: string; label: string }>()
   const name = (row: Command) => t(row[2], row[3]).replace(/…$/, '')
   const customCount = () => Object.keys(prefs().keymap).length
+  const groupOf = (row: Command) => row[0] === 'table' ? 'paragraph' : row[0]
   const chips = () => [{ id: 'all', label: t('全部', 'All') }, ...menuGroups(),
     { id: 'custom', label: t('已自定义', 'Custom') }]
   // By default the page lists the commands that have keys, or whose keys a person is changing: a wall of
@@ -276,7 +277,7 @@ function Shortcuts() {
       .some(s => s.toLowerCase().includes(q))
     const active = row[1] in prefs().keymap || recording() === row[1] || clash()?.id === row[1]
     if (filter() === 'custom') return active
-    if (filter() !== 'all' && row[0] !== filter()) return false
+    if (filter() !== 'all' && groupOf(row) !== filter()) return false
     return keysOf(row).length > 0 || active }
   function start(id: string) { clash.set(undefined); note.set(''); recording.set(id) }
   function stop() { recording.set(''); note.set('') }
@@ -363,7 +364,7 @@ function Shortcuts() {
     </View>
     <Text class={hint + ' px-0.5'}>{t('点按录制 · Esc 取消 · Backspace 清除',
       'Click to record · Esc cancels · Backspace clears')}</Text>
-  </View>, ...menuGroups().map(group => { const rows = () => commands.filter(row => row[0] === group.id && found(row))
+  </View>, ...menuGroups().map(group => { const rows = () => commands.filter(row => groupOf(row) === group.id && found(row))
     return <If when={rows().length}>
       <View testID={'shortcut-group-' + group.id} class="gap-2">
         <Text class={sectionTitle}>{group.label}</Text>

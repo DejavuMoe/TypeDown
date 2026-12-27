@@ -234,11 +234,16 @@ test('Preferences keep every control of the right column on one grid, and the sh
   const search = box(app, 'shortcut-search'), reset = box(app, 'shortcuts-reset-all')
   expect([reset.height, app.viewStyle('id:shortcuts-reset-all')?.cornerRadii?.[0]]).toEqual([30, 7])
   expect(Math.abs(search.y + search.height / 2 - (reset.y + reset.height / 2))).toBeLessThan(1)
-  // Group filter chips narrow the displayed groups; Custom shows an empty state until a shortcut is changed.
-  for (const id of ['all', 'file', 'edit', 'paragraph', 'format', 'table', 'view', 'custom'])
+  // Group filter chips mirror the 5 clean menu groups plus All and Custom; Paragraph includes table shortcuts.
+  for (const id of ['all', 'file', 'edit', 'paragraph', 'format', 'view', 'custom'])
     expect(app.shows('id:shortcut-filter-' + id)).toBe(true)
-  await app.press('id:shortcut-filter-file')
+  expect(app.shows('id:shortcut-filter-table')).toBe(false)
+  await app.press('id:shortcut-filter-paragraph')
   await app.waitUntil(() => !app.shows('id:shortcut-group-format'))
+  expect([app.shows('id:shortcut-group-paragraph'), app.shows('id:shortcut-row-heading1'),
+    app.shows('id:shortcut-row-addRowAfter'), app.shows('id:shortcut-row-deleteRow')]).toEqual([true, true, true, true])
+  await app.press('id:shortcut-filter-file')
+  await app.waitUntil(() => !app.shows('id:shortcut-group-paragraph'))
   expect([app.shows('id:shortcut-group-file'), app.shows('id:shortcut-row-save')]).toEqual([true, true])
   await app.press('id:shortcut-filter-custom')
   await app.waitUntil(() => !app.shows('id:shortcut-group-file'))
@@ -288,16 +293,15 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.waitFor('id:preferences', { state: 'gone' })
 }, 30000)
 
-test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arrows that walk and choose its rows', async () => {
+test('the ≡ menu is TypeDown’s own: five clean groups, semantic File sections, and arrows that walk and choose its rows', async () => {
   const app = await launch()
   await app.paste('id:rich', { text: '# 山\n\ntext' })
   await app.press('id:menu')
   await app.waitFor('id:paper-menu')
-  const groups = ['file', 'edit', 'paragraph', 'format', 'table', 'view']
-  expect(groups.map(id => app.accessibility('id:menu-tab-' + id)?.label)).toEqual(['文件', '编辑', '段落', '格式', '表格',
-    '视图'])
-  expect(groups.map(id => app.accessibility('id:menu-tab-' + id)?.selected)).toEqual([true, false, false, false, false,
-    false])
+  const groups = ['file', 'edit', 'paragraph', 'format', 'view']
+  expect(groups.map(id => app.accessibility('id:menu-tab-' + id)?.label)).toEqual(['文件', '编辑', '段落', '格式', '视图'])
+  expect(groups.map(id => app.accessibility('id:menu-tab-' + id)?.selected)).toEqual([true, false, false, false, false])
+  expect(app.shows('id:menu-tab-table')).toBe(false)
   // The menu hangs under its button at the top left, inside the window. Rows are 28 points tall.
   const card = box(app, 'paper-menu'), button = box(app, 'menu'), row = box(app, 'menu-new')
   expect(card.y).toBeGreaterThan(button.y + button.height)
@@ -305,16 +309,18 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
   expect([card.width, row.height]).toEqual([324, 28])
   expect(card.y + card.height).toBeLessThan(750)
   expect(app.viewStyle('id:paper-menu')?.cornerRadii).toEqual([8, 8, 8, 8])
-  // Every row with a key shows it in the platform's words, and those rows come first, so the keys stand in one
-  // column. What cannot act on an untitled document is dimmed.
+  // File removes Preferences and groups rows semantically: Document | Folder | Versions & Disk | Export.
   const save = app.accessibility('id:menu-save')!
   expect([save.role, save.label, save.disabled]).toEqual(['menuitem', '保存', false])
   expect(app.texts().some(text => /^(⌘S|Ctrl\+S)$/.test(text))).toBe(true)
   expect(['versions', 'compare', 'reload', 'closeFolder'].map(id => app.accessibility('id:menu-' + id)?.disabled)).toEqual([
     true, true, true, true])
   expect(app.enabled('id:menu-reload')).toBe(false)
-  expect(box(app, 'menu-settings').y).toBeLessThan(box(app, 'menu-closeFolder').y)
-  expect(app.texts().some(text => /^(⌘,|Ctrl\+,)$/.test(text))).toBe(true)
+  expect(app.shows('id:menu-settings')).toBe(false)
+  expect(box(app, 'menu-close').y).toBeLessThan(box(app, 'menu-reopen').y)
+  expect(box(app, 'menu-reopen').y).toBeLessThan(box(app, 'menu-openFolder').y)
+  expect(box(app, 'menu-closeFolder').y).toBeLessThan(box(app, 'menu-versions').y)
+  expect(box(app, 'menu-reload').y).toBeLessThan(box(app, 'menu-exportPdf').y)
   // The arrows walk the rows and the groups, and Return chooses: the view group's typewriter row is checked.
   await app.keyboard.press('left')
   expect(app.accessibility('id:menu-tab-view')?.selected).toBe(true)
@@ -343,14 +349,14 @@ test('the ≡ menu is TypeDown’s own: six groups, keys in one column, and arro
   for (const id of ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'copyMarkdown', 'copyAiContext', 'find']) {
     expect(app.shows('id:menu-' + id)).toBe(true)
   }
-  await app.press('id:menu-tab-table')
-  expect(app.enabled('id:menu-addRowAfter')).toBe(false)
+  await app.press('id:menu-tab-paragraph')
+  expect([app.enabled('id:menu-heading1'), app.enabled('id:menu-table')]).toEqual([true, true])
   // Escape closes it, and so does a press beside it. The document was not typed into meanwhile.
   await app.keyboard.press('escape')
   await app.waitFor('id:paper-menu', { state: 'gone' })
   await app.press('id:menu')
   await app.waitFor('id:paper-menu')
-  await app.press('id:menu-backdrop', { position: { x: 40, y: 400 } })
+  await app.press('id:menu-backdrop', { position: { x: 400, y: 400 } })
   await app.waitFor('id:paper-menu', { state: 'gone' })
   await app.keyboard.press('f9')
   expect(await source(app)).toBe('# 山\n\ntext')
@@ -470,7 +476,7 @@ test('a menu that closes is only drawn: what it hid takes the next press, the pa
   await open()
   const file = menu()
   // Its groups are as tall as their rows, and its upper edge stays where it is.
-  await app.press('id:menu-tab-table')
+  await app.press('id:menu-tab-format')
   await clock.runFor(1000)
   expect([menu().x, menu().y, menu().width, menu().height !== file.height]).toEqual([file.x, file.y, file.width, true])
   await app.press('id:menu-tab-file')
@@ -504,7 +510,7 @@ test('a menu is there in full and gone at once where motion is reduced', async (
   expect(app.shows('id:paper-menu')).toBe(false)
 })
 
-test('the window is quiet: the menu above, the title, five tools in a capsule below, the count at the bottom right',
+test('the window is quiet: the menu above, the title, Settings beside Outline, four modes in a capsule below, the count at the bottom right',
   async () => {
   // The system's frame, as a native Linux host would otherwise draw its own.
   const app = await framedApp('macos', 'native')
@@ -523,8 +529,8 @@ test('the window is quiet: the menu above, the title, five tools in a capsule be
   expect([paint('side') ?? null, edge.width, edge.height]).toEqual([null, 1, height])
   expect(Math.abs(edge.x + 1 - (side.x + side.width))).toBeLessThan(0.5)
   const line = box(app, 'rail-edge'); expect([Math.abs(line.x - rail.x) < 0.5, line.width, line.height]).toEqual([true, 1, height])
-  // Top left: the menu, in the files' column (past the traffic lights on macOS), and the title in the middle of the page with nothing beside it. The
-  // top right is the outline's switch and the system's window buttons: no find, no source, no name for the rail.
+  // Top left: the menu, in the files' column (past the traffic lights on macOS), and the title in the middle of the page with nothing beside it.
+  // Top right: Settings beside the outline's switch and the system's window buttons.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
   expect([menu.x - side.x < 96, menu.y < 24, menu.x + menu.width < side.x + side.width]).toEqual([true, true, true])
   expect(Math.abs(title.x + title.width / 2 - (page.x + page.width / 2))).toBeLessThan(2)
@@ -532,22 +538,24 @@ test('the window is quiet: the menu above, the title, five tools in a capsule be
   expect(app.texts()).not.toContain('大纲')
   expect(['tab-strip', 'do-new', 'do-more'].map(id => app.shows('id:' + id))).toEqual([false, false, false])
   expect([app.accessibility('id:doc-title')?.label, app.accessibility('id:menu')?.label]).toEqual(['未命名', '菜单'])
-  // In the files' bar stand the menu and, at its other end, the files' switch; the outline's stands in the outline's
-  // bar, at its right end. The ways to see the page and Preferences float in a capsule of glass at the window's lower
-  // left, side by side. All are 28-point ink-only buttons.
-  const tools = ['menu', 'do-sidebar', 'do-outline', 'do-reading', 'do-source', 'do-focus', 'do-typewriter', 'do-settings']
+  // In the files' bar stand the menu and, at its other end, the files' switch; Settings and the outline's switch sit
+  // side by side at the right end of the outline's bar. The four page modes float in a capsule of glass at the lower
+  // left. All are 28-point ink-only buttons.
+  const tools = ['menu', 'do-sidebar', 'do-settings', 'do-outline', 'do-reading', 'do-source', 'do-focus', 'do-typewriter']
   const boxes = tools.map(id => box(app, id))
   const dock = box(app, 'dock')
   expect(app.accessibility('id:dock')?.role).toBe('toolbar')
   expect(boxes.every(b => b.width === 28 && b.height === 28)).toBe(true)
   expect([Math.abs(boxes[1].y - menu.y) < 0.5, side.x + side.width - boxes[1].x - 28]).toEqual([true, 8])
-  const knob = boxes[2]
-  expect([Math.abs(knob.y - menu.y) < 0.5, knob.x > rail.x, knob.x + 28 <= rail.x + rail.width - 7.5])
-    .toEqual([true, true, true])
-  expect(boxes.slice(3).every(b => Math.abs(b.y - boxes[3].y) < 0.5 && b.x >= dock.x && b.y >= dock.y &&
+  const gear = boxes[2], knob = boxes[3]
+  expect([Math.abs(knob.y - menu.y) < 0.5, Math.abs(gear.y - knob.y) < 0.5, knob.x - gear.x,
+    gear.x > rail.x, knob.x + 28 <= rail.x + rail.width - 7.5]).toEqual([true, true, 32, true, true])
+  // Pure 4-mode Dock: only reading, source, focus, typewriter sit inside the capsule (Settings is in the title bar).
+  expect(boxes.slice(4).every(b => Math.abs(b.y - boxes[4].y) < 0.5 && b.x >= dock.x && b.y >= dock.y &&
     b.x + b.width <= dock.x + dock.width && b.y + b.height <= dock.y + dock.height)).toBe(true)
+  expect(gear.y + gear.height).toBeLessThan(dock.y)
   expect(tools.map(id => app.accessibility('id:' + id)?.label))
-    .toEqual(['菜单', '文件侧栏', '大纲', '阅读模式', '源码模式', '专注模式', '打字机模式', '设置'])
+    .toEqual(['菜单', '文件侧栏', '设置', '大纲', '阅读模式', '源码模式', '专注模式', '打字机模式'])
   // The capsule is round and blurs what lies under it, and its ink is whole, so it can be read. It is seen at rest as
   // well: an edge and a fill of its own, with nothing under the pointer.
   const glass = app.viewStyle('id:dock')!
@@ -555,10 +563,10 @@ test('the window is quiet: the menu above, the title, five tools in a capsule be
   expect([glass.borderWidths, !!glass.backgroundColor]).toEqual([[1, 1, 1, 1], true])
   expect([dock.x - side.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
   expect(dock.x + dock.width).toBeLessThan(side.x + side.width)
-  // A wheel over the page ends a jump that is on its way and immediately allows outline scroll-follow.
-  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onWheel={() => { moved = 0; place.free(); cancelReach() }}')
-  // Those of the capsule stand in three groups separated by 5-point hairlines: [reading, source] | [focus, typewriter] | [settings].
-  expect(boxes.slice(4).map((b, i) => b.x - boxes[i + 3].x)).toEqual([28, 33, 28, 33])
+  // A wheel over the page ends any jump/centering glide and immediately allows outline scroll-follow.
+  expect(await readFile(resolve('src/shell.tsx'), 'utf8')).toContain('onWheel={() => { moved = 0; stopCenter(); place.free(); cancelReach() }}')
+  // Those of the capsule stand in two mode groups separated by one 5-point hairline: [reading, source] | [focus, typewriter].
+  expect(boxes.slice(5).map((b, i) => b.x - boxes[i + 4].x)).toEqual([28, 33, 28])
   expect(app.shows('id:do-find')).toBe(false)
   // They have one look, the ink alone: no tile under the pointer and none when on.
   expect(await readFile(resolve('src/panels.tsx'), 'utf8')).toContain("p.plain ? '' : p.on ? 'bg-accent'")
@@ -648,8 +656,8 @@ test('folded away, the files leave the menu and their switch at the page’s top
   expect([[top.x, top.y], [dock.x, dock.y, dock.width], box(app, 'do-sidebar').y])
     .toEqual([[was.menu.x, was.menu.y], [was.dock.x, was.dock.y, was.dock.width], was.knob.y])
   expect([dock.x - page.x, height - (dock.y + dock.height)].every(gap => gap > 8 && gap < 24)).toBe(true)
-  expect(['do-reading', 'do-source', 'do-focus', 'do-typewriter', 'do-settings'].map(id => Math.round(box(app, id).x - dock.x)))
-    .toEqual([3, 31, 64, 92, 125])
+  expect(['do-reading', 'do-source', 'do-focus', 'do-typewriter'].map(id => Math.round(box(app, id).x - dock.x)))
+    .toEqual([3, 31, 64, 92])
   // The title stays centered on the page.
   const menu = box(app, 'menu'), title = box(app, 'doc-title')
   expect([menu.x - page.x < 96, menu.y < 24]).toEqual([true, true])
@@ -660,8 +668,8 @@ test('folded away, the files leave the menu and their switch at the page’s top
   const gaps = () => { const status = box(app, 'status')
     return [width - (status.x + status.width), height - (status.y + status.height)].map(Math.round) }
   expect(gaps()).toEqual([inside, inside])
-  // The outline's switch is where it was once the outline is away, and the title is in the middle of the wider page.
-  const knob = box(app, 'do-outline')
+  // Settings and the outline's switch stay where they were once the outline is away, and the title stays centered.
+  const knob = box(app, 'do-outline'), gear = box(app, 'do-settings')
   await app.press('id:do-outline')
   await app.waitFor('id:outline-rail', { state: 'gone' })
   // The files are away as well, so the margin beside the text has room for the minutes.
@@ -669,15 +677,20 @@ test('folded away, the files leave the menu and their switch at the page’s top
   expect(gaps()).toEqual([inside, inside])
   await app.waitUntil(() => { const page = box(app, 'rich'), title = box(app, 'doc-title')
     return Math.abs(title.x + title.width / 2 - (page.x + page.width / 2)) < 2 })
-  expect([box(app, 'do-outline').x, box(app, 'do-outline').y]).toEqual([knob.x, knob.y])
+  expect([box(app, 'do-outline').x, box(app, 'do-outline').y, box(app, 'do-settings').x, box(app, 'do-settings').y])
+    .toEqual([knob.x, knob.y, gear.x, gear.y])
   await app.press('id:do-sidebar')
   await app.waitFor('id:side')
   await app.waitUntil(() => box(app, 'do-sidebar').x === was.knob.x)
-  // Focus puts the switch away with the rest, and leaves the menu.
+  // With Files open and Outline closed, the title stays centered even with two buttons at the top right.
+  await app.waitUntil(() => { const page = box(app, 'rich'), title = box(app, 'doc-title')
+    return Math.abs(title.x + title.width / 2 - (page.x + page.width / 2)) < 2 })
+  // Focus puts the switches and Settings away with the rest, and leaves the menu.
   await app.hover('id:rich')
   await app.keyboard.press('f8')
   await app.waitUntil(() => app.viewStyle('id:dock')?.opacity === 0)
-  expect([app.shows('id:do-sidebar'), app.shows('id:do-outline'), app.shows('id:menu')]).toEqual([false, false, true])
+  expect([app.shows('id:do-sidebar'), app.shows('id:do-outline'), app.shows('id:do-settings'), app.shows('id:menu')])
+    .toEqual([false, false, false, true])
   await app.keyboard.press('f8')
   await app.waitFor('id:do-settings')
   await app.press('id:do-settings')
@@ -1204,3 +1217,112 @@ test('#116 toasts anchor to the window bottom-right level with Dock, elevate ove
   await app.waitFor('id:toast', { state: 'gone', timeout: 5000 })
   await app.waitUntil(() => app.viewStyle('id:status')?.opacity === 1)
 }, 30000)
+
+test('#133 focused blank page shows clean paper with no placeholder prompt', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.waitFor('id:rich')
+  expect(app.texts().some(text => /开始写作|Start writing/.test(text))).toBe(false)
+  await app.type('id:rich', 'Hello')
+  await app.waitUntil(() => app.texts().includes('Hello'))
+  await app.keyboard.press('mod+a')
+  await app.keyboard.press('backspace')
+  await app.waitUntil(() => !app.texts().includes('Hello'))
+  expect(app.texts().some(text => /开始写作|Start writing/.test(text))).toBe(false)
+}, 20000)
+
+test('#132 Paragraph menu surfaces active table actions when the caret is inside a table', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.paste('id:rich', { text: '| A | B |\n| --- | --- |\n| a | b |' })
+  await app.waitFor('text:A')
+  await app.press('id:rich >> text:a')
+  await app.waitFor('id:table-bar')
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  await app.press('id:menu-tab-paragraph')
+  await app.waitFor('id:menu-addRowAfter')
+  expect([app.enabled('id:menu-addRowAfter'), app.enabled('id:menu-deleteTable'), app.shows('id:menu-heading1')])
+    .toEqual([true, true, false])
+  await app.keyboard.press('escape')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+}, 25000)
+
+test('#144 LinkPeek uses an adaptive compact layout without the persistent open-links hint', async () => {
+  const panels = await readFile(resolve('src/panels.tsx'), 'utf8')
+  const start = panels.indexOf('export function LinkPeek()'), end = panels.indexOf('function Chooser()', start)
+  const peekSource = panels.slice(start, end)
+  expect(peekSource).toContain('min-w-[180px] max-w-[440px]')
+  expect(peekSource).toContain('line-clamp-2')
+  expect(peekSource).not.toContain('w-[360px]')
+  expect(peekSource).not.toContain('Allow opening links in Preferences')
+  expect(peekSource).not.toContain('在设置中允许点击打开外部链接后')
+  expect(peekSource).toContain('icon="copy"')
+  expect(peekSource).toContain('icon="externalLink"')
+})
+
+test('#134 Typewriter Mode glides smoothly toward centered caret and respects reduced motion', async () => {
+  const line = (i: number) => `第${i}段：雪落在松枝上，声音很轻。`
+  const doc = Array.from({ length: 60 }, (_, i) => line(i)).join('\n\n')
+  const app = await framedApp('macos', 'native', { clock: {} })
+  const clock = app.clock!
+  await app.paste('id:rich', { text: doc })
+  await clock.runFor(600)
+  await app.keyboard.press('f9')
+  await clock.runFor(600)
+  const midOf = (i: number) => {
+    const l = app.layout('text:' + line(i)), r = box(app, 'rich')
+    return l ? (l.y + l.height / 2) - (r.y + r.height / 2) : 1e4
+  }
+  await app.press('text:' + line(50))
+  await clock.runFor(600)
+  expect(Math.abs(midOf(50))).toBeLessThan(40)
+  // Move caret up several lines with arrow keys and verify smooth glide lands centered.
+  clock.pause()
+  for (let i = 0; i < 6; i++) await app.keyboard.press('up')
+  await clock.runFor(32)
+  const mid = Math.abs(midOf(44))
+  await clock.runFor(500)
+  expect(Math.abs(midOf(44))).toBeLessThan(40)
+  expect(mid >= 0).toBe(true)
+  // With reducedMotion, centering lands immediately without multi-frame glide.
+  const calm = await launch({ reducedMotion: true })
+  await calm.paste('id:rich', { text: doc })
+  await calm.keyboard.press('f9')
+  await calm.wait(250)
+  await calm.press('text:' + line(50))
+  await calm.wait(150)
+  const l = calm.layout('text:' + line(50)), r = box(calm, 'rich')
+  expect(l && Math.abs((l.y + l.height / 2) - (r.y + r.height / 2)) < 40).toBe(true)
+}, 40000)
+
+test('Wave 2 glue: shell and panels use lightweight ./measure and wire alerts, highlighter and paragraph alignment', async () => {
+  const shell = await readFile(resolve('src/shell.tsx'), 'utf8')
+  const panels = await readFile(resolve('src/panels.tsx'), 'utf8')
+  expect([shell.includes("from './pages'"), panels.includes("from './pages'")]).toEqual([false, false])
+  expect([shell.includes("from './measure'"), panels.includes("from './measure'")]).toEqual([true, true])
+  expect(shell).toContain('blockquote[alert=${kind}]')
+  expect(shell).toContain('highlightTone(paper)')
+  expect(shell).toContain("'paragraph[textAlign=justify]': { textAlign: 'justify' }")
+  expect(shell).toContain("'paragraph[textAlign=left]': { textAlign: 'left' }")
+})
+
+test('#136 RichEditor renders colored GFM Alert icons, default localized titles, and custom titles above alert body', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.paste('id:rich', { text: '> [!NOTE]\n> 默认备注正文\n\n> [!WARNING] 先备份\n> 谨慎操作正文' })
+  await app.waitFor('id:alert-header-0')
+  await app.waitFor('id:alert-header-1')
+  expect([app.shows('id:alert-icon-0'), app.shows('id:alert-icon-1')]).toEqual([true, true])
+  expect(app.texts()).toContain('备注')
+  expect(app.texts()).toContain('先备份')
+  // Alert headers sit cleanly above their respective body text with zero overlap.
+  const h0 = box(app, 'alert-header-0'), body0 = app.layout('text:默认备注正文')!
+  const h1 = box(app, 'alert-header-1'), body1 = app.layout('text:谨慎操作正文')!
+  expect(h0.y + h0.height).toBeLessThanOrEqual(body0.y + 2)
+  expect(h1.y + h1.height).toBeLessThanOrEqual(body1.y + 2)
+  // Switching language updates default alert title while preserving custom title.
+  await app.press('id:do-settings')
+  await app.waitFor('id:lang-en')
+  await app.press('id:lang-en')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:alert-header-0')
+  await app.waitUntil(() => app.texts().includes('Note') && app.texts().includes('先备份'))
+}, 25000)

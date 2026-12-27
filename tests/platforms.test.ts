@@ -17,8 +17,13 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await app.waitFor('id:heading-0')
     // Only the Mac has a menu bar of the system's, with the app's own menu first.
     expect(bars.length > 0).toBe(apple)
-    if (apple) expect((bars.at(-1) as { label: string }[]).map(menu => menu.label)).toEqual(
-      ['TypeDown', 'File', 'Edit', 'Paragraph', 'Format', 'Table', 'View'])
+    if (apple) {
+      const macBar = bars.at(-1) as { label: string; submenu?: { label?: string }[] }[]
+      expect(macBar.map(menu => menu.label)).toEqual(['TypeDown', 'File', 'Edit', 'Paragraph', 'Format', 'View'])
+      expect(macBar[0].submenu?.map(item => item.label).filter(Boolean)).toEqual(
+        ['About TypeDown', 'Check for Updates…', 'Preferences…'])
+      expect(macBar.find(menu => menu.label === 'Paragraph')?.submenu?.at(-1)?.label).toBe('Table')
+    }
     // The ≡ menu names the keys of the platform beside its rows.
     await app.press('id:menu')
     await app.waitFor('id:menu-save')

@@ -8,6 +8,7 @@ import { configure } from '../src/commands'
 import { codeColors, codeInk } from '../src/highlight'; import { noteContent } from '../src/notes'
 import { A4, Cancelled, LETTER, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
   printOf, releaseAssets, type Assets, type Layer } from '../src/pages'
+import { alertKinds, alertTone, highlightPalettes } from '../src/themes'
 import { boxFont, buildPdf, buildPdfAsync, readPng } from '../src/pdf'
 import { plainToc } from '../src/toc'
 import { createTab } from '../src/workspace'
@@ -353,8 +354,8 @@ test('a page paints its paper, the frames under its text, colored code, checkbox
     expect(texts.some(s => s.includes(part))).toBe(true)
   // No drawn line starts with closing punctuation or ends with an opening one.
   expect(texts.filter(s => /^[，。、；：！？）」』》】]|[（「『《【]$/.test(s))).toEqual([])
-  for (const color of [codeColors.keyword[0], codeColors.comment[0], '#4A6FA5', 'rgba(74, 111, 165, 0.5)', '#F3E4A4',
-    '#3B62A3', '#FFFFFF']) expect(fills).toContain(color)
+  for (const color of [codeColors.keyword[0], codeColors.comment[0], '#4A6FA5', 'rgba(74, 111, 165, 0.5)',
+    highlightPalettes.light.base, highlightPalettes.light.wash, '#3B62A3', '#FFFFFF']) expect(fills).toContain(color)
 })
 
 test('a long picture follows a dark editor onto the night page, and leaves the paper’s inks as they were', () => {
@@ -558,4 +559,122 @@ test('#116/#117 Asking.busy accepts determinate progress ratio and HTML export o
   const page = renderHtml(snapshotNodes('# 1. 浏览网页\n\n第一段文字。'), 'T', new Map(), 'editorial')
   expect(/georgia/i.test(page)).toBe(false)
   expect(page).toContain('line-height:1.28')
+})
+
+test('#136/#142/#143/#141 exports render GFM alerts, Icy highlighter, 4 alignments, nested quotes, and inline-with-text images', async () => {
+  await inFolder(async root => {
+    await writeFile(join(root, 'sticker.png'), png(64, 64, 6))
+    await writeFile(join(root, 'hero.png'), png(200, 120, 6))
+    const md = [
+      '> [!NOTE]\n> 第一条备注，包含 ==自然高亮 *混合*== 文字。',
+      '> [!TIP]\n> 提示信息。\n>\n> > 内层普通引用。',
+      '> [!IMPORTANT]\n> 重要事项。',
+      '> [!WARNING] 先备份\n>\n> 操作前请先备份数据。',
+      '> [!CAUTION]\n> 谨慎操作。',
+      '左对齐段落。\n{.align-left}',
+      '居中对齐段落。\n{.align-center}',
+      '右对齐段落。\n{.align-right}',
+      '这是一段需要两端对齐的长段落，包含足够多的中文汉字与 English words so that the first line wraps cleanly across the measure of the page and justifies flush to the right edge.\n{.align-justify}',
+      '喜欢 Ecoku ![smoji](sticker.png) 贴纸。',
+      '![hero](hero.png)',
+      '![b1](sticker.png) ![b2](hero.png)',
+    ].join('\n\n')
+    const nodes = snapshotNodes(md, join(root, 'doc.md'))
+    const carried = await prepareAssets(nodes, true)
+    try {
+      // 1. HTML export checks (Editorial & Minimal Print).
+      const htmlEd = renderHtml(nodes, 'Rich', carried.images, 'editorial')
+      for (const kind of alertKinds) {
+        expect(htmlEd).toContain(`class="alert alert-${kind}"`)
+        expect(htmlEd).toContain(alertTone(kind, 'kami').title)
+      }
+      expect(htmlEd).toContain('<span>先备份</span>')
+      expect(htmlEd).toContain('<blockquote><p>内层普通引用。</p></blockquote>')
+      // Natural Icy slanted dual-layer watercolor highlighter CSS.
+      expect(htmlEd).toContain('linear-gradient(104deg,')
+      expect(htmlEd).toContain(highlightPalettes.kami.wash)
+      // All 4 block alignments emitted cleanly.
+      expect(htmlEd).toContain('<p style="text-align:left">左对齐段落。</p>')
+      expect(htmlEd).toContain('<p style="text-align:center">居中对齐段落。</p>')
+      expect(htmlEd).toContain('<p style="text-align:right">右对齐段落。</p>')
+      expect(htmlEd).toContain('<p style="text-align:justify;text-justify:inter-ideograph">')
+      // Inline-with-text image gets .inline-img, while standalone and badge-only row images do NOT.
+      expect(htmlEd).toContain('<img class="inline-img" alt="smoji"')
+      expect(htmlEd).toContain('<p><img alt="hero"')
+      expect(htmlEd).toContain('<img alt="b1"')
+      expect(htmlEd).toContain('<img alt="b2"')
+      expect(htmlEd).not.toContain('class="inline-img" alt="hero"')
+      expect(htmlEd).not.toContain('class="inline-img" alt="b1"')
+      // Minimal Print uses ink-saving monochrome alert border + underline highlight.
+      const htmlMin = renderHtml(nodes, 'Rich', carried.images, 'minimal')
+      expect(htmlMin).toContain('border-left:2.5px solid')
+      expect(htmlMin).toContain(`border-bottom:0.8pt solid ${highlightPalettes.mono.monoRule}`)
+      expect(htmlMin).not.toContain('linear-gradient(104deg,')
+
+      // 2. Plain text export preserves custom alert titles & default alert labels.
+      const txt = renderText(nodes)
+      expect(txt).toContain('[先备份]')
+      expect(txt).toContain('操作前请先备份数据。')
+
+      // 3. Canvas2D PDF layout & painting: alerts, multi-page alert continuation, highlighter polygons,
+      //    4 alignments (including justify), and inline-with-text image drawn at ~1.45em height.
+      const edPrint = printOf('editorial', 'pdf', { title: 'Rich' })
+      const laid = inInks(edPrint.skin, () => layout(nodes, edPrint.sheet, carried))
+      const paged = paginate(laid.slabs, edPrint.sheet)
+      const rec = recorder(edPrint.sheet.width, edPrint.sheet.height)
+      inInks(edPrint.skin, () => paint(rec.ctx, paged.pages[0], edPrint.sheet))
+      const fills = rec.of('fillStyle').map(c => String(c[0]))
+      const drawnImgs = rec.of('drawImage') as [string, number, number, number, number][]
+      for (const kind of alertKinds) expect(fills).toContain(alertTone(kind, 'kami').bg)
+      expect(fills).toContain(highlightPalettes.kami.base)
+      expect(fills).toContain(highlightPalettes.kami.wash)
+      // Inline sticker image drawn at ~1.45 * S height (~14.8pt), standalone hero drawn much taller.
+      const stickerDraw = drawnImgs.find(([p, , , , h]) => p.endsWith('sticker.png') && h < edPrint.sheet.size * 2)
+      const heroDraw = drawnImgs.find(([p, , , , h]) => p.endsWith('hero.png') && h > edPrint.sheet.size * 4)
+      expect(stickerDraw).toBeDefined()
+      expect(Math.abs(stickerDraw![4] - edPrint.sheet.size * 1.45)).toBeLessThan(0.5)
+      expect(heroDraw).toBeDefined()
+
+      // Verify alignment geometry on Canvas2D (left < center < right, and justified wrapped line spans full width).
+      const alignDoc = [
+        'Short\n{.align-left}',
+        'Short\n{.align-center}',
+        'Short\n{.align-right}',
+        'The quick brown fox jumps over the lazy dog again and again across the entire measure of the printed editorial page so that line one wraps and justifies cleanly.\n{.align-justify}',
+        '春江潮水连海平海上明月共潮生滟滟随波千万里何处春江无月明江流宛转绕芳甸月照花林皆似霰空里流霜不觉飞汀上白沙看不见。'.repeat(3) + '\n{.align-justify}',
+      ].join('\n\n')
+      const alignPrint = printOf('editorial', 'pdf', { title: 'Align' })
+      const aLaid = inInks(alignPrint.skin, () => layout(snapshotNodes(alignDoc), alignPrint.sheet, none()))
+      const aRec = recorder(alignPrint.sheet.width, alignPrint.sheet.height)
+      inInks(alignPrint.skin, () => paint(aRec.ctx, paginate(aLaid.slabs, alignPrint.sheet).pages[0], alignPrint.sheet))
+      const shorts = aRec.of('fillText').filter(c => String(c[0]) === 'Short').map(c => Number(c[1]))
+      expect(shorts.length).toBe(3)
+      expect(shorts[0]).toBeLessThan(shorts[1])
+      expect(shorts[1]).toBeLessThan(shorts[2])
+      // Justified English & CJK wrapped lines push their last glyph near the right margin (width - right).
+      const rightEdge = alignPrint.sheet.width - alignPrint.sheet.right
+      const foxRuns = aRec.of('fillText').filter(c => Math.abs(Number(c[2]) - Number(aRec.of('fillText').find(r => String(r[0]).includes('quick'))?.[2])) < 1)
+      expect(Number(foxRuns.at(-1)![1])).toBeGreaterThan(rightEdge - 80)
+      const cjkLineY = Number(aRec.of('fillText').find(r => String(r[0]) === '春')?.[2])
+      const cjkRuns = aRec.of('fillText').filter(c => Math.abs(Number(c[2]) - cjkLineY) < 1)
+      expect(Number(cjkRuns.at(-1)![1])).toBeGreaterThan(rightEdge - alignPrint.sheet.size * 2)
+
+      // Multi-page alert continuation: a tall alert spanning 2 PDF pages keeps open bottom on page 1 and open top on page 2.
+      const tallAlert = '> [!WARNING] 长警告\n>\n' + Array.from({ length: 42 }, (_, i) =>
+        `> 第 ${i + 1} 段：这段很长的警告内容用来测试跨页渲染时的边框延续与标题不孤立规则。`).join('\n>\n')
+      const tLaid = inInks(edPrint.skin, () => layout(snapshotNodes(tallAlert), edPrint.sheet, none()))
+      const tPages = paginate(tLaid.slabs, edPrint.sheet).pages
+      expect(tPages.length).toBeGreaterThanOrEqual(2)
+      const r1 = recorder(edPrint.sheet.width, edPrint.sheet.height)
+      const r2 = recorder(edPrint.sheet.width, edPrint.sheet.height)
+      inInks(edPrint.skin, () => paint(r1.ctx, tPages[0], edPrint.sheet))
+      inInks(edPrint.skin, () => paint(r2.ctx, tPages[1], edPrint.sheet))
+      expect(r1.of('roundRect').some(c => JSON.stringify(c[4]) === '[6,6,0,0]')).toBe(true)
+      expect(r2.of('roundRect').some(c => JSON.stringify(c[4]) === '[0,0,6,6]')).toBe(true)
+      // Alert title slab has keep: true so it never orphans at page bottom.
+      expect(tLaid.slabs[0].keep).toBe(true)
+    } finally {
+      await releaseAssets(carried)
+    }
+  })
 })

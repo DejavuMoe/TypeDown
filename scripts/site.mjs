@@ -187,11 +187,10 @@ ${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="
 </div></div>
 <div class="rail" aria-hidden="true"><ul></ul></div>
 <div class="switch">${tool('files', 'sidebar', say.toolFiles)}</div>
-<div class="turn">${tool('outline', 'indent', say.toolOutline)}</div>
+<div class="turn" style="display:flex;gap:2px">${tool('paper', 'settings', say.toolPaper)}${tool('outline', 'indent', say.toolOutline)}</div>
 <div class="dock" role="toolbar">${[tool('read', 'book-open', say.toolRead), tool('source', 'code', say.toolSource),
-  '<i class="sep" aria-hidden="true"></i>', tool('focus', 'lamp-desk', say.toolFocus), tool('roll', 'signature', say.toolRoll),
-  '<i class="sep" aria-hidden="true"></i>', tool('paper', 'settings', say.toolPaper)].join('')}</div>
-<div class="papers" hidden>${['light', 'dark', 'kami'].map((name, i) => `<button type="button" data-paper="${name}"><i data-paper="${name}"></i>${say['paper' + [1, 3, 2][i]]}</button>`).join('')}</div>
+  '<i class="sep" aria-hidden="true"></i>', tool('focus', 'lamp-desk', say.toolFocus), tool('roll', 'signature', say.toolRoll)].join('')}</div>
+<div class="papers" hidden style="left:auto;right:128px;top:40px;bottom:auto;transform-origin:top right">${['light', 'dark', 'kami'].map((name, i) => `<button type="button" data-paper="${name}"><i data-paper="${name}"></i>${say['paper' + [1, 3, 2][i]]}</button>`).join('')}</div>
 <div class="count" data-words="${say.words}" aria-hidden="true"></div>
 </div></div></section>
 <section class="part"><h2>${say.factsTitle}</h2><dl class="facts">${say.facts.map(([head, text]) => `<div><dt>${head}</dt><dd>${text}</dd></div>`).join('')}</dl></section>

@@ -2,10 +2,11 @@ import { expect, test } from 'nsh/test'
 import { configure } from '../src/commands'
 import { loadPele } from '../src/diagram'
 import { cardPaths, exportDocument, renderHtml, snapshotNodes } from '../src/export'
-import { A4, CJK_SERIF_CANDIDATES, LONG, SOCIAL_CARD_HEIGHT, SOCIAL_CARD_SCALE, SOCIAL_CARD_WIDTH, TEMPLATE_SANS,
-  TEMPLATE_SERIF, column, colophonOf, hasLocalCjkSerif, inInks, layout, night, paginate, paint, parseFrontMatter,
+import { A4, CJK_SERIF_CANDIDATES, Cancelled, LONG, SOCIAL_CARD_HEIGHT, SOCIAL_CARD_SCALE, SOCIAL_CARD_WIDTH, TEMPLATE_SANS,
+  TEMPLATE_SERIF, column, colophonOf, drawCards, hasLocalCjkSerif, inInks, layout, night, paginate, paint, parseFrontMatter,
   printOf, resolvedTemplateSerif, setLocalCjkSerifForTest, sheetOf, skinOf, type Assets, type Print } from '../src/pages'
-import { socialPaletteIds, socialPalettes, templateIds, templates, type TemplateId } from '../src/themes'
+import { alertKinds, alertTone, highlightPalettes, socialPaletteIds, socialPalettes, templateIds, templates,
+  type TemplateId } from '../src/themes'
 import { createTab } from '../src/workspace'
 
 const none = (): Assets => ({ diagrams: new Map(), images: new Map(), files: [], skipped: 0 })
@@ -395,4 +396,63 @@ test('#117 lining-figure CJK serif stack, local CJK serif fallback to unified sa
   const html = renderHtml(nodes, '测试', new Map(), 'editorial')
   expect(html).toContain('line-height:1.28;margin:1.5em 0 .72em')
   expect(html).not.toContain('h1{font-size:1.75em;line-height:1.18}')
+})
+
+test('#136/#142 headless drawCards() renders 3:4 paginated cards across all 8 palettes with alerts, Icy highlighter, progress callbacks and truncation', async () => {
+  const richSample = [
+    '---\ntitle: 卡片合集\ncategory: Field Notes\ndate: 2026-12-27\n---',
+    '> [!NOTE]\n> 备注与 ==自然高亮== 展示。',
+    '> [!WARNING] 先备份\n> 导出前请确认。',
+    '居中标题段落。\n{.align-center}',
+    ...Array.from({ length: 18 }, (_, i) => `第 ${i + 1} 段：足够长的文本用于触发 3:4 社媒卡片自动分页，并验证每一张卡片的页码与画廊配色。`),
+  ].join('\n\n')
+  const nodes = snapshotNodes(richSample)
+  for (const palId of socialPaletteIds) {
+    const pal = socialPalettes[palId]
+    const print = printOf('social', 'png', { title: '卡片合集', words: 420, socialPalette: palId, socialLayout: 'cards' })
+    const progress: [number, number][] = []
+    const cardFills: string[][] = [], cardTexts: string[][] = []
+    const out = await drawCards(nodes, none(), () => true, print, {
+      onProgress: (done, total) => progress.push([done, total]),
+      render: async (draw, width, height, scale) => {
+        expect([width, height, scale]).toEqual([SOCIAL_CARD_WIDTH, SOCIAL_CARD_HEIGHT, SOCIAL_CARD_SCALE])
+        const rec = recorder(width, height)
+        draw(rec.ctx)
+        cardFills.push(rec.of('fillStyle').map(c => String(c[0])))
+        cardTexts.push(rec.of('fillText').map(c => String(c[0])))
+        return new Uint8Array([width & 0xff, height & 0xff])
+      },
+    })
+    expect([palId, out.width, out.height, out.truncated, out.omitted]).toEqual([palId, 1242, 1660, false, 0])
+    expect(out.pages).toBeGreaterThan(1)
+    expect(out.pictures.length).toBe(out.pages)
+    expect(progress).toEqual(Array.from({ length: out.pages }, (_, i) => [i + 1, out.pages]))
+    expect(cardPaths('/tmp/cards.png', out.pages)).toEqual(
+      Array.from({ length: out.pages }, (_, i) => `/tmp/cards-${i + 1}.png`))
+    const look = palId === 'parchment' ? 'kami' : 'dark'
+    expect(cardFills[0][0]).toBe(pal.paper)
+    expect(cardFills[0]).toContain(alertTone('note', look).bg)
+    expect(cardFills[0]).toContain(alertTone('warning', look).bg)
+    expect(cardFills[0]).toContain(highlightPalettes[look].wash)
+    expect(cardTexts[0]).toContain(`01 / ${String(out.pages).padStart(2, '0')}`)
+    expect(cardTexts.at(-1)!).toContain(`${String(out.pages).padStart(2, '0')} / ${String(out.pages).padStart(2, '0')}`)
+  }
+  // Limit truncation and cancellation checks on drawCards().
+  const limited = await drawCards(nodes, none(), () => true,
+    printOf('social', 'png', { title: '截断测试', socialLayout: 'cards' }), {
+      limit: 1,
+      render: async (draw, width, height) => { draw(recorder(width, height).ctx); return new Uint8Array([1]) },
+    })
+  expect([limited.pages, limited.truncated]).toEqual([1, true])
+  let caught: unknown
+  try {
+    await drawCards(nodes, none(), () => false, printOf('social', 'png', { title: 'Cancel', socialLayout: 'cards' }))
+  } catch (e) { caught = e }
+  expect(caught instanceof Cancelled).toBe(true)
+
+  // Minimal Print with all 5 alerts + Icy highlighter remains strictly warm-neutral with zero colored fills.
+  const minAlerts = alertKinds.map(k => `> [!${k.toUpperCase()}]\n> ==高亮== 与正文。`).join('\n\n')
+  const minDrawn = drawn(printOf('minimal', 'pdf', { title: 'Min' }), 0, minAlerts)
+  expect(minDrawn.fills[0]).toBe('#FFFFFF')
+  expect(minDrawn.fills.every(color => color === '#FFFFFF' || warmNeutral(color))).toBe(true)
 })

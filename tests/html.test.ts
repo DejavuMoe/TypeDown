@@ -97,7 +97,7 @@ test("exports draw HTML as static content and never write its scripts, handlers 
   expect(nodes.some(n => n.type === "htmlBlock")).toBe(false);
   expect(nodes.map(n => n.type)).toContain("table");
   const page = renderHtml(nodes, "T");
-  for (const bad of ["alert", "onerror", "onclick", "<script>alert", "style=\"x\""]) expect(page).not.toContain(bad);
+  for (const bad of ["alert(", "onerror", "onclick", "<script>alert", "style=\"x\""]) expect(page).not.toContain(bad);
   expect(page).toContain("<table>");
   expect(page).toContain("cell");
   expect(page).toContain("<strong>Hello</strong>");

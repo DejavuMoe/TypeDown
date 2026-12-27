@@ -70,6 +70,64 @@ export const swatches: Record<Look, Swatch> = {
   kami: { paper: kami.background, ink: kami.foreground, rule: kami.border, accent: kami.primary, tint: kami.secondary,
     serif: true },
   mono: { paper: '#FFFFFF', ink: '#111111', rule: '#BBBBBB', accent: '#111111', tint: '#FFFFFF', serif: false } }
+// Cohesive Icy-style quiet semantic alert palettes (~8% soft tinted background, refined title ink, and warm-neutral
+// border-only monochrome degradation for Minimal Print).
+export type AlertKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
+export const alertKinds: AlertKind[] = ['note', 'tip', 'important', 'warning', 'caution']
+export const isAlertKind = (value: unknown): value is AlertKind => alertKinds.includes(value as AlertKind)
+export type AlertMeta = { zh: string; en: string }
+export const alertMeta: Record<AlertKind, AlertMeta> = {
+  note: { zh: '备注', en: 'Note' },
+  tip: { zh: '提示', en: 'Tip' },
+  important: { zh: '重要', en: 'Important' },
+  warning: { zh: '警告', en: 'Warning' },
+  caution: { zh: '注意', en: 'Caution' },
+}
+export type AlertTone = { bg: string | null; border: string; title: string; icon: string; ink: string }
+export const alertPalettes: Record<Look, Record<AlertKind, AlertTone>> = {
+  light: {
+    note: { bg: 'rgba(58, 98, 168, 0.08)', border: 'rgba(58, 98, 168, 0.22)', title: '#2E5291', icon: '#3A62A8', ink: '#25282D' },
+    tip: { bg: 'rgba(43, 122, 86, 0.08)', border: 'rgba(43, 122, 86, 0.22)', title: '#236647', icon: '#2B7A56', ink: '#25282D' },
+    important: { bg: 'rgba(116, 78, 168, 0.08)', border: 'rgba(116, 78, 168, 0.22)', title: '#5F3E8E', icon: '#744EA8', ink: '#25282D' },
+    warning: { bg: 'rgba(184, 110, 18, 0.08)', border: 'rgba(184, 110, 18, 0.24)', title: '#96580C', icon: '#B86E12', ink: '#25282D' },
+    caution: { bg: 'rgba(196, 59, 49, 0.08)', border: 'rgba(196, 59, 49, 0.22)', title: '#A82E25', icon: '#C43B31', ink: '#25282D' },
+  },
+  kami: {
+    note: { bg: 'rgba(27, 54, 93, 0.075)', border: 'rgba(27, 54, 93, 0.20)', title: '#1B365D', icon: '#1B365D', ink: '#262624' },
+    tip: { bg: 'rgba(46, 107, 78, 0.075)', border: 'rgba(46, 107, 78, 0.20)', title: '#275B42', icon: '#2E6B4E', ink: '#262624' },
+    important: { bg: 'rgba(104, 68, 148, 0.075)', border: 'rgba(104, 68, 148, 0.20)', title: '#5A3A82', icon: '#684494', ink: '#262624' },
+    warning: { bg: 'rgba(158, 90, 20, 0.08)', border: 'rgba(158, 90, 20, 0.22)', title: '#8C4E10', icon: '#9E5A14', ink: '#262624' },
+    caution: { bg: 'rgba(176, 52, 42, 0.08)', border: 'rgba(176, 52, 42, 0.22)', title: '#9A2B22', icon: '#B0342A', ink: '#262624' },
+  },
+  dark: {
+    note: { bg: 'rgba(143, 180, 232, 0.10)', border: 'rgba(143, 180, 232, 0.26)', title: '#9DC0EE', icon: '#8FB4E8', ink: '#E3E5E8' },
+    tip: { bg: 'rgba(116, 198, 157, 0.10)', border: 'rgba(116, 198, 157, 0.26)', title: '#8ED2B0', icon: '#74C69D', ink: '#E3E5E8' },
+    important: { bg: 'rgba(184, 152, 232, 0.10)', border: 'rgba(184, 152, 232, 0.26)', title: '#C7ACEF', icon: '#B898E8', ink: '#E3E5E8' },
+    warning: { bg: 'rgba(240, 180, 90, 0.10)', border: 'rgba(240, 180, 90, 0.28)', title: '#F4C374', icon: '#F0B45A', ink: '#E3E5E8' },
+    caution: { bg: 'rgba(245, 134, 122, 0.10)', border: 'rgba(245, 134, 122, 0.28)', title: '#FA9E94', icon: '#F5867A', ink: '#E3E5E8' },
+  },
+  mono: {
+    note: { bg: null, border: '#B8B5AA', title: '#141413', icon: '#3D3D3A', ink: '#141413' },
+    tip: { bg: null, border: '#B8B5AA', title: '#141413', icon: '#3D3D3A', ink: '#141413' },
+    important: { bg: null, border: '#8F8D84', title: '#141413', icon: '#262624', ink: '#141413' },
+    warning: { bg: null, border: '#8F8D84', title: '#141413', icon: '#262624', ink: '#141413' },
+    caution: { bg: null, border: '#504E49', title: '#141413', icon: '#141413', ink: '#141413' },
+  },
+}
+export const alertTone = (kind: AlertKind, look: Look): AlertTone => alertPalettes[look][kind]
+// Natural Icy-style dual-layer watercolor highlighter tokens (high-contrast amber wash in dark mode, ink-saving
+// warm-neutral whisper tint + underline rule in Minimal Print).
+export type HighlightTone = { base: string; wash: string; edge: string; editorBg: string; monoRule?: string }
+export const highlightPalettes: Record<Look, HighlightTone> = {
+  light: { base: 'rgba(255, 224, 102, 0.34)', wash: 'rgba(252, 206, 68, 0.62)', edge: 'rgba(246, 190, 48, 0.44)',
+    editorBg: 'rgba(250, 212, 82, 0.42)' },
+  kami: { base: 'rgba(243, 215, 118, 0.36)', wash: 'rgba(235, 196, 82, 0.62)', edge: 'rgba(222, 178, 62, 0.42)',
+    editorBg: 'rgba(238, 204, 96, 0.42)' },
+  dark: { base: 'rgba(235, 184, 66, 0.20)', wash: 'rgba(235, 184, 66, 0.36)', edge: 'rgba(242, 198, 92, 0.28)',
+    editorBg: 'rgba(235, 184, 66, 0.30)' },
+  mono: { base: '#F2F1EC', wash: '#E4E2D8', edge: '#B8B5AA', editorBg: '#E8E6DC', monoRule: '#8F8D84' },
+}
+export const highlightTone = (look: Look): HighlightTone => highlightPalettes[look]
 // The five print templates every export (PDF, PNG image/cards, printable HTML) can wear.
 export type TemplateId = 'editorial' | 'tech' | 'social' | 'minimal' | 'report'
 export const templateIds: TemplateId[] = ['editorial', 'tech', 'social', 'minimal', 'report']

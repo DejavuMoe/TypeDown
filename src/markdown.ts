@@ -8,7 +8,14 @@ import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument,
 import { HtmlCard } from './htmlview'; import { retire } from './live'; import { PictureView } from './picture'
 import { TocCard } from './toc'; import { breaksLines, createBreaks } from './breaks'
 import { HTML, QUIET, createSyntax, htmlMarks, settled, syntaxMarks } from './syntax'
-export { sizeOf }; export { alive, contentSize, decorate } from './live'
+import { alertKinds, isAlertKind, type AlertKind } from './themes'
+export { alertKinds, isAlertKind, sizeOf, type AlertKind }; export { alive, contentSize, decorate } from './live'
+export type BlockAlign = 'left' | 'center' | 'right' | 'justify'
+export const blockAligns: BlockAlign[] = ['left', 'center', 'right', 'justify']
+export const isBlockAlign = (v: unknown): v is BlockAlign => blockAligns.includes(v as BlockAlign)
+export const alertNode = (kind: AlertKind, title?: string | null): Node => ({
+  type: 'blockquote', attrs: { alert: kind, alertTitle: title?.trim() || null, alertBlank: false },
+  content: [{ type: 'paragraph' }] })
 type Position = { depth: number; parent: string; index: number; start: number; end: number }
 type Block = { gap: string; raw: string; literal?: string; plainText?: string; level?: number; original?: Node[]
   last?: { nodes: Node[]; value: string }; spare?: boolean
@@ -41,7 +48,9 @@ const hidden = { default: null, rendered: false }, blockTypes = ['paragraph', 'h
   'horizontalRule', 'bulletList', 'orderedList', 'taskList', 'table']
 const attr = (types: string[], name: string) => ({ types, attributes: { [name]: hidden } })
 const origin = defineExtension({ name: 'markdownSource', addGlobalAttributes: () =>
-  [attr(blockTypes, 'sourceIndex'), attr(['codeBlock'], 'fenced'), attr(['image'], 'markdownSrc')] })
+  [attr(blockTypes, 'sourceIndex'), attr(['codeBlock'], 'fenced'), attr(['image'], 'markdownSrc'),
+    { types: ['blockquote'], attributes: { alert: { default: null }, alertTitle: { default: null },
+      alertBlank: { default: false, rendered: false } } }] })
 // Diagrams and formulas are atoms of the document: their source is an attribute, edited in a card of its own,
 // and an untouched one is written back as the bytes it was read from. Each document's copy of them carries
 // the document's key to its cards.
@@ -561,6 +570,69 @@ function nestedNotes(nodes: Node[], raw: string, parse: (raw: string) => Node[])
         notes.at(-1)!.attrs!.text += '\n\n' + code.map(line => line && '    ' + line).join('\n') }
       out.splice(-1, 1, ...notes) } n.content = out })
 }
+const alertHeader = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\r\n]+?))?[ \t]*$/i
+const alignAttrLine = /^[ \t]*\{\.align-(left|center|right|justify)\}[ \t]*$/
+function parseAlerts(nodes: Node[]) {
+  walk(nodes, n => {
+    if (n.type !== 'blockquote' || !n.content?.length) return
+    const content = n.content, first = content[0]
+    if (first.type !== 'paragraph' || !first.content?.length) return
+    const head = first.content[0]
+    if (head.text == null || head.marks?.length) return
+    const nl = head.text.indexOf('\n')
+    if (nl >= 0) {
+      const m = alertHeader.exec(head.text.slice(0, nl)); if (!m) return
+      const rest = head.text.slice(nl + 1)
+      n.attrs = { ...n.attrs, alert: m[1].toLowerCase() as AlertKind, alertTitle: m[2]?.trim() || null, alertBlank: false }
+      const nextContent = rest ? [{ ...head, text: rest }, ...first.content.slice(1)] : first.content.slice(1)
+      if (nextContent.length) content[0] = { ...first, content: nextContent }
+      else if (content.length > 1) content.shift()
+      else content[0] = { type: 'paragraph' }
+      return
+    }
+    if (first.content.length !== 1 && first.content[1].type !== 'hardBreak') return
+    const m = alertHeader.exec(head.text); if (!m) return
+    const kind = m[1].toLowerCase() as AlertKind, title = m[2]?.trim() || null
+    if (first.content.length === 1) {
+      const hasMore = content.length > 1
+      n.attrs = { ...n.attrs, alert: kind, alertTitle: title, alertBlank: hasMore && content[1].type === 'paragraph' }
+      if (hasMore) content.shift()
+      else content[0] = { type: 'paragraph' }
+    } else {
+      n.attrs = { ...n.attrs, alert: kind, alertTitle: title, alertBlank: false }
+      const nextContent = first.content.slice(2)
+      if (nextContent.length) content[0] = { ...first, content: nextContent }
+      else if (content.length > 1) content.shift()
+      else content[0] = { type: 'paragraph' }
+    }
+  })
+}
+function parseAligns(nodes: Node[], inTable = false) {
+  for (const n of nodes) {
+    if (n.type === 'table') { parseAligns(n.content ?? [], true); continue }
+    if (!inTable && n.type === 'paragraph' && n.content?.length) {
+      const content = n.content, last = content[content.length - 1]
+      if (last.text != null && !last.marks?.length) {
+        const nl = last.text.lastIndexOf('\n')
+        if (nl >= 0) {
+          const before = last.text.slice(0, nl), m = alignAttrLine.exec(last.text.slice(nl + 1))
+          if (m && (before || content.length > 1)) {
+            n.attrs = { ...n.attrs, textAlign: m[1] as BlockAlign }
+            if (before) content[content.length - 1] = { ...last, text: before }
+            else content.pop()
+          }
+        } else if (content.length > 2 && content[content.length - 2].type === 'hardBreak') {
+          const m = alignAttrLine.exec(last.text)
+          if (m) {
+            n.attrs = { ...n.attrs, textAlign: m[1] as BlockAlign }
+            content.splice(content.length - 2, 2)
+          }
+        }
+      }
+    }
+    if (n.content) parseAligns(n.content, inTable)
+  }
+}
 function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) {
   const before = block.original ? texts(block.original) : [block.plainText!], after = texts(nodes)
   if (before.length !== after.length) return
@@ -568,7 +640,8 @@ function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) 
   for (let i = 0; i < before.length; i++) if (before[i] !== after[i]) { diff = true; break }
   if (!diff) return
   const source = lf(block.raw)
-  let pos = fence.test(source) ? source.indexOf('\n') + 1 : 0, result = source.slice(0, pos)
+  const skipFirst = fence.test(source) || !!(block.original?.[0]?.type === 'blockquote' && block.original[0].attrs?.alert)
+  let pos = skipFirst && source.includes('\n') ? source.indexOf('\n') + 1 : 0, result = source.slice(0, pos)
   for (let i = 0; i < before.length; i++) {
     const old = before[i], at = source.indexOf(old, pos); if (at < 0) return
     result += source.slice(pos, at) + after[i]
@@ -700,7 +773,10 @@ function firstLine(nodes: Node[], pos = 0): number | undefined {
 // card, a drop. Only what another program wrote into its file still comes in, and marks shown at the caret go.
 export function createDocument(source: string, path = '', readOnly = false, locked = () => false) {
   const bom = source.startsWith('\ufeff') ? '\ufeff' : '', eol = /\r\n?|\n/.exec(source)?.[0] ?? '\n'
-  let { blocks, tail } = splitSource(source.slice(bom.length)), lead = blocks[0].gap, figures = 0
+  const initial = splitSource(source.slice(bom.length))
+  const blocks = new Map<number, Block>(); let nextId = 0
+  for (const b of initial.blocks) blocks.set(nextId++, b)
+  let tail = initial.tail, lead = initial.blocks[0].gap, figures = 0
   const location = signal(path)
   // Where a picture is: a local path beside the document, a data URL, or a web address the page may load.
   // Shared drives, other schemes and protocol-relative addresses are none.
@@ -789,6 +865,8 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       if (raw.includes('![') || raw.includes('<') && /<img/i.test(raw)) walk(nodes, n => {
         if (n.type === 'image') Object.assign(n.attrs!, imageAttrs(String(n.attrs!.src ?? ''))) })
       if (!code && raw.includes(']:')) nestedNotes(nodes, raw, parse)
+      if (!code && raw.includes('[!')) parseAlerts(nodes)
+      if (!code && raw.includes('{.align-')) parseAligns(nodes)
       if (code && fence.test(raw)) for (const n of nodes) if (n.type === 'codeBlock') n.attrs!.fenced = true
     } return read
   } // The nodes of a run of blocks. A line without any marks is told apart here, and the codec reads the rest.
@@ -845,7 +923,9 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     }
     const t = n.type
     if (t === 'paragraph' || t === 'heading') {
-      const src = n.content; if (!src) return n
+      const src = n.content
+      const aligned = t === 'paragraph' && !table && isBlockAlign(n.attrs?.textAlign) ? n.attrs!.textAlign as BlockAlign : null
+      if (!src) return n
       const encoded: Node[] = []
       for (let i = 0; i < src.length; i++) {
         const c = src[i]
@@ -855,7 +935,23 @@ export function createDocument(source: string, path = '', readOnly = false, lock
           for (let j = 0; j < split.length; j++) encoded.push(encodeNode(split[j], mask, table))
         } else encoded.push(encodeNode(c, mask, table))
       }
-      return { ...n, content: spell(tags(encoded, mask)) }
+      const out = spell(tags(encoded, mask))
+      if (aligned && out.length) out.push({ type: 'text', text: '\n' + mask(`{.align-${aligned}}`) })
+      return { ...n, content: out }
+    }
+    if (t === 'blockquote' && isAlertKind(n.attrs?.alert)) {
+      const kind = n.attrs!.alert as AlertKind
+      const title = typeof n.attrs?.alertTitle === 'string' && n.attrs.alertTitle.trim() ? n.attrs.alertTitle.trim() : ''
+      const header = `[!${kind.toUpperCase()}]${title ? ' ' + title : ''}`
+      const children = (n.content ?? []).map(c => encodeNode(c, mask, table))
+      const first = children[0]
+      const emptyOnly = children.length === 1 && first?.type === 'paragraph' && !first.content?.length
+      if (!children.length || emptyOnly)
+        return { ...n, content: [{ type: 'paragraph', content: [{ type: 'text', text: mask(header) }] }] }
+      if (!n.attrs?.alertBlank && first?.type === 'paragraph' && first.content?.length)
+        return { ...n, content: [{ ...first, content: [{ type: 'text', text: mask(header) + '\n' }, ...first.content] },
+          ...children.slice(1)] }
+      return { ...n, content: [{ type: 'paragraph', content: [{ type: 'text', text: mask(header) }] }, ...children] }
     }
     // A formula is set aside whole, so nothing in its TeX is escaped as Markdown.
     if (t === 'mathInline') return { type: 'text', text: mask(`$${String(n.attrs?.tex ?? '')
@@ -922,19 +1018,32 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       .join('\n\n')
     const { encoded, restore } = prepareWrite(nodes)
     return restore(encodeMarkdown(encoded))
-  }; const paste = new RichEditorPlugin('markdown-paste').handlePaste((_slice, { text, html }) => {
+  }
+  function compact() {
+    const nodes = richTree(editor).content
+    if (!nodes || blocks.size <= nodes.length * 2 + 64) return
+    const active = new Set<number>()
+    for (let i = 0; i < nodes.length; i++) {
+      const id = nodes[i].attrs?.sourceIndex
+      if (typeof id === 'number') active.add(id)
+    }
+    if (blocks.size <= active.size * 2 + 64) return
+    for (const id of blocks.keys()) if (!active.has(id)) blocks.delete(id)
+  }
+  const paste = new RichEditorPlugin('markdown-paste').handlePaste((_slice, { text, html }) => {
     if (!text || html || editor.isActive('codeBlock') || editor.isActive('table')) return false
     const parts = splitSource(text.replace(/^\ufeff?(?:[ \t]*(?:\r\n?|\n))*/, '')).blocks
-    const nodes = readAll(parts, blocks.length)
-    const inline = nodes.length === 1 && nodes[0].type === 'paragraph' && !toc.test(parts[0].raw)
+    const base = nextId, nodes = readAll(parts, base)
+    const inline = nodes.length === 1 && nodes[0].type === 'paragraph' && !toc.test(parts[0].raw) && !nodes[0].attrs?.textAlign
     if (!editor.insertContent(inline ? nodes[0].content ?? [] : nodes)) return false
-    if (!inline) blocks.push(...parts); return true
-  }); const content = readAll(blocks), tree = { type: 'doc', content }
+    if (!inline) { for (const b of parts) blocks.set(nextId++, b); compact() }
+    return true
+  }); const content = readAll(initial.blocks), tree = { type: 'doc', content }
   // A note of nothing but cards, such as one with only its front matter yet, has a line after them to write on. It
   // is no part of the file until something is written there.
   if (!readOnly && firstLine(content) == null) {
-    content.push({ type: 'paragraph', attrs: { sourceIndex: blocks.length } })
-    blocks.push({ gap: '', raw: '', spare: true }) }
+    content.push({ type: 'paragraph', attrs: { sourceIndex: nextId } })
+    blocks.set(nextId++, { gap: '', raw: '', spare: true }) }
   const kit = StarterKit.configure({ ...settings, image: false }), rules = { blockRules: true, inlineRules: true }
   const cards = [figure, displayMath, inlineMath, noteRef, noteDef, front, contents,
     htmlBlock(raw => imageAttrs(raw).src)].map(card => card.configure({ doc: key }))
@@ -958,7 +1067,7 @@ export function createDocument(source: string, path = '', readOnly = false, lock
   const syntax = createSyntax(editor, inlineOf, pos => { try { let at = resolve(editor, pos)
       while (at.depth > 1) at = resolve(editor, at.start - 1)
       const id = editor.nodeAt(at.start - 1)?.attrs?.sourceIndex
-      return typeof id === 'number' ? blocks[id]?.raw : undefined
+      return typeof id === 'number' ? blocks.get(id)?.raw : undefined
     } catch { return undefined } })
   const shownTree = () => { const content = richTree(editor).content!
     return syntax.shown() ? settled(content, inlineOf) : content }
@@ -981,7 +1090,9 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     const { head, anchor } = editor.selection; if (head == null || head !== anchor || editor.composing) return
     const at = resolve(editor, head); if (at.parent === 'codeBlock') return figureAt(at)
     if (at.parent !== 'paragraph' && at.parent !== 'heading') return
-    if (at.start === at.end && at.depth === 1) return formulaBlockAt(at); if (origin === 'api') return
+    if (at.start === at.end && at.depth === 1) return formulaBlockAt(at)
+    if (at.start === at.end && at.depth === 2) return alertBlockAt(at)
+    if (origin === 'api') return
     if (at.parent === 'paragraph' && head - at.start === 4) taskAt(at, head)
     else if (head - at.start > 2 && editor.textBetween(head - 1, head) === '$') formulaAt(at, head)
     else if (head - at.start > 3 && editor.textBetween(head - 1, head) === ']') referenceAt(at, head)
@@ -1050,6 +1161,27 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       openNext(editor, 'mathBlock', '')
       editor.run(insertContentAt({ from: before.start - 1, to: at.end + 1 }, { type: 'mathBlock', attrs: { tex: '' } }))
     })
+  } function alertBlockAt(at: Position) {
+    if (at.parent !== 'paragraph' || at.start < 4) return
+    const parent = resolve(editor, at.start - 1)
+    if (parent.parent !== 'blockquote' || parent.index !== 1) return
+    const bqPos = parent.start - 1, bq = editor.nodeAt(bqPos)
+    if (bq?.type !== 'blockquote' || bq.attrs?.alert) return
+    const prev = resolve(editor, at.start - 2)
+    if (prev.parent !== 'paragraph' || prev.index !== 0) return
+    const line = editor.textBetween(prev.start, prev.end), m = alertHeader.exec(line)
+    if (!m) return
+    const kind = m[1].toLowerCase() as AlertKind, title = m[2]?.trim() || null
+    later(() => {
+      if (!live) return
+      const now = resolve(editor, editor.selection.head ?? 0)
+      if (now.start !== at.start || now.end !== at.end || editor.textBetween(prev.start, prev.end) !== line) return
+      editor.dispatch({ steps: [
+        { stepType: 'attr', pos: bqPos, attr: 'alert', value: kind },
+        { stepType: 'attr', pos: bqPos, attr: 'alertTitle', value: title },
+        { stepType: 'replace', from: prev.start - 1, to: prev.end + 1 },
+      ] } as never)
+    })
   } function figureAt(at: Position) { if (at.depth !== 1 || at.start !== at.end) return
     const { language } = editor.getAttributes('codeBlock') as { language?: string }
     if (!diagramFence.test(language ?? '') || figures >= DIAGRAMS_PER_DOCUMENT) return
@@ -1068,7 +1200,7 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     let previous = -1, previousChanged = false, filled = false, atBom = head === bom
     for (let i = 0; i < content.length;) {
       const first = i, node = content[i++], id = node.attrs?.sourceIndex, text = node.content?.[0]
-      const block = typeof id === 'number' ? blocks[id] : undefined, fixed = !block || !!block.literal || !!block.blank
+      const block = typeof id === 'number' ? blocks.get(id) : undefined, fixed = !block || !!block.literal || !!block.blank
       if (block?.spare && !node.content?.length && i === content.length) break
       const kind = block?.original?.[0]?.type ?? (block?.level ? 'heading' : 'paragraph')
       while (!fixed && content[i]?.attrs?.sourceIndex === id) i++; const group = content.slice(first, i)
@@ -1190,16 +1322,17 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       if (x === y) { c = i; d = j } if (x <= y) i--; if (y <= x) j-- }
     // Only on the first line of a file do three dashes start its front matter.
     if ((!c || !d) && [now, next].some(s => /^\ufeff?(?:---|\+\+\+)/.test(s))) return
-    const list = fresh.blocks.slice(b, d), base = blocks.length, first = a ? runs[a - 1].to : 0
+    const list = fresh.blocks.slice(b, d), base = nextId, first = a ? runs[a - 1].to : 0
     const last = c < runs.length ? runs[c].from : runs.at(-1)?.to ?? content.length
     const idAt = (i: number) => { const id = content[i]?.attrs?.sourceIndex; return typeof id === 'number' ? id : -2 }
-    const before = first ? idAt(first - 1) : -1, nodes = readAll(list, base); blocks.push(...list)
+    const before = first ? idAt(first - 1) : -1, nodes = readAll(list, base)
+    for (const blk of list) blocks.set(nextId++, blk)
     if (list.length) list[0].after = before
     // The line to write on after nothing but cards comes and goes with a document that is made anew.
     const spare = (runs.at(-1)?.to ?? 0) < content.length, lines = [content.slice(0, first), nodes, content.slice(last)]
-    if (spare || firstLine(lines.flat()) == null) return
-    const rest = c < runs.length ? blocks[idAt(last)] : undefined; if (rest) {
-      rest.after = list.length ? blocks.length - 1 : before; rest.gap = fresh.blocks[d].gap }
+    if (spare || firstLine(lines.flat()) == null) { compact(); return }
+    const rest = c < runs.length ? blocks.get(idAt(last)) : undefined; if (rest) {
+      rest.after = list.length ? nextId - 1 : before; rest.gap = fresh.blocks[d].gap }
     lead = fresh.blocks[0].gap; tail = fresh.tail
     const place = (list: Node[], i: number) => list.slice(0, i).reduce((sum, n) => sum + sizeOf(n), 0)
     const from = place(content, first), to = place(content, last), old = content.slice(first, last)
@@ -1224,8 +1357,9 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       meta: { addToHistory: false } }
     if (from !== to || nodes.length) try { editor.dispatch(inside && anchor != null && caret != null ? { ...change,
       selection: { type: 'text', anchor: moved(anchor), head: moved(caret) } } : change)
-    } catch { try { editor.dispatch(change) } catch { return } }
-    if (serialize(richTree(editor).content!) !== next) return
+    } catch { try { editor.dispatch(change) } catch { compact(); return } }
+    if (serialize(richTree(editor).content!) !== next) { compact(); return }
+    compact()
     saved = next; revision = editor.revision; return moved
   } // Going away, the document first stops taking anything in (its typing rules, its timers, a decoration or a
   // card's change), and only then gives its editor back.
@@ -1234,7 +1368,7 @@ export function createDocument(source: string, path = '', readOnly = false, lock
   // What is still on its way into the document goes in, and the marks at the caret go: it is as its file will be.
   const rest = () => { flushTask(); flushDrafts(editor); syntax.settle() }
   return { editor, snapshot, blanks, adopt, slice, syntax, rest, setPath: (next: string) => location.set(next), dispose,
-    alive: () => live, picture: imageAttrs, isolate: breaks?.isolate ?? (() => 0) }
+    alive: () => live, picture: imageAttrs, isolate: breaks?.isolate ?? (() => 0), blockCount: () => blocks.size }
 } // Where a block goes in at the top level of the document: after the block around `pos`, or in place of it
 // when that is an empty paragraph.
 export function blockPlace(editor: Editor, pos: number) {

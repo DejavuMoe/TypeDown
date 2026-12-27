@@ -7,18 +7,19 @@ import { Editor, Input, RichEditor, chain, deleteTable, setMeta, setNodeAttribut
 import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, gliding, restoreScroll, wordsIn, type Extent, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
-import { moveColumns, shifts, there } from './columns'; import { alive, contentSize, decorate, holdKeys, typedIn } from './live'
+import { moveColumns, shifts, there } from './columns'; import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, mac, measured, mono, monoFont, prefs, resting,
   rowOf, run, slashMatches, t } from './commands'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, bar, Do, FindBar, LinkCard, LinkPeek, Outline, Panels, ResizeEdges, Rise,
   Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
-import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './pages'
+import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './measure'
 import { Grow, through } from './grow'; import { LEAVES, POPOVER_EXIT, SHUTS, lingers, pageTurn, steady } from './motion'
 import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
-import { OUTSIDE } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
+import { OUTSIDE, isAlertKind, richTree, sizeOf } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
+import { alertKinds, alertMeta, alertTone, highlightTone, type AlertKind } from './themes'
 import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
@@ -66,7 +67,8 @@ function pageStyles(pane: Size): RichEditorStyles {
   // The ground of code in a line: the same shade as `soft`, as a thin ink, so a selection shows through it whole.
   const tint = ink.slice(0, 7) + '0C'
   const base = { fontSize: f, lineHeight: Math.round(f * lead), fontFamily: bodyFont() }
-  const dim = w.focus() && !w.reading(), kami = look() === 'kami'
+  const dim = w.focus() && !w.reading(), paper = look(), kami = paper === 'kami', hl = highlightTone(paper)
+  const highlightStyle = { backgroundColor: hl.editorBg, borderRadius: 4, paddingHorizontal: 3, paddingVertical: 0.5 }
   const code = monoFont(), fixed = { fontFamily: code, fontSize: f - 2, lineHeight: Math.round(f * 1.5) }
   const cell = { paddingHorizontal: 14, paddingVertical: 9, borderColor: rule }
   // Headings are set in the heading face (the body's unless Preferences say otherwise); Kami Editorial rules the
@@ -97,6 +99,18 @@ function pageStyles(pane: Size): RichEditorStyles {
         paddingTop: 6, marginTop: 4, marginBottom: 12, ...(dim ? {} : { color: quiet }),
         ...(kami ? { backgroundColor: '#E8E5DA78', paddingTop: 10, paddingBottom: 2, paddingRight: 12,
           borderTopRightRadius: 6, borderBottomRightRadius: 6 } : {}) },
+      // Icy-style GFM Alerts: soft semantic paper tint, refined border, header clearance, and crisp body ink.
+      ...Object.fromEntries(alertKinds.map(kind => {
+        const tone = alertTone(kind, paper)
+        return [`blockquote[alert=${kind}]`, {
+          paddingLeft: 16, paddingRight: 14, paddingTop: Math.round(f * 1.35) + 12, paddingBottom: 2,
+          marginTop: 8, marginBottom: 14,
+          borderWidth: 1, borderLeftWidth: 3, borderColor: tone.border,
+          borderRadius: 8, borderTopRightRadius: 8, borderBottomRightRadius: 8,
+          ...(tone.bg ? { backgroundColor: tone.bg } : {}),
+          ...(dim ? {} : { color: tone.ink }),
+        }]
+      })),
       // Compact code padding; the copy button reveals on hover in the upper right corner.
       codeBlock: { ...fixed, paddingTop: 12, paddingBottom: 12, paddingHorizontal: 16, marginTop: 10, marginBottom: 14,
         backgroundColor: soft, borderRadius: 8 },
@@ -106,10 +120,13 @@ function pageStyles(pane: Size): RichEditorStyles {
       table: { borderColor: rule, marginTop: 10, marginBottom: 14 }, tableCell: cell,
       tableHeader: { ...cell, backgroundColor: kami ? token('secondary') : soft, fontWeight: '600',
         ...(kami ? { fontFamily: headingFont() } : {}) },
-      'paragraph[textAlign=center]': { textAlign: 'center' }, 'paragraph[textAlign=right]': { textAlign: 'right' },
+      'paragraph[textAlign=left]': { textAlign: 'left' },
+      'paragraph[textAlign=center]': { textAlign: 'center' },
+      'paragraph[textAlign=right]': { textAlign: 'right' },
+      'paragraph[textAlign=justify]': { textAlign: 'justify' },
     }, marks: { bold: { fontWeight: '700' }, italic: { fontStyle: 'italic' },
       strike: { textDecorationLine: 'line-through' }, underline: { textDecorationLine: 'underline' },
-      highlight: { backgroundColor: token('warning').slice(0, 7) + '59', borderRadius: 3 },
+      highlight: highlightStyle,
       // Inline code is set a little smaller than the text around it, so it scales with a heading as with a line.
       code: { fontFamily: code, fontSize: '0.88em', backgroundColor: tint, borderRadius: 4, paddingHorizontal: 5,
         paddingVertical: 1.5 },
@@ -122,13 +139,89 @@ function pageStyles(pane: Size): RichEditorStyles {
       u: { textDecorationLine: 'underline' },
       'ins abbr': { textDecorationLine: 'underline', textDecorationStyle: 'dotted' },
       's del strike': { textDecorationLine: 'line-through' },
-      mark: { backgroundColor: token('warning').slice(0, 7) + '59', borderRadius: 3 },
+      mark: highlightStyle,
       } as Record<string, object>).flatMap(([names, look]) =>
         names.split(' ').map(name => [`${HTML}[tag=${name}]`, look]))),
       // The Markdown shown around the styled text the caret is in.
       [MARKER]: { color: quiet, fontWeight: '400', fontStyle: 'normal', textDecorationLine: 'none' } }, }
 }; type Box = { x: number; y: number; width: number; height?: number }
 type Badge = Box & { pos: number; end: number; height: number; label: string; language: string }
+type AlertHeader = { pos: number; end: number; x: number; y: number; width: number; kind: AlertKind; title: string }
+const alertIcons: Record<AlertKind, IconName> = {
+  note: 'info', tip: 'lightbulb', important: 'messageSquareWarning',
+  warning: 'triangleAlert', caution: 'octagonAlert',
+}
+function findAlerts(doc: RichNodeJSON) {
+  const out: { pos: number; end: number; kind: AlertKind; title: string }[] = []
+  const walk = (nodes: RichNodeJSON[] | undefined, at: number) => {
+    if (!nodes) return
+    let pos = at
+    for (const n of nodes) {
+      const len = sizeOf(n)
+      if (n.type === 'blockquote' && isAlertKind(n.attrs?.alert)) {
+        const title = typeof n.attrs?.alertTitle === 'string' ? n.attrs.alertTitle.trim() : ''
+        out.push({ pos, end: pos + len, kind: n.attrs.alert, title })
+      }
+      if (n.content?.length && n.type !== 'codeBlock' && n.type !== 'paragraph' && n.type !== 'heading')
+        walk(n.content, pos + 1)
+      pos += len
+      if (out.length >= 200) return
+    }
+  }
+  walk(doc.content, 0)
+  return out
+}
+// Renders the colored Lucide icon and localized/custom title header at the top of each GFM Alert blockquote,
+// matching Icy's visual design and respecting Focus Mode dimming without intercepting pointer events.
+function useAlerts(editor: Session, caret: () => number | undefined) {
+  const items = signal<AlertHeader[]>([])
+  let frame = 0, again: ReturnType<typeof setTimeout> | undefined, gone = false
+  const RETRY = [120, 350]
+  const measure = (attempt = 0) => {
+    if (gone) return
+    if (attempt === 0) { clearTimeout(again); again = undefined }
+    frame ||= requestAnimationFrame(() => {
+      frame = 0
+      if (gone || !alive(editor)) return
+      const found = findAlerts(richTree(editor)), next: AlertHeader[] = []
+      let missing = false
+      for (const a of found) {
+        let rect: Box | null = null
+        try { rect = editor.nodeRect(a.pos) as Box | null } catch { /* Gone. */ }
+        if (rect && rect.width > 0) next.push({ ...a, x: rect.x, y: rect.y, width: rect.width })
+        else missing = true
+      }
+      const old = items()
+      if (next.length !== old.length || next.some((a, i) => a.pos !== old[i].pos || a.end !== old[i].end ||
+        a.x !== old[i].x || a.y !== old[i].y || a.width !== old[i].width || a.kind !== old[i].kind ||
+        a.title !== old[i].title)) items.set(next)
+      if (missing && attempt < RETRY.length && !again)
+        again = setTimeout(() => { again = undefined; measure(attempt + 1) }, RETRY[attempt])
+    })
+  }
+  cleanup(editor.on('update', () => measure()))
+  cleanup(() => { gone = true; cancelAnimationFrame(frame); frame = 0; clearTimeout(again) })
+  measure()
+  const layer = <Each of={items()} key="index">{(a, i) => {
+    const tone = () => alertTone(a().kind, look())
+    const label = () => a().title || t(alertMeta[a().kind].zh, alertMeta[a().kind].en)
+    const size = () => Math.max(12, Math.round(prefs().fontSize * 0.9))
+    const iconSize = () => Math.max(13, Math.round(prefs().fontSize * 0.88))
+    const dimmed = () => w.focus() && !w.reading() &&
+      !(caret() != null && caret()! >= a().pos && caret()! <= a().end)
+    return <View testID={`alert-header-${i()}`}
+      style={{ position: 'absolute', left: a().x + 18, top: a().y + 10, width: Math.max(0, a().width - 32),
+        opacity: dimmed() ? 0.38 : 1, pointerEvents: 'none' }}
+      class="flex-row items-center gap-1.5">
+      <Image testID={`alert-icon-${i()}`} src={icons[alertIcons[a().kind]]}
+        style={{ width: iconSize(), height: iconSize(), tintColor: tone().icon }} class="shrink-0" />
+      <Text testID={`alert-title-${i()}`} class="flex-1 font-semibold line-clamp-1"
+        style={{ fontSize: size(), lineHeight: Math.round(prefs().fontSize * 1.3), color: tone().title,
+          fontFamily: bodyFont() }}>{label()}</Text>
+    </View>
+  }}</Each>
+  return { layer, measure }
+}
 // The code of a document is colored where its index finds code blocks, and each block wears a badge with its
 // language and a button that copies the code. Both follow the index, rebuilt a moment after the text changes:
 // colors that are set move with the text on their own. Only the code in and around the view is colored, the
@@ -717,7 +810,53 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           const [from, to] = [last.anchor, last.head].map(at => (tab.index()?.lineStarts?.[at.line] ?? 0) + at.column)
           tab.select(to); choose(view, from, to); clearTimeout(still); still = setTimeout(() => place.rest?.(), 90) }} />
     </View>
-  }; const editor = view.doc.editor
+  }; const rich = view, editor = rich.doc.editor
+  // Smooth, interruptible rAF glide for Typewriter Mode centering: eases toward the caret's centered Y offset
+  // with cubic ease-out, skips tiny <4pt deltas, respects reduceMotion(), and yields immediately on wheel/scroll/jump.
+  let centerFrame = 0, centerTarget = -1, centerFrom = 0, centerSent = -1, centerStart = -1, centerDur = 0
+  const stopCenter = () => { if (centerFrame) cancelAnimationFrame(centerFrame)
+    centerFrame = 0; centerTarget = -1; centerSent = -1; centerStart = -1 }
+  cleanup(stopCenter)
+  function centerCaret(head: number) {
+    const ref = rich.ref; if (gone || !ref || !alive(editor)) return stopCenter()
+    const extent = rich.extent
+    let box: Box | null = null
+    try { box = editor.coordsAtPos(head) as Box | null } catch { /* Unmeasured or gone. */ }
+    if (!box || !extent || extent.height <= 0) {
+      stopCenter()
+      return ref.scrollToPosition(head, { block: 'center', animated: !untracked(reduceMotion) })
+    }
+    const maxScroll = Math.max(0, extent.content - extent.height)
+    const target = Math.max(0, Math.min(maxScroll, box.y + (box.height ?? prefs().fontSize) / 2 - extent.height / 2))
+    const delta = target - extent.top
+    if (Math.abs(delta) < 4) {
+      if (centerFrame && Math.abs(target - centerTarget) >= 2) stopCenter()
+      return
+    }
+    if (untracked(reduceMotion)) {
+      stopCenter()
+      ref.setScrollOffset({ x: 0, y: target })
+      return
+    }
+    if (centerFrame && Math.abs(target - centerTarget) < 2) return
+    stopCenter()
+    centerFrom = extent.top; centerTarget = target; centerSent = extent.top
+    centerStart = -1; centerDur = Math.min(220, Math.max(120, Math.round(90 + Math.abs(delta) * 0.25)))
+    const tick = (now: number) => {
+      centerFrame = 0
+      if (gone || !rich.ref || !alive(editor) || !untracked(w.centering) || parked || gliding() || untracked(f.visible))
+        return stopCenter()
+      if (centerStart < 0) centerStart = now - 16
+      const t = Math.min(1, Math.max(0, (now - centerStart) / centerDur))
+      const eased = 1 - (1 - t) ** 3
+      const next = t >= 1 ? centerTarget : centerFrom + (centerTarget - centerFrom) * eased
+      centerSent = next
+      rich.ref.setScrollOffset({ x: 0, y: next })
+      if (t < 1) centerFrame = requestAnimationFrame(tick)
+      else { centerTarget = -1; centerSent = -1; centerStart = -1 }
+    }
+    centerFrame = requestAnimationFrame(tick)
+  }
   const inspect = () => { if (gone) return; frame ||= requestAnimationFrame(() => { frame = 0
       if (gone || !alive(editor) || tab.composing || tab.closed || view !== tab.view() || w.active() !== tab) return
       // The Markdown of the styled text the caret is in shows there, and goes when the caret leaves or the
@@ -726,8 +865,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       const { head, anchor } = editor.selection; caret.set(head ?? undefined)
       inCode.set(editor.isActive('codeBlock')); if (!held) placeOver()
       // A jump from the outline glides to its heading. Centering the caret waits until it has landed.
-      if (w.centering() && !parked && !gliding() && !f.visible() && head != null && head === anchor)
-        view.ref?.scrollToPosition(head, { block: 'center', animated: false }) })
+      if (w.centering() && !parked && !gliding() && !f.visible() && head != null && head === anchor) centerCaret(head)
+      else if (gliding() || !w.centering() || parked || f.visible()) stopCenter() })
   } // The caret is not brought to the middle where reading ends, until it is moved.
   let parked = false; const syntax = view.doc.syntax; let written = false
   const inCode = signal(false), selPlace = signal<'top' | 'bottom'>('top'), selShift = signal(0), scrollTop = signal(0)
@@ -769,27 +908,12 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // Whether the mouse holds the page, as its moves and its release over the page tell it.
   function hold(on: boolean) { if (on) { held = true; if (!rested()) rest(HELD_REST) }
     else if (held) { held = false; inspect(); if (selected() && !rested()) rest(RELEASE_REST) } }
-  // Allow the placeholder only while the document is a single plain paragraph (never when front matter, a heading,
-  // another block, or a lone inline atom like a picture or formula is present). Keeping it steady while typing text
-  // in a single paragraph avoids mutating `<RichEditor placeholder>` on the first keystroke — NSH already hides the
-  // placeholder natively once the paragraph has content.
-  const canHoldPlaceholder = () => {
-    if (!alive(editor)) return false
-    const size = contentSize(editor); if (size < 2) return false
-    try {
-      const at = editor.resolve(1) as { depth: number; parent: string; end: number }
-      if (at.depth !== 1 || at.parent !== 'paragraph' || at.end + 1 !== size) return false
-      return at.end === 1 || editor.nodeAt(1)?.text != null
-    } catch { return false }
-  }
-  const blank = signal(canHoldPlaceholder())
   // Showing the Markdown at the caret and putting it away again is no edit: the document stays as clean as it was,
   // and only what is counted and listed from it is read again.
   cleanup(editor.on('transaction', value => { const change = value as { origin?: string; docChanged?: boolean }
     if (change.docChanged && change.origin !== QUIET && change.origin !== OUTSIDE) written = true }))
   cleanup(editor.on('update', () => { calm = true; wrote = Date.now()
-    if (written) w.changed(tab, view); else tab.shifted(); written = false
-    const allow = canHoldPlaceholder(); if (allow !== untracked(blank)) blank.set(allow); inspect() }))
+    if (written) w.changed(tab, view); else tab.shifted(); written = false; inspect() }))
   effect(() => { f.visible(); inspect() })
   effect(() => { if (w.typewriter()) inspect() })
   // Text selected is counted at the window's foot, that of a page that comes back with its selection as well.
@@ -799,24 +923,26 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     told({ kind: type, from: anchor ?? 0, to: head ?? 0 }) }
   const caret = signal<number | undefined>(editor.selection.head ?? undefined), refocus = () => view.ref?.focus()
   const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus)
+  const alerts = useAlerts(editor, caret)
   const quiet = () => !w.reading() && !f.visible() && !w.panel() && !w.menuState() && !w.settings()
   const bubbleShown = () => quiet() && selected() && rested() && !inCode()
   const bubbleKept = lingers(() => bubbleShown() || undefined, POPOVER_EXIT)
   const slash = useSlash(tab, view, quiet), table = useTableBar(editor, refocus, scrollTop)
   const placeOver = () => { table.place(); slash.place() }
-  // The layer over the text: the code blocks' buttons, the bar of the table the caret is in, and the blocks a slash offers.
+  // The layer over the text: the code blocks' buttons, GFM alert headers, the bar of the table the caret is in, and
+  // the blocks a slash offers.
   // Wrapped in a single zero-size box rather than a bare array so RichEditor's contentLayer slot holder stays a
   // single-child through-layout container from mount (avoiding an NSH 0.11.1 content-culling bug that leaves lazily
   // added absolute overlays at 0x0 on fresh file opens) while keeping the unstyled slot holder itself 0x0 so it
   // never intercepts pointer hits meant for document cards/controls below.
   const layer = <View style={{ position: 'absolute', left: 0, top: 0, width: 0, height: 0, pointerEvents: 'box-none' }}>
-    {code.layer}{table.bar}{slash.layer}
+    {alerts.layer}{code.layer}{table.bar}{slash.layer}
   </View>
   // A sidebar opening or closing changes the width of the page without always changing its height: the code
-  // blocks' buttons and the table bar are measured again once the text has settled into its new width.
+  // blocks' buttons, alert headers and the table bar are measured again once the text has settled into its new width.
   let settle: ReturnType<typeof setTimeout> | undefined, again = 0
   cleanup(() => { clearTimeout(settle); cancelAnimationFrame(again) })
-  const measure = () => { if (!gone) { code.measure(); placeOver() } }
+  const measure = () => { if (!gone) { code.measure(); alerts.measure(); placeOver() } }
   // Now, and in the next frame: a text set in another size tells its height before it tells where its lines are.
   const remeasure = () => { measure(); again ||= requestAnimationFrame(() => { again = 0; measure() }) }
   const relayout = () => { remeasure(); clearTimeout(settle); settle = setTimeout(measure, 420) }
@@ -829,23 +955,23 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // Typewriter Mode as it is turned on: what is on the screen stays where it is while the room above and below the page
   // comes, and the caret's line then glides to the middle.
   let settling: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settling))
-  function roll() { parked = true; clearTimeout(settling); settling = setTimeout(() => { parked = false
+  function roll() { stopCenter(); parked = true; clearTimeout(settling); settling = setTimeout(() => { parked = false
     const { head, anchor } = alive(editor) ? editor.selection : {}
     if (gone || !w.centering() || f.visible() || head == null || head !== anchor) return
-    place.free(); tab.jump(head, head, false, 'center') }, ROOM_REST) }
+    place.free(); centerCaret(head) }, ROOM_REST) }
   // A page that is only read takes nothing in, and Typewriter Mode's room above and below it goes while it is read. What
   // is on the screen stays where it is.
   { let rolling = untracked(w.centering), locked = untracked(w.reading)
     effect(() => { const now = w.reading(), rolls = w.centering(); if (alive(editor)) editor.setEditable(!now)
+      if (!rolls) stopCenter()
       if (rolls !== rolling) untracked(() => { place.hold(true); relayout() })
       if (now !== locked) { parked = rolls; inspect() } else if (rolls && !rolling) roll()
       locked = now; rolling = rolls }) }
   // A wheel or a touchpad over the page is the reader's own scroll: a jump on its way lets go at once, and its
   // later corrections do not pull the view back. The view around the editor only observes the wheel.
-  return <View class="flex-1" onLayout={relayout} onWheel={() => { moved = 0; place.free(); cancelReach() }} onAuxClick={aside}>
+  return <View class="flex-1" onLayout={relayout} onWheel={() => { moved = 0; stopCenter(); place.free(); cancelReach() }} onAuxClick={aside}>
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
-      accessibilityLabel={t('Markdown 文档', 'Markdown document')} placeholder={!w.reading() && blank() ?
-        t('开始写作，或输入 / 插入块…', 'Start writing, or type / for blocks…') : ''}
+      accessibilityLabel={t('Markdown 文档', 'Markdown document')}
       class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() && !w.reading() ? 'shallowest' : undefined}
       pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
       onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
@@ -871,6 +997,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         parked = false; moved = Date.now(); select(selection); tab.select(selection.head); inspect(); told(selection)
       }} onCompositionChange={({ composing }) => { tab.composing = composing; inspect() }} onScroll={e => {
         const top = e.offset.y, content = e.contentSize.height, height = e.size.height
+        if (centerFrame) {
+          const lo = Math.min(centerFrom, centerSent) - 3, hi = Math.max(centerFrom, centerSent) + 3
+          if (top < lo || top > hi) stopCenter()
+        }
         scrollTop.set(top); view.extent = { content, height, top }; place.settle(); scrolled(top, content, height); code.scrolled(top, height)
         // Read where the page is when the frame comes, so a scroll that set it right after it opened counts.
         probe ||= requestAnimationFrame(() => { probe = 0; const at = view.extent ?? { top, content, height }
@@ -931,7 +1061,7 @@ const frost = () => { const dark = look() === 'dark'
 // Focus Mode leaves the two lower corners empty until the pointer or the keyboard comes there.
 const aloof = () => w.focus() ? 'opacity-0 hover:opacity-100 focus-within:opacity-100' : ''
 const rests = (id: string) => resting(w, rowOf(id))
-// At the lower left: the ways to see the page, each an icon that wears the accent while it is on, and Preferences.
+// At the lower left: the four ways to see the page, each an icon that wears the accent while it is on.
 // It stays where it is as the files come and go.
 function Dock() {
   // What only writing can do lights the book up once, also where the capsule is away.
@@ -949,28 +1079,27 @@ function Dock() {
     <View class="mx-0.5 h-3.5 w-px bg-border" />
     <Do plain mode id="focus" icon="lamp" on={w.focus()} disabled={rests('focus')} />
     <Do plain mode id="typewriter" icon="signature" on={w.centering()} disabled={rests('typewriter')} />
-    <View class="mx-0.5 h-3.5 w-px bg-border" />
-    <Do plain id="settings" icon="settings" label={t('设置', 'Settings')} on={!!w.settings()}
-      mark={updates.pending()} />
   </View>
 }
 // The switch of the files travels with their edge.
 const FilesSwitch = () => <View style={shifts.knob()}>
   <Do plain id="sidebar" icon="sidebar" on={w.filesShown()} /></View>
-// The outline's switch is at the top right of the window, left of its buttons, as the outline opens on that side: in the
-// page's bar, or in the outline's own while it is open, at the same place in either.
+// The outline's switch and Settings sit together at the top right of the window, left of its buttons: in the
+// page's bar while the outline is folded away, or in the outline's own while it is open, at the same place in either.
 const OutlineSwitch = () => <Do plain id="outline" icon="indent" on={w.outlineShown()} />
+const SettingsButton = () => <Do plain id="settings" icon="settings" label={t('设置', 'Settings')}
+  on={!!w.settings()} mark={updates.pending()} />
 // The bar over the page. At the left the menu and the files' switch while the files are away; in the middle the
-// document's name, which a press lets be typed over; at the right the outline's switch while it is away, and the
-// window's buttons, the system's or, in a frame the app draws, its own. The name is centered on the page, not on what
-// the buttons leave of the bar: the space beside the name on their side is that much narrower, and gives way first
-// when the bar is short.
+// document's name, which a press lets be typed over; at the right Settings and the outline's switch while it is away,
+// and the window's buttons, the system's or, in a frame the app draws, its own. The name is centered on the page, not
+// on what the buttons leave of the bar: the space beside the name on their side is that much narrower, and gives way
+// first when the bar is short.
 function Header() { const doc = () => w.active()
   const where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
   const right = () => chrome.custom() ? CONTROLS : titleBar().right, left = () => chrome.custom() ? 0 : titleBar().left
   const lean = () => (w.outlineShown() ? 0 : right()) - (w.filesShown() ? 0 : left())
   // What stands at the left of the name is matched at its right, so the name stays in the middle of the page.
-  const beside = () => w.filesShown() || w.focus() ? 36 : 68
+  const beside = () => !w.focus() && (!w.filesShown() || !w.outlineShown()) ? 64 : 36
   const space = (by: () => number) => <View style={{ flexGrow: 1, flexShrink: 1000, flexBasis: Math.max(0, by()),
     minWidth: 6 }} />
   return <ChromeBar>
@@ -990,8 +1119,8 @@ function Header() { const doc = () => w.active()
           {doc().title()}</Text>
       </View>}><TitleInput /></If></If>
       {space(() => -lean())}
-      <View class="flex-row justify-end" style={{ width: beside() }}>
-        <If when={!w.outlineShown() && !w.focus()}><OutlineSwitch /></If>
+      <View class="flex-row items-center justify-end gap-1" style={{ width: beside() }}>
+        <If when={!w.outlineShown() && !w.focus()}><SettingsButton /><OutlineSwitch /></If>
       </View>
     </View>
     <If when={chrome.custom() && !w.outlineShown() && !w.settings()}><WindowControls /></If>
@@ -1135,7 +1264,7 @@ function Vacant() {
         ...w.outlineShown() ? {} : { marginLeft: -railWidth(), pointerEvents: 'none' } }}
         accessibilityElementsHidden={!w.outlineShown()}>
         <If when={w.outlineShown()} else={<View class={bar} />}>
-          <ChromeBar><View class="flex-1 flex-row justify-end px-2"><OutlineSwitch /></View>
+          <ChromeBar><View class="flex-1 flex-row items-center justify-end gap-1 px-2"><SettingsButton /><OutlineSwitch /></View>
             <If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar></If>
         <View class="flex-1 bg-background pb-12 pl-px" style={shifts.outline(railWidth)}><Outline /></View>
         <View testID="rail-edge" class="absolute inset-y-0 left-0 w-px bg-border/45" style={shifts.outline(railWidth)} />

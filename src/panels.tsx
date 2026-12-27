@@ -9,7 +9,7 @@ import { isMarkdownFile, isOpenable, isTextFile, listFolders, nameOf, parentPath
   type Place } from './disk'
 import { ExportOtherSheet } from './external-sheet'
 import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, popoverMotion, quick, steady } from './motion'
-import { measure } from './pages'; import { createSlides, type Slide } from './slide'
+import { measure } from './measure'; import { createSlides, type Slide } from './slide'
 import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
@@ -650,29 +650,26 @@ export function LinkCard() {
   return <Overlay anchor={anchor} placement="bottom" align="start" offset={8} margin={12}
     onPosition={({ placement }) => up.set(placement === 'top')}
     onCancel={close} onPressOutside={() => { if (armed) close() }}>{content}</Overlay>
-} // A link followed with ⌘ or Ctrl that is not opened at once: its address, to copy, and the browser when
-// Preferences allow it. Escape or a press beside it puts it away.
+} // A link followed with ⌘ or Ctrl that is not opened at once: adaptive compact card with its address, inline copy,
+// and browser open when Preferences allow it. Escape or a press beside it puts it away.
 export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPeek.set(undefined)
   const outward = web(peek.href), open = () => { close(); w.invoke(() => w.openLink(peek.href)) }
   const up = signal(false)
   return <Overlay anchor={peek.at ?? null} placement="bottom" align="start" offset={10} margin={8}
     onPosition={({ placement }) => up.set(placement === 'top')} onCancel={close}
     onPressOutside={close}>
-    <Rise id="link-peek" up={up} class={card + ' w-[360px] gap-2 p-2.5'}>
-      <View class="flex-row items-start gap-2">
-        <Image src={icons.link} class="mt-0.5 size-4 tint-muted-foreground" />
-        <Text testID="link-peek-url" class="flex-1 text-xs leading-5 text-foreground line-clamp-3">{peek.href}</Text>
+    <Rise id="link-peek" up={up} class={card + ' min-w-[180px] max-w-[440px] flex-row items-center gap-1.5 py-1 pl-2.5 pr-1'}>
+      <Image src={icons.link} class="size-3.5 shrink-0 tint-muted-foreground" />
+      <View class="min-w-0 flex-1" tooltip={<Tooltip class="max-w-[420px] rounded-lg border border-border
+        bg-popover px-2 py-1 shadow-md"><Text class="text-xs text-popover-foreground">{peek.href}</Text></Tooltip>}>
+        <Text testID="link-peek-url" class="text-xs leading-[18px] text-foreground line-clamp-2">{peek.href}</Text>
       </View>
-      <If when={outward && !prefs().openLinks}>
-        <Text class="pl-6 text-[11px] leading-4 text-muted-foreground">
-          {t('在设置中允许点击打开外部链接后，即可在浏览器中打开。',
-            'Allow opening links in Preferences to open it in the browser.')}</Text>
-      </If>
-      <View class="flex-row justify-end gap-1.5">
-        <Action id="link-peek-copy" label={t('复制地址', 'Copy Address')}
+      <View class="shrink-0 flex-row items-center gap-0.5">
+        <Tool icon="copy" id="link-peek-copy" label={t('复制链接地址', 'Copy Link Address')}
           onPress={() => { copyLink(peek.href); close() }} />
         <If when={outward && prefs().openLinks}>
-          <Action id="link-peek-open" primary label={t('在浏览器中打开', 'Open in Browser')} onPress={open} />
+          <Tool icon="externalLink" id="link-peek-open" label={t('在浏览器中打开', 'Open in Browser')}
+            onPress={open} />
         </If>
       </View>
     </Rise>

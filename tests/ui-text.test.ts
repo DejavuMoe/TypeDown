@@ -8,7 +8,8 @@ import { inflateSync } from 'zlib'
 import { codeColors } from '../src/highlight'
 import { POPOVER_CLOSE, POPOVER_EXIT, POPOVER_OPEN, popoverMotion } from '../src/motion'
 import { readPng } from '../src/pdf'
-import { box, inFolder, launch, menu, openPath, source, taken, undo, type App } from './kit'
+import { isInlineWithText } from '../src/picture'
+import { box, inFolder, launch, menu, openPath, solidPng, source, taken, undo, type App } from './kit'
 
 test('editing shortcuts produce Markdown and survive switching documents', async () => {
   const app = await launch()
@@ -660,7 +661,7 @@ test('the list of blocks stays where it opened while its query is typed, and sta
   // Its height once it has settled on this many rows, each 32 points high.
   const settled = (rows: number) => app.waitUntil(() => app.shows('id:slash-menu') && Math.abs(menu().height - rows * 32 - 10) < 0.6)
   await app.type('id:rich', '/ta')
-  await settled(2)
+  await settled(3)
   const { x, y } = menu()
   // One that matches no more goes, and the other one keeps its look and takes its place.
   await app.type('id:rich', 'b')
@@ -684,7 +685,7 @@ test('the list of blocks stays where it opened while its query is typed, and sta
   const foot = menu().y + menu().height
   expect(foot).toBeLessThan(line())
   await app.type('id:rich', 'ta')
-  await settled(2)
+  await settled(3)
   await app.waitUntil(() => Math.abs(menu().y + menu().height - foot) < 0.6)
   await app.keyboard.press('enter')
   await app.waitFor('id:slash-menu', { state: 'gone' })
@@ -699,15 +700,21 @@ test('the Markdown of styled text shows where the caret is, leaves the note clea
     await openPath(app, join(root, 'styled.md'))
     await page(plain)
     await app.keyboard.press('home')
-    // The caret reaches the bold words: their stars stand there. It walks on through them and out, and they go.
+    // Outer start boundary of the bold words stays quiet (#140); one more step enters strictly inside and shows its stars.
     for (let i = 0; i < 3; i++) await app.keyboard.press('right')
+    await app.wait(120)
+    expect(app.texts().includes(plain)).toBe(true)
+    await app.keyboard.press('right')
     await page('一段 **粗体** 和 山湖 末尾')
+    // Once open, walking to the closing edge keeps the stars visible until leaving the run.
     for (let i = 0; i < 3; i++) await app.keyboard.press('right')
     expect(app.texts().includes('一段 **粗体** 和 山湖 末尾')).toBe(true)
-    for (let i = 0; i < 5; i++) await app.keyboard.press('right')
+    await app.keyboard.press('right')
     await page(plain)
-    // A link shows its address the same way, once the caret rests before it. Another step at once would come before
-    // or after that as the machine is slow or fast, and end in another place.
+    // Walking onto the outer start of the link stays quiet; stepping strictly inside reveals its Markdown.
+    for (let i = 0; i < 2; i++) await app.keyboard.press('right')
+    await app.wait(120)
+    expect(app.texts().includes(plain)).toBe(true)
     await app.keyboard.press('right')
     await page('一段 粗体 和 [山湖](https://example.org/lake) 末尾')
     // Walking through is no edit: the note is as clean as it was opened, and there is nothing to undo.
@@ -720,8 +727,8 @@ test('the Markdown of styled text shows where the caret is, leaves the note clea
     await app.waitFor('id:query', { state: 'gone' })
     await page('一段 粗体 和 [山湖](https://example.org/lake) 末尾')
     expect([app.shows('id:dirty'), app.shows('id:doc-dot-0')]).toEqual([false, false])
-    // The caret stood before the link, before its bracket. Two steps on it is among the link's words.
-    for (let i = 0; i < 2; i++) await app.keyboard.press('right')
+    // The caret sits between `山` and `湖`; one step right lands after `湖`, before `]`.
+    await app.keyboard.press('right')
     // An input method composes in the open run undisturbed, and what is typed there is the writer's change.
     if (await taken(app.compose('id:rich', 'hu'))) {
       await app.wait(150)
@@ -1010,4 +1017,97 @@ test('#122 code block shows quiet passive language indicator at rest, avoids 1-l
     expect(sl0.width).toBeGreaterThan(0); expect(sl0.height).toBeGreaterThan(0)
     expect(disjoint(sb0, sl0)).toBe(true)
     expect(app.texts()).toContain('python')
+  }), 35000)
+
+test('#141 isInlineWithText distinguishes inline-with-text stickers from standalone images and badge-only rows', () => {
+  expect(isInlineWithText(undefined)).toBe(false)
+  expect(isInlineWithText(null)).toBe(false)
+  expect(isInlineWithText([])).toBe(false)
+  // Plain text only (no image) -> false.
+  expect(isInlineWithText([{ type: 'text', text: '纯文字段落' }])).toBe(false)
+  // Standalone single image (with or without surrounding whitespace) -> false.
+  expect(isInlineWithText([{ type: 'image', attrs: { src: 'a.png' } }])).toBe(false)
+  expect(isInlineWithText([
+    { type: 'text', text: '   ' },
+    { type: 'image', attrs: { src: 'a.png' } },
+    { type: 'text', text: '\t ' },
+  ])).toBe(false)
+  // Badge-only row (images & linked images separated by whitespace or hardBreak, no prose text) -> false.
+  expect(isInlineWithText([
+    { type: 'image', attrs: { src: 'b1.svg' }, marks: [{ type: 'link', attrs: { href: 'https://a.example' } }] },
+    { type: 'text', text: ' ' },
+    { type: 'image', attrs: { src: 'b2.svg' }, marks: [{ type: 'link', attrs: { href: 'https://b.example' } }] },
+    { type: 'hardBreak' },
+    { type: 'image', attrs: { src: 'b3.svg' } },
+  ])).toBe(false)
+  // Inline image alongside non-whitespace prose text -> true.
+  expect(isInlineWithText([
+    { type: 'text', text: '喜欢 Ecoku ' },
+    { type: 'image', attrs: { src: 'smoji.png', alt: 'smoji:第1弹 08' } },
+    { type: 'text', text: '.' },
+  ])).toBe(true)
+  expect(isInlineWithText([
+    { type: 'image', attrs: { src: 'icon.png' } },
+    { type: 'text', text: ' 标签' },
+  ])).toBe(true)
+})
+
+test('#141 inline-with-text images render at line height with hover preview and floating overlay editor, leaving standalone & badge rows untouched', () =>
+  inFolder(async root => {
+    await writeFile(join(root, 'smoji.png'), solidPng(128, 128))
+    await writeFile(join(root, 'alone.png'), solidPng(600, 300))
+    await writeFile(join(root, 'b1.png'), solidPng(120, 24))
+    await writeFile(join(root, 'b2.png'), solidPng(120, 24))
+    const md = [
+      '喜欢 Ecoku ![smoji:第1弹 08](smoji.png)。',
+      '',
+      '![独图](alone.png)',
+      '',
+      '[![徽章一](b1.png)](https://a.example) [![徽章二](b2.png)](https://b.example)',
+    ].join('\n')
+    await writeFile(join(root, 'inline.md'), md)
+    const app = await launch({ reducedMotion: true })
+    await openPath(app, join(root, 'inline.md'))
+    await app.waitFor('id:inline-picture')
+    // Only the inline-with-text sticker uses `inline-picture`; standalone + badge-row images stay standard pictures.
+    expect(app.count('id:inline-picture')).toBe(1)
+    expect(app.count('id:picture') + app.count('id:picture-pending')).toBe(3)
+    const inlineBox = box(app, 'inline-picture')
+    // Rendered cleanly at ~line height (~24pt at 16pt default fontSize), never blown up into a wide block.
+    expect(inlineBox.height).toBeGreaterThanOrEqual(16)
+    expect(inlineBox.height).toBeLessThanOrEqual(36)
+    expect(inlineBox.width).toBeLessThanOrEqual(100)
+    // Hovering the inline image shows the floating preview card without shifting layout; leaving hides it.
+    await app.hover('id:inline-picture')
+    await app.waitFor('id:inline-picture-preview')
+    const preview = box(app, 'inline-picture-preview')
+    expect(preview.width).toBeGreaterThan(inlineBox.width)
+    expect(preview.height).toBeLessThanOrEqual(220)
+    expect(Math.abs(box(app, 'inline-picture').y - inlineBox.y)).toBeLessThan(1)
+    await app.hover('id:do-settings')
+    await app.waitFor('id:inline-picture-preview', { state: 'gone' })
+    // Clicking the inline image opens a floating Overlay editor (`inline-picture-card`), NOT an in-flow `picture-card`.
+    await app.press('id:inline-picture')
+    await app.waitFor('id:inline-picture-card')
+    await app.waitFor('id:picture-source')
+    expect(app.shows('id:picture-card')).toBe(false)
+    expect(app.value('id:picture-source')).toBe('![smoji:第1弹 08](smoji.png)')
+    // Zero vertical shift of the inline image while the floating overlay editor is open.
+    expect(Math.abs(box(app, 'inline-picture').y - inlineBox.y)).toBeLessThan(1)
+    // Editing the alt text and submitting updates the Markdown cleanly.
+    await app.clear('id:picture-source')
+    await app.type('id:picture-source', '![新表情](smoji.png)')
+    await app.submit('id:picture-source')
+    await app.waitFor('id:inline-picture-card', { state: 'gone' })
+    expect(await source(app)).toContain('喜欢 Ecoku ![新表情](smoji.png)。')
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:inline-picture')
+    // In Reading Mode (F7), clicking does not open the editor overlay.
+    await app.keyboard.press('f7')
+    await app.wait(120)
+    await app.press('id:inline-picture')
+    await app.wait(120)
+    expect(app.shows('id:inline-picture-card')).toBe(false)
+    expect(app.shows('id:picture-source')).toBe(false)
+    await app.keyboard.press('f7')
   }), 35000)

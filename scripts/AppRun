@@ -27,7 +27,7 @@ TryExec=$plain
 Icon=$(printf '%s' "$data/$id/icon.png" | sed 's/\\/\\\\/g')
 StartupWMClass=$id
 Terminal=false
-MimeType=text/markdown;text/x-markdown;inode/directory;
+MimeType=text/markdown;text/x-markdown;
 X-TypeDown-AppImage=true
 END
 }

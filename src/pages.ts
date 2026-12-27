@@ -6,10 +6,11 @@ import { bodyFont, headingFont, monoFont, t, type ExportPageSize } from './comma
 import { canvasFontList } from './fonts'
 import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
-import { drawMath, layoutMath, type MathBox } from './math'; import { plainNotes } from './notes'
+import { drawMath, layoutMath, type MathBox } from './math'; import { canvasRuler, guessTextWidth, measureRaw } from './measure'
+import { plainNotes } from './notes'; import { isInlineWithText } from './picture'
 import { depths, hasToc, headingOf, plainToc, titlesOf } from './toc'
-import { socialPalettes, type EditorialGround, type ExportFontMode, type Look, type SocialLayout,
-  type SocialPaletteId, type TemplateId } from './themes'
+import { alertMeta, alertTone, highlightTone, isAlertKind, socialPalettes, type AlertKind, type EditorialGround,
+  type ExportFontMode, type Look, type SocialLayout, type SocialPaletteId, type TemplateId } from './themes'
 // A document laid out on paper and drawn on a canvas: the pages of a PDF, a long picture, or 3:4 social cards.
 // Text wraps by the platform's own measures, CJK at any character and other scripts at spaces, with punctuation
 // kept off the edge it may not stand at. Headings stay with what follows, and no single line is left orphaned.
@@ -127,8 +128,8 @@ export const night: Skin = { ink: '#E3E5E8', muted: '#9AA1AB', quiet: '#B9BEC6',
   cjkTrack: 0, h1: 'hair', badge: 'quiet', wide: false, outline: false, running: false, booktabs: false,
   quoteRail: true, quoteRailWidth: 2.6, magazineToc: false, masthead: false, cover: false, calmChrome: false }
 let skin: Skin = day
-let { ink, muted, quiet, chip, border, rule, link, marker, warning, box } = day
-function inks(next: Skin) { skin = next; ({ ink, muted, quiet, chip, border, rule, link, marker, warning,
+let { ink, muted, quiet, chip, border, rule, link, warning, box } = day
+function inks(next: Skin) { skin = next; ({ ink, muted, quiet, chip, border, rule, link, warning,
   box } = next) }
 const inkset = () => skin
 export function inInks<T>(dim: boolean | Skin, work: () => T) {
@@ -148,23 +149,10 @@ const activeMono = () => skin.fontMode === 'editor' ? ending(monoFont(), true) :
 const activeHead = () => skin.fontMode === 'editor' ? ending(headingFont(), false) :
   ending(skin.serif ? resolvedTemplateSerif() : TEMPLATE_SANS, false)
 type Face = { size: number; weight?: number; italic?: boolean; mono?: boolean; serif?: boolean }
-const fontOf = (f: Face) => `${f.italic ? 'italic ' : ''}${f.weight ? f.weight + ' ' : ''}${+f.size.toFixed(2)}px ` +
-  (f.mono ? activeMono() : f.serif ? activeHead() : activeBody())
-const wide = (c: number) => c >= 0x1100 && (c <= 0x115f || c >= 0x2e80 && c <= 0xa4cf || c >= 0xac00 &&
-  c <= 0xd7a3 || c >= 0xf900 && c <= 0xfaff || c >= 0xfe30 && c <= 0xfe4f || c >= 0xff00 && c <= 0xff60 ||
-  c >= 0xffe0 && c <= 0xffe6 || c >= 0x1f000 && c <= 0x1faff || c >= 0x20000 && c <= 0x3fffd)
+const familyOf = (f: Face) => f.mono ? activeMono() : f.serif ? activeHead() : activeBody()
+const fontOf = (f: Face) => `${f.italic ? 'italic ' : ''}${f.weight ? f.weight + ' ' : ''}${+f.size.toFixed(2)}px ` + familyOf(f)
 const isHan = (c: number) => c >= 0x2e80 && c <= 0x2eff || c >= 0x3040 && c <= 0x30ff || c >= 0x3400 && c <= 0x9fff ||
   c >= 0xac00 && c <= 0xd7af || c >= 0xf900 && c <= 0xfaff || c >= 0x20000 && c <= 0x3fffd
-function guess(text: string, f: Face) { let w = 0
-  for (const ch of text) w += f.size * (wide(ch.codePointAt(0)!) ? 1 : f.mono ? 0.55 : ch === ' ' ? 0.27 :
-    /[A-Z]/.test(ch) ? 0.64 : /[mwMW]/.test(ch) ? 0.8 : /[ilj.,;:!'|]/.test(ch) ? 0.26 : 0.52)
-  return w * (f.weight && f.weight >= 600 ? 1.04 : f.weight && f.weight >= 500 ? 1.02 : 1) }
-let ruler: Context | null | undefined; const widths = new Map<string, number>()
-function canvasRuler(): Context | null {
-  if (ruler === undefined) try { ruler = new OffscreenCanvas(4, 4).getContext('2d'); ruler.font = '16px sans-serif'
-    if (!(ruler.measureText('MMMM').width > 0)) ruler = null } catch { ruler = null }
-  return ruler
-}
 let cjkSerifCache: boolean | undefined, cjkSerifOverride: boolean | undefined
 const probeMetrics = (ctx: Context, font: string) => {
   ctx.font = font; const m = ctx.measureText(CJK_SERIF_PROBE)
@@ -207,16 +195,17 @@ export function hasLocalCjkSerif(probeCtx?: Context | null): boolean {
 }
 export const resolvedTemplateSerif = () => hasLocalCjkSerif() ? TEMPLATE_SERIF : TEMPLATE_SANS
 export function measure(text: string, f: Face) {
-  const font = fontOf(f), key = font + '\u0000' + text, known = widths.get(key); if (known != null) return known
-  const ctx = canvasRuler()
-  let w = 0; if (ctx) { ctx.font = fontOf({ ...f, size: f.size * 16 }); w = ctx.measureText(text).width / 16 }
-  if (!(w > 0) && text) w = guess(text, f); if (widths.size > 40000) widths.clear(); widths.set(key, w); return w
+  if (!text) return 0
+  return measureRaw(text, f.size, familyOf(f), {
+    weight: f.weight, italic: f.italic, fallback: () => guessTextWidth(text, f),
+  }) ?? guessTextWidth(text, f)
 }
-type Style = { face: Face; color: string; back?: string; under?: boolean; strike?: boolean; outline?: boolean }
-type Atom = { w: number; text?: string; style?: Style; math?: MathBox; ink?: string; space?: boolean; wide?: boolean
-  han?: boolean; track?: number; to?: string; at?: string; brk?: boolean; hard?: boolean; lead?: number; back?: number }
-type Line = { atoms: Atom[]; w: number; above: number; below: number; more?: boolean }
-export type Frame = { id: number; kind: 'quote' | 'code'; left: number; width: number; label?: string }
+type Style = { face: Face; color: string; back?: string; highlight?: boolean; under?: boolean; strike?: boolean; outline?: boolean }
+type Atom = { w: number; text?: string; style?: Style; math?: MathBox; pic?: { path: string; w: number; h: number }
+  ink?: string; space?: boolean; wide?: boolean; han?: boolean; track?: number; to?: string; at?: string
+  brk?: boolean; hard?: boolean; lead?: number; back?: number }
+type Line = { atoms: Atom[]; w: number; above: number; below: number; more?: boolean; wrapped?: boolean }
+export type Frame = { id: number; kind: 'quote' | 'code' | 'alert'; left: number; width: number; label?: string; alert?: AlertKind }
 export type Slab = { h: number; gap: number; frames: Frame[]; keep?: boolean; starts?: number[]; ends?: number[]
   header?: Slab; pageBreak?: boolean; anchor?: string; section?: string
   suppressHeader?: boolean; suppressFooter?: boolean
@@ -345,7 +334,8 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: Lay
     style = { face: { size: code ? face.size * 0.88 : face.size, weight: on('bold') ? skin.weight : face.weight,
       italic: on('italic') || face.italic, mono: code, serif: !code && face.serif },
       color: on('link') ? link : code ? inkset().code : color,
-      back: code ? (chip ?? undefined) : on('highlight') ? marker : undefined,
+      back: code ? (chip ?? undefined) : undefined,
+      highlight: !code && on('highlight'),
       outline: code && chip === null && skin.outline,
       under: on('underline') || on('link'), strike: on('strike') }
     styles.set(key, style); return style
@@ -355,7 +345,7 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: Lay
     const found = href[0] === '#' ? headingOf(titles, href.slice(1)) : -1
     return { at: go?.at as string | undefined, to: (go?.to as string | undefined) ??
       (found >= 0 ? 'h-' + found : /^(?:https?|mailto):/i.test(href) ? href : undefined) } }
-  function atoms(content: Node[], face: Face, color: string): Atom[] {
+  function atoms(content: Node[], face: Face, color: string, inlineImg = false): Atom[] {
     const out: Atom[] = []
     for (let n of content) { if (n.type === 'hardBreak') { out.push({ w: 0, hard: true }); continue }
       if (n.type === 'mathInline') { const tex = String(n.attrs?.tex ?? ''), set = layoutMath(tex, false, face.size)
@@ -364,7 +354,16 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: Lay
         n = { type: 'text', text: `$${tex}$`, marks: [...n.marks ?? [], { type: 'code' }] } }
       if (n.type === 'noteBack') { out.push({ w: face.size * 1.25, back: face.size, ink: muted, lead: face.size * 0.3,
         wide: true, to: String(n.attrs?.to ?? '') }); continue }
-      if (n.type === 'image') { const alt = String(n.attrs?.alt ?? '') || t('图片', 'Image')
+      if (n.type === 'image') {
+        const src = String(n.attrs?.src ?? ''), pic = inlineImg ? assets.images.get(src) : undefined
+        if (pic) {
+          const maxW = face.size * 6
+          let ih = face.size * 1.45, iw = ih * (pic.width / pic.height)
+          if (iw > maxW) { iw = maxW; ih = iw * (pic.height / pic.width) }
+          out.push({ w: iw + 2, pic: { path: pic.path, w: iw, h: ih }, lead: 1, wide: true,
+            text: String(n.attrs?.alt ?? ''), ...leads(n.marks) }); continue
+        }
+        const alt = String(n.attrs?.alt ?? '') || t('图片', 'Image')
         const style = styleOf([], { ...face, italic: true }, muted)
         out.push({ w: measure(`▧ ${alt}`, style.face), text: `▧ ${alt}`, style, ...leads(n.marks) }); continue }
       if (n.text == null) continue; const style = styleOf(n.marks, face, color), pad = style.face.mono ? 2.2 : 0
@@ -395,22 +394,45 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: Lay
     return parts }) }
   function lines(list: Atom[], avail: number, face: Face, lh: number): Line[] {
     const out: Line[] = []; let cur: Atom[] = [], x = 0
-    const close = (row: Atom[], more = false) => { while (row.length && row.at(-1)!.space) row.pop()
+    const close = (row: Atom[], more = false, wrapped = false) => { while (row.length && row.at(-1)!.space) row.pop()
       const above0 = lh / 2 + face.size * 0.34, below0 = lh - above0
       let above = above0, below = below0; for (const a of row) if (a.math) {
         above = Math.max(above, a.math.h + 2); below = Math.max(below, a.math.d + 2) }
       const trail = row.at(-1)?.track ?? 0
-      out.push({ atoms: row, w: sum(row.map(a => a.w)) - trail, above, below, more }) }
+      out.push({ atoms: row, w: sum(row.map(a => a.w)) - trail, above, below, more, wrapped }) }
     for (const atom of fit(list, avail)) {
       if (atom.hard) { close(cur); cur = []; x = 0; continue }; if (atom.space && !cur.length) continue
       if (!atom.space && cur.length && x + atom.w > avail + 0.01) {
         let k = cur.length
         if (!atom.brk) { k = cur.length - 1; while (k > 0 && !cur[k].brk) k--; if (k <= 0) k = cur.length }
-        const rest = cur.slice(k); close(cur.slice(0, k), !!cur[k - 1].space || !!rest[0]?.space); cur = rest
+        const rest = cur.slice(k); close(cur.slice(0, k), !!cur[k - 1].space || !!rest[0]?.space, true); cur = rest
         while (cur[0]?.space) cur.shift()
         x = sum(cur.map(a => a.w))
       }; cur.push(atom); x += atom.w
     }; if (cur.length || !out.length) close(cur); return out
+  }
+  // Distributes remaining line measure across word spaces and CJK/wide inter-character gaps on soft-wrapped lines.
+  function justifyLine(row: Line, avail: number): Line {
+    if (!row.wrapped || row.atoms.length < 2) return row
+    const extra = avail - row.w
+    if (extra <= 0.5 || extra > avail * 0.48) return row
+    const slots = new Float64Array(row.atoms.length - 1); let total = 0
+    for (let i = 0; i < row.atoms.length - 1; i++) {
+      const a = row.atoms[i], b = row.atoms[i + 1]
+      if (a.space) { slots[i] = 2; total += 2; continue }
+      if (b.space) continue
+      const expandable = (a.wide || b.wide || !!a.pic || !!b.pic || !!a.math || !!b.math) &&
+        !noEnd.has(a.text?.at(-1) ?? '') && !noStart.has(b.text?.[0] ?? '')
+      if (expandable) { slots[i] = 1; total += 1 }
+    }
+    if (!total) return row
+    const atoms = row.atoms.map((a, i) => {
+      const w = i < slots.length ? slots[i] : 0
+      if (!w) return a
+      const add = extra * (w / total)
+      return { ...a, w: a.w + add, track: (a.track ?? 0) + add }
+    })
+    return { ...row, atoms, w: avail }
   }
   function tell(line: Line, x: number, base: number) { let at = x, area: Area | undefined, end = 0
     const all = line.atoms; for (let i = 0; i < all.length;) { const a = all[i], from = at; let j = i
@@ -423,9 +445,22 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: Lay
       if (text) say(end ? text + ' ' : text, from, base, face, at - from + end); i = j }
   }
   function drawLine(ctx: Context, line: Line, x: number, base: number) { if (layer) tell(line, x, base)
+    // Pre-pass: paint continuous natural Icy dual-layer watercolor highlighter brush strokes across contiguous runs.
+    let hx = x
+    for (let i = 0; i < line.atoms.length;) {
+      const a = line.atoms[i]
+      if (!a.style?.highlight) { hx += a.w; i++; continue }
+      const startX = hx; let spanW = 0, maxZ = a.style.face.size, j = i
+      while (j < line.atoms.length && line.atoms[j].style?.highlight) {
+        const b = line.atoms[j]; spanW += b.w; maxZ = Math.max(maxZ, b.style!.face.size); j++ }
+      const trail = line.atoms[j - 1].track ?? 0
+      drawHighlight(ctx, startX, base, Math.max(0, spanW - trail), maxZ, skin.look)
+      hx += spanW; i = j
+    }
     let at = x; for (let i = 0; i < line.atoms.length;) { const a = line.atoms[i]
       if (a.math) { drawMath(ctx, a.math, at + (a.lead ?? 0), base, a.ink ?? ink); at += a.w; i++; continue }
       if (a.back) { returnArrow(ctx, at + (a.lead ?? 0), base, a.back, a.ink ?? ink); at += a.w; i++; continue }
+      if (a.pic) { ctx.drawImage(a.pic.path, at + (a.lead ?? 0), base - a.pic.h * 0.78, a.pic.w, a.pic.h); at += a.w; i++; continue }
       let j = i + 1, text = a.text ?? '', w = a.w
       while (j < line.atoms.length && line.atoms[j].style === a.style && !line.atoms[j].lead && !line.atoms[j - 1].track) {
         text += line.atoms[j].text ?? ''; w += line.atoms[j++].w }
@@ -443,15 +478,18 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: Lay
   type TextOptions = { face: Face; color: string; lh: number; align?: unknown; top: number; bottom: number
     heading?: number; title?: string; section?: string; pageBreak?: boolean }
   function text(content: Node[] | undefined, env: Env, o: TextOptions) {
+    const inlineImg = isInlineWithText(content)
     const segments: Node[][] = [[]]
-    for (const n of content ?? []) if (n.type === 'image' && assets.images.has(String(n.attrs?.src ?? '')))
+    for (const n of content ?? []) if (!inlineImg && n.type === 'image' && assets.images.has(String(n.attrs?.src ?? '')))
       segments.push([n], []); else segments.at(-1)!.push(n)
     let first = true; for (const part of segments) {
-      if (part.length === 1 && part[0].type === 'image' && assets.images.has(String(part[0].attrs?.src))) {
+      if (!inlineImg && part.length === 1 && part[0].type === 'image' && assets.images.has(String(part[0].attrs?.src))) {
         picture(part[0], env, first ? o.top : S * 0.3); first = false; continue }
-      const list = atoms(part, o.face, o.color), bare = !content?.length && !env.tight
+      const list = atoms(part, o.face, o.color, inlineImg), bare = !content?.length && !env.tight
       if (!list.length && (!first || !env.marker && !bare)) continue
-      const rows = lines(list, env.width, o.face, o.lh), made: Slab[] = [], mark = take(env)
+      const rawRows = lines(list, env.width, o.face, o.lh)
+      const rows = o.align === 'justify' ? rawRows.map(r => justifyLine(r, env.width)) : rawRows
+      const made: Slab[] = [], mark = take(env)
       const title = first ? o.title : undefined
       rows.forEach((row, i) => {
         const ruled = skin.h1 !== 'none' && !!o.heading && o.heading <= 2 && i === rows.length - 1
@@ -796,7 +834,43 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: Lay
           align: n.attrs?.textAlign, top: S * (level <= 2 ? 1.5 : 1.15), bottom: S * (level <= 2 ? 0.8 : 0.6),
           heading: level }) }
       case 'toc': if (skin.cover) return; return emitMagazineToc(env, false)
-      case 'blockquote': { const frame: Frame = { id: ++frames, kind: 'quote', left: env.left, width: env.width }
+      case 'blockquote': {
+        const kind = isAlertKind(n.attrs?.alert) ? n.attrs!.alert : null
+        if (kind) {
+          const tone = alertTone(kind, skin.look)
+          const title = typeof n.attrs?.alertTitle === 'string' && n.attrs.alertTitle.trim() ?
+            n.attrs.alertTitle.trim() : t(alertMeta[kind].zh, alertMeta[kind].en)
+          const frame: Frame = { id: ++frames, kind: 'alert', alert: kind, left: env.left, width: env.width }
+          const padX = S * 1.1, padTop = S * 0.78, padBot = S * 0.68, from = slabs.length
+          const titleSize = S * 0.94, titleFace: Face = { size: titleSize, weight: skin.weight }
+          const iconSize = S * 1.08, iconGap = S * 0.45
+          const titleAvail = Math.max(40, env.width - 2 * padX - iconSize - iconGap)
+          const titleRows = lines(atoms([{ type: 'text', text: title }], titleFace, tone.title),
+            titleAvail, titleFace, titleSize * 1.38)
+          const mark = take(env)
+          titleRows.forEach((row, i) => add({
+            h: (i === 0 ? padTop : 0) + row.above + row.below + (i === titleRows.length - 1 ? S * 0.25 : 0),
+            frames: [...env.frames, frame], keep: true,
+            paint(ctx, x, y) {
+              const base = y + (i === 0 ? padTop : 0) + row.above
+              if (i === 0) {
+                mark?.(ctx, x, base)
+                drawAlertIcon(ctx, kind, x + env.left + padX, base - iconSize * 0.82, iconSize, tone.icon)
+              }
+              drawLine(ctx, row, x + env.left + padX + iconSize + iconGap, base)
+            },
+          }, i === 0 ? S * 0.45 : 0))
+          blocks(n.content, { ...env, left: env.left + padX, width: env.width - 2 * padX, color: skin.ink,
+            frames: [...env.frames, frame] })
+          if (slabs.length > from) {
+            (slabs[from].starts ??= []).push(frame.id)
+            const tailSlab = slabs.at(-1)!
+            ;(tailSlab.ends ??= []).push(frame.id)
+            tailSlab.h += padBot
+          }
+          return after(S * 0.9)
+        }
+        const frame: Frame = { id: ++frames, kind: 'quote', left: env.left, width: env.width }
         const from = slabs.length, indent = skin.quoteRail ? S * 1.15 : S * 1.5; after(S * 0.25)
         blocks(n.content, { ...env, left: env.left + indent, width: env.width - indent, color: quiet,
           frames: [...env.frames, frame], marker: take(env) })
@@ -881,6 +955,22 @@ function frame(ctx: Context, placed: Placed[], sheet: Sheet) {
       if (skin.quoteRail) { ctx.fillStyle = skin.bar; ctx.fillRect(x, s.top, skin.quoteRailWidth, s.bottom - s.top) }
       continue
     }
+    if (s.frame.kind === 'alert' && s.frame.alert) {
+      const tone = alertTone(s.frame.alert, skin.look)
+      const top = s.start ? s.top : s.top - 4, bottom = s.end ? s.bottom : s.bottom + 4, r = 6
+      const corners = [s.start ? r : 0, s.start ? r : 0, s.end ? r : 0, s.end ? r : 0]
+      if (tone.bg) {
+        rounded(ctx, x, top, w, bottom - top, corners); ctx.fillStyle = tone.bg; ctx.fill()
+        rounded(ctx, x + 0.35, top + 0.35, w - 0.7, bottom - top - 0.7, corners)
+        ctx.strokeStyle = tone.border; ctx.lineWidth = 0.65; ctx.stroke()
+      } else {
+        rounded(ctx, x + 0.35, top + 0.35, w - 0.7, bottom - top - 0.7, corners)
+        ctx.strokeStyle = tone.border; ctx.lineWidth = 0.65; ctx.stroke()
+        ctx.fillStyle = tone.border; ctx.fillRect(x + 0.35, top + (s.start ? 2 : 0), 2.2,
+          Math.max(0, bottom - top - (s.start ? 2 : 0) - (s.end ? 2 : 0)))
+      }
+      continue
+    }
     const top = s.start ? s.top : s.top - 5, bottom = s.end ? s.bottom : s.bottom + 5, r = 4
     const corners = [s.start ? r : 0, s.start ? r : 0, s.end ? r : 0, s.end ? r : 0]
     if (skin.fill) { rounded(ctx, x, top, w, bottom - top, corners); ctx.fillStyle = skin.fill; ctx.fill() }
@@ -952,6 +1042,65 @@ async function render(draw: (ctx: Context) => void, width: number, height: numbe
   return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png', scale })).arrayBuffer())
 }
 export class Cancelled extends Error {}
+export function drawHighlight(ctx: Context, x: number, base: number, w: number, z: number, look: Look) {
+  if (!(w > 0)) return
+  const hl = highlightTone(look)
+  if (look === 'mono') {
+    ctx.fillStyle = hl.base
+    ctx.fillRect(x, base - z * 0.28, w, z * 0.42)
+    ctx.fillStyle = hl.monoRule ?? hl.edge
+    ctx.fillRect(x, base + z * 0.14, w, Math.max(0.65, z * 0.06))
+    return
+  }
+  const pad = Math.min(2.2, z * 0.16), skew = Math.min(2.4, z * 0.15)
+  const x0 = x - pad, x1 = x + w + pad
+  ctx.fillStyle = hl.base
+  ctx.beginPath()
+  ctx.moveTo(x0 + skew, base - z * 0.84)
+  ctx.lineTo(x1 + skew * 0.6, base - z * 0.80)
+  ctx.lineTo(x1 - skew * 0.5, base + z * 0.18)
+  ctx.lineTo(x0 - skew * 0.8, base + z * 0.21)
+  ctx.closePath()
+  ctx.fill()
+  ctx.fillStyle = hl.wash
+  ctx.beginPath()
+  ctx.moveTo(x0 + skew * 0.4, base - z * 0.46)
+  ctx.lineTo(x1 + skew * 0.2, base - z * 0.42)
+  ctx.lineTo(x1 - skew * 0.7, base + z * 0.16)
+  ctx.lineTo(x0 - skew * 0.4, base + z * 0.19)
+  ctx.closePath()
+  ctx.fill()
+}
+export function drawAlertIcon(ctx: Context, kind: AlertKind, x: number, y: number, size: number, color: string) {
+  const s = size / 24
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s)
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1.9; ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+  if (kind === 'note') {
+    ctx.beginPath(); ctx.arc(12, 12, 9.5, 0, Math.PI * 2); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(12, 16); ctx.lineTo(12, 12); ctx.stroke()
+    ctx.beginPath(); ctx.arc(12, 8, 0.9, 0, Math.PI * 2); ctx.fill()
+  } else if (kind === 'tip') {
+    ctx.beginPath(); ctx.arc(12, 9.5, 5.5, Math.PI * 0.78, Math.PI * 2.22); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(8.5, 13.8); ctx.lineTo(9.4, 16.5); ctx.lineTo(14.6, 16.5); ctx.lineTo(15.5, 13.8); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(9.5, 19); ctx.lineTo(14.5, 19); ctx.moveTo(10.5, 21.5); ctx.lineTo(13.5, 21.5); ctx.stroke()
+  } else if (kind === 'important') {
+    ctx.beginPath(); ctx.moveTo(4, 4.5); ctx.lineTo(20, 4.5); ctx.lineTo(20, 17); ctx.lineTo(8.5, 17)
+    ctx.lineTo(4, 21); ctx.closePath(); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(12, 8); ctx.lineTo(12, 12); ctx.stroke()
+    ctx.beginPath(); ctx.arc(12, 14.6, 0.9, 0, Math.PI * 2); ctx.fill()
+  } else if (kind === 'warning') {
+    ctx.beginPath(); ctx.moveTo(12, 3.2); ctx.lineTo(21.4, 19.8); ctx.lineTo(2.6, 19.8); ctx.closePath(); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(12, 9.4); ctx.lineTo(12, 13.8); ctx.stroke()
+    ctx.beginPath(); ctx.arc(12, 16.9, 0.9, 0, Math.PI * 2); ctx.fill()
+  } else {
+    ctx.beginPath()
+    ctx.moveTo(8.5, 2.8); ctx.lineTo(15.5, 2.8); ctx.lineTo(21.2, 8.5); ctx.lineTo(21.2, 15.5)
+    ctx.lineTo(15.5, 21.2); ctx.lineTo(8.5, 21.2); ctx.lineTo(2.8, 15.5); ctx.lineTo(2.8, 8.5); ctx.closePath(); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(12, 8.2); ctx.lineTo(12, 12.8); ctx.stroke()
+    ctx.beginPath(); ctx.arc(12, 16.2, 0.9, 0, Math.PI * 2); ctx.fill()
+  }
+  ctx.restore()
+}
 export function returnArrow(ctx: Context, x: number, base: number, z: number, color: string) {
   const right = x + z * 0.78, left = x + z * 0.06, top = base - z * 0.7, mid = base - z * 0.3, r = z * 0.16
   ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = Math.max(0.7, z * 0.075); ctx.lineCap = 'round'
@@ -1105,9 +1254,11 @@ export async function drawPages(nodes: Node[], assets: Assets, alive = () => tru
 }
 // Renders 3:4 paginated social gallery cards at exact 1242 x 1660 pixels each.
 export async function drawCards(nodes: Node[], assets: Assets, alive = () => true, print?: Print,
-  options: { limit?: number; onProgress?: (done: number, total: number) => void } = {}) {
+  options: { limit?: number; onProgress?: (done: number, total: number) => void
+    render?: (draw: (ctx: Context) => void, width: number, height: number, scale: number) => Promise<Uint8Array> } = {}) {
   const activePrint = print ?? printOf('social', 'png', { socialLayout: 'cards' })
   const style = activePrint.skin, sheet = activePrint.sheet, limit = options.limit ?? CARD_LIMIT
+  const paintCard = options.render ?? render
   if (!alive()) throw new Cancelled()
   await yieldTurn(); if (!alive()) throw new Cancelled()
   const { slabs, omitted } = inInks(style, () => layout(nodes, sheet, assets, { title: activePrint.title }))
@@ -1124,7 +1275,7 @@ export async function drawCards(nodes: Node[], assets: Assets, alive = () => tru
     const footer: Footer = last ? { text: t(`仅导出前 ${limit} 张卡片`, `First ${limit} cards only`), right: tag, warn: true } :
       { text: activePrint.colophon || activePrint.title, right: tag }
     const meta: GalleryMeta = { left: topLeft, right: tag }
-    const picture = await inInks(style, () => render(
+    const picture = await inInks(style, () => paintCard(
       ctx => paint(ctx, pages[n], sheet, footer, undefined, undefined, meta),
       sheet.width, sheet.height, SOCIAL_CARD_SCALE))
     if (!alive()) throw new Cancelled()

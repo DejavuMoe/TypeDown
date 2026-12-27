@@ -6,12 +6,14 @@ import { chmodSync, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdi
   symlinkSync, writeFileSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { crc32, deflateRawSync } from 'node:zlib'
 import release from './nsh-release.json' with { type: 'json' }
 
+const isMain = !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 const target = { darwin: 'macos', win32: 'windows', linux: 'linux' }[process.platform]
 const machine = `${target}-${process.arch === 'x64' ? 'x86_64' : process.arch}`
-if (!release.hashes[machine]) throw Error(`Unsupported build host ${machine}`)
+if (isMain && !release.hashes[machine]) throw Error(`Unsupported build host ${machine}`)
 const windows = target === 'windows'
 const windowsTar = resolve(process.env.SystemRoot || 'C:/Windows', 'System32/tar.exe')
 const tar = windows && existsSync(windowsTar) ? windowsTar : 'tar'
@@ -68,11 +70,13 @@ async function runtime(platform) {
 }
 // The CLI a checkout has from before an upgrade gives way to the one this commit names.
 const found = () => existsSync(binary) ? execFileSync(binary, ['--version'], { encoding: 'utf8' }).split(/\s+/)[1] : ''
-if (!process.env.TYPEDOWN_NSH && found() !== release.version) {
-  rmSync(resolve(dir, 'nsh'), { recursive: true, force: true })
-  await install(machine, dir)
+if (isMain) {
+  if (!process.env.TYPEDOWN_NSH && found() !== release.version) {
+    rmSync(resolve(dir, 'nsh'), { recursive: true, force: true })
+    await install(machine, dir)
+  }
+  if (found() !== release.version) throw Error(`Expected nsh ${release.version}, found ${found()} at ${binary}`)
 }
-if (found() !== release.version) throw Error(`Expected nsh ${release.version}, found ${found()} at ${binary}`)
 
 function environment() {
   const env = { ...process.env }
@@ -352,16 +356,158 @@ function debian() {
   } finally { rmSync(root, { recursive: true, force: true }) }
 }
 
-// The portable package is small enough for classic ZIP. Keep timestamps reproducible.
-function zipWindows() {
-  const cwd = resolve('dist/windows'), body = [], directory = []
+// Windows strips `fileTypes` from `nsh/app.json` for BOTH Portable ZIP and Setup (macOS and Linux keep `fileTypes`
+// untouched). Leaving `singleInstance: true` in `app.json` preserves cold-launch CLI args, second-instance forwarding,
+// and shell verbs via `App.tsx`, while preventing NSH's `linking.rs` from touching `HKCU\Software\Classes` on startup
+// (including deleting `Directory\shell\com.packr2.typedown` when `fileTypes` is empty after an in-app auto-update).
+// Installed Setup users get associations managed directly by Inno Setup `[Registry]` entries gated on optional `[Tasks]`.
+export function stripPortableAppJson(raw) {
+  const data = JSON.parse(raw)
+  delete data.fileTypes
+  return JSON.stringify(data)
+}
+
+export function stripWindowsAppJson(appJsonPath = resolve('dist/windows/TypeDown/nsh/app.json')) {
+  const stripped = stripPortableAppJson(readFileSync(appJsonPath, 'utf8'))
+  writeFileSync(appJsonPath, stripped)
+  const check = JSON.parse(readFileSync(appJsonPath, 'utf8'))
+  if ('fileTypes' in check) throw Error(`${appJsonPath} must not declare fileTypes on Windows`)
+  console.log('Stripped fileTypes from Windows nsh/app.json (zero startup registry writes)')
+}
+
+// Patches NSH's generated Inno Setup script (`dist/windows/TypeDown.iss`) to:
+// 1. Add default-checked optional `[Tasks]` for Markdown associations (`assocmd`) and folder context menu (`folderctx`).
+// 2. Manage Windows associations natively via Inno Setup `[Registry]` entries (`com.packr2.typedown.0`,
+//    `OpenWithProgids`, and `Directory\shell\TypeDown` using `"%V"` so NSH's `linking.rs` never touches it on updates).
+// 3. Clean legacy `Directory\shell\com.packr2.typedown` (<= 0.2.7) and any unchecked task keys on `ssPostInstall`, and
+//    clean both new and legacy keys on `usUninstall` before the `Run` key early-Exit, strictly guarded to `{app}\TypeDown.exe`.
+export function patchWindowsIssContent(issContent) {
+  if (issContent.includes('Name: "assocmd"')) return issContent
+  const eol = issContent.includes('\r\n') ? '\r\n' : '\n'
+  const setupHeader = `[Setup]${eol}`
+  if (!issContent.includes(setupHeader)) throw Error('TypeDown.iss does not have [Setup] section')
+  let out = issContent.includes('ChangesAssociations=')
+    ? issContent
+    : issContent.replace(setupHeader, `[Setup]${eol}ChangesAssociations=yes${eol}`)
+  const desktopTask = 'Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked'
+  if (!out.includes(desktopTask)) throw Error('TypeDown.iss does not have the expected desktopicon [Tasks] entry')
+  const extraTasks = [
+    desktopTask,
+    'Name: "assocmd"; Description: "Associate Markdown files (.md, .markdown, .mdown, .mkd)"; GroupDescription: "File associations:"',
+    'Name: "folderctx"; Description: "Add ""Open with TypeDown"" to folder context menu"; GroupDescription: "File associations:"',
+  ].join(eol)
+  out = out.replace(desktopTask, extraTasks)
+
+  const iconsHeader = '[Icons]'
+  if (!out.includes(iconsHeader)) throw Error('TypeDown.iss does not have [Icons] section')
+  const registrySection = [
+    '[Registry]',
+    'Root: HKCU; Subkey: "Software\\Classes\\com.packr2.typedown.0"; ValueType: string; ValueName: ""; ValueData: "Markdown"; Flags: uninsdeletekey; Tasks: assocmd',
+    'Root: HKCU; Subkey: "Software\\Classes\\com.packr2.typedown.0\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\\TypeDown.exe"",0"; Flags: uninsdeletekey; Tasks: assocmd',
+    'Root: HKCU; Subkey: "Software\\Classes\\com.packr2.typedown.0\\shell\\open\\command"; ValueType: string; ValueName: ""; ValueData: """{app}\\TypeDown.exe"" ""%1"""; Flags: uninsdeletekey; Tasks: assocmd',
+    'Root: HKCU; Subkey: "Software\\Classes\\.md\\OpenWithProgids"; ValueType: string; ValueName: "com.packr2.typedown.0"; ValueData: ""; Flags: uninsdeletevalue; Tasks: assocmd',
+    'Root: HKCU; Subkey: "Software\\Classes\\.markdown\\OpenWithProgids"; ValueType: string; ValueName: "com.packr2.typedown.0"; ValueData: ""; Flags: uninsdeletevalue; Tasks: assocmd',
+    'Root: HKCU; Subkey: "Software\\Classes\\.mdown\\OpenWithProgids"; ValueType: string; ValueName: "com.packr2.typedown.0"; ValueData: ""; Flags: uninsdeletevalue; Tasks: assocmd',
+    'Root: HKCU; Subkey: "Software\\Classes\\.mkd\\OpenWithProgids"; ValueType: string; ValueName: "com.packr2.typedown.0"; ValueData: ""; Flags: uninsdeletevalue; Tasks: assocmd',
+    'Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\TypeDown"; ValueType: string; ValueName: ""; ValueData: "Open with TypeDown"; Flags: uninsdeletekey; Tasks: folderctx',
+    'Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\TypeDown"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\\TypeDown.exe"",0"; Flags: uninsdeletevalue; Tasks: folderctx',
+    'Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\TypeDown\\command"; ValueType: string; ValueName: ""; ValueData: """{app}\\TypeDown.exe"" ""%V"""; Flags: uninsdeletekey; Tasks: folderctx',
+    '',
+    iconsHeader,
+  ].join(eol)
+  out = out.replace(iconsHeader, registrySection)
+
+  const uninstallHeader = 'procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);'
+  if (!out.includes(uninstallHeader)) throw Error('TypeDown.iss does not have CurUninstallStepChanged')
+  const helpers = [
+    'function TypeDownMatchesExe(const Command, Exe: String): Boolean;',
+    'begin',
+    '  Result := (CompareText(NshProgram(Command), Exe) = 0)',
+    '    or (CompareText(NshProgram(NshExpand(Command)), Exe) = 0);',
+    'end;',
+    '',
+    'procedure TypeDownCleanProgId(const ProgId, Exe: String);',
+    'var',
+    '  Command: String;',
+    'begin',
+    "  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Software\\Classes\\' + ProgId + '\\shell\\open\\command', '', Command) then",
+    '    Exit;',
+    '  if not TypeDownMatchesExe(Command, Exe) then',
+    '    Exit;',
+    "  RegDeleteValue(HKEY_CURRENT_USER, 'Software\\Classes\\.md\\OpenWithProgids', ProgId);",
+    "  RegDeleteValue(HKEY_CURRENT_USER, 'Software\\Classes\\.markdown\\OpenWithProgids', ProgId);",
+    "  RegDeleteValue(HKEY_CURRENT_USER, 'Software\\Classes\\.mdown\\OpenWithProgids', ProgId);",
+    "  RegDeleteValue(HKEY_CURRENT_USER, 'Software\\Classes\\.mkd\\OpenWithProgids', ProgId);",
+    "  RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\\Classes\\' + ProgId);",
+    'end;',
+    '',
+    'procedure TypeDownCleanFolderKey(const VerbKey, Exe: String);',
+    'var',
+    '  Command: String;',
+    'begin',
+    "  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Software\\Classes\\Directory\\shell\\' + VerbKey + '\\command', '', Command) then",
+    '    Exit;',
+    '  if TypeDownMatchesExe(Command, Exe) then',
+    "    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\\Classes\\Directory\\shell\\' + VerbKey);",
+    'end;',
+    '',
+    'procedure CurStepChanged(CurStep: TSetupStep);',
+    'var',
+    '  Exe: String;',
+    'begin',
+    '  if CurStep <> ssPostInstall then',
+    '    Exit;',
+    "  Exe := ExpandConstant('{app}\\TypeDown.exe');",
+    "  TypeDownCleanFolderKey('com.packr2.typedown', Exe);",
+    "  if not WizardIsTaskSelected('assocmd') then",
+    '  begin',
+    "    TypeDownCleanProgId('com.packr2.typedown.0', Exe);",
+    "    TypeDownCleanProgId('com.packr2.typedown.1', Exe);",
+    '  end;',
+    "  if not WizardIsTaskSelected('folderctx') then",
+    "    TypeDownCleanFolderKey('TypeDown', Exe);",
+    'end;',
+    '',
+    uninstallHeader,
+  ].join(eol)
+  out = out.replace(uninstallHeader, helpers)
+
+  const uninstallGuard = `  if CurUninstallStep <> usUninstall then${eol}    Exit;${eol}`
+  if (!out.includes(uninstallGuard)) throw Error('TypeDown.iss CurUninstallStepChanged does not have the expected usUninstall guard')
+  const uninstallCleanup = [
+    '  if CurUninstallStep <> usUninstall then',
+    '    Exit;',
+    "  Exe := ExpandConstant('{app}') + '\\TypeDown.exe';",
+    "  TypeDownCleanProgId('com.packr2.typedown.0', Exe);",
+    "  TypeDownCleanProgId('com.packr2.typedown.1', Exe);",
+    "  TypeDownCleanFolderKey('TypeDown', Exe);",
+    "  TypeDownCleanFolderKey('com.packr2.typedown', Exe);",
+    '',
+  ].join(eol)
+  out = out.replace(uninstallGuard, uninstallCleanup)
+  return out
+}
+
+export function patchWindowsIss(issPath = resolve('dist/windows/TypeDown.iss')) {
+  const patched = patchWindowsIssContent(readFileSync(issPath, 'utf8'))
+  writeFileSync(issPath, patched)
+  console.log('Patched TypeDown.iss with association tasks, [Registry] entries, and uninstall cleanup')
+}
+
+// The portable package is small enough for classic ZIP. Keep timestamps reproducible and ensure `TypeDown/nsh/app.json`
+// inside the ZIP declares zero `fileTypes`.
+export function buildWindowsZip(cwd = resolve('dist/windows'), zip = resolve(cwd, 'TypeDown.zip')) {
+  const body = [], directory = []
+  const appJsonRel = 'TypeDown/nsh/app.json'
+  const sourceAppJson = readFileSync(resolve(cwd, appJsonRel), 'utf8')
+  const portableAppJson = Buffer.from(stripPortableAppJson(sourceAppJson), 'utf8')
   const files = readdirSync(resolve(cwd, 'TypeDown'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile()).map(e => resolve(e.parentPath, e.name).slice(cwd.length + 1).replaceAll('\\', '/')).sort()
   const u16 = n => Buffer.from([n, n >> 8])
   const u32 = n => Buffer.concat([u16(n), u16(n >>> 16)])
   let offset = 0
   for (const path of files) {
-    const data = readFileSync(resolve(cwd, path)), name = Buffer.from(path)
+    const data = path === appJsonRel ? portableAppJson : readFileSync(resolve(cwd, path)), name = Buffer.from(path)
     const packed = deflateRawSync(data, { level: 9 })
     const header = Buffer.concat([u16(20), u16(0x800), u16(8), u16(0), u16(33), u32(crc32(data)),
       u32(packed.length), u32(data.length), u16(name.length), u16(0)])
@@ -369,24 +515,32 @@ function zipWindows() {
     directory.push(u32(0x02014b50), u16(20), header, Buffer.alloc(10), u32(offset), name)
     offset += 30 + name.length + packed.length
   }
-  const index = Buffer.concat(directory), count = u16(files.length), zip = resolve(cwd, 'TypeDown.zip')
+  const index = Buffer.concat(directory), count = u16(files.length)
   writeFileSync(zip, Buffer.concat([...body, index, u32(0x06054b50), u32(0), count, count, u32(index.length), u32(offset), u16(0)]))
+  mkdirSync(resolve('.tools'), { recursive: true })
   const check = mkdtempSync(resolve('.tools/verify-zip-'))
   try {
+    const stage = resolve(check, 'stage'), unpack = resolve(check, 'unpack')
+    mkdirSync(stage, { recursive: true }); mkdirSync(unpack, { recursive: true })
+    cpSync(resolve(cwd, 'TypeDown'), resolve(stage, 'TypeDown'), { recursive: true })
+    writeFileSync(resolve(stage, appJsonRel), portableAppJson)
     // 7-Zip can optimize Deflate blocks across multiple passes. Node remains the no-install path.
     const archive = resolve(check, 'portable.zip')
     const packed = spawnSync('7z', ['a', '-tzip', '-mm=Deflate', '-mx=9', '-mpass=15', '-mfb=258',
-      '-mtc=off', '-mtm=off', '-mta=off', archive, ...files], { cwd, windowsHide: true })
+      '-mtc=off', '-mtm=off', '-mta=off', archive, ...files], { cwd: stage, windowsHide: true })
     if (packed.status === 0 && readFileSync(archive).length < readFileSync(zip).length) {
       cpSync(archive, zip)
       console.log('Applied multipass level-9 Deflate')
     }
-    execFileSync(tar, ['-xf', zip, '-C', check])
+    execFileSync(tar, ['-xf', zip, '-C', unpack])
     const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex')
-    for (const file of files) deepStrictEqual(digest(resolve(check, file)), digest(resolve(cwd, file)))
-    console.log(`Verified ${files.length} ZIP members by SHA-256`)
-  } finally { rmSync(check, { recursive: true }) }
+    for (const file of files) deepStrictEqual(digest(resolve(unpack, file)), digest(resolve(stage, file)))
+    const packedMeta = JSON.parse(readFileSync(resolve(unpack, appJsonRel), 'utf8'))
+    if ('fileTypes' in packedMeta) throw Error('Portable ZIP TypeDown/nsh/app.json must not declare fileTypes')
+    console.log(`Verified ${files.length} portable ZIP members by SHA-256 (zero fileTypes)`)
+  } finally { rmSync(check, { recursive: true, force: true }) }
 }
+const zipWindows = () => buildWindowsZip()
 
 function stripWindows() {
   const cwd = resolve('dist/windows')
@@ -597,10 +751,11 @@ async function suite(folder, { prefix = '', jobs = 1, part = '1/1' } = {}, ...fl
   console.log(`\n${files.length} test files in ${Math.round((Date.now() - began) / 1000)} s, ${failed.length} failed`)
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
 }
-switch (task) {
+if (isMain) switch (task) {
   case 'types': run('check'); break
   case 'check':
     run('check')
+    execFileSync(process.execPath, ['--test', 'tests/packaging.test.mjs'], { stdio: 'inherit' })
     await suite('tests', { jobs: cores })
     break
   // What a benchmark measures has the machine to itself.
@@ -646,7 +801,7 @@ switch (task) {
     }
     const lean = platform === 'windows' && windows && !args.some(arg => /^--(?:sign|format)(?:=|$)/.test(arg)) ||
       platform === 'macos' && target === 'macos' && !args.some(arg => /^--format(?:=|$)/.test(arg))
-    if (platform === 'windows') { stripWindows(); if (lean) verifyRunner(); zipWindows() }
+    if (platform === 'windows') { stripWindows(); if (lean) verifyRunner(); stripWindowsAppJson(); patchWindowsIss(); zipWindows() }
     if (platform === 'macos' && lean) verifyMacRunner(folder)
     if (platform === 'linux') verifyLinux(!process.env.TYPEDOWN_NSH && brings())
     updateArchive(platform, folder)

@@ -3,7 +3,9 @@
 import { readFile, readdir, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { expect, open, test } from 'nsh/test'
+import { cardPaths } from '../src/export'
 import { readPng } from '../src/pdf'
+import { templateIds } from '../src/themes'
 import { box, inFolder, launch, openPath, solidPng, source, taken } from './kit'
 
 test('a picture stays within the text of a narrow window, where both sidebars leave less than its 640 points', () =>
@@ -125,7 +127,17 @@ test('a press on a picture expands its Markdown bar in flow directly above it to
 }, 30000)
 
 // A desensitized note with every kind of block an export draws, long enough for more than one page.
-const showcase = ['# 季度笔记 Quarterly Notes', '这是一份**中英混排**的示例：*Typography* 与 `code`，行内公式 $A = \\pi r^2$。',
+const showcase = ['---\ntitle: 季度笔记 Quarterly Notes\nsubtitle: 排版与导出回归测试\nauthor: TypeDown\ndate: 2026-12-27\ncategory: Report\ntags: [Markdown, Print]\n---',
+  '# 季度笔记 Quarterly Notes',
+  '这是一份**中英混排**的示例：*Typography*、==自然水彩高亮== 与 `code`，行内公式 $A = \\pi r^2$，以及行内贴纸 ![sticker](sticker.png) 效果。',
+  '> [!NOTE]\n> 备注信息：支持五种 GitHub 风格提示块与平滑圆角纸感。',
+  '> [!TIP]\n> 提示信息。\n>\n> > 支持在提示块内嵌套普通引用。',
+  '> [!IMPORTANT]\n> 重要说明。',
+  '> [!WARNING] 先备份\n>\n> 操作前请先备份数据（支持 Hugo/Goldmark 空 `>` 分隔）。',
+  '> [!CAUTION]\n> 谨慎操作。',
+  '居中展示的一行段落。\n{.align-center}',
+  '右对齐署名。\n{.align-right}',
+  '这是一段两端对齐的长段落，包含足够多的中英文混排内容，用来检验 Canvas2D 在 PDF 与 PNG 导出中对英文单词空格与汉字字距的自然分配效果。\n{.align-justify}',
   '## 表格 Table', '| 项目 Item | 数量 Count | 说明 Note |\n| --- | :---: | --- |\n| 苹果 Apple | 3 | 新鲜 fresh |\n' +
   '| 香蕉 Banana | 12 | 很长的一段说明文字，用来检查单元格换行 wrapping in a cell |',
   '- [x] 完成草稿 Draft done\n- [ ] 校对 Proofread\n  - 嵌套 Nested item', '> 引用一段话 A quoted line.\n> 第二行 Second line.',
@@ -142,6 +154,7 @@ const latin = (bytes: Uint8Array) => Array.from(bytes, b => String.fromCharCode(
 
 test('a PDF is drawn page by page and a long picture up to its limit, by the platform’s own canvas', () =>
   inFolder(async root => {
+    await writeFile(join(root, 'sticker.png'), solidPng(64, 64))
     await writeFile(join(root, 'doc.md'), showcase)
     await writeFile(join(root, 'long.md'), Array.from({ length: 700 }, (_, i) =>
       `第 ${i + 1} 段 Paragraph ${i + 1} of a very long note.`).join('\n\n'))
@@ -157,7 +170,7 @@ test('a PDF is drawn page by page and a long picture up to its limit, by the pla
     if (!native) {
       // A headless engine has no canvas: the export says so, and writes nothing.
       expect(status()).toBe('unavailable')
-      expect((await readdir(root)).sort()).toEqual(['doc.md', 'long.md'])
+      expect((await readdir(root)).sort()).toEqual(['doc.md', 'long.md', 'sticker.png'])
       return
     }
     expect(status()).toMatch(/^done /)
@@ -197,20 +210,31 @@ test('a PDF is drawn page by page and a long picture up to its limit, by the pla
     expect(png.data.length).toBeGreaterThan(60000)
     const long = readPng(new Uint8Array(await readFile(join(root, 'long.png'))))
     expect([long.width, long.height, result.long.truncated]).toEqual([1560, 16384, true])
-    // Each of the four templates draws the same note as PDF pages and as a long picture of its own sheet.
+    // Each of the five templates (including Report) draws the same note as PDF pages and as a long picture of its own sheet.
     const sizes: Record<string, number[]> = {}
-    for (const id of ['editorial', 'tech', 'social', 'minimal']) { const one = result.templates[id]
+    for (const id of templateIds) { const one = result.templates[id]
       expect(one.pdf).toMatchObject({ truncated: false, omitted: 0 })
-      expect(one.pdf.pages).toBeGreaterThan(1)
+      expect(one.pdf.pages).toBeGreaterThan(id === 'report' ? 2 : 1)
       const file = latin(new Uint8Array(await readFile(join(root, `doc-${id}.pdf`))))
       expect(file.startsWith('%PDF-1.4\n') && file.endsWith('%%EOF\n')).toBe(true)
       expect(file).toContain(`/Count ${one.pdf.pages} >>`)
       const picture = readPng(new Uint8Array(await readFile(join(root, `doc-${id}.png`))))
       expect([picture.width, one.png.truncated, one.png.omitted]).toEqual([id === 'tech' ? 1720 : 1560, false, 0])
       expect(picture.height).toBe(one.png.height)
-      // Pixels were drawn, and a card on its speckled frame compresses worst of the four.
       expect(picture.data.length).toBeGreaterThan(20000)
       sizes[id] = [picture.height, picture.data.length] }
     expect(sizes.social[0]).toBeGreaterThan(sizes.editorial[0])
     expect(sizes.social[1]).toBeGreaterThan(sizes.minimal[1])
+    // Native Canvas2D 3:4 Social Cards PNGs (parchment & pine dark palette) render exact 1242 x 1660 cards.
+    for (const [key, stem] of [['cards', 'doc-cards'], ['cardsPine', 'doc-cards-pine']] as const) {
+      const cards = result[key]
+      expect(cards).toMatchObject({ width: 1242, height: 1660, truncated: false, omitted: 0 })
+      expect(cards.pages).toBeGreaterThan(1)
+      expect(cards.progressCount).toBe(cards.pages)
+      for (const file of cardPaths(join(root, stem + '.png'), cards.pages)) {
+        const card = readPng(new Uint8Array(await readFile(file)))
+        expect([card.width, card.height]).toEqual([1242, 1660])
+        expect(card.data.length).toBeGreaterThan(10000)
+      }
+    }
   }), 300000)

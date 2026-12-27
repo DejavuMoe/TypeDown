@@ -121,7 +121,7 @@ export function Confirm() {
 let lastGroup = 'file'
 export function PaperMenu() {
   const state = w.menuState()!, main = state.kind === 'main', groups = menuGroups(), leaving = () => w.menuState() !== state
-  const group = signal(main ? lastGroup : state.kind), at = signal(-1), refs: (ViewRef | undefined)[] = []
+  const group = signal(main ? (groups.some(g => g.id === lastGroup) ? lastGroup : 'file') : state.kind), at = signal(-1), refs: (ViewRef | undefined)[] = []
   let box: ViewRef | undefined, chosen = false
   const list = () => state.kind === 'file' ? fileMenu(w, state.target!) : state.kind === 'table' ?
     tableMenu(w) : state.kind === 'outline' ? outlineMenu() : state.kind === 'open' ? openMenu(w) : paperMenu(w, group())

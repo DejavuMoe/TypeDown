@@ -6,15 +6,17 @@ import { basename, exportStamp, pickSave, saveFile } from './disk'
 import { count } from './analysis'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { htmlNodes, parseHtml } from './html'
-import { HTML } from './syntax'; import { createDocument } from './markdown'; import { renderMathSvg } from './math'
+import { HTML } from './syntax'; import { createDocument, isBlockAlign } from './markdown'; import { renderMathSvg } from './math'
 import { breaksLines } from './breaks'; import { noteContent } from './notes'
 import { depths, hasToc, titlesOf } from './toc'
 import { buildPdfAsync } from './pdf'
 import { Cancelled, TEMPLATE_MONO, TEMPLATE_SANS, colophonOf, drawCards, drawLong, drawPages,
   localPictures, numericCell, parseFrontMatter, prepareAssets, printOf, releaseAssets, resolvedTemplateSerif,
   skinOf, yieldTurn, type Assets, type FrontMatterMeta } from './pages'
-import { isSocialPalette, type EditorialGround, type ExportFontMode, type Look, type SocialLayout,
-  type SocialPaletteId, type TemplateId } from './themes'
+import { isInlineWithText } from './picture'
+import { alertKinds, alertMeta, alertTone, highlightTone, isAlertKind, isSocialPalette, type AlertKind,
+  type EditorialGround, type ExportFontMode, type Look, type SocialLayout, type SocialPaletteId,
+  type TemplateId } from './themes'
 import type { Tab } from './workspace'
 // Exports are made from a snapshot of the document, in a copy of their own: what is edited meanwhile stays out,
 // and the open document keeps its caret, its selection and its history. Nothing is fetched while exporting:
@@ -60,6 +62,24 @@ function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a
     `position:absolute;top:.55em;right:.95em;font:400 11px/1.4 ${monoCss};color:${k.muted};letter-spacing:0}`
   const quoteCss = k.quoteRail ? `margin:1.1em 0;padding-left:1.1em;border-left:${k.quoteRailWidth}px solid ${k.bar};color:${k.quiet}` :
     `margin:1.2em 0;padding-left:1.5em;border-left:none;color:${k.quiet}`
+  const hl = highlightTone(k.look)
+  const markCss = k.look === 'mono' ?
+    `mark{background:linear-gradient(180deg,transparent 62%,${hl.base} 62%,${hl.base} 96%,transparent 96%);` +
+    `border-bottom:0.8pt solid ${hl.monoRule ?? hl.edge};padding:0 .12em;color:inherit}` :
+    `mark{background:linear-gradient(104deg,transparent .8%,${hl.base} 2.4%,${hl.wash} 18%,${hl.wash} 84%,${hl.edge} 96%,transparent 99.2%),` +
+    `linear-gradient(180deg,transparent 38%,${hl.wash} 42%,${hl.base} 94%,transparent 98%);` +
+    `border-radius:.42em .18em .36em .14em;padding:.04em .24em;margin:0 -.06em;color:inherit;` +
+    `-webkit-box-decoration-break:clone;box-decoration-break:clone}`
+  const alertCss = `.alert{margin:1.25em 0;padding:.85em 1.15em;border-radius:8px;border:1px solid transparent;color:${k.ink}}` +
+    `.alert-title{display:flex;align-items:center;gap:.45em;font-weight:${k.weight};font-size:.92em;line-height:1.4;margin-bottom:.4em}` +
+    `.alert-title svg{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}` +
+    `.alert-body>:first-child{margin-top:0}.alert-body>:last-child{margin-bottom:0}` +
+    alertKinds.map(kind => {
+      const tone = alertTone(kind, k.look)
+      return tone.bg ?
+        `.alert-${kind}{background:${tone.bg};border-color:${tone.border}}.alert-${kind} .alert-title{color:${tone.title}}` :
+        `.alert-${kind}{background:none;border-color:${tone.border};border-left:2.5px solid ${tone.border}}.alert-${kind} .alert-title{color:${tone.title}}`
+    }).join('')
   const inlineCode = k.chip ? `background:${k.chip};border-radius:3px;padding:.1em .32em;color:${k.code}` :
     `background:none;border:0.5pt solid ${k.border};border-radius:3px;padding:.05em .28em;color:${k.code}`
   const tagStyle = k.tagBg ? `background:${k.tagBg};color:${k.tagInk};border:none` :
@@ -111,11 +131,12 @@ function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a
     `margin:1.5em 0 .72em;letter-spacing:.015em}h1{font-size:1.75em}h2{font-size:1.38em}` +
     `h3{font-size:1.18em}h4{font-size:1.06em}h5{font-size:1em}h6{font-size:.94em;color:${k.muted}}` +
     `strong,b{font-weight:${k.weight}}a{color:${k.link};text-decoration-thickness:0.06em;text-underline-offset:0.16em}` +
-    `img{max-width:100%}code,pre{font-family:${monoCss};letter-spacing:0}` +
+    `img{max-width:100%}.inline-img{height:1.45em;width:auto;max-width:6em;vertical-align:-0.25em;display:inline;border-radius:3px}` +
+    `code,pre{font-family:${monoCss};letter-spacing:0}` +
     `:not(pre)>code{${inlineCode};font-size:.88em}` +
     `pre{position:relative;background:${k.fill ?? 'none'};${k.outline ? `border:.6pt solid ${k.border};` : ''}` +
     `border-radius:4px;padding:1em 1.2em;white-space:pre-wrap;color:${k.text};line-height:1.52}${label}` +
-    `blockquote{${quoteCss}}${tableCss}mark{background:${k.marker};border-radius:2px;padding:0 .15em}` +
+    `blockquote{${quoteCss}}${alertCss}${tableCss}${markCss}` +
     `hr{border:0;border-top:.6pt solid ${k.rule};margin:2em 0}figure{margin:1.4em 0;text-align:center}` +
     `figure svg{max-width:100%;height:auto}.math-display{margin:1em 0;text-align:center;overflow-x:auto}` +
     `.math svg{display:inline}ul.tasks{list-style:none;padding-left:1.2em}ul.tasks input{margin:0 .5em 0 -1.3em}` +
@@ -127,7 +148,7 @@ function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a
     `${minimal ? 'economy' : 'exact'}}body{max-width:none;padding:${social ? '2.4em 2.2em' : '0'};` +
     `font-size:${tech ? '10pt' : '10.2pt'};line-height:${printLh};background:${minimal ? '#FFFFFF' : k.paper}}` +
     `.cover{min-height:230mm;border-bottom:none;margin-bottom:0}a{color:${minimal ? 'inherit' : k.link}}` +
-    `p,li,blockquote{orphans:2;widows:2}h1,h2,h3,h4,h5,h6{break-after:avoid;page-break-after:avoid}` +
+    `p,li,blockquote{orphans:2;widows:2}h1,h2,h3,h4,h5,h6,.alert-title{break-after:avoid;page-break-after:avoid}` +
     `tr,img,figure,pre{break-inside:avoid;page-break-inside:avoid}}`
   return `@page { size: ${pageSize === 'letter' ? 'letter' : 'A4'}; margin: 18mm } ${margins}${base}${print}`
 }
@@ -195,6 +216,16 @@ function renderTocHtml(titles: { level: number; title: string }[], standalone = 
   }).join('')
   return `<nav class="toc${standalone ? ' toc-standalone' : ''}"><div class="toc-title">${escape(t('目录', 'Contents'))}</div>${items}</nav>`
 }
+const alertPaths: Record<AlertKind, string> = {
+  note: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  tip: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
+  important: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v4"/><path d="M12 15h.01"/>',
+  warning: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  caution: '<path d="M12 16h.01"/><path d="M12 8v4"/><path d="M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z"/>',
+}
+const alertSvg = (kind: AlertKind) => `<svg viewBox="0 0 24 24" aria-hidden="true">${alertPaths[kind]}</svg>`
+const alignStyle = (value: unknown) => isBlockAlign(value) ?
+  ` style="text-align:${value}${value === 'justify' ? ';text-justify:inter-ideograph' : ''}"` : ''
 function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0, bodyBlocks = 0
   const isReport = assets.template === 'report'
   const leading = nodes[0]?.type === 'frontmatter' ? parseFrontMatter(String(nodes[0].attrs?.source ?? ''),
@@ -202,7 +233,7 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
   const bodyNodes = leading ? nodes.slice(1) : nodes
   const allTitles = titlesOf(bodyNodes)
   const titles = hasToc(bodyNodes) || isReport && allTitles.length > 0 ? allTitles : undefined
-  function inline(content: Node[] = []) { let out = ''; const active: Node['marks'] & {} = []
+  function inline(content: Node[] = [], inlineImg = false) { let out = ''; const active: Node['marks'] & {} = []
     for (const n of content) { const marks = n.text != null || n.type === 'mathInline' || n.type === 'footnoteRef' ?
       n.marks ?? [] : []
       let keep = 0; while (keep < active.length && keep < marks.length &&
@@ -212,13 +243,13 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
       if (n.text != null) out += escape(n.text)
       else if (n.type === 'hardBreak') out += '<br>'
       else if (n.type === 'mathInline') out += formula(String(n.attrs?.tex ?? ''), false)
-      else if (n.type === 'image') out += picture(n)
+      else if (n.type === 'image') out += picture(n, inlineImg)
       else if (n.type === 'footnoteRef') { const label = escape(String(n.attrs?.label ?? ''))
         out += `<sup class="fn"><a href="#fn-${label}" id="fnref-${label}">${label}</a></sup>` } }
     while (active.length) out += close(active.pop()!); return out }
-  function picture(n: Node) { const src = String(n.attrs?.src ?? ''), alt = String(n.attrs?.alt ?? '')
+  function picture(n: Node, inlineImg = false) { const src = String(n.attrs?.src ?? ''), alt = String(n.attrs?.alt ?? '')
     const pic = assets.images.get(src); if (!pic) return escape(alt)
-    return `<img alt="${escape(alt)}" src="data:${pic.mime};base64,${Buffer.from(pic.bytes).toString('base64')}">` }
+    return `<img${inlineImg ? ' class="inline-img"' : ''} alt="${escape(alt)}" src="data:${pic.mime};base64,${Buffer.from(pic.bytes).toString('base64')}">` }
   function formula(tex: string, display: boolean) {
     const drawn = renderMathSvg(tex, display, { ink: assets.ink, muted: assets.muted }, display ? 18 : 16)
     if (!drawn.ok) return `<code class="failed" title="${escape(drawn.error)}">${escape(display ? `$$${tex}$$` :
@@ -246,20 +277,29 @@ function html(nodes: Node[], assets: HtmlAssets): string { let notes = 0, at = 0
       const span = ['colspan', 'rowspan'].map(k => Number(cell.attrs?.[k] ?? 1) > 1 ? ` ${k}="${cell.attrs![k]}"` : '').join('')
       const explicit = cell.attrs?.textAlign ?? cell.content?.[0]?.attrs?.textAlign
       const cls = !explicit && numericCol[c] ? ' class="num"' : ''
-      const align = explicit ? ` style="text-align:${escape(String(explicit))}"` : ''
+      const align = alignStyle(explicit)
       return `<${tag}${cls}${span}${align}>${(cell.content ?? []).map(c => block(c)).join('')}</${tag}>`
     }).join('')}</tr>`).join('')}</table>`
   }
   function block(n: Node, topLevel = false): string { const inner = () => (n.content ?? []).map(c => block(c)).join('')
-    const align = n.attrs?.textAlign ? ` style="text-align:${escape(String(n.attrs.textAlign))}"` : ''
+    const align = alignStyle(n.attrs?.textAlign)
     switch (n.type) {
-      case 'paragraph': return `<p${align}>${inline(n.content) || '<br>'}</p>`
+      case 'paragraph': return `<p${align}>${inline(n.content, isInlineWithText(n.content)) || '<br>'}</p>`
       case 'heading': { const level = Math.min(6, Math.max(1, Number(n.attrs?.level) || 1))
         const id = titles && titlesOf([n]).length ? ` id="h-${++at}"` : ''
         const brk = isReport && topLevel && level === 1 && bodyBlocks > 0 ? ' class="chapter-break"' : ''
-        return `<h${level}${id}${brk}${align}>${inline(n.content)}</h${level}>` }
+        return `<h${level}${id}${brk}${align}>${inline(n.content, isInlineWithText(n.content))}</h${level}>` }
       case 'toc': return isReport ? '' : renderTocHtml(titles ?? [])
-      case 'blockquote': return `<blockquote>${inner()}</blockquote>`
+      case 'blockquote': {
+        if (isAlertKind(n.attrs?.alert)) {
+          const kind = n.attrs!.alert
+          const title = typeof n.attrs?.alertTitle === 'string' && n.attrs.alertTitle.trim() ?
+            n.attrs.alertTitle.trim() : t(alertMeta[kind].zh, alertMeta[kind].en)
+          return `<blockquote class="alert alert-${kind}"><div class="alert-title">${alertSvg(kind)}` +
+            `<span>${escape(title)}</span></div><div class="alert-body">${inner()}</div></blockquote>`
+        }
+        return `<blockquote>${inner()}</blockquote>`
+      }
       case 'bulletList': return `<ul>${inner()}</ul>`
       case 'orderedList': { const start = Number(n.attrs?.start ?? 1)
         return `<ol${start !== 1 ? ` start="${start}"` : ''}>${inner()}</ol>` }
@@ -330,6 +370,16 @@ export function renderText(nodes: Node[]) { const lines: string[] = []
   const cell = (n: Node) => (n.content ?? []).map(p => inline(p.content).replace(/\n/g, ' ')).join(' ')
   function block(n: Node) { switch (n.type) {
     case 'paragraph': case 'heading': return void lines.push(inline(n.content))
+    case 'blockquote': {
+      if (isAlertKind(n.attrs?.alert)) {
+        const kind = n.attrs!.alert
+        const title = typeof n.attrs?.alertTitle === 'string' && n.attrs.alertTitle.trim() ?
+          n.attrs.alertTitle.trim() : t(alertMeta[kind].zh, alertMeta[kind].en)
+        lines.push(`[${title}]`)
+      }
+      for (const c of n.content ?? []) block(c)
+      return
+    }
     case 'codeBlock': return void lines.push((n.content ?? []).map(c => c.text ?? '').join(''))
     case 'diagram': return void lines.push(String(n.attrs?.source ?? ''))
     case 'mathBlock': return void lines.push(`$$\n${String(n.attrs?.tex ?? '')}\n$$`)

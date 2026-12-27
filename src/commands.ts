@@ -8,7 +8,7 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, comm
 import { openNext } from './diagram'; import { nameOf, parentPath, type ImageStore } from './disk'
 import { cleanExporters, exporterLabel, type ExternalExporter } from './external'
 import type { IconName } from './icons'
-import { blockPlace, resolve } from './markdown'; import { textWidth } from './picture'
+import { alertNode, blockPlace, isAlertKind, resolve } from './markdown'; import { textWidth } from './picture'
 import { isSocialPalette, isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type EditorialGround,
   type ExportFontMode, type Look, type SocialLayout, type SocialPaletteId, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
@@ -359,7 +359,15 @@ export const commands: Row[] = [
   ['view', 'zoomOut', '缩小字号', 'Zoom Out', 'mod+shift+-', w => w.zoomOut()],
   ['view', 'zoomReset', '重置字号', 'Reset Font Size', '', w => w.zoomReset()], ]
 const groups: Record<string, [string, string]> = { file: ['文件', 'File'], edit: ['编辑', 'Edit'],
-  paragraph: ['段落', 'Paragraph'], format: ['格式', 'Format'], table: ['表格', 'Table'], view: ['视图', 'View'] }
+  paragraph: ['段落', 'Paragraph'], format: ['格式', 'Format'], view: ['视图', 'View'] }
+// File menu semantic sections: Document | Folder | Versions & Disk | Export (Preferences lives in the title bar /
+// macOS app menu, keeping its global shortcut and Command Palette entry intact).
+const fileSections: readonly (readonly string[])[] = [
+  ['new', 'openFile', 'open', 'save', 'saveAs', 'close', 'reopen'],
+  ['openFolder', 'closeFolder'],
+  ['versions', 'compare', 'reload'],
+  ['exportPdf', 'exportPng', 'exportHtml', 'exportText', 'exportOther'],
+]
 export const menuGroups = () => Object.keys(groups).map(id => ({ id, label: t(...groups[id]) }))
 const editing = ['paragraph', 'format', 'table', 'pastePlain'], divider: MenuItem = { type: 'separator' }
 // Inline marks and links do not apply inside fenced code blocks.
@@ -460,21 +468,41 @@ export function run(w: Workspace, id: string) {
 }; const blocked = (w: Workspace, id: string) =>
   !!(w.panel() || w.menuState() || w.confirmDialog() || recording() || w.settings() && id !== 'settings')
 export function menu(w: Workspace, group: string): MenuItem[] {
-  const list = commands.filter(row => row[0] === group), inCode = !!w.active().editor()?.isActive('codeBlock')
-  return list.map(row => {
+  const inCode = !!w.active().editor()?.isActive('codeBlock')
+  const build = (row: Row): MenuItem => {
     const off = blocked(w, row[1]) || inCode && inlineFormat.has(row[1])
     return { label: t(row[2], row[3]), when: 'always',
       shortcut: !off && held(w, row) ? keysOf(row)[0] : undefined, checked: row[6]?.(w),
       disabled: off || resting(w, row), onSelect: () => { if (!blocked(w, row[1])) run(w, row[1]) } }
-  })
-}; export function menus(w: Workspace, application = false): MenuItem[] {
+  }
+  if (group === 'file') {
+    return fileSections.flatMap((ids, i) => [...i ? [divider] : [], ...ids.map(id => build(rowOf(id)))])
+  }
+  return commands.filter(row => row[0] === group).map(build)
+}; export function menus(w: Workspace, application = false, apple = mac): MenuItem[] {
   const edit = roles('undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', '')
-  const app = { label: 'TypeDown', submenu: roles('about', '', 'hide', 'hideOthers', 'showAll', 'quit') }
+  const settingsRow = rowOf('settings'), offApp = blocked(w, 'settings')
+  const app: MenuItem = { label: 'TypeDown', submenu: [
+    { label: t('关于 TypeDown', 'About TypeDown'), when: 'always', disabled: offApp,
+      onSelect: () => { if (!blocked(w, 'settings')) w.showSettings('about') } },
+    { label: t('检查更新…', 'Check for Updates…'), when: 'always', disabled: offApp,
+      onSelect: () => { if (!blocked(w, 'settings')) w.showSettings('updates') } },
+    divider,
+    { label: t(settingsRow[2], settingsRow[3]), when: 'always',
+      shortcut: !offApp && held(w, settingsRow) ? keysOf(settingsRow, apple)[0] : undefined,
+      disabled: offApp || resting(w, settingsRow),
+      onSelect: () => { if (!blocked(w, 'settings')) run(w, 'settings') } },
+    divider,
+    ...roles('hide', 'hideOthers', 'showAll', '', 'quit'),
+  ] }
   const list = Object.keys(groups).map(group => ({ label: t(...groups[group]),
-    submenu: group === 'edit' ? [...edit, ...menu(w, group)] : menu(w, group) }))
-  return application && mac ? [app, ...list] : list
-} // The rows of one group as TypeDown draws them, those with keys first and the others after a gap, so the
-// column of keys runs unbroken. What cannot act here is dimmed.
+    submenu: group === 'edit' ? [...edit, ...menu(w, group)] :
+      group === 'paragraph' ? [...menu(w, group), divider, { label: t('表格', 'Table'), submenu: menu(w, 'table') }] :
+      menu(w, group) }))
+  return application && apple ? [app, ...list] : list
+} // The rows of one group as TypeDown draws them. File is grouped semantically (Document | Folder | Versions & Disk |
+// Export); other groups list keyed rows before keyless rows so the shortcut column runs unbroken. Inside a table,
+// Paragraph surfaces active table actions while TableBar and the right-click menu remain available.
 export function paperMenu(w: Workspace, group: string): Item[] {
   const editor = w.active().editor(), inTable = !!editor?.isActive('table'), inCode = !!editor?.isActive('codeBlock')
   // Plain paste and a picture work in the source too, where the picture goes in as its Markdown.
@@ -483,11 +511,15 @@ export function paperMenu(w: Workspace, group: string): Item[] {
     row[0] === (inTable ? 'paragraph' : 'table') || row[1] === 'closeFolder' && !w.folder() ||
     row[1] === 'back' && !w.canGo(-1) || row[1] === 'forward' && !w.canGo(1) ||
     ['versions', 'compare', 'reload'].includes(row[1]) && !w.active().path())
+  const item = (row: Row): NonNullable<Item> => ({ id: row[1], label: t(row[2], row[3]), keys: keysOf(row)[0],
+    checked: row[6]?.(w), disabled: off(row), run: () => run(w, row[1]) })
+  if (group === 'file') {
+    return fileSections.flatMap((ids, i) => [...i ? [null] : [], ...ids.map(id => item(rowOf(id)))])
+  }
   const own = edits.map(([role, zh, en, keys]): Item => ({ id: role, label: t(zh, en), keys,
     disabled: w.vacant() || w.reading() && role !== 'copy' && role !== 'selectAll', run: () => w.perform(role) }))
-  const rows = commands.filter(row => row[0] === group).map((row): NonNullable<Item> => ({ id: row[1],
-    label: t(row[2], row[3]), keys: keysOf(row)[0], checked: row[6]?.(w), disabled: off(row),
-    run: () => run(w, row[1]) }))
+  const sourceGroup = group === 'paragraph' && inTable ? 'table' : group
+  const rows = commands.filter(row => row[0] === sourceGroup).map(item)
   const keyless = rows.filter(row => !row.keys)
   const sections = [group === 'edit' ? own : [], rows.filter(row => row.keys), keyless].filter(list => list.length)
   return sections.flatMap((list, i) => i ? [null, ...list] : list)
@@ -569,7 +601,12 @@ export const slashBlocks: { id: string; icon: IconName; zh: string; en: string; 
   { id: 'mermaid', icon: 'workflow', zh: 'Mermaid 图表', en: 'Mermaid Diagram',
     words: 'mermaid pele diagram chart flowchart graph 图 图表 流程图' },
   { id: 'table', icon: 'table', zh: '表格', en: 'Table', words: 'table grid 表格 表' },
-  { id: 'rule', icon: 'rule', zh: '分隔线', en: 'Divider', words: 'hr rule divider separator line 分隔线 分割线' }]
+  { id: 'rule', icon: 'rule', zh: '分隔线', en: 'Divider', words: 'hr rule divider separator line 分隔线 分割线' },
+  { id: 'alertNote', icon: 'info', zh: '备注提示 (NOTE)', en: 'Note Alert', words: 'alert callout note info 备注 提示 信息' },
+  { id: 'alertTip', icon: 'lightbulb', zh: '技巧提示 (TIP)', en: 'Tip Alert', words: 'alert callout tip idea 提示 技巧 建议' },
+  { id: 'alertImportant', icon: 'messageSquareWarning', zh: '重要提示 (IMPORTANT)', en: 'Important Alert', words: 'alert callout important 重要 关键' },
+  { id: 'alertWarning', icon: 'triangleAlert', zh: '警告提示 (WARNING)', en: 'Warning Alert', words: 'alert callout warning warn 警告 警示' },
+  { id: 'alertCaution', icon: 'octagonAlert', zh: '注意提示 (CAUTION)', en: 'Caution Alert', words: 'alert callout caution danger 注意 危险' }]
 export function slashMatches(query: string) { const q = query.trim().toLowerCase()
   const score = (b: typeof slashBlocks[number]) => { const all = [b.zh, b.en, ...b.words.split(' ')]
     .map(s => s.toLowerCase()); return all.some(s => s.startsWith(q)) ? 0 : all.some(s => s.includes(q)) ? 1 : 2 }
@@ -588,8 +625,12 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
   const place = alone ? { from: at.start - 1, to: at.start + 1 } : { from: after.from - size, to: after.to - size }
   const node = id === 'mathBlock' ? { type: 'mathBlock' as const, attrs: { tex: 'E = mc^2' } } : id === 'mermaid' ?
     { type: 'diagram' as const, attrs: { source: 'flowchart LR\n  A[Start] --> B[Finish]' } } : undefined
+  const alertKind = id.startsWith('alert') ? id.slice(5).toLowerCase() : ''
+  const alert = isAlertKind(alertKind) ? alertNode(alertKind) : undefined
   const step = id.startsWith('heading') ? command('toggleHeading', { level: +id.slice(7) }) :
-    node ? insertContentAt(place, node) : id === 'table' ? insertTable({ rows: 3, cols: 3, withHeaderRow: true }) :
+    node ? insertContentAt(place, node) :
+    alert ? chain([insertContentAt(place, alert), setTextSelection(place.from + 2)]) :
+    id === 'table' ? insertTable({ rows: 3, cols: 3, withHeaderRow: true }) :
     id === 'rule' ? command('setHorizontalRule') : toggles[id] ? command(toggles[id]) : undefined
   if (!step) return false
   if (node) openNext(editor, node.type, node.type === 'mathBlock' ? node.attrs.tex : node.attrs.source)

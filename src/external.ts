@@ -505,7 +505,8 @@ export async function stageWebpImages(source: string, baseDir: string, tempDir: 
   }
   return out + source.slice(cursor)
 }
-const utf8Decoder = new TextDecoder('utf-8', { fatal: false })
+let utf8Decoder: TextDecoder | undefined
+const decodeUtf8 = (bytes: Uint8Array) => (utf8Decoder ??= new TextDecoder('utf-8', { fatal: false })).decode(bytes)
 // Parses ZIP Central Directory entries from raw archive bytes; returns `null` if signatures or layout are invalid.
 export function listZipEntries(bytes: Uint8Array): string[] | null {
   if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) return null
@@ -528,7 +529,7 @@ export function listZipEntries(bytes: Uint8Array): string[] | null {
     const nameLen = u16le(bytes, pos + 28), extraLen = u16le(bytes, pos + 30), commentLen = u16le(bytes, pos + 32)
     const next = pos + 46 + nameLen + extraLen + commentLen
     if (next > cdEnd) return null
-    names.push(utf8Decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen)))
+    names.push(decodeUtf8(bytes.subarray(pos + 46, pos + 46 + nameLen)))
     pos = next
   }
   return names
@@ -539,7 +540,7 @@ export function validateOutputBytes(bytes: Uint8Array, ext: string): OutputValid
   const kind = cleanExtension(ext)
   if (kind === 'pdf') {
     if (!tagAt(bytes, 0, '%PDF-')) return { ok: false, reason: 'pdf' }
-    const tail = utf8Decoder.decode(bytes.subarray(Math.max(0, bytes.length - 4096)))
+    const tail = decodeUtf8(bytes.subarray(Math.max(0, bytes.length - 4096)))
     return tail.includes('%%EOF') ? { ok: true } : { ok: false, reason: 'pdf' }
   }
   if (kind === 'docx') {

@@ -798,11 +798,15 @@ test('the tree scrolls to a note that Ctrl+Tab or Quick Open brings up, and open
 test('every document comes back after a restart with its caret and the line that was read, as a page or in its source', () => {
   const line = (n: string, i: number) => `${n}${i}号：` + '雪落在松枝上，声音很轻。'.repeat(1 + i % 4), all = Array.from({ length: 160 }, (_, i) => i)
   const text = (n: string) => all.map(i => line(n, i)).join('\n\n') + '\n'
+  // Fit strictly inside macOS 15 CI's 1024 × 681 work area (upstream longbridge/nsh#8535) while staying above NARROW
+  // (980) so neither launch gets clamped and reflowed between scrolling and restart verification.
+  const fit = { width: 1020, height: 660, reducedMotion: true }
   return inFolder({ '甲.md': text('甲'), '乙.md': text('乙'), '丙.md': text('丙') }, async root => {
-    let app = await launch({ reducedMotion: true })
+    let app = await launch(fit)
     // Asking for the place of a line takes a while on a real desktop, so one that shows is looked for in steps.
     const top = (n: string, i: number) => (app.layout('text:' + line(n, i))?.y ?? -1e4) - box(app, 'rich').y
-    const seen = (n: string) => { let i = 0; while (i < 159 && !(top(n, i) > 0 && top(n, i) < 600)) i += 4
+    const seen = (n: string) => { const limit = Math.max(200, box(app, 'rich').height - 40); let i = 0
+      while (i < 159 && !(top(n, i) > 0 && top(n, i) < limit)) i += 4
       while (i > 0 && top(n, i - 1) > 100) i--
       while (i < 159 && top(n, i) <= 100) i++
       return i }
@@ -821,7 +825,7 @@ test('every document comes back after a restart with its caret and the line that
     expect(Object.values(places).map(p => p[4])).toEqual([0, 0, 1])
     const stays = async (n: string, i: number, y: number) => { await app.waitUntil(() => Math.abs(top(n, i) - y) < 60); await app.wait(300)
       expect(Math.abs(top(n, i) - y)).toBeLessThan(60) }
-    app = await launch({ reducedMotion: true, storage: app.storage() })
+    app = await launch({ ...fit, storage: app.storage() })
     await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '甲.md')
     await stays('甲', a, was)
     // What is typed goes in where the caret was.

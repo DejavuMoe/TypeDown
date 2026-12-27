@@ -1,10 +1,11 @@
-import { Image, OffscreenCanvas, Text, View, cleanup, computed, effect, keymap, platform, signal,
-  untracked, type CanvasRenderingContext2D as Context, type InputRef, type JSX } from 'nsh'
+import { Image, Text, View, cleanup, computed, effect, keymap, platform, signal,
+  untracked, type InputRef, type JSX } from 'nsh'
 import { Collapsible, Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
   type RichNodeViewProps } from 'nsh/base'
 import { bodyFont, look, mono, monoFont, prefs, t } from './commands'
 import { canvasFontList } from './fonts'
-import { renderMathSvg } from './math'; import { lookName, type Look } from './themes'
+import { canvasRuler, measureRaw } from './measure'
+import { lookName, type Look } from './themes'
 import { alive, holdKeys } from './live'; import { SPRING } from './motion'
 import type { TextMeasurer } from './vendor/pele.js'
 // Diagrams fenced as `mermaid` or `pele` are drawn by pele as SVG and made concrete here: every CSS variable
@@ -32,10 +33,17 @@ const weight = (d: { ok: boolean; svg?: string }) => 64 + (d.ok ? d.svg!.length 
 // pele is some 700 KB of script, read the first time a diagram is drawn and not at launch. A drawing asked for
 // before it is ready waits for it, and its card draws again once it is.
 type Pele = typeof import('./vendor/pele.js')
+type MathModule = typeof import('./math')
 let pele: Pele | undefined, loading: Promise<Pele> | undefined; const arrived = signal(0)
+let mathMod: MathModule | undefined, loadingMath: Promise<MathModule> | undefined; const mathArrived = signal(0)
+export function loadMath() {
+  return loadingMath ??= import('./math').then(module => { mathMod = module; mathArrived.set(1); return module },
+    e => { loadingMath = undefined; mathArrived.set(-1); throw e })
+}
 export function loadPele() {
-  return loading ??= import('./vendor/pele.js').then(module => { pele = module; arrived.set(1); return module },
-    e => { loading = undefined; arrived.set(-1); throw e })
+  return loading ??= Promise.all([import('./vendor/pele.js'), loadMath().catch(() => undefined)])
+    .then(([module]) => { pele = module; arrived.set(1); return module },
+      e => { loading = undefined; arrived.set(-1); throw e })
 }
 // Labels follow the editor's configured body and code faces (with OS CJK fallbacks), never hardcoding a separate
 // diagram font list. Single-quoted family names avoid XML `&quot;` semicolons inside SVG inline styles.
@@ -71,19 +79,15 @@ export const diagramPalettes = {
 function series(hues: string[]) { return Object.fromEntries(hues.map((hue, i) => [`--pele-series-${i + 1}`, hue])) }
 const inks: Record<Look, string> = { light: '#25282D', dark: '#E3E5E8', kami: '#141413', mono: '#111111' }
 const ink = (look: Look | boolean) => inks[lookName(look)]
-let ruler: Context | null | undefined; const widths = new Map<string, number>()
 // Labels are measured by the platform's text engine in the family the picture names, so boxes fit their words.
 function measurer(family: string, fixed: string): TextMeasurer | undefined {
-  if (ruler === undefined) try { ruler = new OffscreenCanvas(4, 4).getContext('2d'); ruler.font = '16px sans-serif'
-    if (!(ruler.measureText('MMMM').width > 0)) ruler = null } catch { ruler = null }
-  const ctx = ruler; return ctx ? { width(text, size, style) {
-    const z = style & 24 ? size * 0.75 : size, face = style & 4 ? fixed : family
-    const key = `${style}/${z}/${face}/${text}`, known = widths.get(key)
-    // Measured sixteen times as large: the text engine answers in whole points.
-    if (known != null) return known; ctx.font = `${style & 2 ? 'italic ' : ''}${style & 1 ? '700 ' : ''}${z * 16}px ${face}`
-    const width = ctx.measureText(text).width / 16
-    if (widths.size > 2048) widths.clear(); widths.set(key, width); return width
-  } } : undefined
+  if (!canvasRuler()) return undefined
+  return {
+    width(text, size, style) {
+      const z = style & 24 ? size * 0.75 : size, face = style & 4 ? fixed : family
+      return measureRaw(text, z, face, { italic: !!(style & 2), weight: style & 1 ? 700 : undefined }) ?? 0
+    },
+  }
 }
 const bytes = (s: string) => { let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i)
   n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c < 0xdc00 ? (i++, 4) : 3 }; return n }
@@ -198,12 +202,33 @@ const kinds: Record<string, [string, string]> = { flowchart: ['流程图', 'Flow
   architecture: ['架构图', 'Architecture'], radar: ['雷达图', 'Radar'], treemap: ['矩形树图', 'Treemap'] }
 export const kindLabel = (kind: string) => kinds[kind] ? t(...kinds[kind]) : 'Mermaid'
 export const svgUrl = (svg: string) => 'data:image/svg+xml;utf8,' + encodeURIComponent(svg)
-// Formulas for the page: the paper's ink at the size of the text around them. Recent ones are kept.
+// Formulas for the page: the paper's ink at the size of the text around them. Recent ones are kept, with the
+// layout AST (`box: MathBox`) stripped so retained memory matches `weight()`. `src/math.ts` is loaded on demand on
+// the first formula render.
+export type FormulaDrawn =
+  | { ok: true; svg: string; width: number; height: number; baseline: number }
+  | { ok: false; error: string; waiting?: boolean }
+const FORMULA_SOURCE_LIMIT = 8192
 export const FORMULA_CACHE = 96, FORMULA_CACHE_BYTES = 2 << 20
-export const formulas = new Recent<ReturnType<typeof renderMathSvg>>(FORMULA_CACHE, FORMULA_CACHE_BYTES, weight)
-export function formula(tex: string, display: boolean, paper: Look | boolean, size: number) {
-  const dark = lookName(paper), key = `${+display}${dark}/${size}\n${tex}`
-  return formulas.get(key) ?? formulas.set(key, renderMathSvg(tex, display, { ink: ink(dark) }, size))
+export const formulas = new Recent<FormulaDrawn>(FORMULA_CACHE, FORMULA_CACHE_BYTES, weight)
+export function formula(tex: string, display: boolean, paper: Look | boolean, size: number): FormulaDrawn {
+  const dark = lookName(paper), key = `${+display}${dark}/${size}\n${tex}`, known = formulas.get(key)
+  if (known) return known
+  if (!tex.trim()) return formulas.set(key, { ok: false, error: t('公式为空', 'The formula is empty') })
+  if (tex.length > FORMULA_SOURCE_LIMIT)
+    return formulas.set(key, { ok: false, error: t('公式超过 8 KiB', 'The formula is longer than 8 KiB') })
+  if (!mathMod) {
+    const state = mathArrived()
+    if (state >= 0) loadMath().catch(() => {})
+    return state < 0
+      ? { ok: false, error: t('公式引擎无法载入', 'The math engine cannot be loaded') }
+      : { ok: false, waiting: true, error: t('正在准备公式…', 'Preparing the formula…') }
+  }
+  const raw = mathMod.renderMathSvg(tex, display, { ink: ink(dark) }, size)
+  const result: FormulaDrawn = raw.ok
+    ? { ok: true, svg: raw.svg, width: raw.width, height: raw.height, baseline: raw.baseline }
+    : { ok: false, error: raw.error }
+  return formulas.set(key, result)
 }
 // A node view is given an editor object of its own, so a document is known by a key: its session is bound to
 // it, and its cards' extensions carry it in their options.
@@ -357,7 +382,7 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
   effect(() => { if (live.open()) untracked(() => { const now = shown(); preview.set(now)
     good.set(now.ok ? now : undefined) }) })
   // The preview follows the typing a moment later; while the source is broken it checks again sooner.
-  effect(() => { const text = live.draft(), theme = dark(); if (!live.open()) return; clearTimeout(timer)
+  effect(() => { const text = live.draft(), theme = dark(); arrived(); mathArrived(); if (!live.open()) return; clearTimeout(timer)
     timer = setTimeout(() => { const next = card.draw(text, theme); fine = next.ok; preview.set(next)
       if (next.ok) good.set(next) }, fine ? 160 : 100) })
   // Each opening makes a field of its own, which is drawn until the source has closed again. Its keys go at once.
@@ -424,7 +449,7 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
     class={`rounded ${pageHooks.reading() ? '' : 'cursor-text'} ${props.selected || live.open() ? 'bg-primary/15' : ''}`}
     style={{ marginBottom: shown().ok ? -((shown() as { height: number }).height -
       (shown() as { baseline: number }).baseline) : 0 }}>
-    <If when={shown().ok} else={<Text class="text-warning" style={{ fontFamily: mono, fontSize: size() - 2 }}>
+    <If when={shown().ok} else={<Text class={!shown().ok && (shown() as { waiting?: boolean }).waiting ? 'text-muted-foreground' : 'text-warning'} style={{ fontFamily: mono, fontSize: size() - 2 }}>
       {tex() ? `$${tex()}$` : t('公式', 'Formula')}</Text>}>
       <Image src={shown().ok ? svgUrl((shown() as { svg: string }).svg) : ''} style={{
         width: (shown() as { width: number }).width, height: (shown() as { height: number }).height }} />

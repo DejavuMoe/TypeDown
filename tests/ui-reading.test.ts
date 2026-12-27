@@ -45,7 +45,7 @@ test('a document that is only read is the same after every press, key, command a
     const dim = async (group: string) => { await app.waitFor('id:menu-tab-' + group); await app.press('id:menu-tab-' + group)
       return (app.accessibility('id:menu-rows')?.children ?? []).filter(row => row.role?.startsWith('menuitem'))
         .map(row => [row.label, !!row.disabled] as const) }
-    for (const group of ['paragraph', 'format', 'table']) expect((await dim(group)).every(row => row[1])).toBe(true)
+    for (const group of ['paragraph', 'format']) expect((await dim(group)).every(row => row[1])).toBe(true)
     expect((await dim('edit')).filter(row => !row[1]).map(row => row[0])).toEqual(['复制', '全选', '查找', '查找下一个',
       '查找上一个', '在文件夹中查找…', '复制为 Markdown', '复制为 AI 上下文'])
     expect((await dim('view')).filter(row => row[1]).map(row => row[0])).toEqual(['打字机模式',

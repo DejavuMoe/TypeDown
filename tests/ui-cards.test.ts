@@ -422,27 +422,28 @@ test('a picture expands its Markdown bar in flow directly above it without overl
   expect(String(await source(app)).includes('![')).toBe(false)
 }, 30000)
 
-test('placeholder shows only on a truly empty document and hides whenever front matter or any block exists', async () => {
+test('blank document shows clean paper with no placeholder prompt across edits and block insertions', async () => {
   const app = await launch()
   await app.waitFor('id:rich')
-  // Empty document shows placeholder.
-  expect(app.texts().some(text => text.includes('开始写作'))).toBe(true)
-  // Pasting front matter alone hides the placeholder immediately.
+  // Fresh blank document shows clean paper without any placeholder text (#133).
+  expect(app.texts().some(text => /开始写作|Start writing/.test(text))).toBe(false)
+  // Pasting front matter alone keeps placeholder absent.
   await app.paste('id:rich', { text: '---\ntitle: 札记\n---' })
   await app.waitFor('id:frontmatter-input')
-  await app.waitUntil(() => !app.texts().some(text => text.includes('开始写作')))
-  // A lone inline formula or picture also suppresses the placeholder, and clearing back restores it.
+  expect(app.texts().some(text => /开始写作|Start writing/.test(text))).toBe(false)
+  // A fresh note, lone inline formula, typing, and clearing back to empty never show placeholder text.
   await app.keyboard.press('mod+n')
-  await app.waitUntil(() => app.texts().some(text => text.includes('开始写作')))
+  await app.waitFor('id:rich')
+  expect(app.texts().some(text => /开始写作|Start writing/.test(text))).toBe(false)
   await app.paste('id:rich', { text: '$x^2$' })
   await app.waitFor('id:math-inline')
-  await app.waitUntil(() => !app.texts().some(text => text.includes('开始写作')))
-  // Typing plain text in a fresh note hides it without prop churn, and clearing back to empty restores it.
+  expect(app.texts().some(text => /开始写作|Start writing/.test(text))).toBe(false)
   await app.keyboard.press('mod+n')
-  await app.waitUntil(() => app.texts().some(text => text.includes('开始写作')))
+  await app.waitFor('id:rich')
   await app.type('id:rich', 'Hello')
-  await app.waitUntil(() => !app.texts().some(text => text.includes('开始写作')))
+  await app.waitUntil(() => app.texts().includes('Hello'))
   await app.keyboard.press('mod+a')
   await app.keyboard.press('backspace')
-  await app.waitUntil(() => app.texts().some(text => text.includes('开始写作')))
+  await app.waitUntil(() => !app.texts().includes('Hello'))
+  expect(app.texts().some(text => /开始写作|Start writing/.test(text))).toBe(false)
 }, 25000)

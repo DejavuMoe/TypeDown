@@ -27,13 +27,16 @@ import info from '../resources/lucide/info.svg'
 import italic from '../resources/lucide/italic.svg'
 import keyboard from '../resources/lucide/keyboard.svg'
 import lamp from '../resources/lucide/lamp-desk.svg'
+import lightbulb from '../resources/lucide/lightbulb.svg'
 import link from '../resources/lucide/link.svg'
 import bulletList from '../resources/lucide/list.svg'
 import orderedList from '../resources/lucide/list-ordered.svg'
 import taskList from '../resources/lucide/list-todo.svg'
 import menu from '../resources/lucide/menu.svg'
+import messageSquareWarning from '../resources/lucide/message-square-warning.svg'
 import indent from '../resources/lucide/indent.svg'
 import more from '../resources/lucide/more-horizontal.svg'
+import octagonAlert from '../resources/lucide/octagon-alert.svg'
 import palette from '../resources/lucide/palette.svg'
 import pencil from '../resources/lucide/pencil-line.svg'
 import plus from '../resources/lucide/plus.svg'
@@ -53,6 +56,7 @@ import strike from '../resources/lucide/strikethrough.svg'
 import table from '../resources/lucide/table.svg'
 import textSelect from '../resources/lucide/text-select.svg'
 import trash from '../resources/lucide/trash.svg'
+import triangleAlert from '../resources/lucide/triangle-alert.svg'
 import underline from '../resources/lucide/underline.svg'
 import wholeWord from '../resources/lucide/whole-word.svg'
 import squarePen from '../resources/lucide/square-pen.svg'
@@ -63,7 +67,7 @@ import restore from '../resources/lucide/squares-unite.svg'
 import x from '../resources/lucide/x.svg'
 export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, book, bulletList, caseSensitive, check,
   chevronRight, circleArrowUp, code, codeBlock, copy, externalLink, fileOutput, fileText, folder, folderInput, folderOpen, folderPlus, heading1,
-  heading2, heading3, highlight, imageOff, indent, info, italic, keyboard, lamp, link, maximize, menu, minimize, more,
-  orderedList, palette, pencil, plus, quote, regex, reset, restore, rule, search, settings, sidebar, sigma, signature,
-  sliders, sparkles, squarePen, strike, table, taskList, textSelect, trash, underline, wholeWord, workflow, x }
+  heading2, heading3, highlight, imageOff, indent, info, italic, keyboard, lamp, lightbulb, link, maximize, menu, messageSquareWarning, minimize, more,
+  octagonAlert, orderedList, palette, pencil, plus, quote, regex, reset, restore, rule, search, settings, sidebar, sigma, signature,
+  sliders, sparkles, squarePen, strike, table, taskList, textSelect, trash, triangleAlert, underline, wholeWord, workflow, x }
 export type IconName = keyof typeof icons
