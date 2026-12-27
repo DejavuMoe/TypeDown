@@ -645,14 +645,17 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
   const layered = () => !!(w.menuState() || w.confirmDialog())
   effect(() => { if (mac && w.ready()) Menu.setApplicationMenu(menus(w, true)) }); effect(() => {
     if (!w.ready() || recording()) return
-    // The keys of what rests with no document open are taken as well, and do nothing: on a Mac the window
-    // hears no press any more after a ⌘F nobody took.
+    // With no document open, take the shortcuts of disabled document commands too.
     const active = commands.filter(row => w.settings() ? row[1] === 'settings' : held(w, row) ||
       w.vacant() && !editing.includes(row[0]) && !editing.includes(row[1]))
     const keys = w.panel() || layered() ? [] : active.flatMap(row => keysOf(row).map(key => [key, () => run(w, row[1])]))
+    const bindings = Object.fromEntries(keys)
+    // An unhandled ⌘F can stop clicks in an empty window or in source mode on macOS (#80).
+    // Only take the key if no command uses it after Find was cleared or reassigned.
+    if (mac && !bindings['mod+f'] && (w.vacant() || w.inSource()) && !w.held()) bindings['mod+f'] = () => {}
     // A Ctrl+W nobody takes closes the whole window on GTK, and the application with it. It closes a document, and
     // where there is none to close, or something lies over it, nothing.
-    return keymap.bind({ 'mod+w': () => {}, ...Object.fromEntries(keys) }, options)
+    return keymap.bind({ 'mod+w': () => {}, ...bindings }, options)
   }); effect(() => { const back = layered() || recording() ? undefined : w.renaming() ?
       () => w.renaming.set(false) : w.naming() ? () => w.cancelNaming() : w.linkPeek() ?
       () => w.linkPeek.set(undefined) : w.panel() === 'link' ?

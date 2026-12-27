@@ -5,6 +5,45 @@ import { join } from 'path'
 import { expect, test } from 'nsh/test'
 import { box, inFolder, launch, openPath, source } from './kit'
 
+for (const find of ['', 'mod+shift+j']) {
+  test(`the empty window still takes presses after the Find shortcut is ${find ? 'changed' : 'cleared'}`, async () => {
+    const app = await launch({ storage: { preferences: JSON.stringify({ keymap: { find } }) } })
+    await app.keyboard.press('mod+w')
+    await app.waitFor('id:vacant')
+    await app.keyboard.press('mod+f')
+    expect(app.shows('id:find-bar')).toBe(false)
+    // On macOS the next press could be lost even though the keyboard still worked (#80).
+    await app.press('id:start-new')
+    await app.waitFor('id:rich')
+    await app.keyboard.press('mod+f')
+    expect(app.shows('id:find-bar')).toBe(false)
+    if (find) {
+      await app.keyboard.press(find)
+      await app.waitFor('id:query')
+    }
+  })
+}
+
+test('the empty window honors the Find shortcut assigned to New', async () => {
+  const keymap = { find: '', new: 'mod+f' }
+  const app = await launch({ storage: { preferences: JSON.stringify({ keymap }) } })
+  await app.keyboard.press('mod+w')
+  await app.waitFor('id:vacant')
+  await app.keyboard.press('mod+f')
+  await app.waitFor('id:rich')
+  expect(app.shows('id:find-bar')).toBe(false)
+})
+
+test('the source editor still takes presses after the Find shortcut is cleared', async () => {
+  const app = await launch({ storage: { preferences: JSON.stringify({ keymap: { find: '' } }) } })
+  await app.keyboard.press('mod+/')
+  await app.waitFor('id:source')
+  await app.keyboard.press('mod+f')
+  expect(app.shows('id:find-bar')).toBe(false)
+  await app.press('id:do-source')
+  await app.waitFor('id:rich')
+})
+
 test('outline, find and replace in the focused native document', async () => {
   const app = await launch()
   await app.paste('id:rich', { text: '# 雪山\n\nSome **snow**, some rain.\n\n## 山脚\n\nLake' })
