@@ -394,7 +394,24 @@ export function createSyntax(editor: Editor, inline: Inline,
   //   the caret inside `()` otherwise, preserving inner styles and settling cleanly when the caret leaves.
   function insertInlineLink(from: number, to: number, url = '') {
     if (busy || editor.composing) return false
-    if (open) collapse(open.start)
+    if (open) {
+      const openBlock = block(open.start)
+      const stripInline = (pos: number) => !openBlock || pos < openBlock.start ? pos :
+        pos - openBlock.list.reduce((sum, piece) => sum + (!inlineMarked(piece.node) ? 0 :
+          Math.max(0, Math.min(size(piece.node), pos - openBlock.start - piece.from))), 0)
+      const sel = editor.selection as Caret
+      const matchedSel = sel.anchor != null && sel.head != null &&
+        Math.min(sel.anchor, sel.head) === from && Math.max(sel.anchor, sel.head) === to
+      const mappedFrom = stripInline(from), mappedTo = stripInline(to)
+      collapse(open.start)
+      const afterSel = editor.selection as Caret
+      if (matchedSel && afterSel.anchor != null && afterSel.head != null) {
+        from = Math.min(afterSel.anchor, afterSel.head)
+        to = Math.max(afterSel.anchor, afterSel.head)
+      } else {
+        from = mappedFrom; to = mappedTo
+      }
+    }
     const at = block(from), endAt = from === to ? at : block(to)
     if (!at || !endAt || at.start !== endAt.start) return false
     if (from === to) {

@@ -585,4 +585,43 @@ test("#146 insertInlineLink wraps selections with clipboard URL or empty parens,
   caret(e, 1);
   expect([shown(e), e.snapshot()]).toEqual(["a site z", "a [site](https://new.example) z\n"]);
   e.dispose();
+
+  // 7. Remaps from/to cleanly when inline syntax (or heading + inline syntax) is ALREADY revealed before insertInlineLink.
+  // Repro 1a: selecting inside already-revealed `**山湖**` in a paragraph.
+  const r1 = createDocument("前 **山湖** 后\n"), er1 = r1.editor;
+  caret(r1, at(r1, "山湖") + 1);
+  expect(shown(r1)).toBe("前 **山湖** 后");
+  const r1Start = at(r1, "山湖");
+  er1.run(setTextSelection(r1Start, r1Start + 2));
+  expect(r1.syntax.insertInlineLink(r1Start, r1Start + 2, "https://bold.example")).toBe(true);
+  expect(shown(r1)).toBe("前 [**山湖**](https://bold.example) 后");
+  expect(er1.textBetween(er1.selection.anchor!, er1.selection.head!)).toBe("https://bold.example");
+  caret(r1, 1);
+  expect(r1.snapshot()).toBe("前 [**山湖**](https://bold.example) 后\n");
+  r1.dispose();
+
+  // Repro 1b: selecting inside already-revealed `**山湖**` inside a heading with `# ` also revealed.
+  const r1h = createDocument("## 前 **山湖** 后\n\nbody\n"), er1h = r1h.editor;
+  caret(r1h, at(r1h, "山湖") + 1);
+  expect(shown(r1h, 0)).toBe("## 前 **山湖** 后");
+  const r1hStart = at(r1h, "山湖");
+  expect(r1h.syntax.insertInlineLink(r1hStart, r1hStart + 2, "https://heading.example")).toBe(true);
+  expect(shown(r1h, 0)).toBe("## 前 [**山湖**](https://heading.example) 后");
+  expect(er1h.textBetween(er1h.selection.anchor!, er1h.selection.head!)).toBe("https://heading.example");
+  caret(r1h, at(r1h, "body", 1));
+  expect(r1h.snapshot()).toBe("## 前 [**山湖**](https://heading.example) 后\n\nbody\n");
+  r1h.dispose();
+
+  // Repro 2: pressing Ctrl/Cmd+K at the closing edge of an already-revealed link `[站点|](https://old.example)`
+  // remaps onto the link and re-reveals with the URL selected instead of inserting `[]()` after it.
+  const r2 = createDocument("前 [站点](https://old.example) 后\n"), er2 = r2.editor;
+  caret(r2, at(r2, "站点") + 1);
+  expect(shown(r2)).toBe("前 [站点](https://old.example) 后");
+  const edge = at(r2, "站点") + 2;
+  er2.run(setTextSelection(edge));
+  expect(r2.syntax.insertInlineLink(edge, edge)).toBe(true);
+  expect(shown(r2)).toBe("前 [站点](https://old.example) 后");
+  expect(er2.textBetween(er2.selection.anchor!, er2.selection.head!)).toBe("https://old.example");
+  expect(er2.undoDepth).toBe(0);
+  r2.dispose();
 });
