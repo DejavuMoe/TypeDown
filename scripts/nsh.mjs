@@ -608,6 +608,14 @@ function stripWindows() {
 
 // Where the site keeps the latest release's files: scripts/site.mjs puts them there.
 const MIRROR = 'https://typedown.wz.io/download'
+export const PROCESS_EXECUTE = [
+  'pandoc', 'weavon', '/opt/homebrew/bin/pandoc', '/usr/local/bin/pandoc',
+  '/opt/homebrew/bin/weavon', '/usr/local/bin/weavon',
+  'pail', 'picgo', 'piclist',
+  '/opt/homebrew/bin/pail', '/usr/local/bin/pail',
+  '/opt/homebrew/bin/picgo', '/usr/local/bin/picgo',
+  '/opt/homebrew/bin/piclist', '/usr/local/bin/piclist',
+]
 // Check the effective manifest in the finished application, including NSH's
 // defaults. A new capability or a change in defaults needs explicit review.
 function verifyPackage(platform, folder = platform) {
@@ -616,8 +624,7 @@ function verifyPackage(platform, folder = platform) {
   // Pictures on the web are fetched with GET over HTTP(S) only, and only web and mail links leave the app.
   deepStrictEqual(JSON.parse(readFileSync(manifest, 'utf8')), {
     network: { hosts: [], http: [{ host: '*', methods: ['GET'], schemes: ['http', 'https'] }] },
-    process: { execute: ['pandoc', 'weavon', '/opt/homebrew/bin/pandoc', '/usr/local/bin/pandoc',
-      '/opt/homebrew/bin/weavon', '/usr/local/bin/weavon'], exit: false, env: [] },
+    process: { execute: [...PROCESS_EXECUTE], exit: false, env: [] },
     fs: { read: ['/', '${dataDir}'], write: ['/', '${dataDir}'] },
     statusBar: false, clipboard: true, picker: true, application: true, homeDir: true,
     openUrl: { schemes: ['http', 'https', 'mailto'] }, windows: { kinds: ['normal', 'dialog'] },

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { buildWindowsZip, extractZip, patchWindowsIssContent, stripPortableAppJson, stripWindowsAppJson } from '../scripts/nsh.mjs'
+import { PROCESS_EXECUTE, buildWindowsZip, extractZip, patchWindowsIssContent, stripPortableAppJson, stripWindowsAppJson } from '../scripts/nsh.mjs'
 
 const SAMPLE_APP_JSON = JSON.stringify({
   name: 'TypeDown',
@@ -50,6 +50,21 @@ test('Linux AppImage AppRun desktop entry registers Markdown only (no inode/dire
   const appRun = readFileSync(resolve('scripts/AppRun'), 'utf8')
   assert.ok(appRun.includes('MimeType=text/markdown;text/x-markdown;'))
   assert.ok(!appRun.includes('inode/directory'))
+})
+
+test('verifyPackage PROCESS_EXECUTE matches nsh.json allowlist and network.http stays GET-only', () => {
+  const nshJson = JSON.parse(readFileSync(resolve('nsh.json'), 'utf8'))
+  assert.deepEqual(nshJson.capabilities.process.execute, PROCESS_EXECUTE)
+  assert.deepEqual(nshJson.capabilities.network.http, [{ host: '*', methods: ['GET'], schemes: ['http', 'https'] }])
+  assert.ok(PROCESS_EXECUTE.includes('pail'))
+  assert.ok(PROCESS_EXECUTE.includes('/opt/homebrew/bin/pail'))
+  assert.ok(PROCESS_EXECUTE.includes('/usr/local/bin/pail'))
+  assert.ok(PROCESS_EXECUTE.includes('picgo'))
+  assert.ok(PROCESS_EXECUTE.includes('/opt/homebrew/bin/picgo'))
+  assert.ok(PROCESS_EXECUTE.includes('/usr/local/bin/picgo'))
+  assert.ok(PROCESS_EXECUTE.includes('piclist'))
+  assert.ok(PROCESS_EXECUTE.includes('/opt/homebrew/bin/piclist'))
+  assert.ok(PROCESS_EXECUTE.includes('/usr/local/bin/piclist'))
 })
 
 test('stripPortableAppJson removes fileTypes while preserving app identity and singleInstance', () => {

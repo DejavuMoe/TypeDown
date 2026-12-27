@@ -19,6 +19,7 @@ import { basename, collectMarkdown, createEntry, documentStamp, entryName, entry
   type Entry, type Hit, type Stamp, type Version } from './disk'
 import type { Format } from './export'
 import type { ExternalExporter } from './external'
+import type { UploadRunner } from './upload'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alike, alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { log, named } from './log'; import { findReference } from './notes'
@@ -360,7 +361,8 @@ export const AWAKE = { bytes: 48 << 20 }
 export const SETTLES = { after: 1000 }
 // Below this width the outline gives the page its room, and comes back only when asked for.
 export const NARROW = 980
-export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof stashImage = stashImage) {
+export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof stashImage = stashImage,
+  uploadRunner?: UploadRunner) {
   const system = { ...desktop, ...own }
   const first = createTab(), active = signal(first), tabs = signal([first]), typewriter = signal(false)
   // No document is in front: the last one was closed, or none was open when TypeDown was left. A new one is made only
@@ -1086,11 +1088,61 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       filters: [{ name: t('图片', 'Images'), extensions: pictureKinds }] }))
       .map(async f => ({ name: f.name, data: new Uint8Array(await f.file?.arrayBuffer() ?? []) })))
     if (!list.length || stop()) return
-    for (const picture of list) {
-      const src = await imageLink(tab, picture), v = tab.view(); if (stop()) return
-      if (v.kind === 'source') v.ref?.insert(`![](${src})`)
-      else v.doc.editor.insertContent({ type: 'image', attrs: { src } })
-    } } // Where a picture goes, and the link that names it. A note inside the open folder follows Preferences: the
+    const p = prefs(), shouldUpload = p.imageAutoUpload && p.imageUploader !== 'none'
+    if (!shouldUpload) {
+      for (const picture of list) {
+        const src = await imageLink(tab, picture), v = tab.view(); if (stop()) return
+        if (v.kind === 'source') v.ref?.insert(`![](${src})`)
+        else v.doc.editor.insertContent({ type: 'image', attrs: { src } })
+      }
+      return
+    }
+    const { isUploadCancelled, uploadConfigOf, uploadImage } = await import('./upload')
+    const config = uploadConfigOf(p), controller = new AbortController()
+    const docDir = tab.path() ? parentPath(tab.path()) : folder() || undefined
+    let cancelled = false, fallbackCount = 0, lastError = ''
+    const cancel = () => { cancelled = true; controller.abort() }
+    try {
+      for (let i = 0; i < list.length; i++) {
+        if (stop()) return
+        const picture = list[i]
+        let src = ''
+        if (!cancelled) {
+          const label = list.length > 1
+            ? t(`正在上传图片 (${i + 1}/${list.length})…`, `Uploading image (${i + 1}/${list.length})…`)
+            : t('正在上传图片…', 'Uploading image…')
+          busy(label, cancel, list.length > 1 ? i / list.length : undefined)
+          try {
+            src = await uploadImage(picture, config, {
+              runner: uploadRunner, docDir, signal: controller.signal, t,
+            })
+          } catch (e) {
+            if ((e as { code?: string } | null)?.code === 'EINVAL') throw e
+            if (isUploadCancelled(e)) cancelled = true
+            else { log('image upload fallback', config.provider, e); lastError = friendlyError(e) }
+            fallbackCount++
+            src = await imageLink(tab, picture)
+          }
+        } else {
+          fallbackCount++
+          src = await imageLink(tab, picture)
+        }
+        const v = tab.view(); if (stop()) return
+        if (v.kind === 'source') v.ref?.insert(`![](${src})`)
+        else v.doc.editor.insertContent({ type: 'image', attrs: { src } })
+      }
+    } finally {
+      clearBusy()
+    }
+    if (fallbackCount > 0) {
+      const msg = cancelled
+        ? t('已取消图片上传，已改存到本地', 'Image upload cancelled; saved locally instead')
+        : lastError
+          ? t(`图片上传失败（${lastError}），已改存到本地`, `Image upload failed (${lastError}); saved locally instead`)
+          : t('图片上传失败，已改存到本地', 'Image upload failed; saved locally instead')
+      notify(msg, true)
+    }
+  } // Where a picture goes, and the link that names it. A note inside the open folder follows Preferences: the
   // `assets` folder beside it, a folder of its own name, or (for a picture that is a file already) where it is. A
   // draft and a note from outside the folder copy nothing beside themselves: a screenshot is kept in TypeDown's own
   // folder, and a file is linked where it lies.
