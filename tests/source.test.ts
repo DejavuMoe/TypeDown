@@ -5,7 +5,8 @@ import { MARK_LIMIT, SOURCE_LIMIT, sourceMarks } from "../src/source";
 const marks = (text: string) => { const lines = text.split("\n");
   return sourceMarks(text).map(mark => { const { start, end } = mark.range;
     expect(start.line).toBe(end.line);
-    return (mark.class === "font-bold" ? "B:" : "") + lines[start.line].slice(start.column, end.column) }) };
+    if (mark.fontWeight === "bold") expect(mark.class).toBeUndefined();
+    return (mark.fontWeight === "bold" ? "B:" : "") + lines[start.line].slice(start.column, end.column) }) };
 
 test("the source is quiet where Markdown marks the text up, and bold in a heading’s words", () => {
   expect(marks("# 标题 **重**\n\n正文 *斜* `code` 与 [链接](https://e.x/a) ![图](a.png)[^1]")).toEqual([
@@ -39,4 +40,25 @@ test("what the page sets in the code face is so in the source, with tables, and 
   expect(set("| 名 | `n` |\n| :- | -: |\n| 甲 | 1 |\n\na | b\n字\n\n---\n")).toEqual(["0-2"])
   expect(set("$$\na_1 * b_2 * c\n$$\n~~~\nopen")).toEqual(["0-4"])
   expect(sourceMarks("$$\na *b* c\n$$").length).toBe(2)
+})
+
+test("#148 heading bold uses measured EditorDecoration.fontWeight and never metric-altering CSS classes", () => {
+  const sample = "## Hugo Icy 主题\n\n### Hugo `code` 主题\n\n正文 **粗体** *斜体* `x`"
+  const decs = sourceMarks(sample, { fontFamily: "Mono", fontSize: 15 })
+  const bolds = decs.filter(d => d.fontWeight === "bold")
+  expect(bolds.length).toBe(2)
+  // Heading decorations use measured fontWeight rather than class="font-bold" so caret & hit-test metrics stay exact.
+  for (const d of decs) {
+    expect(d.class ?? "").not.toMatch(/\b(?:font-bold|font-semibold|font-medium|font-mono|text-(?:xs|sm|base|lg|xl))\b/)
+  }
+  expect(bolds[0]).toEqual({
+    range: { start: { line: 0, column: 2 }, end: { line: 0, column: 14 } },
+    fontWeight: "bold",
+  })
+  const inlineCode = decs.find(d => d.fontFamily === "Mono")
+  expect(inlineCode).toEqual({
+    range: { start: { line: 2, column: 9 }, end: { line: 2, column: 15 } },
+    fontFamily: "Mono",
+    fontSize: 15,
+  })
 })

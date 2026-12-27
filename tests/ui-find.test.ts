@@ -238,12 +238,19 @@ test('the find bar and the card of a link are there and gone at once where motio
   await app.type('id:rich', 'Lake')
   await app.clock!.runFor(500)
   app.clock!.pause()
-  for (const [keys, id] of [['mod+f', 'find-bar'], ['mod+k', 'link-card']]) {
-    await app.keyboard.press(keys)
-    expect([id, app.shows('id:' + id)]).toEqual([id, true])
-    await app.keyboard.press('escape')
-    expect([id, app.shows('id:' + id)]).toEqual([id, false])
-  }
+  await app.keyboard.press('mod+f')
+  expect(['find-bar', app.shows('id:find-bar')]).toEqual(['find-bar', true])
+  await app.keyboard.press('escape')
+  expect(['find-bar', app.shows('id:find-bar')]).toEqual(['find-bar', false])
+  // SelectionBar's Link button opens LinkCard immediately with reduced motion.
+  await app.keyboard.press('shift+home')
+  await app.clock!.runFor(300)
+  await app.waitFor('id:do-link')
+  app.clock!.pause()
+  await app.press('id:do-link')
+  expect(['link-card', app.shows('id:link-card')]).toEqual(['link-card', true])
+  await app.keyboard.press('escape')
+  expect(['link-card', app.shows('id:link-card')]).toEqual(['link-card', false])
 })
 
 test('the field of a card to choose from stays where it is, however many rows its text leaves', () => inFolder(async root => {

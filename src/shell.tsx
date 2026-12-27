@@ -18,7 +18,7 @@ import { Confirm, PaperMenu } from './paper'; import { textWidth } from './pictu
 import { Grow, through } from './grow'; import { LEAVES, POPOVER_EXIT, SHEET_EXIT, SHUTS, lingers, pageTurn, steady } from './motion'
 import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
-import { OUTSIDE, isAlertKind, richTree, sizeOf } from './markdown'; import { HTML, MARKER, QUIET } from './syntax'; import { updates } from './updates'
+import { OUTSIDE, isAlertKind, richTree, sizeOf } from './markdown'; import { HTML, MARKER, QUIET, selectionInMarker } from './syntax'; import { updates } from './updates'
 import { alertKinds, alertMeta, alertTone, highlightTone, type AlertKind } from './themes'
 import { w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
@@ -797,7 +797,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 72 },
           ...(w.reading() ? { caret: { width: 0 } } : {}) }}
         scrollBeyondLastLine={false} search={f.visible() ? f.search() : undefined}
-        onFocus={() => keyed.set(true)} onBlur={() => keyed.set(false)}
+        onFocus={() => { w.editing.set(true); keyed.set(true) }} onBlur={() => { w.editing.set(false); keyed.set(false) }}
         onSearchChange={e => f.report(e.result)} class="flex-1" onScroll={e => {
           if (scrolled(e.offset.y, e.contentSize.height, e.size.height)) scrollPending = true
           place.settle(); clearTimeout(wait)
@@ -904,7 +904,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // The tools of a selection come once it rests, and go as it changes: they never run after the pointer.
   function rest(after: number) { clearTimeout(resting); resting = setTimeout(() => { held = false; inspect()
     if (gone || !alive(editor) || !selected()) return
-    const codeBlock = editor.isActive('codeBlock'); if (!codeBlock) positionBubble()
+    const codeBlock = editor.isActive('codeBlock') || selectionInMarker(editor); if (!codeBlock) positionBubble()
     batch(() => { inCode.set(codeBlock); on.set(marks.filter(mark => editor.isActive(mark))); rested.set(true) }) }, after) }
   function select(selection: { kind: string; from?: number; to?: number; empty?: boolean }) {
     const now = selection.kind === 'text' && !selection.empty, key = now ? selection.from + ':' + selection.to : ''
@@ -994,7 +994,10 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           selShift() < 0 ? { paddingRight: -selShift() * 2 } : {}) }}>
           <Rise id="selection-bar" up={() => selPlace() === 'top'} leaving={() => !bubbleShown()}
             class={card + ' flex-row gap-0.5 p-1'}>
-            {marks.map(id => <Do id={id} icon={id} on={on().includes(id)} />)}
+            {marks.map(id => id === 'link' ?
+              <Tool id="do-link" icon="link" label={t('链接', 'Link')} on={on().includes('link')}
+                onPress={() => w.showPanel('link')} /> :
+              <Do id={id} icon={id} on={on().includes(id)} />)}
           </Rise>
         </View>
       </If>} onLayout={() => setTimeout(takeKeys, 0)}
