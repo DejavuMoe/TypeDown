@@ -1,4 +1,4 @@
-import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, type JSX } from 'nsh'
+import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, untracked, type JSX } from 'nsh'
 import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
 import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
@@ -96,16 +96,22 @@ function Stepper(p: { id: string; label: string; value: number; min: number; max
 function ImageUploadSection() {
   const probes = signal<Partial<Record<UploadCli, UploadProbe>>>({})
   const checking = signal(false), feedback = signal<{ ok: boolean; text: string } | null>(null)
-  const bucket = signal(prefs().pailBucket), prefix = signal(prefs().pailPrefix), account = signal(prefs().pailAccount)
+  const initial = untracked(prefs)
+  const bucket = signal(initial.pailBucket), prefix = signal(initial.pailPrefix), account = signal(initial.pailAccount)
+  let seenBucket = initial.pailBucket, seenPrefix = initial.pailPrefix, seenAccount = initial.pailAccount
+  let lastProvider: ImageUploader | undefined, checkSeq = 0
   let alive = true; cleanup(() => { alive = false })
   effect(() => {
     const p = prefs()
-    bucket.set(p.pailBucket); prefix.set(p.pailPrefix); account.set(p.pailAccount)
+    if (p.pailBucket !== seenBucket) { seenBucket = p.pailBucket; bucket.set(p.pailBucket) }
+    if (p.pailPrefix !== seenPrefix) { seenPrefix = p.pailPrefix; prefix.set(p.pailPrefix) }
+    if (p.pailAccount !== seenAccount) { seenAccount = p.pailAccount; account.set(p.pailAccount) }
   })
   async function checkCli(tool: UploadCli, fresh = false) {
+    const seq = ++checkSeq
     checking.set(true)
     const found = await probeUploader(tool, undefined, undefined, fresh)
-    if (!alive) return
+    if (!alive || seq !== checkSeq) return
     probes.update(prev => ({ ...prev, [tool]: found }))
     checking.set(false)
   }
@@ -113,31 +119,34 @@ function ImageUploadSection() {
     const provider = prefs().imageUploader
     if (!isUploadCli(provider)) return
     commitBucket(); commitPrefix(); commitAccount()
+    const seq = ++checkSeq
     checking.set(true); feedback.set(null)
     const res = await testUploader(uploadConfigOf(prefs()), undefined, undefined, t)
-    if (!alive) return
+    if (!alive || seq !== checkSeq) return
     if (res.probe) probes.update(prev => ({ ...prev, [provider]: res.probe }))
     feedback.set({ ok: res.ok, text: res.message })
     checking.set(false)
   }
   effect(() => {
     const provider = prefs().imageUploader
-    feedback.set(null)
-    if (isUploadCli(provider) && !probes()[provider]) void checkCli(provider, false)
+    if (provider === lastProvider) return
+    lastProvider = provider
+    checkSeq++; checking.set(false); feedback.set(null)
+    if (isUploadCli(provider) && !untracked(() => probes()[provider])) void checkCli(provider, false)
   })
   const commitBucket = () => {
     const next = cleanPailBucket(bucket())
-    bucket.set(next)
+    bucket.set(next); seenBucket = next
     if (next !== prefs().pailBucket) configure({ pailBucket: next })
   }
   const commitPrefix = () => {
     const next = cleanPailPrefix(prefix())
-    prefix.set(next)
+    prefix.set(next); seenPrefix = next
     if (next !== prefs().pailPrefix) configure({ pailPrefix: next })
   }
   const commitAccount = () => {
     const next = cleanPailAccount(account())
-    account.set(next)
+    account.set(next); seenAccount = next
     if (next !== prefs().pailAccount) configure({ pailAccount: next })
   }
   const activeTool = (): UploadCli | null => { const p = prefs().imageUploader; return isUploadCli(p) ? p : null }

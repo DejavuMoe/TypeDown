@@ -52,7 +52,8 @@ test('upload preferences default to disabled, sanitize cleanly, and round-trip i
   expect([isValidPailBucket('my-bucket'), isValidPailBucket('media.2026_1'), isValidPailBucket('bad..bucket'),
     isValidPailBucket('bad/bucket'), isValidPailBucket('')]).toEqual([true, true, false, false, false])
   expect(cleanPailPrefix(' /blog\\2026/../images// ')).toBe('blog/2026/images')
-  expect(cleanPailAccount('  r2 main\t')).toBe('r2main')
+  expect([cleanPailAccount('  r2 main\t'), cleanPailAccount('--flag'), cleanPailAccount('---')])
+    .toEqual(['r2main', 'flag', ''])
 
   const dirty = sanitizeUploadPrefs({
     ...IMAGE_UPLOAD_DEFAULTS,
@@ -151,6 +152,12 @@ test('Pail cp and url parsers handle NDJSON destinations, rename updates, errors
     ok: true, destUri: 's3://my-bucket/media/renamed.webp',
   })
 
+  // Malformed s3:// URIs with spaces or control chars are ignored in favor of fallbackUri.
+  expect(parsePailCpOutput(JSON.stringify({ type: 'item', dest: 's3://my-bucket/bad key.png' }),
+    's3://my-bucket/safe.png', 'my-bucket')).toEqual({ ok: true, destUri: 's3://my-bucket/safe.png' })
+  expect(parsePailCpOutput(JSON.stringify({ type: 'item', dest: 's3://my-bucket/bad\nkey.png' }),
+    's3://my-bucket/safe.png', 'my-bucket')).toEqual({ ok: true, destUri: 's3://my-bucket/safe.png' })
+
   const errNdjson = JSON.stringify({ type: 'error', message: 'AccessDenied: invalid credentials' })
   expect(parsePailCpOutput(errNdjson, 's3://my-bucket/a.png', 'my-bucket')).toEqual({
     ok: false, message: 'AccessDenied: invalid credentials',
@@ -164,16 +171,19 @@ test('Pail cp and url parsers handle NDJSON destinations, rename updates, errors
 })
 
 test('probeUploader and testUploader check macOS Homebrew paths, missing/denied CLIs and Pail bucket readiness', async () => {
-  const macTried: string[] = []
-  const macRunner: UploadRunner = async cmd => {
-    macTried.push(cmd)
-    if (cmd === '/opt/homebrew/bin/pail') return { code: 0, stdout: 'pail 0.4.1\n', stderr: '' }
+  const macTried: { cmd: string; args: string[] }[] = []
+  const macRunner: UploadRunner = async (cmd, args) => {
+    macTried.push({ cmd, args })
+    if (cmd === '/opt/homebrew/bin/pail' && args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6\n', stderr: '' }
     throw Object.assign(Error('missing'), { code: 'ENOENT' })
   }
   expect(await probeUploader('pail', macRunner, 'macos', true)).toEqual({
-    tool: 'pail', ok: true, command: '/opt/homebrew/bin/pail', version: 'pail 0.4.1',
+    tool: 'pail', ok: true, command: '/opt/homebrew/bin/pail', version: 'pail 0.9.6',
   })
-  expect(macTried).toEqual(['pail', '/opt/homebrew/bin/pail'])
+  expect(macTried).toEqual([
+    { cmd: 'pail', args: ['version'] },
+    { cmd: '/opt/homebrew/bin/pail', args: ['version'] },
+  ])
 
   // Pail binary found, but bucket missing -> testUploader flags missing bucket while reporting probe ok.
   const noBucket = await testUploader({
@@ -187,7 +197,7 @@ test('probeUploader and testUploader check macOS Homebrew paths, missing/denied 
     ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'pail', pailBucket: 'my-bucket',
   }, macRunner, 'macos', (_zh, en) => en)
   expect(withBucket.ok).toBe(true)
-  expect(withBucket.message).toContain('pail 0.4.1')
+  expect(withBucket.message).toContain('pail 0.9.6')
 
   // Windows/Linux check PATH binary only.
   const winTried: string[] = []
@@ -210,7 +220,7 @@ test('uploadImage executes Pail CLI with defaults or custom account/kind/conflic
     // 1. Pail defaults: omits --account, --conflict, --kind
     const defaultRunner: UploadRunner = async (command, args) => {
       calls.push({ command, args })
-      if (args[0] === '--version') return { code: 0, stdout: 'pail 0.5.0', stderr: '' }
+      if (args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6', stderr: '' }
       if (args[0] === 'cp') return { code: 0, stdout: JSON.stringify({ type: 'summary', uploaded: 1 }), stderr: '' }
       if (args[0] === 'url') return { code: 0, stdout: 'https://pub.r2.dev/shot.png\n', stderr: '' }
       throw Error('unexpected')
@@ -233,7 +243,7 @@ test('uploadImage executes Pail CLI with defaults or custom account/kind/conflic
     calls.length = 0
     const customRunner: UploadRunner = async (command, args) => {
       calls.push({ command, args })
-      if (args[0] === '--version') return { code: 0, stdout: 'pail 0.5.0', stderr: '' }
+      if (args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6', stderr: '' }
       if (args[0] === 'cp') {
         return { code: 0, stdout: JSON.stringify({ type: 'item', dest: 's3://assets/blog/2026/photo-2.png' }) + '\n', stderr: '' }
       }
@@ -365,6 +375,25 @@ test('workspace image insert/drop respects disabled-by-default, uploads on opt-i
     expect(w.active().snapshot()).toBe('图：![](assets/cancel1.png)![](assets/cancel2.png)')
     expect(w.busyTask()).toBeUndefined()
     expect(w.toast()).toEqual({ text: '已取消图片上传，已改存到本地', warning: true })
+    for (const tab of w.tabs()) tab.dispose()
+
+    // 5. Toggling Reading Mode on while an upload is in flight prevents insertion into the read-only document.
+    const readingRunner: UploadRunner = async (_cmd, args) => {
+      if (args[0] === '--version') return { code: 0, stdout: '1.8.0', stderr: '' }
+      w!.active().fresh.set(false)
+      w!.toggleReading()
+      return { code: 0, stdout: '[PicList SUCCESS]: https://cdn.example.com/u/late.png\n', stderr: '' }
+    }
+    w = createWorkspace({}, (data, name) => stashImage(data, name, tempDir), readingRunner)
+    w.showFolder(root)
+    await new Promise(r => setTimeout(r, 20))
+    await w.open(file)
+    w.active().editor()!.run(setTextSelection(3))
+    configure({ language: 'en', imageUploader: 'piclist', imageAutoUpload: true }, false)
+    await w.image([{ name: 'late.png', data: png(6) }])
+    expect(w.reading()).toBe(true)
+    expect(w.active().snapshot()).toBe('图：')
+    expect(w.busyTask()).toBeUndefined()
   }))
 
 test('Preferences Image Upload section stays minimal when off and reveals provider controls cleanly when enabled', async () => {
@@ -385,6 +414,13 @@ test('Preferences Image Upload section stays minimal when off and reveals provid
     expect([id, app.shows('id:' + id)]).toEqual([id, true])
   }
   await app.waitUntil(() => (app.storage().preferences ?? '').includes('"imageUploader":"pail"'))
+
+  // Typing into pail-bucket and toggling image-auto-upload before blur must not wipe the uncommitted bucket input.
+  await app.type('id:pail-bucket', 'draft-bucket')
+  await app.press('id:image-auto-upload')
+  await app.waitUntil(() => (app.storage().preferences ?? '').includes('"imageAutoUpload":true'))
+  expect(app.value('id:pail-bucket')).toBe('draft-bucket')
+  expect(app.shows('id:pail-bucket-warning')).toBe(false)
 
   // Selecting PicGo hides Pail-specific inputs while keeping auto-upload and CLI check visible.
   await app.press('id:image-uploader-picgo')

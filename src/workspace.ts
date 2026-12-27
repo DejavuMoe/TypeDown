@@ -1083,7 +1083,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       // The glow fades from the editor it was put on, if the document is still open, awake and in that view.
       if (!tab.closed && v?.kind === 'rich' && v.doc.editor === editor) decorate(editor, 'typedown-reveal', [])
     }, 1800) } async function image(list?: Picture[]) {
-    const tab = active(), stop = () => tab.closed || tab.composing || active() !== tab
+    const tab = active(), stop = () => tab.closed || tab.composing || active() !== tab || reading()
     list ??= await Promise.all((await Picker.pickFiles({ multiple: true, limit: 16, maxSize: 8 << 20,
       filters: [{ name: t('图片', 'Images'), extensions: pictureKinds }] }))
       .map(async f => ({ name: f.name, data: new Uint8Array(await f.file?.arrayBuffer() ?? []) })))
@@ -1118,6 +1118,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
             })
           } catch (e) {
             if ((e as { code?: string } | null)?.code === 'EINVAL') throw e
+            if (stop()) return
             if (isUploadCancelled(e)) cancelled = true
             else { log('image upload fallback', config.provider, e); lastError = friendlyError(e) }
             fallbackCount++

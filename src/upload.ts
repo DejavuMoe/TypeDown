@@ -108,7 +108,7 @@ export function cleanPailPrefix(raw: unknown): string {
 
 export function cleanPailAccount(raw: unknown): string {
   if (typeof raw !== 'string') return ''
-  return raw.replace(CONTROL_CHARS, '').trim().replace(/\s+/g, '').slice(0, 128)
+  return raw.replace(CONTROL_CHARS, '').trim().replace(/\s+/g, '').replace(/^-+/, '').slice(0, 128)
 }
 
 export function sanitizeUploadPrefs<T extends ImageUploadPrefs>(p: T): T {
@@ -220,6 +220,9 @@ export function clearUploadProbeCache(tool?: UploadCli) {
   if (tool) probeCache.delete(tool); else probeCache.clear()
 }
 
+export const probeArgsForUploader = (tool: UploadCli): string[] =>
+  tool === 'pail' ? ['version'] : ['--version']
+
 export async function probeUploader(
   tool: UploadCli,
   runner: UploadRunner = defaultRunner,
@@ -228,10 +231,10 @@ export async function probeUploader(
 ): Promise<UploadProbe> {
   if (!fresh && runner === defaultRunner && probeCache.get(tool)?.ok) return probeCache.get(tool)!
   let denied = false, lastError = ''
-  const runOpts = probeRunOptions()
+  const runOpts = probeRunOptions(), probeArgs = probeArgsForUploader(tool)
   for (const command of candidatesForUploader(tool, os)) {
     try {
-      const res = await runner(command, ['--version'], runOpts)
+      const res = await runner(command, probeArgs, runOpts)
       if (res.code === 0) {
         const result: UploadProbe = { tool, ok: true, command, version: firstLine(res.stdout || res.stderr, 80) || tool }
         if (runner === defaultRunner) probeCache.set(tool, result)
@@ -334,9 +337,9 @@ export function parsePailCpOutput(
   stdout: string,
   fallbackUri: string,
   bucket: string,
-): { ok: true; destUri: string; directUrl?: string } | { ok: false; message: string } {
+): { ok: true; destUri: string } | { ok: false; message: string } {
   const records = readJsonRecords(stdout)
-  let destUri = fallbackUri, directUrl: string | undefined
+  let destUri = fallbackUri
   for (const rec of records) {
     if (rec.type === 'error' || rec.error) {
       const err = rec.error as { message?: unknown } | string | undefined
@@ -352,23 +355,19 @@ export function parsePailCpOutput(
     for (const obj of unwrapObject(rec)) {
       for (const field of ['dest', 'destination', 'target', 'uri', 'to', 'dst', 'object']) {
         const val = obj[field]
-        if (typeof val === 'string' && /^s3:\/\/[^\s]+/i.test(val.trim())) destUri = val.trim()
+        if (typeof val === 'string' && /^s3:\/\/[^\s\0-\x1f\x7f]+$/i.test(val.trim())) destUri = val.trim()
       }
       for (const field of ['key', 'remote_key', 'remoteKey', 'object_key', 'objectKey']) {
         const val = obj[field]
-        if (typeof val === 'string' && val.trim()) {
+        const trimmed = typeof val === 'string' ? val.trim() : ''
+        if (trimmed && !/[\s\0-\x1f\x7f]/.test(trimmed)) {
           const itemBucket = typeof obj.bucket === 'string' && obj.bucket.trim() ? cleanPailBucket(obj.bucket) : cleanPailBucket(bucket)
-          if (itemBucket) destUri = `s3://${itemBucket}/${val.trim().replace(/^\/+/, '')}`
+          if (itemBucket) destUri = `s3://${itemBucket}/${trimmed.replace(/^\/+/, '')}`
         }
-      }
-      for (const field of ['url', 'cdn_url', 'cdnUrl', 'public_url', 'publicUrl']) {
-        const val = obj[field]
-        const valid = typeof val === 'string' ? validateImageUrl(val) : null
-        if (valid) directUrl = valid
       }
     }
   }
-  return { ok: true, destUri, ...directUrl ? { directUrl } : {} }
+  return { ok: true, destUri }
 }
 
 export function parsePailUrlOutput(stdout: string): string | null {
