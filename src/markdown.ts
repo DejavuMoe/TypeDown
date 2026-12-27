@@ -7,7 +7,7 @@ import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument,
   openNext } from './diagram'; import { FrontMatter, NoteDef, NoteRef, sizeOf } from './notes'
 import { HtmlCard } from './htmlview'; import { retire } from './live'; import { PictureView } from './picture'
 import { TocCard } from './toc'; import { breaksLines, createBreaks } from './breaks'
-import { HTML, QUIET, createSyntax, htmlMarks, settled, syntaxMarks } from './syntax'
+import { HTML, QUIET, createSyntax, htmlMarks, inlineMarkerAt, settled, syntaxMarks } from './syntax'
 import { alertKinds, isAlertKind, type AlertKind } from './themes'
 export { alertKinds, isAlertKind, sizeOf, type AlertKind }; export { alive, contentSize, decorate } from './live'
 export type BlockAlign = 'left' | 'center' | 'right' | 'justify'
@@ -109,6 +109,8 @@ const slash = defineExtension({ name: 'slashCommand', priority: 1000, addProseMi
     captureKeys: ['ArrowUp', 'ArrowDown', 'Enter', 'Escape'], decorationClass: 'text-muted-foreground' })] })
 const fence = /^ {0,3}(\x60{3,}|~{3,})/, heading = /^ {0,3}#{1,6}(?:[ \t]|$)/, toc = /^ {0,3}\[toc\][ \t]*$/i
 const shortcode = /^ {0,3}\{\{(?:<[ \t]*\/?[a-zA-Z][\w:-]*(?:(?![\w:-])(?:(?!>\}\})[^\n])*)?>|%[ \t]*\/?[a-zA-Z][\w:-]*(?:(?![\w:-])(?:(?!%\}\})[^\n])*)?%)\}\}[ \t]*$/
+// Hugo / template shortcode span (`{{< ... >}}` or `{{% ... %}}`) shielded from GFM autolink and inline emphasis (#147).
+const shortcodeSpan = /\{\{(?:<[ \t]*\/?[a-zA-Z][\w:-]*(?:(?![\w:-])(?:(?!>\}\}|\{\{[<%])[\s\S])*)?>|%[ \t]*\/?[a-zA-Z][\w:-]*(?:(?![\w:-])(?:(?!%\}\}|\{\{[<%])[\s\S])*)?%)\}\}/
 const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/, noteStart = /^ {0,3}\[\^([^\]\r\n]+)\]:[ \t]*/
 const indented = /^(?: {4}|\t)/, rule = /^ {0,3}([-_*])(?: *\1){2,}\s*$/
 // HTML blocks as CommonMark reads them: a comment, or an element whose content runs to its end tag (scripts,
@@ -210,10 +212,11 @@ function splitSource(text: string) {
   }; if (!blocks.length) blocks.push({ gap: '', raw: '' }); return { blocks, tail: text.slice(end) }
 }; const price = /(?!\d+(?:[.,]\d+)*[.,;:!?]?[ \t]+(?:\$|\p{L}{2,}|[*_~=]{2}))/u.source
 const mathSpan = new RegExp(String.raw`\$\$|\$${price}(?:\\[^\n]|[^$\\\n])+\$(?!\d)`, 'u')
-const guard = new RegExp(/\\[^\n]|(?<!\x60)(\x60+)(?!\x60)[^\x60\n]*\1(?!\x60)|~{2,}|~[^~\s]+~(?!~)/.source +
+const guard = new RegExp(/\\[^\n]|(?<!\x60)(\x60+)(?!\x60)[^\x60\n]*\1(?!\x60)|/.source + shortcodeSpan.source +
+  /|~{2,}|~[^~\s]+~(?!~)/.source +
   /|(?<![=\s])==(?!=)|(?<!=)==(?![=\s])|<\/?u>|\[toc\]|\[\^[^\[\]\n]+\]|\[[^\[\]\n]+\]\[[^\[\]\n]*\]/.source +
   /|<(?![a-z][\w+.-]*:\S|\S+@)\/?[a-z!][^<>\n]*>|/.source + mathSpan.source, 'giu')
-const guarded = /[\\\x60~=<[$]/
+const guarded = /[\\\x60~=<[${]/
 const spelled: Record<string, string> = { '==': '\ue002', '<u>': '\ue003', '</u>': '\ue004' }
 const literal = Object.fromEntries(Object.entries(spelled).map(([text, mark]) => [mark, text]))
 const markOrder: Record<string, number> = { link: 0, italic: 1, bold: 2, strike: 3, underline: 4, highlight: 5, htmlSpan: 6 }
@@ -223,7 +226,7 @@ const styleMarks = [
   { type: 'underline', mark: { type: 'underline' }, open: '\ue003', close: '\ue004',
     pair: /\ue003(?=\S)[^\ue003\ue004]+?(?<=\S)\ue004/g },
 ]
-const complexGuard = /[\\\x60~[$]/
+const complexGuard = /[\\\x60~[${]/
 const fastStyleOnly = /==|<\/?u>|<(?![a-z][\w+.-]*:\S|\S+@)\/?[a-z!][^<>\n]*>/gi
 const puaAny = /[\ue000-\ue005]/
 const puaToken = /[\ue000-\ue004]/
@@ -691,7 +694,7 @@ function readTogether(texts: string[]): Node[][] {
 // HTML that a blank line does not end, which inside a list or a quote would take in the line break after it.
 const alone = (raw: string) => /\]:|\ue005|<(?:[!?]|pre|script|style|textarea)/i.test(raw)
 function encodeMarkdown(nodes: Node[]) { load(nodes)
-  return spaces(codec().getMarkdown().replace(/\n$/, ''))
+  return spaces(codec().getMarkdown().replace(/\n$/, '').replace(/(?<!\\)\]\(<>\)/g, ']()'))
 }
 function encodeTogether(items: { encoded: Node[]; restore: (s: string) => string }[]): string[] {
   const single = (item: { encoded: Node[]; restore: (s: string) => string }) =>
@@ -714,7 +717,7 @@ function encodeTogether(items: { encoded: Node[]; restore: (s: string) => string
     if (end - i < 2) { out[i] = single(items[i]); i = end; continue }
     const c = codec()
     c.setContent(combined)
-    let md = spaces(c.getMarkdown().replace(/\n$/, ''))
+    let md = spaces(c.getMarkdown().replace(/\n$/, '').replace(/(?<!\\)\]\(<>\)/g, ']()'))
     if (allLiteral) md = restoreLiteral(md)
     const parts = md.split(`\n\n${SEAM}\n\n`)
     if (parts.length === end - i && parts.every(p => !p.includes(SEAM))) {
@@ -918,7 +921,8 @@ export function createDocument(source: string, path = '', readOnly = false, lock
   }; function encodeNode(n: Node, mask: (s: string) => string, table = false): Node {
     const text = table ? n.text?.replace(/\n/g, ' ') : n.text
     if (text != null) {
-      const next = isCode(n) ? (n.text!.includes('&#') ? n.text!.replace(edge, mask) : n.text!) : shield(text, mask, true)
+      const next = isCode(n) ? (n.text!.includes('&#') || n.text!.includes('](<>)') ?
+        n.text!.replace(/&#(?:32|9);|\]\(<>\)/g, mask) : n.text!) : shield(text, mask, true)
       return next === n.text ? n : { ...n, text: next }
     }
     const t = n.type
@@ -975,7 +979,7 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       const content = lines(n).flatMap((line, i) => i ? [{ type: 'hardBreak' }, ...line] : line)
       return encodeNode({ ...n, content: [{ type: 'paragraph', content }] }, mask, true)
     }; if (t === 'codeBlock') return !n.content ? n : { ...n, content: n.content.map(c => ({ ...c,
-      text: c.text?.replace(edge, mask) })) }
+      text: c.text?.replace(/&#(?:32|9);|\]\(<>\)/g, mask) })) }
     if (!n.content && t !== 'image') return n
     if (t === 'table') n = { ...n, content: n.content!.map((row, i) => ({ ...row,
       content: row.content!.map(cell => ({ ...cell, type: i ? 'tableCell' : 'tableHeader' })) })) }
@@ -1031,7 +1035,23 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     for (const id of blocks.keys()) if (!active.has(id)) blocks.delete(id)
   }
   const paste = new RichEditorPlugin('markdown-paste').handlePaste((_slice, { text, html }) => {
-    if (!text || html || editor.isActive('codeBlock') || editor.isActive('table')) return false
+    if (!text || editor.isActive('codeBlock')) return false
+    const { anchor, head } = editor.selection
+    const from = anchor != null && head != null ? Math.min(anchor, head) : -1
+    const to = anchor != null && head != null ? Math.max(anchor, head) : -1
+    if (from >= 0 && isPlainPasteContext(editor, from, to)) {
+      const plain = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n')
+      const clean = editor.isActive('table') ? plain.replace(/\s*\n\s*/g, ' ') : plain.replace(/\n+/g, ' ')
+      if (!clean) return false
+      let marker = inlineMarkerAt(editor, from, to)
+      if (!marker && to < resolve(editor, to).end) {
+        const at = resolve(editor, from)
+        if (/\]\([^)\n]*$/.test(editor.textBetween(at.start, from))) marker = inlineMarkerAt(editor, to, to + 1)
+      }
+      const marks = editor.isActive('code') ? [{ type: 'code' }] : marker ? [marker] : []
+      return editor.run(insertContentAt({ from, to }, { type: 'text', text: clean, ...(marks.length ? { marks } : {}) }))
+    }
+    if (html || editor.isActive('table')) return false
     const parts = splitSource(text.replace(/^\ufeff?(?:[ \t]*(?:\r\n?|\n))*/, '')).blocks
     const base = nextId, nodes = readAll(parts, base)
     const inline = nodes.length === 1 && nodes[0].type === 'paragraph' && !toc.test(parts[0].raw) && !nodes[0].attrs?.textAlign
@@ -1375,4 +1395,44 @@ export function blockPlace(editor: Editor, pos: number) {
   let at = resolve(editor, pos); while (at.depth > 1) at = resolve(editor, at.start - 1)
   if (!at.depth) return { from: pos, to: pos }; const empty = at.parent === 'paragraph' && at.start === at.end
   return empty ? { from: at.start - 1, to: at.end + 1 } : { from: at.end + 1, to: at.end + 1 }
+}
+// Whether a caret/selection flanked by `before` and `after` inside a textblock lies in a literal context where
+// pasting plain text or a bare URL must insert plain text without applying a link mark or Markdown re-parsing (#147).
+export function isPlainPasteText(before: string, after: string): boolean {
+  const openAngle = before.lastIndexOf('{{<')
+  if (openAngle >= 0 && before.indexOf('>}}', openAngle + 3) < 0) return true
+  const openPct = before.lastIndexOf('{{%')
+  if (openPct >= 0 && before.indexOf('%}}', openPct + 3) < 0) return true
+  if (/(?:^|[\s<{(,;])[\w:.-]+[ \t]*=[ \t]*(?:"(?:\\.|[^"\\\n])*|'(?:\\.|[^'\\\n])*)$/.test(before)) return true
+  if (/<\/?[a-zA-Z][\w:-]*[\s/][^<>\n]*$/.test(before) ||
+      /<\/?[a-zA-Z][\w:-]*$/.test(before) && /^[ \t]*\/?>/.test(after)) return true
+  if (/\]\([^)\n]*$/.test(before)) return true
+  if (/\[[^\]\n]*$/.test(before) && /^[^[\n]*\]\(/.test(after)) return true
+  return false
+}
+export function isPlainPasteContext(editor: Editor, from: number, to: number): boolean {
+  if (inlineMarkerAt(editor, from, to)) return true
+  try {
+    const at = resolve(editor, from), endAt = from === to ? at : resolve(editor, to)
+    if (at.parent !== 'paragraph' && at.parent !== 'heading' || at.start !== endAt.start) return false
+    const sel = editor.selection
+    if (sel.anchor != null && sel.head != null &&
+        Math.min(sel.anchor, sel.head) === from && Math.max(sel.anchor, sel.head) === to && editor.isActive('code'))
+      return true
+    const blockNode = editor.nodeAt(at.start - 1)
+    if (blockNode?.content?.length) {
+      let off = 0
+      const offFrom = from - at.start, offTo = to - at.start
+      let leftCode = false, rightCode = false, allCode = offFrom < offTo
+      for (const child of blockNode.content) {
+        const len = sizeOf(child), end = off + len, coded = isCode(child)
+        if (off < offFrom && offFrom <= end) leftCode = coded
+        if (off <= offTo && offTo < end) rightCode = coded
+        if (offFrom < offTo && end > offFrom && off < offTo && !coded) allCode = false
+        off = end
+      }
+      if (offFrom === offTo ? leftCode && rightCode : allCode) return true
+    }
+    return isPlainPasteText(editor.textBetween(at.start, from), editor.textBetween(to, at.end))
+  } catch { return false }
 }

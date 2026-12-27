@@ -4,7 +4,7 @@ import type { EditorDecoration } from 'nsh/base'
 // face of the page. What the page sets in the code face, and tables, whose columns are lined up by hand, are in `code`.
 // A long file stays plain past these limits.
 export const SOURCE_LIMIT = 256 << 10, MARK_LIMIT = 6000
-const quiet = 'text-muted-foreground', strong = 'font-bold'
+const quiet = 'text-muted-foreground'
 // Code spans whole, then the pairs that open and close a style, a picture or a link with its address, a footnote's
 // reference, a tag of HTML, and the single stars round slanted words.
 const INLINE = new RegExp('(?<!`)(`+)(?!`)[^\\n]*?(?<!`)\\1(?!`)|' +
@@ -17,6 +17,10 @@ export function sourceMarks(text: string, code?: Pick<EditorDecoration, 'fontFam
   const lines = text.split('\n').map(line => line.endsWith('\r') ? line.slice(0, -1) : line)
   const put = (line: number, from: number, to: number, look: string) => { if (to > from && out.length < MARK_LIMIT)
     out.push({ range: { start: { line, column: from }, end: { line, column: to } }, class: look }) }
+  // Font weight must use `EditorDecoration.fontWeight` (not `class: 'font-bold'`) so `<Editor>` measures bold glyphs
+  // accurately for caret placement, hit-testing and soft-wrap (#148).
+  const bold = (line: number, from: number, to: number) => { if (to > from && out.length < MARK_LIMIT)
+    out.push({ range: { start: { line, column: from }, end: { line, column: to } }, fontWeight: 'bold' }) }
   // Lines on end in the code face are one mark, given when they are over: `first` is where they began.
   let first = -1
   const face = (line: number, column: number, last: number, to: number) => { if (code && out.length < MARK_LIMIT)
@@ -45,7 +49,7 @@ export function sourceMarks(text: string, code?: Pick<EditorDecoration, 'fontFam
     if (fenced) { fence = fenced[1]; put(n, 0, line.length, quiet); continue }
     const quote = /^(?: {0,3}> ?)+/.exec(line); let at = quote ? quote[0].length : 0; put(n, 0, at, quiet)
     const rest = line.slice(at), head = /^ {0,3}#{1,6}(?=[ \t]|$)/.exec(rest)
-    if (head) { put(n, at, at + head[0].length, quiet); put(n, at + head[0].length, line.length, strong)
+    if (head) { put(n, at, at + head[0].length, quiet); bold(n, at + head[0].length, line.length)
       inline(n, line, at + head[0].length); continue }
     if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(rest)) { put(n, at, line.length, quiet); continue }
     const item = /^[ \t]*(?:[-+*]|\d{1,9}[.)])(?: +\[[ xX]\])?(?= |$)/.exec(rest)

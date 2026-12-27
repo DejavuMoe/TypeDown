@@ -11,6 +11,8 @@ export const QUIET = 'plugin:typedown-syntax'
 export const syntaxMarks = defineExtension({ name: MARKER, mark: { inclusive: false, excludes: '',
   attrs: { kind: { default: '' } } } })
 const INLINE_MARK: Mark = { type: MARKER, attrs: { kind: '' } }
+const OPEN_MARK: Mark = { type: MARKER, attrs: { kind: 'open' } }
+const CLOSE_MARK: Mark = { type: MARKER, attrs: { kind: 'close' } }
 const HEADING_MARK: Mark = { type: MARKER, attrs: { kind: 'heading' } }
 // A pair of HTML tags in a line, such as `<abbr title="…">` and `</abbr>`, is a style on the text between them
 // that keeps both tags as they were written. The page shows the text; the tags show at the caret, as Markdown does.
@@ -36,7 +38,8 @@ const rank = (mark: Mark) => TYPES.indexOf(mark.type)
 const styled = (node: Node) => (node.marks ?? []).filter(mark => rank(mark) >= 0).sort((a, b) => rank(a) - rank(b))
 const marked = (node: Node) => !!node.marks?.some(mark => mark.type === MARKER)
 const headingMarked = (node: Node) => !!node.marks?.some(mark => mark.type === MARKER && mark.attrs?.kind === 'heading')
-const inlineMarked = (node: Node) => !!node.marks?.some(mark => mark.type === MARKER && mark.attrs?.kind !== 'heading')
+const inlineMarkOf = (node: Node) => node.marks?.find(mark => mark.type === MARKER && mark.attrs?.kind !== 'heading')
+const inlineMarked = (node: Node) => !!inlineMarkOf(node)
 const same = (a: Mark, b: Mark) => a.type === b.type && JSON.stringify(a.attrs ?? {}) === JSON.stringify(b.attrs ?? {})
 const size = (node: Node) => node.text != null ? node.text.length : 1
 // The inline content of a textblock as pieces with their offsets in it.
@@ -203,8 +206,8 @@ export function createSyntax(editor: Editor, inline: Inline,
     const read = broken ? { nodes: undefined, keep: bare() } : reading(run, inline)
     const base = at.start + run[0].from, steps: Step[] = []; let pure = true
     // What goes, from the end: runs of characters that do not stay.
-    const chars: { marker: boolean; marks: Mark[] }[] = run.flatMap(piece =>
-      Array(size(piece.node)).fill({ marker: inlineMarked(piece.node), marks: styled(piece.node) }))
+    const chars: { marker?: Mark; marks: Mark[] }[] = run.flatMap(piece =>
+      Array(size(piece.node)).fill({ marker: inlineMarkOf(piece.node), marks: styled(piece.node) }))
     for (let i = read.keep.length; i > 0;) { if (read.keep[i - 1]) { i--; continue }
       let from = i - 1; while (from > 0 && !read.keep[from - 1]) from--
       if (chars.slice(from, i).some(char => !char.marker)) pure = false
@@ -217,7 +220,7 @@ export function createSyntax(editor: Editor, inline: Inline,
       for (let i = 0; i < node.text!.length; i++, offset++) { const has = stay[offset]
         for (const old of has.marks) if (!want.some(m => same(m, old))) mark('removeMark', old)
         for (const added of want) if (!has.marks.some(m => same(m, added))) mark('addMark', added)
-        if (has.marker) mark('removeMark', INLINE_MARK) } }
+        if (has.marker) mark('removeMark', has.marker) } }
     // Neighbouring characters with one change make one step.
     marks = marks.reduce<Step[]>((out, step) => {
       const earlier = out.find(o => o.stepType === step.stepType && o.to === step.from &&
@@ -343,7 +346,160 @@ export function createSyntax(editor: Editor, inline: Inline,
   function bare(pos: number) { const start = open?.start ?? heading?.start, at = start != null ? block(start) : undefined
     return pos - (at?.list ?? []).reduce((sum, piece) => sum + (!marked(piece.node) ? 0 :
       Math.max(0, Math.min(size(piece.node), pos - at!.start - piece.from))), 0) }
-  return { sync, bare, shown: () => !!(open || heading), settle: () => {
+  // Reveals an existing link at `pos` (including its closing edge) so the writer can edit `[text](url)` directly,
+  // selecting its URL inside `(...)` when `selectUrl` is true.
+  function revealLink(pos: number, selectUrl = true) {
+    const at = block(pos); if (!at) return false
+    const offset = pos - at.start
+    const hasLink = (piece?: Piece) => !!piece && piece.node.text != null &&
+      !!piece.node.marks?.some(mark => mark.type === 'link')
+    let idx = at.list.findIndex(piece => hasLink(piece) && piece.from < offset && offset <= piece.to)
+    if (idx < 0 && editor.isActive('link'))
+      idx = at.list.findIndex(piece => hasLink(piece) && piece.from <= offset && offset <= piece.to)
+    if (idx < 0) return false
+    const on = (piece?: Piece) => !!piece && piece.node.text != null && styled(piece.node).length > 0
+    let first = idx, last = idx
+    while (on(at.list[first - 1])) first--
+    while (on(at.list[last + 1])) last++
+    const beyond = (piece?: Piece) => !!piece && piece.node.text == null && styled(piece.node).length > 0
+    if (beyond(at.list[first - 1]) || beyond(at.list[last + 1])) return false
+    const run = at.list.slice(first, last + 1), now = flat(run.map(piece => piece.node)), raw = rawAt(pos)
+    const spelled = flavors.map(flavor => { const puts = delimiters(run, flavor)
+      return { puts, text: written(run, puts) } })
+    const { puts: chosen, text: literal } = raw && spelled.find(way => raw.includes(way.text)) || spelled[0]
+    const read = inline(literal); if (!read || flat(read) !== now) return false
+    const linkMark = at.list[idx].node.marks!.find(mark => mark.type === 'link')!
+    let endIdx = idx
+    while (at.list[endIdx + 1]?.node.marks?.some(mark => same(mark, linkMark))) endIdx++
+    const linkEnd = at.list[endIdx].to
+    const closePut = chosen.find(put => put.at === linkEnd && put.text.includes('](')) ??
+      chosen.find(put => put.at >= at.list[idx].to && put.text.includes(']('))
+    let selection: { anchor: number; head: number } | undefined
+    if (selectUrl && closePut) {
+      const shiftBefore = chosen.reduce((n, put) => put.at < closePut.at ? n + put.text.length : n, 0)
+      const paren = closePut.text.lastIndexOf(']('), endParen = closePut.text.lastIndexOf(')')
+      const selFrom = at.start + closePut.at + shiftBefore + paren + 2
+      const selTo = at.start + closePut.at + shiftBefore + (endParen > paren + 1 ? endParen : paren + 2)
+      selection = { anchor: selFrom, head: selTo }
+    }
+    hold(at.start, at.list, run)
+    send(chosen.map(put => ({ stepType: 'replace', from: at.start + put.at, to: at.start + put.at,
+      slice: { content: [{ type: 'text', text: put.text, marks: [INLINE_MARK] }] } })), false, selection)
+    return true
+  }
+  // Inserts or reveals an inline Markdown link directly at `[from, to]` in one undoable step (#146):
+  // - Collapsed caret on an existing link: reveals its inline `[text](url)` syntax with the URL selected.
+  // - Collapsed caret outside a link: inserts `[]()` with the caret inside `[]`.
+  // - Non-empty selection: wraps the selection as `[selected](url)` inline, selecting `url` when present or placing
+  //   the caret inside `()` otherwise, preserving inner styles and settling cleanly when the caret leaves.
+  function insertInlineLink(from: number, to: number, url = '') {
+    if (busy || editor.composing) return false
+    if (open) collapse(open.start)
+    const at = block(from), endAt = from === to ? at : block(to)
+    if (!at || !endAt || at.start !== endAt.start) return false
+    if (from === to) {
+      if (revealLink(from, true)) return true
+      const off = from - at.start
+      busy = true
+      try {
+        editor.dispatch({
+          steps: [{ stepType: 'replace', from, to: from, slice: { content: [
+            { type: 'text', text: '[', marks: [OPEN_MARK] },
+            { type: 'text', text: ']()', marks: [CLOSE_MARK] },
+          ] } }],
+          meta: { closeHistory$: true },
+          selection: { type: 'text', anchor: from + 1, head: from + 1 },
+        } as never)
+      } finally { busy = false }
+      open = { start: at.start, before: off, after: length(at.list) - off }
+      return true
+    }
+    const offFrom = from - at.start, offTo = to - at.start
+    const firstIdx = at.list.findIndex(piece => piece.to > offFrom)
+    const lastIdx = at.list.findLastIndex(piece => piece.from < offTo)
+    if (firstIdx < 0 || lastIdx < 0) return false
+    const on = (piece?: Piece) => !!piece && piece.node.text != null && styled(piece.node).length > 0
+    let i0 = firstIdx, i1 = lastIdx
+    if (at.list[i0].from < offFrom && on(at.list[i0])) while (on(at.list[i0 - 1])) i0--
+    if (at.list[i1].to > offTo && on(at.list[i1])) while (on(at.list[i1 + 1])) i1++
+    for (let i = i0; i <= i1; i++) if (at.list[i].node.text == null) return false
+    const runStart = Math.min(offFrom, at.list[i0].from), runEnd = Math.max(offTo, at.list[i1].to)
+    const existingLinks: Mark[] = []
+    for (let i = firstIdx; i <= lastIdx; i++) {
+      for (const m of at.list[i].node.marks ?? [])
+        if (m.type === 'link' && !existingLinks.some(old => same(old, m))) existingLinks.push(m)
+    }
+    const href = url || String(existingLinks[0]?.attrs?.href ?? '')
+    const linkMark: Mark = { type: 'link', attrs: { href, title: null } }
+    const subRun: Piece[] = []
+    const pushSeg = (segFrom: number, segTo: number, text: string, marks: Mark[] | undefined) => {
+      if (segTo <= segFrom) return
+      subRun.push({ node: marks?.length ? { type: 'text', text, marks } : { type: 'text', text }, from: segFrom, to: segTo })
+    }
+    for (let i = i0; i <= i1; i++) {
+      const p = at.list[i], text = p.node.text!, lo = Math.max(p.from, runStart), hi = Math.min(p.to, runEnd)
+      const sliceText = (a: number, b: number) => text.slice(a - p.from, b - p.from)
+      if (lo < offFrom) pushSeg(lo, Math.min(hi, offFrom), sliceText(lo, Math.min(hi, offFrom)), p.node.marks)
+      const midLo = Math.max(lo, offFrom), midHi = Math.min(hi, offTo)
+      if (midLo < midHi) {
+        const nextMarks = [...(p.node.marks ?? []).filter(m => m.type !== 'link'), linkMark]
+        pushSeg(midLo, midHi, sliceText(midLo, midHi), nextMarks)
+      }
+      if (hi > offTo) pushSeg(Math.max(lo, offTo), hi, sliceText(Math.max(lo, offTo), hi), p.node.marks)
+    }
+    const puts = delimiters(subRun, flavors[0])
+    const closePut = puts.find(put => put.at === offTo && put.text.includes('](')) ??
+      puts.find(put => put.text.includes('](')) ?? puts[0]
+    if (!closePut) return false
+    const shiftBefore = puts.reduce((n, put) => put.at < closePut.at ? n + put.text.length : n, 0)
+    const paren = closePut.text.lastIndexOf(']('), endParen = closePut.text.lastIndexOf(')')
+    const selFrom = at.start + closePut.at + shiftBefore + paren + 2
+    const selTo = at.start + closePut.at + shiftBefore + (endParen > paren + 1 ? endParen : paren + 2)
+    const steps: Step[] = [
+      ...existingLinks.map(mark => ({ stepType: 'removeMark', from, to, mark })),
+      { stepType: 'addMark', from, to, mark: linkMark },
+      ...puts.map(put => {
+        const mark = put.at === runStart ? OPEN_MARK : put.at === runEnd ? CLOSE_MARK : INLINE_MARK
+        return { stepType: 'replace', from: at.start + put.at, to: at.start + put.at,
+          slice: { content: [{ type: 'text', text: put.text, marks: [mark] }] } }
+      }),
+    ]
+    busy = true
+    try {
+      editor.dispatch({ steps, meta: { closeHistory$: true },
+        selection: { type: 'text', anchor: selFrom, head: selTo } } as never)
+    } finally { busy = false }
+    open = { start: at.start, before: runStart, after: length(at.list) - runEnd }
+    return true
+  }
+  return { sync, bare, revealLink, insertInlineLink, shown: () => !!(open || heading), settle: () => {
     if (editor.composing) return; if (open) collapse(open.start); if (heading) collapseHeading(heading.start) } }
 }
 export type Syntax = ReturnType<typeof createSyntax>
+// Returns the shared inline `mdMarker` mark when `[from, to]` lies strictly inside a single delimiter run (such as
+// `](...)`), or `undefined` when outside or between distinct open/close markers (such as `[|]()`).
+export function inlineMarkerAt(editor: Editor, from: number, to: number): Mark | undefined {
+  try {
+    const at = editor.resolve(from) as { parent: string; start: number; end: number }
+    if (at.parent !== 'paragraph' && at.parent !== 'heading' || to > at.end) return undefined
+    const node = editor.nodeAt(at.start - 1); if (!node?.content?.length) return undefined
+    const list = pieces(node.content), offFrom = from - at.start, offTo = to - at.start
+    if (offFrom === offTo) {
+      const left = list.find(p => p.from < offFrom && offFrom <= p.to)
+      const right = list.find(p => p.from <= offTo && offTo < p.to)
+      const lm = left && inlineMarkOf(left.node), rm = right && inlineMarkOf(right.node)
+      return lm && rm && same(lm, rm) ? lm : undefined
+    }
+    const touched = list.filter(p => p.to > offFrom && p.from < offTo)
+    if (!touched.length) return undefined
+    const first = inlineMarkOf(touched[0].node)
+    return first && touched.every(p => { const m = inlineMarkOf(p.node); return !!m && same(m, first) }) ? first : undefined
+  } catch { return undefined }
+}
+// Whether the current non-empty selection lies wholly inside revealed inline Markdown delimiters (e.g. an auto-filled
+// URL inside `](url)`), where SelectionBar should stay quiet.
+export function selectionInMarker(editor: Editor): boolean {
+  const { anchor, head } = editor.selection as Caret
+  if (anchor == null || head == null || anchor === head) return false
+  return !!inlineMarkerAt(editor, Math.min(anchor, head), Math.max(anchor, head))
+}

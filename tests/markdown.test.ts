@@ -1,7 +1,7 @@
 import { command, deleteRange, insertContentAt, insertText, setNodeAttribute, setTextSelection, undo } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { buildIndex, findMatches } from "../src/analysis";
-import { alertNode, blocksOf, createDocument, sizeOf } from "../src/markdown";
+import { alertNode, blocksOf, createDocument, isPlainPasteContext, isPlainPasteText, sizeOf } from "../src/markdown";
 import { findNote } from "../src/notes";
 import { launch } from "./kit";
 
@@ -1139,6 +1139,77 @@ test("standalone template shortcodes sit outside adjacent list items and round-t
   expect(demote.snapshot()).toBe("1. 第一步\n\n普通段落\n");
   expect(createDocument(demote.snapshot()).editor.doc.content!.map(n => n.type)).toEqual(["orderedList", "paragraph"]);
   demote.dispose();
+});
+
+test("#147 shortcodes shield URLs from GFM autolink during parse and round-trip without [url](url) corruption", () => {
+  const cases = [
+    '{{< link href="https://example.com/a_b" >}}\n',
+    '{{< figure src="https://example.com/pic.png" link="https://example.com" caption="see www.example.com" >}}\n',
+    '{{% card url="https://example.com" email="dev@example.com" %}}\n',
+    '请看 {{< link "https://example.com/docs" >}} 与 **粗体**。\n',
+    '{{< figure\n  src="https://example.com/a.png"\n  link="https://example.com/b"\n>}}\n',
+  ];
+  for (const src of cases) {
+    const doc = createDocument(src);
+    const hasLink = (n: any): boolean =>
+      !!n.marks?.some((m: any) => m.type === "link") || (n.content ?? []).some(hasLink);
+    expect([src, hasLink(doc.editor.doc)]).toEqual([src, false]);
+    expect(doc.snapshot()).toBe(src);
+    // Editing inside a shortcode keeps plain text with no [url](url) or spurious backslash escapes.
+    const hit = findMatches(buildIndex(doc.editor), "example.com")[0];
+    doc.editor.run(setTextSelection(hit.from, hit.to));
+    doc.editor.run(insertText("typedown.wz.io"));
+    const expected = src.replace("example.com", "typedown.wz.io");
+    expect(doc.snapshot()).toBe(expected);
+    expect(doc.snapshot()).not.toContain("](http");
+    doc.dispose();
+  }
+  // Inline code containing a shortcode still parses as inline code.
+  const code = createDocument('`{{< link "https://example.com" >}}`\n');
+  const node = code.editor.doc.content![0].content![0];
+  expect(node.marks?.some(m => m.type === "code")).toBe(true);
+  expect(code.snapshot()).toBe('`{{< link "https://example.com" >}}`\n');
+  code.dispose();
+});
+
+test("#147 isPlainPasteText and isPlainPasteContext recognize literal contexts without false positives on prose", () => {
+  // Positive literal contexts:
+  expect(isPlainPasteText('{{< link href="', '" >}}')).toBe(true);
+  expect(isPlainPasteText("{{< youtube ", " >}}")).toBe(true);
+  expect(isPlainPasteText("{{% card url='", "' %}}")).toBe(true);
+  expect(isPlainPasteText("{{< ref ", "")).toBe(true);
+  expect(isPlainPasteText('<a href="', '">link</a>')).toBe(true);
+  expect(isPlainPasteText("data-src='", "'")).toBe(true);
+  expect(isPlainPasteText("<img src=", " />")).toBe(true);
+  expect(isPlainPasteText("<a ", ">")).toBe(true);
+  expect(isPlainPasteText("<a", ">")).toBe(true);
+  expect(isPlainPasteText("[label](", ")")).toBe(true);
+  expect(isPlainPasteText("[label](https://old", ")")).toBe(true);
+  expect(isPlainPasteText("[", "]()")).toBe(true);
+  // Negative prose contexts:
+  expect(isPlainPasteText("See ", "")).toBe(false);
+  expect(isPlainPasteText('He said "', '"')).toBe(false);
+  expect(isPlainPasteText("it's a ", " day")).toBe(false);
+  expect(isPlainPasteText("a < b and ", "")).toBe(false);
+  expect(isPlainPasteText('{{< a >}} text ', "")).toBe(false);
+  expect(isPlainPasteText("<kbd>Ctrl</kbd> ", "")).toBe(false);
+  expect(isPlainPasteText("[label](https://a.b) ", "")).toBe(false);
+  expect(isPlainPasteText('href="https://a.b" ', "")).toBe(false);
+
+  // Editor-level check covers inline code and revealed mdMarker delimiters too.
+  const doc = createDocument('a `code` [site](https://old.example) {{< link href="" >}} z\n');
+  const codePos = findMatches(buildIndex(doc.editor), "code")[0];
+  expect(isPlainPasteContext(doc.editor, codePos.from + 1, codePos.from + 1)).toBe(true);
+  const hrefPos = findMatches(buildIndex(doc.editor), 'href=""')[0];
+  expect(isPlainPasteContext(doc.editor, hrefPos.from + 6, hrefPos.from + 6)).toBe(true);
+  // Reveal link syntax and verify caret inside `](...)` is a plain-paste context.
+  const sitePos = findMatches(buildIndex(doc.editor), "site")[0];
+  doc.editor.run(setTextSelection(sitePos.from + 1));
+  doc.syntax.sync();
+  const urlHit = findMatches(buildIndex(doc.editor), "https://old.example")[0];
+  expect(isPlainPasteContext(doc.editor, urlHit.from, urlHit.to)).toBe(true);
+  expect(isPlainPasteContext(doc.editor, 1, 1)).toBe(false);
+  doc.dispose();
 });
 
 test("#136 GFM alerts parse all 5 types case-insensitively with custom titles, blank > separators, nested blocks, and clean round-trip", () => {

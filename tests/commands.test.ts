@@ -14,7 +14,7 @@ import { trayOptions } from '../src/tray'
 import { icons } from '../src/icons'
 import { createDocument } from '../src/markdown'; import { findNote } from '../src/notes'
 import { splitKeyLabel } from '../src/preferences'
-import { createWorkspace, type Workspace } from '../src/workspace'
+import { clipboardUrl, createWorkspace, type Workspace } from '../src/workspace'
 
 const table = '| A | B |\n| --- | --- |\n| a | b |'
 // The command entries of a menu. None of them is a separator.
@@ -217,11 +217,11 @@ test('marks wrap the selection, and a link is checked before it is set', () => {
 
 test('a link edited while its Markdown is showing keeps the new address and undoes in one step', () => {
   const original = '前文 [**TypeDown**](https://old.example) 后文'
-  const { w, tab, editor, press } = editing(original, 7)
+  const { w, tab, editor } = editing(original, 7)
   const view = tab.view(); if (view.kind !== 'rich') throw Error('Expected the page')
   const { syntax } = view.doc
   syntax.sync()
-  press('link')
+  w.showPanel('link')
   // A selection update can show the old address again while the card is open.
   syntax.sync()
   expect(syntax.shown()).toBe(true)
@@ -232,6 +232,64 @@ test('a link edited while its Markdown is showing keeps the new address and undo
   expect(editor.undoDepth).toBe(1)
   editor.run(undo())
   expect(tab.snapshot()).toBe(original)
+})
+
+test('#146 clipboardUrl validates http/https/mailto/relative links and insertLink works inline in Rich & Source modes', async () => {
+  for (const good of ['https://example.com', '  http://localhost:3000/a?b=1#c  ', 'mailto:hi@example.com',
+    './guide.md', '../assets/doc.md#top', '/docs/manual', '#标题', 'notes/next.md', 'readme.md']) {
+    expect([good, clipboardUrl(good)]).toEqual([good, good.trim()])
+  }
+  for (const bad of ['', '   ', 'hello world', 'TypeDown', 'foo.bar', '1/2', 'javascript:alert(1)',
+    'file:///etc/passwd', '//evil.example', 'https://a.com\nhttps://b.com']) {
+    expect([bad, clipboardUrl(bad)]).toEqual([bad, ''])
+  }
+
+  // Rich mode: selection + valid clipboard URL wraps inline without opening LinkCard.
+  let clip = 'https://typedown.wz.io'
+  w = createWorkspace({ readClipboard: async () => clip })
+  w.openCopy('前文 山湖 后文')
+  const tab = w.active(), editor = tab.editor()!
+  editor.run(setTextSelection(4, 6))
+  await w.insertLink()
+  expect(w.panel()).toBe(null)
+  expect(editor.textBetween(editor.selection.anchor!, editor.selection.head!)).toBe('https://typedown.wz.io')
+  expect(tab.snapshot()).toBe('前文 [山湖](https://typedown.wz.io) 后文')
+  editor.run(undo())
+  expect(tab.snapshot()).toBe('前文 山湖 后文')
+
+  // Rich mode: selection + non-URL clipboard places caret inside `()`.
+  clip = 'ordinary words'
+  editor.run(setTextSelection(4, 6))
+  await w.insertLink()
+  expect([w.panel(), editor.selection.anchor === editor.selection.head, tab.snapshot()])
+    .toEqual([null, true, '前文 [山湖]() 后文'])
+  editor.run(undo())
+
+  // Rich mode: Reading Mode blocks insertLink.
+  w.toggleReading()
+  editor.run(setTextSelection(4, 6))
+  await w.insertLink()
+  expect(tab.snapshot()).toBe('前文 山湖 后文')
+  w.toggleReading()
+
+  // Source mode: selection with URL, selection without URL, collapsed `[]()`, and fenced code block guard.
+  w.toggleSource()
+  const src = tab.view(); if (src.kind !== 'source') throw Error('Expected source mode')
+  clip = 'https://example.org'
+  src.selections = [{ anchor: { line: 0, column: 3 }, head: { line: 0, column: 5 } }]
+  await w.insertLink()
+  expect(src.text).toBe('前文 [山湖](https://example.org) 后文')
+  expect(src.selections).toEqual([{ anchor: { line: 0, column: 8 }, head: { line: 0, column: 27 } }])
+  // Collapsed caret inserts `[]()` with caret inside `[]`.
+  src.selections = [{ anchor: { line: 0, column: 0 }, head: { line: 0, column: 0 } }]
+  await w.insertLink()
+  expect(src.text.startsWith('[]()前文')).toBe(true)
+  expect(src.selections).toEqual([{ anchor: { line: 0, column: 1 }, head: { line: 0, column: 1 } }])
+  // Inside a fenced code block in Source Mode: disabled.
+  src.text = '```ts\nconst x = 1\n```\n'
+  src.selections = [{ anchor: { line: 1, column: 0 }, head: { line: 1, column: 5 } }]
+  await w.insertLink()
+  expect(src.text).toBe('```ts\nconst x = 1\n```\n')
 })
 
 test('inline math turns the selection into a formula, and clearing takes every mark off it in one step', () => {
@@ -534,9 +592,10 @@ test('the menu TypeDown draws shows five clean groups, semantic File sections, a
   expect(row('view', 'source').checked).toBe(true)
   expect(off('edit')).toEqual([])
   expect(off('paragraph')).toEqual(drawn('paragraph'))
-  // A picture goes into the source as its Markdown.
+  // Pictures and inline Markdown links work in Markdown source mode too.
   expect(row('format', 'image').disabled).toBeFalsy()
-  expect(off('format').length).toBe(rows('format').length - 1)
+  expect(row('format', 'link').disabled).toBeFalsy()
+  expect(off('format').length).toBe(rows('format').length - 2)
 })
 
 test('a table’s handle lines its column up from a row of icons, then adds and takes away rows and columns', () => {

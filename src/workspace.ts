@@ -349,9 +349,35 @@ export const fits = (path: string, dir: string) => dir !== parentPath(path) && !
 const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
   reveal: revealPath as (path: string) => Promise<unknown>, perform: (role: EditRole) => Menu.perform(role),
   copy: (text: string): Promise<string> => Clipboard.writeText(text),
+  readClipboard: (): Promise<string> => Clipboard.readText(),
   browse: (url: string): Promise<{ opened: boolean }> => openUrl(url),
   pickFiles: (options: OpenFileOptions) => FileDialog.openFiles(options),
   pickFolder: (options: OpenFolderOptions) => FileDialog.openFolder(options) }
+// Returns a trimmed URL or relative link suitable for Ctrl/Cmd+K auto-fill from the clipboard, or '' for ordinary
+// prose, multi-line text, or disallowed schemes (#146).
+export function clipboardUrl(raw: string): string {
+  const url = raw.trim()
+  if (!url || url.length > 2048 || /[\s\u0000-\u001F\u007F<>]/.test(url)) return ''
+  if (/^https?:\/\/[^\s/<>][^\s<>]*$/i.test(url)) return url
+  if (/^mailto:[^\s<>@]+@[^\s<>@]+$/i.test(url)) return url
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return ''
+  if (/^(?:\.\.?\/|\/(?!\/)|#(?=\S))[^\s<>]+$/.test(url)) return url
+  if (/^[^\s<>]+\.(?:md|markdown|mdx|html?|pdf|txt|png|jpe?g|gif|webp|svg)(?:[?#][^\s<>]*)?$/i.test(url)) return url
+  return ''
+}
+function inSourceCodeFence(lines: string[], targetLine: number): boolean {
+  let fence = ''
+  for (let i = 0; i <= targetLine && i < lines.length; i++) {
+    const line = lines[i], m = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (fence) {
+      if (i === targetLine) return true
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && !line.slice(m[0].length).trim()) fence = ''
+      continue
+    }
+    if (m) { fence = m[1]; if (i === targetLine) return true }
+  }
+  return false
+}
 // How much the live editors of the documents out of sight may take together. Those shown last keep theirs, and their
 // history of edits with it, as long as there is room: some twenty notes of 9 KiB, while a document of many tables or of
 // a few hundred KiB rests as soon as another is shown. The script engine has 256 MB for everything.
@@ -1020,8 +1046,81 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (/[\u0000-\u001F]/.test(url) || /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^(https?:|mailto:)/i.test(url))
       throw Error(t('请输入网页、邮件或本地相对地址', 'Enter a web, email or relative address'))
     const mark = url ? setLink({ href: url }) : unsetLink(), marks = [{ type: 'link', attrs: { href: url } }]
+    const selFrom = at?.anchor != null && at?.head != null ? Math.min(at.anchor, at.head) : -1
+    const selTo = at?.anchor != null && at?.head != null ? Math.max(at.anchor, at.head) : -1
+    const insideOneLink = !bare && selFrom >= 0 && (() => {
+      const r = editor.getMarkRange(selFrom, 'link') as { from: number; to: number } | null
+      return !!r && r.to >= selTo
+    })()
     if (url && bare && !editor.isActive('link')) editor.insertContent({ type: 'text', text: url, marks })
-    else editor.run(bare ? chain([extendMarkRange('link'), mark]) : mark); showPanel(null)
+    else editor.run(bare || insideOneLink ? chain([extendMarkRange('link'), mark]) : mark); showPanel(null)
+  }; async function insertLink() {
+    const tab = active()
+    if (vacant() || reading() || tab.closed || tab.composing) return
+    const v = tab.view()
+    if (v.kind === 'rich') {
+      const editor = v.doc.editor
+      if (editor.composing || editor.isActive('codeBlock')) return
+      const { type, anchor, head } = editor.selection
+      if (type !== 'text' || anchor == null || head == null) return
+      const from = Math.min(anchor, head), to = Math.max(anchor, head)
+      if (from === to) {
+        if (v.doc.syntax.insertInlineLink(from, to)) v.ref?.focus()
+        return
+      }
+      const url = clipboardUrl(await system.readClipboard().catch(() => ''))
+      if (tab.closed || tab.composing || active() !== tab || tab.view() !== v || reading()) return
+      if (editor.composing || editor.isActive('codeBlock')) return
+      const now = editor.selection
+      if (now.type !== 'text' || now.anchor == null || now.head == null) return
+      const nowFrom = Math.min(now.anchor, now.head), nowTo = Math.max(now.anchor, now.head)
+      if (v.doc.syntax.insertInlineLink(nowFrom, nowTo, url)) v.ref?.focus()
+      return
+    }
+    if (tab.plain()) return
+    const ref = v.ref
+    const text = ref ? await ref.value().catch(() => v.text) : v.text
+    const sels = ref ? await ref.selections().catch(() => v.selections ?? []) : (v.selections ?? [])
+    if (tab.closed || tab.composing || active() !== tab || tab.view() !== v || reading()) return
+    const primary = sels.at(-1) ?? { anchor: { line: 0, column: 0 }, head: { line: 0, column: 0 } }
+    const lines = text.split('\n')
+    const beforePos = (a: { line: number; column: number }, b: { line: number; column: number }) =>
+      a.line < b.line || a.line === b.line && a.column <= b.column
+    const start = beforePos(primary.anchor, primary.head) ? primary.anchor : primary.head
+    const end = beforePos(primary.anchor, primary.head) ? primary.head : primary.anchor
+    if (inSourceCodeFence(lines, start.line) || inSourceCodeFence(lines, end.line)) return
+    const collapsed = start.line === end.line && start.column === end.column
+    if (collapsed) {
+      const nextSel = { anchor: { line: start.line, column: start.column + 1 },
+        head: { line: start.line, column: start.column + 1 } }
+      if (ref) { ref.edit([{ range: { start, end }, text: '[]()' }]); ref.setSelections([nextSel]); ref.focus() }
+      else {
+        const line = lines[start.line] ?? ''
+        lines[start.line] = line.slice(0, start.column) + '[]()' + line.slice(start.column)
+        v.text = lines.join('\n'); v.selections = [nextSel]; changed(tab, v)
+      }
+      return
+    }
+    const url = clipboardUrl(await system.readClipboard().catch(() => ''))
+    if (tab.closed || tab.composing || active() !== tab || tab.view() !== v || reading()) return
+    const selectedText = start.line === end.line ?
+      (lines[start.line] ?? '').slice(start.column, end.column) :
+      [(lines[start.line] ?? '').slice(start.column),
+        ...lines.slice(start.line + 1, end.line),
+        (lines[end.line] ?? '').slice(0, end.column)].join('\n')
+    const dest = url ? (/[\s()<>]/.test(url) ? `<${url}>` : url) : ''
+    const replacement = `[${selectedText}](${dest})`
+    const urlLine = end.line
+    const urlCol = start.line === end.line ? start.column + 1 + selectedText.length + 2 : end.column + 2
+    const nextSel = { anchor: { line: urlLine, column: urlCol },
+      head: { line: urlLine, column: urlCol + dest.length } }
+    if (ref) { ref.edit([{ range: { start, end }, text: replacement }]); ref.setSelections([nextSel]); ref.focus() }
+    else {
+      const prefix = (lines[start.line] ?? '').slice(0, start.column)
+      const suffix = (lines[end.line] ?? '').slice(end.column)
+      const nextLines = [...lines.slice(0, start.line), prefix + replacement + suffix, ...lines.slice(end.line + 1)]
+      v.text = nextLines.join('\n'); v.selections = [nextSel]; changed(tab, v)
+    }
   }; function range() { const { anchor = 0, head = 0 } = active().editor()?.selection ?? {}
     return { from: Math.min(anchor, head), to: Math.max(anchor, head) } } async function copy(text: string) {
     if (await system.copy(text) === 'failed') throw Error(t('无法写入剪贴板', 'Clipboard unavailable'))
@@ -1319,7 +1418,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     open, reopen, receive, browse, rescan, showPanel, showSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, remember, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
-    exportFile, exportWith, close, closeOthers, quit, putAway, edit, link, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
+    exportFile, exportWith, close, closeOthers, quit, putAway, edit, link, insertLink, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
     copyAiContext, copyPath, perform,
     pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
     createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, askPlace, move, trash, detach,

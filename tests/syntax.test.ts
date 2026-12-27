@@ -2,7 +2,7 @@ import { command, insertText, redo, setTextSelection, undo } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { buildIndex } from "../src/analysis";
 import { createDocument } from "../src/markdown";
-import { QUIET } from "../src/syntax";
+import { QUIET, selectionInMarker } from "../src/syntax";
 
 type Doc = ReturnType<typeof createDocument>;
 // The text of a block as the page shows it, and the part of it that stands there as shown Markdown.
@@ -505,4 +505,84 @@ test("heading # markers work with quotes, #tag titles, bare(), sync(false), and 
   expect(seen).toEqual([QUIET, QUIET]);
   expect(doc.snapshot()).toBe("# #tag\n\nbody\n");
   doc.dispose();
+});
+
+test("#146 insertInlineLink wraps selections with clipboard URL or empty parens, supports CJK, bold, collapse, reveal, and 1-step undo", () => {
+  // 1. Selection with valid URL: wraps `[selected](url)`, selects URL inside `()`, suppresses SelectionBar, settles cleanly, 1-step undo.
+  const a = createDocument("Lake water end\n"), ea = a.editor;
+  expect(a.syntax.insertInlineLink(at(a, "water"), at(a, "water") + 5, "https://example.org")).toBe(true);
+  expect(shown(a)).toBe("Lake [water](https://example.org) end");
+  expect(selectionInMarker(ea)).toBe(true);
+  expect(ea.textBetween(ea.selection.anchor!, ea.selection.head!)).toBe("https://example.org");
+  expect(a.snapshot()).toBe("Lake [water](https://example.org) end\n");
+  expect(ea.undoDepth).toBe(1);
+  // Leaving without editing settles cleanly outside history so undo stays 1 step.
+  caret(a, 1);
+  expect([shown(a), a.syntax.shown(), a.snapshot(), ea.undoDepth]).toEqual([
+    "Lake water end", false, "Lake [water](https://example.org) end\n", 1,
+  ]);
+  ea.run(undo()); a.syntax.sync();
+  expect(a.snapshot()).toBe("Lake water end\n");
+  a.dispose();
+
+  // 2. Immediate undo right after Ctrl+K also removes delimiters & link in 1 step.
+  const a2 = createDocument("Lake water end\n");
+  expect(a2.syntax.insertInlineLink(at(a2, "water"), at(a2, "water") + 5, "https://example.org")).toBe(true);
+  a2.editor.run(undo()); a2.syntax.sync();
+  expect([shown(a2), a2.snapshot()]).toEqual(["Lake water end", "Lake water end\n"]);
+  a2.dispose();
+
+  // 3. CJK selection without clipboard URL: wraps `[山湖]()`, places caret inside `()`, typing URL + leaving settles into link.
+  const b = createDocument("你好 山湖 世界\n"), eb = b.editor;
+  const cjk = at(b, "山湖");
+  expect(b.syntax.insertInlineLink(cjk, cjk + 2, "")).toBe(true);
+  expect(shown(b)).toBe("你好 [山湖]() 世界");
+  expect(eb.selection.anchor).toBe(eb.selection.head);
+  eb.run(insertText("https://typedown.wz.io")); b.syntax.sync();
+  expect(shown(b)).toBe("你好 [山湖](https://typedown.wz.io) 世界");
+  caret(b, 1);
+  expect([shown(b), b.snapshot()]).toEqual(["你好 山湖 世界", "你好 [山湖](https://typedown.wz.io) 世界\n"]);
+  b.dispose();
+
+  // 4. Styled selection (whole bold & partial bold) preserves inner marks cleanly.
+  const c = createDocument("前 **粗体文字** 后\n");
+  const boldStart = at(c, "粗体");
+  expect(c.syntax.insertInlineLink(boldStart, boldStart + 2, "https://a.b")).toBe(true);
+  expect(shown(c)).toBe("前 [**粗体**](https://a.b)**文字** 后");
+  caret(c, 1);
+  expect([shown(c), c.snapshot()]).toEqual(["前 粗体文字 后", "前 [**粗体**](https://a.b)**文字** 后\n"]);
+  c.dispose();
+
+  // 5. Collapsed caret outside a link inserts `[]()` with caret inside `[]`; typing text + URL + leaving settles into a link.
+  const d = createDocument("前文 后文\n"), ed = d.editor;
+  expect(d.syntax.insertInlineLink(4, 4)).toBe(true);
+  expect(shown(d)).toBe("前文 []()后文");
+  expect([ed.selection.anchor, ed.selection.head, ed.undoDepth]).toEqual([5, 5, 1]);
+  // Undo removes `[]()` in 1 step.
+  ed.run(undo()); d.syntax.sync();
+  expect(shown(d)).toBe("前文 后文");
+  // Re-insert, type label + URL, and leave -> real link.
+  expect(d.syntax.insertInlineLink(4, 4)).toBe(true);
+  ed.run(insertText("文档")); d.syntax.sync();
+  expect(shown(d)).toBe("前文 [文档]()后文");
+  // Label text typed inside `[]` is normal text, not mdMarker.
+  expect(nodes(d).find(n => n.text === "文档")?.marks).toBeUndefined();
+  const parenPos = ed.selection.head! + 2;
+  ed.run(setTextSelection(parenPos)); d.syntax.sync();
+  ed.run(insertText("https://example.com")); d.syntax.sync();
+  caret(d, 1);
+  expect([shown(d), d.snapshot()]).toEqual(["前文 文档后文", "前文 [文档](https://example.com)后文\n"]);
+  d.dispose();
+
+  // 6. Collapsed caret on an existing link (interior or closing edge) reveals `[text](url)` with URL selected and 0 undo steps.
+  const e = createDocument("a [site](https://old.example) z\n"), ee = e.editor;
+  const linkEnd = at(e, "site") + 4;
+  expect(e.syntax.insertInlineLink(linkEnd, linkEnd)).toBe(true);
+  expect(shown(e)).toBe("a [site](https://old.example) z");
+  expect(ee.textBetween(ee.selection.anchor!, ee.selection.head!)).toBe("https://old.example");
+  expect(ee.undoDepth).toBe(0);
+  ee.run(insertText("https://new.example")); e.syntax.sync();
+  caret(e, 1);
+  expect([shown(e), e.snapshot()]).toEqual(["a site z", "a [site](https://new.example) z\n"]);
+  e.dispose();
 });

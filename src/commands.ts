@@ -330,7 +330,7 @@ export const commands: Row[] = [
   ['format', 'highlight', '高亮', 'Highlight', 'mod+shift+h', rich('toggleHighlight')],
   ['format', 'code', '行内代码', 'Inline Code', 'mod+shift+`', rich('toggleCode')],
   ['format', 'math', '行内公式', 'Inline Math', '', math],
-  ['format', 'link', '链接…', 'Link…', 'mod+k', w => w.showPanel('link')],
+  ['format', 'link', '链接…', 'Link…', 'mod+k', w => w.insertLink()],
   ['format', 'image', '插入图片…', 'Insert Image…', 'mod+shift+i|mod+ctrl+i', w => w.image()],
   ['format', 'clearFormat', '清除格式', 'Clear Formatting', 'mod+\\', native(unsetAllMarks())],
   ['format', 'spacing', '添加中西文间距', 'Add CJK-Latin Spacing', '', w => w.spacing()],
@@ -505,8 +505,9 @@ export function menu(w: Workspace, group: string): MenuItem[] {
 // Paragraph surfaces active table actions while TableBar and the right-click menu remain available.
 export function paperMenu(w: Workspace, group: string): Item[] {
   const editor = w.active().editor(), inTable = !!editor?.isActive('table'), inCode = !!editor?.isActive('codeBlock')
-  // Plain paste and a picture work in the source too, where the picture goes in as its Markdown.
-  const off = (row: Row) => resting(w, row) || row[1] !== 'pastePlain' && (editing.includes(row[0]) && !editor && row[1] !== 'image' ||
+  // Plain paste, pictures and inline Markdown links work in the source too.
+  const off = (row: Row) => resting(w, row) || row[1] !== 'pastePlain' && (editing.includes(row[0]) && !editor &&
+    row[1] !== 'image' && !(row[1] === 'link' && !w.active().plain()) ||
     inCode && inlineFormat.has(row[1]) ||
     row[0] === (inTable ? 'paragraph' : 'table') || row[1] === 'closeFolder' && !w.folder() ||
     row[1] === 'back' && !w.canGo(-1) || row[1] === 'forward' && !w.canGo(1) ||
