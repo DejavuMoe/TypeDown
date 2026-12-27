@@ -5,7 +5,7 @@ import { Editor, Input, RichEditor, chain, deleteTable, setMeta, setNodeAttribut
   setTextSelection, undo as undoCommand, type RichDecoration, type RichEditorSession as Session,
   type RichEditorStyles, type RichNodeJSON } from 'nsh/base'
 import { titleBar, windowState } from 'nsh/desktop'
-import { cancelReach, gliding, restoreScroll, wordsIn, type Extent, type Run } from './analysis'
+import { cancelReach, gliding, restoreScroll, sourceOffset, wordsIn, type Extent, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { moveColumns, shifts, there } from './columns'; import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, mac, measured, mono, monoFont, prefs, resting,
@@ -729,7 +729,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   const { tab, view } = p, f = w.finder, on = signal<string[]>([])
   const selected = signal(false), rested = signal(false)
   let frame = 0, probe = 0, restore = tab.offset, positioned = false, moved = 0
-  let seen = false, gone = false
+  let seen = false, gone = false, lastTop: number | undefined
   let wait: ReturnType<typeof setTimeout> | undefined, still: typeof wait, resting: typeof wait
   // `calm`: the caret stands where it was put, or where typing took it. `held`: the mouse draws a selection.
   let calm = true, held = false, wrote = 0, range = ''
@@ -744,9 +744,12 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     else if (restore && view.ref)
       view.ref.setScrollOffset({ x: 0, y: Math.min(restore, Math.max(0, content - height)) })
     else tab.offset = y
+    const shifted = lastTop == null ? y > 1 : Math.abs(y - lastTop) >= 0.5
+    lastTop = y
     // The section in sight is marked from the first place the page rests, whatever the caret did as it opened.
-    if (!seen) { seen = true; moved = 0 }
+    if (!seen) { seen = true; if (shifted || restore || anchor != null) moved = 0 }
     restore = 0
+    return shifted
   } cleanup(() => { gone = true
     cancelAnimationFrame(frame); cancelAnimationFrame(probe); view.ref = undefined
     if (untracked(chosen)?.view === view) chosen.set(undefined)
@@ -766,13 +769,16 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     let was = untracked(set)
     effect(() => { const now = set(); if (now !== was) { was = now; untracked(() => place.hold()) } }) }
   if (view.kind === 'source') { const place = freed(sourcePlace(view)); keepsPlace(place); reads(place)
+    let scrollPending = false
     // Where the text in the middle of the source view starts, for the page to open on, or the start of all while the
     // first line shows, and the section read.
-    const middle = async () => { const range = await view.ref?.visibleRange(), starts = tab.index()?.lineStarts
-      if (!range || !starts || tab.closed || view !== tab.view()) return
-      const first = range.start.line, last = range.end.line, end = last >= starts.length - 1
-      view.middle = first ? starts[(first + last) >> 1] ?? 0 : 0
-      reading(starts[end ? first + Math.floor((last - first) * 0.85) : Math.min(last, first + 2)]) }
+    const middle = async () => { const range = await view.ref?.visibleRange()
+      if (!range || tab.closed || view !== tab.view()) return
+      const idx = tab.index(), text = view.text, follow = scrollPending; scrollPending = false
+      const first = range.start.line, last = range.end.line
+      const end = text.indexOf('\n', sourceOffset(text, last, 0, idx)) < 0
+      view.middle = first ? sourceOffset(text, (first + last) >> 1, 0, idx) : 0
+      if (follow) reading(sourceOffset(text, end ? first + Math.floor((last - first) * 0.85) : Math.min(last, first + 2), 0, idx)) }
     // The source of a page is set as the page is, in its face, size and leading, and only its code in the code face.
     // The marks of Markdown are quiet in it and a heading's words bold: read again a moment after the text changed,
     // and carried along with it by the editor until then. A plain text file is all code and has no marks.
@@ -781,7 +787,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     const drawn = computed(() => plain ? [] : sourceMarks(read(), { fontFamily: monoFont(), fontSize: size() - 2 }))
     let redraw: ReturnType<typeof setTimeout>
     cleanup(() => clearTimeout(redraw))
-    return <View class="flex-1 bg-background" onAuxClick={aside} onWheel={place.free}>
+    return <View class="flex-1 bg-background" onAuxClick={aside} onWheel={() => { moved = 0; place.free() }}>
       <Editor testID="source" autoFocus={!w.held()} decorations={drawn()}
         accessibilityLabel={t('Markdown 源码', 'Markdown source')} defaultValue={view.text} readOnly={w.reading()}
         language={plain ? basename(tab.path()) : undefined} lineNumbers={plain} folding={false} softWrap
@@ -793,7 +799,8 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         scrollBeyondLastLine={false} search={f.visible() ? f.search() : undefined}
         onFocus={() => keyed.set(true)} onBlur={() => keyed.set(false)}
         onSearchChange={e => f.report(e.result)} class="flex-1" onScroll={e => {
-          scrolled(e.offset.y, e.contentSize.height, e.size.height); place.settle(); clearTimeout(wait)
+          if (scrolled(e.offset.y, e.contentSize.height, e.size.height)) scrollPending = true
+          place.settle(); clearTimeout(wait)
           wait = setTimeout(() => { place.rest?.(); w.invoke(middle) }, 90) }} ref={ref => {
           view.ref = ref; if (view.selections?.length) ref.setSelections(view.selections) }} onLayout={() => {
           if (positioned) return; positioned = true
@@ -802,12 +809,13 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           if (at == null || !starts || !view.ref) return; const next = starts.findIndex(s => s > at)
           const line = (next < 0 ? starts.length : next) - 1
           view.ref.revealPosition({ line, column: at - starts[line] }, true)
-        }} onChange={({ value }) => { if (view.text !== value) { view.text = value; w.changed(tab, view) }
+        }} onChange={({ value }) => { if (view.text !== value) { moved = Date.now(); view.text = value; w.changed(tab, view) }
           if (!plain) { clearTimeout(redraw); redraw = setTimeout(() => read.set(view.text), 160) }
         }} onSelectionChange={({ selections }) => {
           const last = selections.at(-1); if (tab.closed || view !== tab.view()) return
           view.selections = selections; moved = Date.now(); if (!last) return
-          const [from, to] = [last.anchor, last.head].map(at => (tab.index()?.lineStarts?.[at.line] ?? 0) + at.column)
+          const idx = tab.index()
+          const [from, to] = [last.anchor, last.head].map(at => sourceOffset(view.text, at.line, at.column, idx))
           tab.select(to); choose(view, from, to); clearTimeout(still); still = setTimeout(() => place.rest?.(), 90) }} />
     </View>
   }; const rich = view, editor = rich.doc.editor
@@ -912,7 +920,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   // and only what is counted and listed from it is read again.
   cleanup(editor.on('transaction', value => { const change = value as { origin?: string; docChanged?: boolean }
     if (change.docChanged && change.origin !== QUIET && change.origin !== OUTSIDE) written = true }))
-  cleanup(editor.on('update', () => { calm = true; wrote = Date.now()
+  cleanup(editor.on('update', () => { calm = true; wrote = moved = Date.now()
     if (written) w.changed(tab, view); else tab.shifted(); written = false; inspect() }))
   effect(() => { f.visible(); inspect() })
   effect(() => { if (w.typewriter()) inspect() })
@@ -1001,11 +1009,12 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           const lo = Math.min(centerFrom, centerSent) - 3, hi = Math.max(centerFrom, centerSent) + 3
           if (top < lo || top > hi) stopCenter()
         }
-        scrollTop.set(top); view.extent = { content, height, top }; place.settle(); scrolled(top, content, height); code.scrolled(top, height)
+        scrollTop.set(top); view.extent = { content, height, top }; place.settle()
+        const scrollMoved = scrolled(top, content, height); code.scrolled(top, height)
         // Read where the page is when the frame comes, so a scroll that set it right after it opened counts.
-        probe ||= requestAnimationFrame(() => { probe = 0; const at = view.extent ?? { top, content, height }
+        if (scrollMoved) probe ||= requestAnimationFrame(() => { probe = 0; const at = view.extent ?? { top, content, height }
           const end = at.top >= at.content - at.height - 48 && at.content > at.height
-          if (gone || !alive(editor) || tab.closed || view !== tab.view()) return
+          if (gone || !alive(editor) || tab.closed || view !== tab.view() || centerFrame) return
           const y = at.top + (end ? at.height * 0.85 : Math.min(120, at.height * 0.3))
           const x = insets(p.pane().width).paddingLeft + 16
           let pos: number | null = null

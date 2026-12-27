@@ -7,7 +7,7 @@ import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink,
   type RichNodeJSON, type TreeItem } from 'nsh/base'
 import { Application, FileDialog, Menu, moveToTrash, revealPath, type OpenFileOptions,
   type OpenFolderOptions } from 'nsh/desktop'
-import { activeHeading, buildIndex, cancelReach, createFinder, findMatches, gliding, jumpTo, recount, spaceCjk,
+import { activeHeading, activeRichHeading, activeSourceHeading, buildIndex, cancelReach, createFinder, findMatches, gliding, jumpTo, recount, spaceCjk,
   type DocumentIndex, type Extent, type Rest, type Tally } from './analysis'
 import { PREFERENCES_IMPORT_LIMIT, configure, exportPreferencesJson, friendlyError, loadPreferences, mac,
   parsePreferencesJson, persistPreferences, prefs, t, windows, type Target } from './commands'
@@ -135,6 +135,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   let indexing: Timer | undefined, recovery = Promise.resolve(), stale = true, asleep = false, insisted = false
   let weighed: { source: string | null; bytes: number } | undefined, outlineHold: number | null = null
   let scrolledPos: number | null = null
+  let indexedRev = -1, indexedSize = 0, indexedText: string | undefined
   const deferred = () => pending === null
   async function load() { const current = guard(), at = path()
     const data = await readDocument(at).catch(e => { throw unopened(e, at) })
@@ -221,23 +222,41 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
        release(v); v.previous = undefined
     }; scrolledPos = null; state.serial++; dirty.set(true); stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
   } // What was shown or put away around the caret moved the places after it, and is no edit.
+  function headingAt(pos: number) {
+    const idx = index(), headings = idx?.headings ?? []
+    if (!headings.length) return -1
+    const v = mode()
+    if (!v) return activeHeading(headings, pos)
+    if (v.kind === 'rich') {
+      if (!v.doc.alive() || (!stale && v.doc.editor.revision === indexedRev)) return activeHeading(headings, pos)
+      return activeRichHeading(v.doc.editor, headings, indexedSize, pos)
+    }
+    if (!stale && v.text === indexedText) return activeHeading(headings, pos)
+    return activeSourceHeading(v.text, headings, indexedText?.length ?? idx!.flat.length, pos)
+  }
   function shifted() { if (state.closed) return; stale = true; clearTimeout(indexing); indexing = setTimeout(refresh, 340)
   }; function refresh() { clearTimeout(indexing); const v = view()
     if (v.kind === 'rich' && (state.closed || !v.doc.alive())) return index()!
     // A plain text file has lines to count and jump to, and no Markdown headings for the outline.
     if (stale) { const made = v.kind === 'rich' ? buildIndex(v.doc.editor) :
         buildIndex(v.text, v.tally &&= recount(v.text, v.tally))
-      index.set(plain() ? { ...made, headings: [] } : made) }
-    if (stale) outlineRow.set(activeHeading(index()?.headings ?? [], outlineHold ?? scrolledPos ?? state.position))
+      if (v.kind === 'rich') { indexedRev = v.doc.editor.revision; indexedSize = contentSize(v.doc.editor); indexedText = undefined }
+      else { indexedRev = -1; indexedSize = 0; indexedText = v.text }
+      const next = plain() ? { ...made, headings: [] } : made
+      batch(() => {
+        index.set(next)
+        outlineRow.set(activeHeading(next.headings, outlineHold ?? scrolledPos ?? state.position))
+      })
+    }
     stale = false; return index()!
   }; function select(pos: number) {
-    state.position = pos; scrolledPos = null; outlineRow.set(activeHeading(index()?.headings ?? [], outlineHold ?? pos))
+    state.position = pos; scrolledPos = null; outlineRow.set(headingAt(outlineHold ?? pos))
   } // Locks the outline row to an atom card's section while the card is open for editing, suppressing scroll updates.
   function holdOutline(pos: number | null) {
     if (pos != null) {
       outlineHold = pos; scrolledPos = pos
-      const headings = (stale ? refresh() : index())?.headings ?? []
-      outlineRow.set(activeHeading(headings, pos))
+      if (stale) refresh()
+      outlineRow.set(headingAt(pos))
     } else {
       outlineHold = null
     }
@@ -245,7 +264,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
   // jump on its way is not followed.
   function follow(pos: number) {
     if (outlineHold == null && !gliding() && Date.now() - state.jumped > 400) {
-      scrolledPos = pos; outlineRow.set(activeHeading(index()?.headings ?? [], pos))
+      scrolledPos = pos; outlineRow.set(headingAt(pos))
     }
   } // With `glide` the view scrolls there in one smooth motion and rests with the place at that part of it.
   function jump(from: number, to = from, focus = true, glide?: Rest) {
@@ -312,7 +331,8 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
       const prev = v.previous; v.previous = undefined; release(prev); return true
     }
     if (v.ref) return false
-    outlineHold = null; scrolledPos = null; pending = v.doc.snapshot(); asleep = true; stale = true; mode.set(undefined); release(v); return true
+    outlineHold = null; scrolledPos = null; indexedRev = -1; indexedSize = 0; indexedText = undefined
+    pending = v.doc.snapshot(); asleep = true; stale = true; mode.set(undefined); release(v); return true
   } // What its live editor takes, told from the file: what was typed since adds little to it, and it is weighed once.
   function takes() { if (!owner(mode())) return 0; const source = state.saved
     if (weighed?.source !== source) weighed = { source, bytes: footprint(source ?? '') }
@@ -322,7 +342,7 @@ function replaceText(v: Source, old: string) { const { ref, text } = v; if (!ref
     const old = mode()
     pending = undefined; state.saved = null; weighed = undefined
     state.unfit = undefined; state.reveal = undefined; state.sent = undefined
-    outlineHold = null; scrolledPos = null
+    outlineHold = null; scrolledPos = null; indexedRev = -1; indexedSize = 0; indexedText = undefined
     batch(() => { mode.set(undefined); index.set(undefined) })
     release(old)
   }; return Object.assign(state, { path, mode, dirty, conflict, gone, saving, index, outlineRow, draftName, fresh, locked,

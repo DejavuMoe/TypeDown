@@ -328,3 +328,124 @@ test('scrolling follows headings even with front matter focused, and clicking a 
     await app.scroll('id:rich', 2400)
     await app.waitUntil(() => (selected() ?? -1) >= 3, { timeout: 6000 })
   }), 45000)
+
+test('#145 typing before a heading or near section boundaries never flickers the outline highlight in Rich or Source views', () =>
+  inFolder(async root => {
+    const md = [
+      '---',
+      'title: Pail',
+      '---',
+      '',
+      'Intro',
+      '',
+      '# Pail',
+      '',
+      'Alpha',
+      '',
+      '## Next',
+      '',
+      'Omega',
+    ].join('\n')
+    const file = join(root, 'pail.md')
+    await writeFile(file, md)
+    const app = await launch({ width: 1200, height: 760 })
+    await openPath(app, file)
+    await app.waitFor('id:heading-1')
+    const selected = () => [0, 1].find(i => app.accessibility('id:heading-' + i)?.selected === true)
+    const pillHidden = () => (app.viewStyle('id:outline-pill')?.effectiveOpacity ?? 1) < 0.05
+    const typeKeys = async (text: string, check: () => void) => {
+      for (const ch of text) {
+        await app.keyboard.press(ch === ' ' ? 'space' : ch)
+        check()
+      }
+    }
+
+    // Opening a document with front matter + intro before # Pail leaves no heading active (no initial scroll-probe hijack).
+    await app.wait(120)
+    expect([selected(), pillHidden()]).toEqual([undefined, true])
+
+    // Editing front matter above # Pail never triggers scroll-probe highlight of heading-0.
+    await app.type('id:frontmatter-input', '\nauthor: test')
+    expect(selected()).toBeUndefined()
+    await app.wait(450)
+    expect([selected(), pillHidden()]).toEqual([undefined, true])
+    await app.keyboard.press('escape')
+    await app.wait(120)
+    expect(selected()).toBeUndefined()
+
+    // Typing in the intro paragraph well past the old # Pail offset never flickers heading-0 on.
+    await app.keyboard.press('end')
+    await typeKeys(' typing before first heading', () => { expect(selected()).toBeUndefined() })
+    expect(app.texts().some(line => line.includes('Intro typing before first heading'))).toBe(true)
+    await app.wait(450)
+    expect([selected(), pillHidden()]).toEqual([undefined, true])
+
+    // Deleting text before # Pail stays unselected in intro, then stepping into # Pail activates heading-0 immediately.
+    for (let i = 0; i < 12; i++) {
+      await app.keyboard.press('backspace')
+      expect(selected()).toBeUndefined()
+    }
+    await app.keyboard.press('down')
+    await app.waitUntil(() => selected() === 0)
+    // Typing inside # Pail keeps heading-0 active continuously without flickering.
+    await app.keyboard.press('end')
+    await typeKeys(' water', () => { expect(selected()).toBe(0) })
+    expect(app.texts().some(line => line.includes('Pail water'))).toBe(true)
+    await app.wait(450)
+    expect(selected()).toBe(0)
+
+    // Typing at the end of # Pail's body right before ## Next never flickers heading-1 on.
+    await app.keyboard.press('down')
+    await app.keyboard.press('end')
+    await typeKeys(' crossing section boundary', () => { expect(selected()).toBe(0) })
+    expect(app.texts().some(line => line.includes('Alpha crossing section boundary'))).toBe(true)
+    await app.wait(450)
+    expect(selected()).toBe(0)
+
+    // Switch to Source mode, move back into intro before # Pail, and type chars + newline without flickering heading-0.
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:source')
+    await app.press('id:heading-0')
+    await app.waitUntil(() => selected() === 0)
+    await app.keyboard.press('up')
+    await app.keyboard.press('up')
+    await app.keyboard.press('end')
+    await app.waitUntil(() => selected() === undefined)
+    await typeKeys(' source intro text', () => { expect(selected()).toBeUndefined() })
+    await app.keyboard.press('enter')
+    expect(selected()).toBeUndefined()
+    await typeKeys('more source intro', () => { expect(selected()).toBeUndefined() })
+    await app.wait(450)
+    expect(selected()).toBeUndefined()
+
+    // Deleting in Source mode before # Pail stays unselected; moving down to # Pail activates heading-0.
+    for (let i = 0; i < 10; i++) {
+      await app.keyboard.press('backspace')
+      expect(selected()).toBeUndefined()
+    }
+    await app.keyboard.press('down')
+    await app.keyboard.press('down')
+    await app.waitUntil(() => selected() === 0)
+    await app.wait(450)
+    expect(selected()).toBe(0)
+    const finalText = await source(app)
+    expect(finalText).toContain('Intro typing before ')
+    expect(finalText).toContain('# Pail water')
+    expect(finalText).toContain('Alpha crossing section boundary')
+  }), 45000)
+
+test('#145 creating the first heading in a heading-less document and typing inside it activates the outline cleanly', async () => {
+  const app = await launch({ width: 1200, height: 760 })
+  await app.waitFor('id:outline-empty')
+  await app.type('id:rich', 'Intro paragraph')
+  await app.keyboard.press('enter')
+  await app.type('id:rich', '# First Heading')
+  await app.waitFor('id:heading-0')
+  await app.waitUntil(() => app.accessibility('id:heading-0')?.selected === true)
+  for (const ch of ' extended') {
+    await app.type('id:rich', ch)
+    expect(app.accessibility('id:heading-0')?.selected).toBe(true)
+  }
+  await app.wait(450)
+  expect(app.accessibility('id:heading-0')?.selected).toBe(true)
+}, 30000)

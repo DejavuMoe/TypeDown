@@ -223,7 +223,7 @@ export function Outline() {
     header={<View class="h-0"><Each of={[doc()]}>{() => <View testID="outline-pill" class={`absolute left-3 right-2 top-0
       h-[30px] rounded-lg bg-accent/65 transition duration-200 motion-reduce:transition-none ${marked() < 0 ? 'opacity-0' :
       ''}`} style={{ translate: [0, Math.max(0, marked()) * PITCH] }} />}</Each></View>}
-    each={rows()} estimatedItemSize={PITCH} keyExtractor={r => r ? `${r.h.pos}:${r.key}` : ''}
+    each={rows()} estimatedItemSize={PITCH} keyExtractor={r => r ? r.key : ''}
     onViewableItemsChange={({ viewableItems }) => { const indexes = viewableItems.map(item => item.index)
       if (indexes.length) visible.set([Math.min(...indexes), Math.max(...indexes)])
     }} class="flex-1" contentClass="py-1">
