@@ -405,6 +405,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   }
   let toastTimer: Timer | undefined, rememberTimer: Timer | undefined, sessionWrites = Promise.resolve()
   let rootRequest = 0, scanRequest = 0, switchRequest = 0, compareRequest = 0, quitting = false, confirming = false
+  let discardConfirmed = new Map<string, number>()
   let settle: ((choice: Choice, value: string) => void) | undefined, answering = false, used: Tab[] = []
   // Last reading positions of clean in-tree files that were auto-closed on switch, kept bounded in memory and session.
   const savedPlaces = new Map<string, Left>()
@@ -986,6 +987,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   async function confirmUpdateRestart(): Promise<'ok' | 'discard' | 'cancel'> {
     if (confirming || quitting) return 'cancel'
     confirming = true
+    discardConfirmed.clear()
     try {
       await Promise.all(tabs().map(tab => tab.saveTask))
       const dirty = tabs().filter(tab => !tab.closed && tab.dirty())
@@ -1003,7 +1005,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         discard: t('放弃更改', 'Discard'),
       })
       if (choice === 'cancel') return 'cancel'
-      if (choice === 'discard') return 'discard'
+      if (choice === 'discard') {
+        discardConfirmed = new Map(dirty.map(tab => [tab.id, tab.serial]))
+        return 'discard'
+      }
       for (const tab of dirty) {
         if (tab.closed || !tab.dirty()) continue
         if (!await save(tab) || tab.dirty()) return 'cancel'
@@ -1017,14 +1022,16 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     quitting = true
     try {
       const list = tabs(), serials = list.map(tab => tab.serial); await Promise.all(list.map(tab => tab.saveTask))
-      if (discard) {
-        await Promise.all(list.filter(tab => tab.dirty()).map(tab => tab.checkpoint(true)))
+      const confirmed = discard ? discardConfirmed : undefined
+      if (confirmed?.size) {
+        await Promise.all(list.filter(tab => tab.dirty()).map(tab =>
+          confirmed.get(tab.id) === tab.serial ? tab.checkpoint(true) : tab.checkpoint()))
         await Promise.all([remember(true), persistPreferences()])
       } else await keep()
       if (list !== tabs() || list.some((tab, i) => tab.serial !== serials[i] || tab.composing || tab.saving()))
         throw Error(t('文档仍在修改，请稍后再退出。', 'A document changed during quit. Try again.')); await leave()
     } catch (e) { fail(e); Application.cancelQuitRequest()
-    } finally { quitting = false } }; function edit(command: RichCommand) { const editor = active().editor()
+    } finally { if (discard) discardConfirmed.clear(); quitting = false } }; function edit(command: RichCommand) { const editor = active().editor()
     if (reading()) return tell()
     if (editor && !active().composing && editor.run(command)) editor.focus()
   }; function paragraph() { const editor = active().editor(), found = editor?.findParentNode('paragraph') as {

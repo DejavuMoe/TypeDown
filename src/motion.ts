@@ -84,11 +84,13 @@ export function progressMotion(target: () => number) {
       creepAt = 0; floor = raw; lastRaw = raw; step = raw > 0 && raw < 1 ? raw : 0.12
       value.set(raw); return
     }
-    if (raw === 0 && (floor > 0 || lastRaw > 0)) {
-      creepAt = 0; floor = 0; lastRaw = 0; step = 0.12
+    if (raw < lastRaw || raw === 0 && floor > 0) {
+      creepAt = 0; floor = 0; lastRaw = 0; step = raw > 0 && raw < 1 ? raw : 0.12
       value.set(0)
-      timer = setTimeout(() => startCreep(gen, 0, 0), PROGRESS_CREEP_DELAY)
-      return
+      if (raw === 0) {
+        timer = setTimeout(() => startCreep(gen, 0, 0), PROGRESS_CREEP_DELAY)
+        return
+      }
     }
     const visual = Math.max(floor, estimatedCreep())
     creepAt = 0

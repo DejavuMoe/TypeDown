@@ -2186,19 +2186,28 @@ test('#149 confirmUpdateRestart prompts for dirty tabs, saves all on primary, ca
   expect(await readFile(a, 'utf8')).toContain('!')
   expect(await readFile(b, 'utf8')).toContain('?')
 
-  // Discard returns 'discard', and quit(leave, true) clears recovery drafts instead of persisting them.
-  ws.active().editor()?.insertContent(' discarded')
-  ws.changed(ws.active())
-  await ws.active().checkpoint()
-  expect((await listRecoveries()).some(r => r.id === ws.active().id)).toBe(true)
+  // Discard returns 'discard', clears confirmed dirty drafts on quit(leave, true), and preserves edits made AFTER Discard.
+  const tabA = ws.tabs().find(tab => tab.path() === a)!, tabB = ws.tabs().find(tab => tab.path() === b)!
+  await ws.activate(tabA)
+  tabA.editor()?.insertContent(' discarded')
+  ws.changed(tabA)
+  await tabA.checkpoint()
+  expect((await listRecoveries()).some(r => r.id === tabA.id)).toBe(true)
   const discarded = ws.confirmUpdateRestart()
   await until(() => !!ws.confirmDialog())
   await ws.answer('discard')
   expect(await discarded).toBe('discard')
+  // Edit Tab B after Discard was confirmed for Tab A — quit(leave, true) must NOT discard Tab B's unconfirmed edits.
+  await ws.activate(tabB)
+  tabB.editor()?.insertContent(' post-discard')
+  ws.changed(tabB)
   let left = 0
   await ws.quit(() => { left++ }, true)
   expect(left).toBe(1)
-  expect((await listRecoveries()).some(r => r.id === ws.active().id)).toBe(false)
+  const recoveries = await listRecoveries()
+  expect(recoveries.some(r => r.id === tabA.id)).toBe(false)
+  expect(recoveries.some(r => r.id === tabB.id)).toBe(true)
+  await tabB.checkpoint(true)
 })
 
 test('#134 Source.previous RichEditorSession counts toward AWAKE budget and hibernates cleanly when over budget', async () => {

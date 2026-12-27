@@ -195,6 +195,11 @@ test('#151 progressMotion retargets continuously on critically-damped springs, c
     ratio.set(1)
     expect(springs.at(-1)).toEqual({ to: 1, options: PROGRESS_FINISH })
 
+    // A new task starting at >0 (e.g. during busyShown linger or mirror retry) resets from 0 and springs to the new ratio.
+    ratio.set(0.25)
+    expect(sets.at(-1)).toBe(0)
+    expect(springs.at(-1)).toEqual({ to: 0.25, options: PROGRESS_SPRING })
+
     // Resetting to 0 (e.g. fallback retry) snaps back to 0 cleanly.
     ratio.set(0)
     expect(sets.at(-1)).toBe(0)
