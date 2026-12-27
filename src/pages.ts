@@ -961,13 +961,9 @@ function frame(ctx: Context, placed: Placed[], sheet: Sheet) {
       const corners = [s.start ? r : 0, s.start ? r : 0, s.end ? r : 0, s.end ? r : 0]
       if (tone.bg) {
         rounded(ctx, x, top, w, bottom - top, corners); ctx.fillStyle = tone.bg; ctx.fill()
-        rounded(ctx, x + 0.35, top + 0.35, w - 0.7, bottom - top - 0.7, corners)
-        ctx.strokeStyle = tone.border; ctx.lineWidth = 0.65; ctx.stroke()
       } else {
         rounded(ctx, x + 0.35, top + 0.35, w - 0.7, bottom - top - 0.7, corners)
         ctx.strokeStyle = tone.border; ctx.lineWidth = 0.65; ctx.stroke()
-        ctx.fillStyle = tone.border; ctx.fillRect(x + 0.35, top + (s.start ? 2 : 0), 2.2,
-          Math.max(0, bottom - top - (s.start ? 2 : 0) - (s.end ? 2 : 0)))
       }
       continue
     }

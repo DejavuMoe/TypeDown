@@ -100,11 +100,11 @@ export const alertPalettes: Record<Look, Record<AlertKind, AlertTone>> = {
     caution: { bg: 'rgba(176, 52, 42, 0.08)', border: 'rgba(176, 52, 42, 0.22)', title: '#9A2B22', icon: '#B0342A', ink: '#262624' },
   },
   dark: {
-    note: { bg: 'rgba(143, 180, 232, 0.10)', border: 'rgba(143, 180, 232, 0.26)', title: '#9DC0EE', icon: '#8FB4E8', ink: '#E3E5E8' },
-    tip: { bg: 'rgba(116, 198, 157, 0.10)', border: 'rgba(116, 198, 157, 0.26)', title: '#8ED2B0', icon: '#74C69D', ink: '#E3E5E8' },
-    important: { bg: 'rgba(184, 152, 232, 0.10)', border: 'rgba(184, 152, 232, 0.26)', title: '#C7ACEF', icon: '#B898E8', ink: '#E3E5E8' },
-    warning: { bg: 'rgba(240, 180, 90, 0.10)', border: 'rgba(240, 180, 90, 0.28)', title: '#F4C374', icon: '#F0B45A', ink: '#E3E5E8' },
-    caution: { bg: 'rgba(245, 134, 122, 0.10)', border: 'rgba(245, 134, 122, 0.28)', title: '#FA9E94', icon: '#F5867A', ink: '#E3E5E8' },
+    note: { bg: 'rgba(143, 180, 232, 0.13)', border: 'rgba(143, 180, 232, 0.26)', title: '#9DC0EE', icon: '#8FB4E8', ink: '#E3E5E8' },
+    tip: { bg: 'rgba(116, 198, 157, 0.13)', border: 'rgba(116, 198, 157, 0.26)', title: '#8ED2B0', icon: '#74C69D', ink: '#E3E5E8' },
+    important: { bg: 'rgba(184, 152, 232, 0.13)', border: 'rgba(184, 152, 232, 0.26)', title: '#C7ACEF', icon: '#B898E8', ink: '#E3E5E8' },
+    warning: { bg: 'rgba(240, 180, 90, 0.13)', border: 'rgba(240, 180, 90, 0.28)', title: '#F4C374', icon: '#F0B45A', ink: '#E3E5E8' },
+    caution: { bg: 'rgba(245, 134, 122, 0.13)', border: 'rgba(245, 134, 122, 0.28)', title: '#FA9E94', icon: '#F5867A', ink: '#E3E5E8' },
   },
   mono: {
     note: { bg: null, border: '#B8B5AA', title: '#141413', icon: '#3D3D3A', ink: '#141413' },

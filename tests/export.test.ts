@@ -605,9 +605,13 @@ test('#136/#142/#143/#141 exports render GFM alerts, Icy highlighter, 4 alignmen
       expect(htmlEd).toContain('<img alt="b2"')
       expect(htmlEd).not.toContain('class="inline-img" alt="hero"')
       expect(htmlEd).not.toContain('class="inline-img" alt="b1"')
-      // Minimal Print uses ink-saving monochrome alert border + underline highlight.
+      // Pure Icy borderless rounded tinted cards in non-mono templates (zero left bar / border).
+      expect(htmlEd).toContain('.alert{margin:1.25em 0;padding:.85em 1.15em;border-radius:8px;border:none;')
+      expect(htmlEd).not.toContain('border-left:2.5px')
+      // Minimal Print uses ink-saving uniform rounded hairline border (no thick left bar) + underline highlight.
       const htmlMin = renderHtml(nodes, 'Rich', carried.images, 'minimal')
-      expect(htmlMin).toContain('border-left:2.5px solid')
+      expect(htmlMin).toContain('border:0.75pt solid')
+      expect(htmlMin).not.toContain('border-left:2.5px')
       expect(htmlMin).toContain(`border-bottom:0.8pt solid ${highlightPalettes.mono.monoRule}`)
       expect(htmlMin).not.toContain('linear-gradient(104deg,')
 

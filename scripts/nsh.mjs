@@ -5,9 +5,9 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
   symlinkSync, writeFileSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { crc32, deflateRawSync } from 'node:zlib'
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib'
 import release from './nsh-release.json' with { type: 'json' }
 
 const isMain = !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
@@ -40,7 +40,7 @@ async function install(id, directory) {
     if (!verified(data)) throw Error(`Invalid checksum for ${name}`)
     writeFileSync(file, data)
   }
-  if (zip && target === 'linux') execFileSync('unzip', ['-qo', file, '-d', directory])
+  if (zip) extractZip(file, directory)
   else execFileSync(tar, ['-xf', file, '-C', directory])
 }
 
@@ -494,6 +494,49 @@ export function patchWindowsIss(issPath = resolve('dist/windows/TypeDown.iss')) 
   console.log('Patched TypeDown.iss with association tasks, [Registry] entries, and uninstall cleanup')
 }
 
+// Cross-platform ZIP extractor: Windows and macOS ship bsdtar (`tar -xf`), whereas Linux ships GNU tar (which
+// rejects ZIP archives). On Linux, prefer `unzip -qo`, then `7z`, with a pure-Node fallback for classic stored/deflate
+// ZIP archives so `tests/packaging.test.mjs` works in minimal containers too.
+export function extractZip(zip, dest) {
+  if (target !== 'linux') {
+    execFileSync(tar, ['-xf', zip, '-C', dest])
+    return
+  }
+  for (const [cmd, args] of [['unzip', ['-qo', zip, '-d', dest]], ['7z', ['x', '-y', `-o${dest}`, zip]]]) {
+    const res = spawnSync(cmd, args, { stdio: 'inherit' })
+    if (res.error?.code === 'ENOENT') continue
+    if (res.status !== 0) throw res.error ?? Error(`${cmd} failed to extract ${zip}`)
+    return
+  }
+  const buf = readFileSync(zip), root = resolve(dest)
+  let eocd = -1
+  for (let p = buf.length - 22; p >= Math.max(0, buf.length - 22 - 65535); p--) {
+    if (buf.readUInt32LE(p) === 0x06054b50 && p + 22 + buf.readUInt16LE(p + 20) === buf.length) { eocd = p; break }
+  }
+  if (eocd < 0) throw Error(`Invalid ZIP archive: ${zip}`)
+  const cdSize = buf.readUInt32LE(eocd + 12), cdOffset = buf.readUInt32LE(eocd + 16), cdEnd = cdOffset + cdSize
+  for (let pos = cdOffset; pos < cdEnd;) {
+    if (buf.readUInt32LE(pos) !== 0x02014b50) throw Error(`Invalid ZIP central directory: ${zip}`)
+    const method = buf.readUInt16LE(pos + 10), expectedCrc = buf.readUInt32LE(pos + 16)
+    const compSize = buf.readUInt32LE(pos + 20), nameLen = buf.readUInt16LE(pos + 28)
+    const extraLen = buf.readUInt16LE(pos + 30), commentLen = buf.readUInt16LE(pos + 32)
+    const localOffset = buf.readUInt32LE(pos + 42)
+    const rel = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8')
+    pos += 46 + nameLen + extraLen + commentLen
+    const targetPath = resolve(root, rel)
+    if (!targetPath.startsWith(root + '/') && !targetPath.startsWith(root + '\\') && targetPath !== root)
+      throw Error(`ZIP entry escapes destination: ${rel}`)
+    if (rel.endsWith('/')) { mkdirSync(targetPath, { recursive: true }); continue }
+    const lNameLen = buf.readUInt16LE(localOffset + 26), lExtraLen = buf.readUInt16LE(localOffset + 28)
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen
+    const raw = buf.subarray(dataStart, dataStart + compSize)
+    const out = method === 0 ? raw : method === 8 ? inflateRawSync(raw) : (() => { throw Error(`Unsupported ZIP method ${method}`) })()
+    if (crc32(out) !== expectedCrc) throw Error(`CRC mismatch for ${rel}`)
+    mkdirSync(dirname(targetPath), { recursive: true })
+    writeFileSync(targetPath, out)
+  }
+}
+
 // The portable package is small enough for classic ZIP. Keep timestamps reproducible and ensure `TypeDown/nsh/app.json`
 // inside the ZIP declares zero `fileTypes`.
 export function buildWindowsZip(cwd = resolve('dist/windows'), zip = resolve(cwd, 'TypeDown.zip')) {
@@ -532,7 +575,7 @@ export function buildWindowsZip(cwd = resolve('dist/windows'), zip = resolve(cwd
       cpSync(archive, zip)
       console.log('Applied multipass level-9 Deflate')
     }
-    execFileSync(tar, ['-xf', zip, '-C', unpack])
+    extractZip(zip, unpack)
     const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex')
     for (const file of files) deepStrictEqual(digest(resolve(unpack, file)), digest(resolve(stage, file)))
     const packedMeta = JSON.parse(readFileSync(resolve(unpack, appJsonRel), 'utf8'))

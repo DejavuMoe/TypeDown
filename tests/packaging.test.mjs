@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { buildWindowsZip, patchWindowsIssContent, stripPortableAppJson, stripWindowsAppJson } from '../scripts/nsh.mjs'
+import { buildWindowsZip, extractZip, patchWindowsIssContent, stripPortableAppJson, stripWindowsAppJson } from '../scripts/nsh.mjs'
 
 const SAMPLE_APP_JSON = JSON.stringify({
   name: 'TypeDown',
@@ -140,9 +139,7 @@ test('stripWindowsAppJson and buildWindowsZip remove fileTypes from both Setup s
     // Unpacked portable ZIP also has zero fileTypes and matches every file.
     const unpack = resolve(dir, 'unpack')
     mkdirSync(unpack)
-    const tar = process.platform === 'win32' && existsSync(resolve(process.env.SystemRoot || 'C:/Windows', 'System32/tar.exe'))
-      ? resolve(process.env.SystemRoot || 'C:/Windows', 'System32/tar.exe') : 'tar'
-    execFileSync(tar, ['-xf', outZip, '-C', unpack])
+    extractZip(outZip, unpack)
     const zipMeta = JSON.parse(readFileSync(resolve(unpack, 'TypeDown/nsh/app.json'), 'utf8'))
     assert.equal('fileTypes' in zipMeta, false)
     assert.equal(zipMeta.id, 'com.packr2.typedown')

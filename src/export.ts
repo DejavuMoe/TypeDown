@@ -70,15 +70,15 @@ function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a
     `linear-gradient(180deg,transparent 38%,${hl.wash} 42%,${hl.base} 94%,transparent 98%);` +
     `border-radius:.42em .18em .36em .14em;padding:.04em .24em;margin:0 -.06em;color:inherit;` +
     `-webkit-box-decoration-break:clone;box-decoration-break:clone}`
-  const alertCss = `.alert{margin:1.25em 0;padding:.85em 1.15em;border-radius:8px;border:1px solid transparent;color:${k.ink}}` +
+  const alertCss = `.alert{margin:1.25em 0;padding:.85em 1.15em;border-radius:8px;border:none;color:${k.ink}}` +
     `.alert-title{display:flex;align-items:center;gap:.45em;font-weight:${k.weight};font-size:.92em;line-height:1.4;margin-bottom:.4em}` +
     `.alert-title svg{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}` +
     `.alert-body>:first-child{margin-top:0}.alert-body>:last-child{margin-bottom:0}` +
     alertKinds.map(kind => {
       const tone = alertTone(kind, k.look)
       return tone.bg ?
-        `.alert-${kind}{background:${tone.bg};border-color:${tone.border}}.alert-${kind} .alert-title{color:${tone.title}}` :
-        `.alert-${kind}{background:none;border-color:${tone.border};border-left:2.5px solid ${tone.border}}.alert-${kind} .alert-title{color:${tone.title}}`
+        `.alert-${kind}{background:${tone.bg}}.alert-${kind} .alert-title{color:${tone.title}}` :
+        `.alert-${kind}{background:none;border:0.75pt solid ${tone.border}}.alert-${kind} .alert-title{color:${tone.title}}`
     }).join('')
   const inlineCode = k.chip ? `background:${k.chip};border-radius:3px;padding:.1em .32em;color:${k.code}` :
     `background:none;border:0.5pt solid ${k.border};border-radius:3px;padding:.05em .28em;color:${k.code}`

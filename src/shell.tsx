@@ -99,13 +99,13 @@ function pageStyles(pane: Size): RichEditorStyles {
         paddingTop: 6, marginTop: 4, marginBottom: 12, ...(dim ? {} : { color: quiet }),
         ...(kami ? { backgroundColor: '#E8E5DA78', paddingTop: 10, paddingBottom: 2, paddingRight: 12,
           borderTopRightRadius: 6, borderBottomRightRadius: 6 } : {}) },
-      // Icy-style GFM Alerts: soft semantic paper tint, refined border, header clearance, and crisp body ink.
+      // Icy-style GFM Alerts: pure borderless rounded tinted cards with header clearance and crisp body ink.
       ...Object.fromEntries(alertKinds.map(kind => {
         const tone = alertTone(kind, paper)
         return [`blockquote[alert=${kind}]`, {
-          paddingLeft: 16, paddingRight: 14, paddingTop: Math.round(f * 1.35) + 12, paddingBottom: 2,
+          paddingLeft: 16, paddingRight: 16, paddingTop: Math.round(f * 1.35) + 12, paddingBottom: 2,
           marginTop: 8, marginBottom: 14,
-          borderWidth: 1, borderLeftWidth: 3, borderColor: tone.border,
+          borderWidth: 0, borderLeftWidth: 0, borderColor: 'transparent',
           borderRadius: 8, borderTopRightRadius: 8, borderBottomRightRadius: 8,
           ...(tone.bg ? { backgroundColor: tone.bg } : {}),
           ...(dim ? {} : { color: tone.ink }),
@@ -210,7 +210,7 @@ function useAlerts(editor: Session, caret: () => number | undefined) {
     const dimmed = () => w.focus() && !w.reading() &&
       !(caret() != null && caret()! >= a().pos && caret()! <= a().end)
     return <View testID={`alert-header-${i()}`}
-      style={{ position: 'absolute', left: a().x + 18, top: a().y + 10, width: Math.max(0, a().width - 32),
+      style={{ position: 'absolute', left: a().x + 16, top: a().y + 10, width: Math.max(0, a().width - 32),
         opacity: dimmed() ? 0.38 : 1, pointerEvents: 'none' }}
       class="flex-row items-center gap-1.5">
       <Image testID={`alert-icon-${i()}`} src={icons[alertIcons[a().kind]]}
