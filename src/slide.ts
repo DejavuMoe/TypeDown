@@ -25,11 +25,20 @@ export function createSlides<Row>(where: () => Map<string, number>, isOpen: (dir
     next.value.spring(to.opens ? 1 : 0, SPRING).then(() => slides.update(all => all.filter(one => one !== next)))
   }
   const ink = (one: Slide<Row>, i: number) => i >= one.drawn ? 1 :
-    one.value.interpolate({ inputRange: [(i + .5) / one.drawn, (i + 1) / one.drawn], outputRange: [0, 1] })
+    one.value.interpolate({ inputRange: [(i + .65) / one.drawn, (i + 1) / one.drawn], outputRange: [0, 1] })
   // Where what is drawn of the rows that are gone stands: it stays below the folder, or is pushed down from there.
   function rides(one: Slide<Row>) { const { transform = [] } = style(one.dir)
     const down = one.value.interpolate({ inputRange: [0, 1], outputRange: [0, one.drawn * pitch] })
     return { transform: one.opens ? [...transform, { translateY: down }] : transform } }
+  // Inner drawer motion of `Leaving`: on collapse, the leaving subtree slides smoothly up into its `overflow-hidden`
+  // clip box right behind the rising siblings (zero overlap, zero gap); on expand, pushed-out siblings fade cleanly.
+  function inner(one: Slide<Row>) {
+    if (one.opens) return { opacity: one.value.interpolate({ inputRange: [0, 0.85, 1], outputRange: [1, 1, 0] }) }
+    return {
+      opacity: one.value.interpolate({ inputRange: [0, 0.35, 1], outputRange: [0, 0.85, 1] }),
+      transform: [{ translateY: one.value.interpolate({ inputRange: [0, 1], outputRange: [-one.drawn * pitch, 0] }) }],
+    }
+  }
   // How a row is drawn now, or anything that belongs to one.
   function style(id: string): { opacity?: Step | number; transform?: { translateY: Step }[] } {
     const list = live(), at = list.length ? where().get(id) : undefined; if (at === undefined) return {}
@@ -40,5 +49,5 @@ export function createSlides<Row>(where: () => Map<string, number>, isOpen: (dir
       if (by - one.back) steps.push({ translateY: one.value.interpolate({ inputRange: [0, 1],
         outputRange: one.opens ? [by, 0] : [0, by - one.back] }) }) }
     return { ...opacity === 1 ? {} : { opacity }, ...steps.length ? { transform: steps } : {} } }
-  return { live, run, style, rides, ink, clear: () => { if (untracked(slides).length) slides.set([]) } }
+  return { live, run, style, rides, inner, ink, clear: () => { if (untracked(slides).length) slides.set([]) } }
 }

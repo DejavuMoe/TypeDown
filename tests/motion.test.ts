@@ -253,3 +253,52 @@ mount(() => {
     expect(await read(calm, 'done')).toBe(1)
   })
 }, 20000)
+
+test('#153 createSlides inner drawer aligns flush with rising siblings and all panel animateLayout sites respect reducedMotion', async () => {
+  const realInterp = AnimatedValue.prototype.interpolate
+  AnimatedValue.prototype.interpolate = ((range: unknown) => range) as unknown as typeof realInterp
+  const pitch = 30, room = 6
+  const kids = Array.from({ length: 30 }, (_, i) => `posts/item-${i}`)
+  const list = (open: boolean) => ['archetypes', 'content', 'posts', ...(open ? kids : []), 'privacy-policy', 'README.md']
+  try {
+    // Collapse: inner drawer translates 0 -> -drawn*pitch so its bottom edge matches the rising sibling's top edge at every v.
+    const now = signal(true)
+    const slides = createSlides<string>(() => new Map(list(now()).map((id, i) => [id, i])), () => now(),
+      (id, dir) => id.startsWith(dir + '/'), pitch)
+    const old = list(true), to = list(false), rows = old.length - to.length
+    for (const back of [0, 60]) {
+      now.set(true)
+      slides.run(() => now.set(false), { dir: 'posts', opens: false, rows, back, gone: kids.slice(0, room) }, room)
+      const one = slides.live()[0]
+      expect(one.drawn).toBe(room)
+      const inner = slides.inner(one) as unknown as { opacity: { inputRange: number[]; outputRange: number[] }; transform: { translateY: { outputRange: number[] } }[] }
+      expect(inner.transform[0].translateY.outputRange).toEqual([-room * pitch, 0])
+      expect(inner.opacity).toEqual({ inputRange: [0, 0.35, 1], outputRange: [0, 0.85, 1] })
+      // At every v in [0, 1], the visible bottom edge of Leaving matches privacy-policy's top edge (zero gap, zero overlap).
+      const sib = slides.style('privacy-policy').transform![0].translateY as unknown as { outputRange: number[] }
+      const parent = (slides.rides(one).transform ?? []) as unknown as { translateY: { outputRange: number[] } }[]
+      for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+        const sibTop = 3 * pitch + v * sib.outputRange[1]
+        const clipTop = 3 * pitch + parent.reduce((s, step) => s + v * step.translateY.outputRange[1], 0)
+        const innerShift = -room * pitch + v * room * pitch
+        const leavingBottom = clipTop + room * pitch + innerShift
+        expect(leavingBottom).toBeCloseTo(sibTop, 6)
+      }
+    }
+    // Expand with rows > room: Leaving fades pushed-out siblings without vertical inner shift.
+    now.set(false)
+    slides.run(() => now.set(true), { dir: 'posts', opens: true, rows, back: 0, gone: ['privacy-policy', 'README.md'] }, room)
+    const exp = slides.live()[0]
+    expect(slides.inner(exp)).toEqual({ opacity: { inputRange: [0, 0.85, 1], outputRange: [1, 1, 0] } })
+    expect(slides.rides(exp).transform.at(-1)).toEqual({ translateY: { inputRange: [0, 1], outputRange: [0, room * pitch] } })
+  } finally { AnimatedValue.prototype.interpolate = realInterp }
+
+  // Audit guard: every animateLayout call in panels.tsx is gated by reduceMotion and uses middle ellipsis for filenames.
+  const panelsSrc = await readFile(resolve('src/panels.tsx'), 'utf8')
+  const animateLines = panelsSrc.split('\n').filter(line => line.includes('animateLayout('))
+  expect(animateLines.length).toBeGreaterThanOrEqual(4)
+  for (const line of animateLines) expect(line).toContain('reduceMotion')
+  expect(panelsSrc).toContain("textOverflow: 'ellipsis-middle'")
+  const shellSrc = await readFile(resolve('src/shell.tsx'), 'utf8')
+  expect(shellSrc).toContain("testID=\"doc-title-text\" style={{ textOverflow: 'ellipsis-middle' }}")
+})

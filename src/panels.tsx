@@ -1,5 +1,5 @@
 import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } from 'path'
-import { Image, List, Overlay, Text, View, batch, cleanup, computed, effect, keymap, signal, token,
+import { Image, List, Overlay, Text, View, batch, cleanup, computed, effect, keymap, reduceMotion, signal, token,
   untracked, windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'
@@ -16,6 +16,8 @@ export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 tex
 export const row = 'flex-row items-center justify-between gap-4', label = 'text-[13px] text-foreground'
 export const card = 'rounded-lg border border-border bg-popover shadow-lg'
 export const ring = 'focus-visible:ring-2 focus-visible:ring-primary/45'
+// Overflowing file and folder names keep both leading context and their distinguishing suffix / extension.
+const middleEllipsis = { textOverflow: 'ellipsis-middle' as const }
 // The window's own title bar: as tall as the system's, so the bars of the sidebar and the page share a midline.
 export const bar = 'items-center ' + (mac ? 'h-10' : 'h-9')
 // The bar of a column of the window. With the system's frame (macOS, Windows 11) it is the system's title bar: it
@@ -280,7 +282,8 @@ export const Dot = (p: { level: number; id?: string; class?: string }) =>
 function Fill(p: { id: string; at: () => number; pitch: number; top: number; class: string; rows: () => number }) {
   let tile: ViewRef | undefined, doc = untracked(w.active), was = untracked(p.at), many = untracked(p.rows)
   effect(() => { const now = w.active(), at = p.at(), rows = p.rows()
-    if (now !== doc && at >= 0 && was >= 0 && rows === many) tile?.animateLayout(glideTo); doc = now; was = at; many = rows })
+    if (!untracked(reduceMotion) && now !== doc && at >= 0 && was >= 0 && rows === many) tile?.animateLayout(glideTo)
+    doc = now; was = at; many = rows })
   return <View testID={p.id} ref={node => { tile = node }} class={`absolute inset-x-0 rounded-lg bg-sidebar-accent
     ${p.at() < 0 ? 'opacity-0' : ''} ${p.class}`}
     style={{ top: p.top + Math.max(0, p.at()) * p.pitch, pointerEvents: 'none' }} />
@@ -292,7 +295,8 @@ function Documents(p: { below: () => ViewRef | undefined }) {
   const shown = w.others; let many = untracked(() => shown().length)
   // One that is closed leaves its place to what is below it, which closes up: its rows, and the files.
   effect(() => { const now = shown().length
-    if (now < many) (now ? list : w.folder() ? p.below() : undefined)?.animateLayout(steady); many = now })
+    if (!untracked(reduceMotion) && many - now === 1) (now ? list : w.folder() ? p.below() : undefined)?.animateLayout(steady)
+    many = now })
   const menu = (doc: Doc, at: { x: number; y: number }) => {
     if (doc.path()) w.showMenu({ kind: 'file', at, target: { path: doc.path(), directory: false } }) }
   // Without a folder the head of the list stays also when nothing is open: its buttons are the way to a folder.
@@ -324,7 +328,7 @@ function Documents(p: { below: () => ViewRef | undefined }) {
             <If when={level()}><Dot level={level()} id={`doc-dot-${i()}`} /></If>
           </View>
           <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
-          <Text testID={`doc-title-${i()}`} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
+          <Text testID={`doc-title-${i()}`} style={middleEllipsis} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
             'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
           <View class="opacity-0 transition duration-[130ms]
             motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
@@ -364,23 +368,26 @@ function NameRow(p: { depth: number; width: number; style?: object }) { const at
 } // The rows of a folder that shuts, where they stood, until those after it have slid over them, or those that go out of
 // sight below one that opens.
 type Gone = { id: string; label: string; depth: number; folder: boolean; open: boolean }
-function Leaving(p: { slide: Slide<Gone>; at: number; width: number; style: object; ink: (i: number) => object | number }) {
-  return <View accessibilityElementsHidden class="absolute inset-x-0"
-    style={{ top: p.at * 30, pointerEvents: 'none', ...p.style }}>
-    {p.slide.gone.map((row, i) => { const live = () => !row.folder && row.id === w.active().path()
-      const level = () => row.open ? 0 : w.standings().get(row.id) ?? 0
-      return <View testID={'leaving-' + row.label} class={`absolute top-px h-7 flex-row items-center gap-1.5 rounded-lg
-        ${live() ? 'bg-sidebar-accent' : ''}`}
-        style={{ paddingLeft: 6 + row.depth * 14, width: p.width, marginTop: i * 30, opacity: p.ink(i) as number }}>
-        <View class="size-3 items-center justify-center">
-          <If when={row.folder}><Image src={icons.chevronRight} class={`size-3 tint-muted-foreground ${row.open ? 'rotate-90' : ''}
-            ${level() ? 'opacity-0' : ''}`} /></If>
-          <If when={level()}><Dot level={level()} class="absolute" /></If>
-        </View>
-        <RowIcon path={row.id} folder={row.folder} />
-        <Text class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' : 'text-sidebar-foreground'}`}>
-          {row.label}</Text>
-      </View> })}
+function Leaving(p: { slide: Slide<Gone>; at: number; width: number; style: object; inner: object }) {
+  const tall = p.slide.opens ? p.slide.gone.length * 30 : p.slide.drawn * 30
+  return <View accessibilityElementsHidden class={`absolute left-0 ${p.slide.opens ? '' : 'overflow-hidden'}`}
+    style={{ top: p.at * 30, width: p.width, height: tall, pointerEvents: 'none', ...p.style }}>
+    <View style={{ height: tall, ...p.inner }}>
+      {p.slide.gone.map((row, i) => { const live = () => !row.folder && row.id === w.active().path()
+        const level = () => row.open ? 0 : w.standings().get(row.id) ?? 0
+        return <View testID={'leaving-' + row.label} class={`absolute h-7 flex-row items-center gap-1.5 rounded-lg
+          ${live() ? 'bg-sidebar-accent' : ''}`}
+          style={{ top: i * 30 + 1, paddingLeft: 6 + row.depth * 14, width: p.width }}>
+          <View class="size-3 items-center justify-center">
+            <If when={row.folder}><Image src={icons.chevronRight} class={`size-3 tint-muted-foreground ${row.open ? 'rotate-90' : ''}
+              ${level() ? 'opacity-0' : ''}`} /></If>
+            <If when={level()}><Dot level={level()} class="absolute" /></If>
+          </View>
+          <RowIcon path={row.id} folder={row.folder} />
+          <Text style={middleEllipsis} class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' : 'text-sidebar-foreground'}`}>
+            {row.label}</Text>
+        </View> })}
+    </View>
   </View>
 }
 // The files of the open folder. Without one the pane offers to open one. A press on a note opens it; a press on
@@ -404,23 +411,51 @@ function Files() {
   const where = computed(() => new Map(w.treeRows().map((id, i) => [id, i])))
   const opened = computed(() => new Set(w.expanded()))
   const slides = createSlides<Gone>(where, dir => opened().has(dir), under, 30)
-  let head: ViewRef | undefined, folding = false; const height = signal(0), wide = () => Math.max(0, span() - 16)
-  // Clear any in-flight fold slide if the folder cache is replaced externally (e.g. showAllFiles / showHidden rescan),
-  // preventing `tree-fill` or rows from stalling mid-offset.
-  effect(() => { w.folders(); if (!folding) slides.clear() })
-  function fold(next: string[]) { const was = w.expanded(), [dir, ...more] = [...was.filter(id => !next.includes(id)),
-      ...next.filter(id => !was.includes(id))], opens = !was.includes(dir); if (!dir || more.length) return w.expand(next)
-    const fit = () => Math.ceil(height() / 30)
-    const go = (from = 0) => { if (opened().has(dir) === opens) return
+  let head: ViewRef | undefined, folding = false, foldSeq = 0; const height = signal(0), wide = () => Math.max(0, span() - 16)
+  // Clear any in-flight fold slide when visible tree rows change externally (e.g. showAllFiles / showHidden rescan),
+  // without aborting an active slide when `ahead()` prefetches collapsed subfolders in the background.
+  let knownRows = untracked(w.treeRows)
+  effect(() => {
+    w.folders()
+    const now = untracked(w.treeRows)
+    const changed = now.length !== knownRows.length || now.some((id, i) => id !== knownRows[i])
+    knownRows = now
+    if (changed && !folding) slides.clear()
+  })
+  function fold(next: string[]) {
+    const was = w.expanded(), [dir, ...more] = [...was.filter(id => !next.includes(id)),
+      ...next.filter(id => !was.includes(id))], opens = !was.includes(dir)
+    if (!dir || more.length) { foldSeq++; slides.clear(); w.expand(next); knownRows = untracked(w.treeRows); return }
+    const seq = ++foldSeq
+    const fit = () => Math.max(1, Math.ceil(height() / 30))
+    const go = (from = 0, measured = true) => {
+      if (seq !== foldSeq || opened().has(dir) === opens) return
       const rest = w.expanded().filter(id => id !== dir), now = opens ? [...rest, dir] : rest
-      const old = w.treeRows(), to = w.rowsWith(now), left = to.length * 30 + 8 - height()
-      const rows = Math.abs(to.length - old.length), gone = !opens ? Math.min(rows, fit()) : rows > fit() ? fit() : 0
+      const old = w.treeRows(), top = old.indexOf(dir), to = w.rowsWith(now)
+      if (top < 0) { w.expand(now); knownRows = untracked(w.treeRows); return }
+      const viewH = height(), clampedFrom = Math.max(0, from), left = to.length * 30 + 8 - viewH
+      const back = opens ? 0 : Math.max(0, clampedFrom - Math.max(0, left))
+      // When the toggled folder is scrolled out of view, scroll-back exceeds the viewport, or `head` was unmounted
+      // while deeply scrolled, snap cleanly instead of launching rows from off-screen.
+      const dirTop = top * 30
+      if (!measured || (viewH > 0 && (dirTop + 30 < clampedFrom || dirTop > clampedFrom + viewH || back > viewH))) {
+        folding = true
+        try { slides.clear(); w.expand(now); knownRows = untracked(w.treeRows) } finally { folding = false }
+        return
+      }
+      const room = viewH > 0 ? Math.max(1, Math.min(fit(), Math.ceil((clampedFrom + viewH) / 30) - (top + 1))) : fit()
+      const rows = Math.abs(to.length - old.length)
+      const gone = !opens ? Math.min(rows, room) : rows > room ? Math.min(old.length - top - 1, room) : 0
       folding = true
-      try { slides.run(() => w.expand(now), { dir, opens, rows, gone: after(old.indexOf(dir), gone),
-        back: opens ? 0 : Math.max(0, from - Math.max(0, left)) }, fit()) } finally { folding = false } }
-    if (opens || w.treeRows().length * 30 + 8 <= height() || !head || !tree) return go()
-    w.invoke(async () => { const [a, b] = await Promise.all([tree!.node.measure(), head!.measure()])
-      go(a && b ? a.pagePosition.y - b.pagePosition.y : 0) })
+      try { slides.run(() => { w.expand(now); knownRows = untracked(w.treeRows) }, { dir, opens, rows, gone: after(top, gone), back }, room) }
+      finally { folding = false }
+    }
+    if (w.treeRows().length * 30 + 8 <= height() || !head || !tree) return go(0, true)
+    w.invoke(async () => {
+      const [a, b] = await Promise.all([tree!.node.measure(), head!.measure()])
+      if (!a || !b) return go(0, false)
+      go(Math.max(0, a.pagePosition.y - b.pagePosition.y), true)
+    })
   }
   // As many rows as there is room for, after the one at `at`.
   function after(at: number, most: number) { const rows: Gone[] = []; let i = 0
@@ -443,7 +478,7 @@ function Files() {
           target: picked ? { path: picked.path, directory: picked.directory } : root() }) }}>
         <View class="h-8 flex-row items-center gap-0.5 pl-3 pr-1.5">
           <Image src={icons.folderOpen} class="mr-1 size-3.5 tint-folder" />
-          <Text testID="folder-name" class="flex-1 text-xs font-semibold text-muted-foreground line-clamp-1">
+          <Text testID="folder-name" style={middleEllipsis} class="flex-1 text-xs font-semibold text-muted-foreground line-clamp-1">
             {nameOf(w.folder())}</Text>
           <Tool small icon="plus" id="new-note" label={t('新建文稿', 'New Note')}
             onPress={() => w.invoke(() => w.startNaming(w.folder()))} />
@@ -462,12 +497,12 @@ function Files() {
           dragPreview={<If when={carry.held()}>{held => <View testID="carried" class="ml-2.5 mt-2 h-[30px] max-w-60
             flex-row items-center gap-1.5 rounded-lg border border-border bg-popover pl-2 pr-3 shadow-lg">
             <RowIcon path={held().path} folder={held().directory} />
-            <Text class="shrink text-[13px] text-foreground line-clamp-1">{nameOf(held().path)}</Text></View>}</If>}>
+            <Text style={middleEllipsis} class="shrink text-[13px] text-foreground line-clamp-1">{nameOf(held().path)}</Text></View>}</If>}>
           <Tree testID="tree" ref={node => { tree = node }} items={w.tree()} header={<View class="-mb-0.5 h-0"
             ref={node => { head = node }}>
             <Each of={slides.live().filter(one => one.gone.length)}>{one => <Leaving slide={one()} width={wide()}
               at={(where().get(one().dir) ?? 0) + 1} style={slides.rides(one())}
-              ink={i => one().opens ? 1 : slides.ink(one(), i)} />}</Each>
+              inner={slides.inner(one())} />}</Each>
             <View class="absolute inset-0" style={slides.style(w.active().path())}>
               <Fill id="tree-fill" at={() => w.treeRows().indexOf(w.active().path())} rows={() => w.treeRows().length}
                 pitch={30} top={1} class={`h-7 ${away(w.active().path()) ? 'group-data-dragging/tree:opacity-[.38]' : ''}`} />
@@ -525,7 +560,7 @@ function Files() {
                     'group-focus-visible:opacity-0' : ''}`} /></If>
                 </View>
                 <RowIcon path={e.id} folder={e.folder} />
-                <Text class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
+                <Text style={middleEllipsis} class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
                   openable ? 'text-sidebar-foreground' : 'text-muted-foreground'}`}>{e.label}</Text>
                 <If when={!e.disabled}>
                   <View class={`flex-row opacity-0 transition duration-[130ms] motion-reduce:transition-none
@@ -566,7 +601,7 @@ export function Sidebar() {
     <Tool icon={icon} id={id} label={label} on={on()} onPress={() => { on.update(v => !v); f.schedule(0) }} />
   // The second row stands where it will be from the start, and the lower edge of the bar uncovers it or goes over it.
   let bar: ViewRef | undefined, tall = untracked(f.replacing); const second = lingers(() => f.replacing() || undefined, 300)
-  effect(() => { const now = f.replacing(); if (now === tall) return; tall = now; bar?.animateLayout(steady) })
+  effect(() => { const now = f.replacing(); if (now === tall) return; tall = now; if (!untracked(reduceMotion)) bar?.animateLayout(steady) })
   // Two columns on one grid: the chevron stands beside the query and stays there as the second row opens, and the
   // fields of both rows begin at the same edge in the column beside it.
   return <Hang id="find-bar" view={node => { bar = node }} leaving={() => !f.visible()} height={() => f.replacing() ? 76 : 42}
@@ -753,7 +788,7 @@ export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPee
     renderItem={e => { const hit = found(e.id)
       return <View class="flex-1 flex-row items-center gap-2">
         <If when={hit} else={<View class="flex-1 flex-row items-center gap-2">
-          <Text class={label + ' shrink line-clamp-1'}>{e.label}</Text>
+          <Text style={kind === 'open' ? middleEllipsis : undefined} class={label + ' shrink line-clamp-1'}>{e.label}</Text>
           <If when={e.checked}><Image src={icons.check} class="size-3.5 tint-foreground" /></If></View>}>
           <Text class="w-9 text-right text-[11px] tabular-nums text-muted-foreground" style={{ fontFamily: mono }}>
             {String((hit?.line ?? 0) + 1)}</Text>
@@ -821,7 +856,7 @@ function Mover() { const { path, directory } = w.placing()!, root = w.folder()
     renderItem={e => <View class="flex-1 flex-row items-center gap-1.5"
       style={{ paddingLeft: named() ? 0 : (placeOf(e.id)?.depth ?? 0) * 14 }}>
       <Image src={e.id === root ? icons.folderOpen : icons.folder} class="size-4 tint-folder" />
-      <Text class={label + ' shrink line-clamp-1'}>{e.label}</Text>
+      <Text style={middleEllipsis} class={label + ' shrink line-clamp-1'}>{e.label}</Text>
       <Text class="ml-auto shrink-0 text-[11.5px] text-muted-foreground line-clamp-1">{e.disabled ?
         t('现在的位置', 'Where it is') : named() ? within(e.id) : ''}</Text>
     </View>} />
@@ -832,7 +867,7 @@ const AROUND = 18, tallest = () => Math.min(420 + AROUND, Math.floor(windowSize(
 // New rows are given a guessed height and take their own a frame later, so the edge waits until they stand.
 function Growing(p: { children: JSX.Element }) { const tall = signal(0); let box: ViewRef | undefined, now = 0, frame = 0
   const follow = () => { const was = tall(); if (now <= 0 || Math.abs(now - was) < 0.5) return
-    if (was) box?.animateLayout(quick); tall.set(now) }
+    if (was && !untracked(reduceMotion)) box?.animateLayout(quick); tall.set(now) }
   cleanup(() => cancelAnimationFrame(frame))
   return <View testID="panel-card" ref={node => { box = node }} class={card + ' overflow-hidden'}
     style={tall() ? { height: tall() + 2 } : {}}>

@@ -897,3 +897,77 @@ test('#98 Show Non-Markdown Files lists binary assets cleanly without drifting t
     await app.waitFor('id:file-assets', { state: 'gone' })
     await aligned()
   }), 35000)
+
+test('#153 large-folder collapse/expand stays bounded and flush, and overflowing filenames use middle truncation', () =>
+  inFolder(async root => {
+    await mkdir(join(root, 'archetypes'))
+    await writeFile(join(root, 'archetypes', 'default.md'), '# Default')
+    await mkdir(join(root, 'content', 'posts'), { recursive: true })
+    for (const name of ['about', 'changelog', 'contact', 'copyright-statement', 'friends', 'now', 'privacy-policy', 'projects']) {
+      await mkdir(join(root, 'content', name), { recursive: true })
+      await writeFile(join(root, 'content', name, 'index.md'), `# ${name}`)
+    }
+    const longNames = [
+      '00-automatically-submit-urls-to-indexnow-with-github-actions',
+      '01-这是一个非常非常长的中文文件夹名称用来测试中间省略效果',
+      '02-🚀🎉超长表情符号目录-代理对安全-final-v2',
+    ]
+    for (let i = 0; i < 64; i++) {
+      const slug = longNames[i] ?? `${String(i).padStart(2, '0')}-build-hugo-site-with-gitea-and-woodpecker-ci-${i}`
+      const dir = join(root, 'content', 'posts', slug)
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'index.md'), `# Post ${i}`)
+    }
+    const longFile = 'very-long-top-level-document-name-with-distinguishing-suffix-2026-v2.md'
+    await writeFile(join(root, longFile), '# Long Doc\n\nBody')
+    await writeFile(join(root, 'README.md'), '# README')
+
+    for (const reducedMotion of [false, true]) {
+      const app = await launch({ clock: {}, width: 1100, height: 700, reducedMotion })
+      await openPath(app, root)
+      await app.waitFor('id:file-content')
+      await app.wait(400)
+      await app.press('id:file-content')
+      await app.waitFor('id:file-posts')
+      await app.wait(400)
+      await app.press('id:file-posts')
+      await app.waitFor(`id:file-${longNames[0]}`)
+      await app.wait(600)
+
+      // Full Latin, CJK and emoji names remain intact in tree text/accessibility while rendering single-line rows.
+      for (const name of longNames) {
+        const row = box(app, `file-${name}`)
+        expect([row.height, app.texts().includes(name)]).toEqual([28, true])
+      }
+
+      // Collapsing a large folder with 64 children bounds Leaving to rows visible below `posts` and settles cleanly.
+      const stops = await taken((async () => { await app.clock!.pause(); await app.clock!.resume() })())
+      if (stops) app.clock!.pause()
+      await app.press('id:file-posts')
+      if (stops) {
+        await app.clock!.runFor(0)
+        // Under normal motion, visible children enter Leaving (bounded below viewport, never all 64); under reducedMotion, none.
+        const firstLeaving = app.count(`id:leaving-${longNames[0]}`)
+        const farLeaving = app.count(`id:leaving-30-build-hugo-site-with-gitea-and-woodpecker-ci-30`)
+        expect([firstLeaving, farLeaving]).toEqual([reducedMotion ? 0 : 1, 0])
+        app.clock!.resume()
+      }
+      await app.waitUntil(() => app.count(`id:leaving-${longNames[0]}`) === 0 && app.count(`id:file-${longNames[0]}`) === 0)
+      expect(box(app, 'file-privacy-policy').y - box(app, 'file-posts').y).toBeCloseTo(30, 0)
+      expect(box(app, 'file-projects').y - box(app, 'file-privacy-policy').y).toBeCloseTo(30, 0)
+
+      // Rapid re-expand and collapse after scrolling settles cleanly without stale leaving rows or pitch drift.
+      await app.press('id:file-posts')
+      await app.waitFor(`id:file-${longNames[0]}`)
+      await app.scroll('id:tree', 180)
+      await app.wait(120)
+      await app.press('id:file-posts')
+      await app.waitUntil(() => app.count(`id:leaving-${longNames[0]}`) === 0 && app.count(`id:file-${longNames[0]}`) === 0)
+      expect(box(app, 'file-privacy-policy').y - box(app, 'file-posts').y).toBeCloseTo(30, 0)
+
+      // Opening a long filename preserves its full accessibilityLabel in the top bar while keeping single-line height.
+      await app.press(`id:file-${longFile}`)
+      await app.waitUntil(() => app.accessibility('id:doc-title')?.label === longFile)
+      expect(box(app, 'doc-title').height).toBeLessThan(30)
+    }
+  }), 50000)
