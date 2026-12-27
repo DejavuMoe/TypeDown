@@ -379,7 +379,7 @@ test('settings are validated the same way from storage and from the panel', () =
     '"lineHeight":3,"restore":false,"exportAsk":false,"embedImages":"always","imageTheme":"paper","keymap":{"bold":"Ctrl+Shift+J","italic":"","nope":"f2",' +
     '"save":7,"find":"mod+q","code":"hyper+k","underline":"u"},"headingFont":"SimSun","monoFont":"Fira;}Code",' +
     '"uiFont":"SimSun","bodyFont":7,"exportFontMode":"other","exportEditorialGround":"grey","exportSocialPalette":"neon",' +
-    '"exportSocialLayout":"grid","lastExporter":"bad/id","showAllFiles":"yes","imageStore":"cloud","returnKey":"tab","whenClosed":"nap","updateEvery":"hour","updateSource":"cdn"}')
+    '"exportSocialLayout":"grid","lastExporter":"bad/id","showAllFiles":"yes","imageStore":"cloud","imageUploader":"ftp","imageAutoUpload":"yes","pailUrlKind":"raw","pailConflict":"boom","returnKey":"tab","whenClosed":"nap","updateEvery":"hour","updateSource":"cdn"}')
   expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, followWindow: false, width: 520, sideWidth: 244,
     railWidth: 232, showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true, reading: false,
     showHidden: false,
@@ -388,7 +388,8 @@ test('settings are validated the same way from storage and from the panel', () =
     exportFontMode: 'template', exportEditorialGround: 'parchment', exportSocialPalette: 'parchment', exportSocialLayout: 'long',
     uiFont: '', bodyFont: '', monoFont: 'Fira Code', ownUi: '', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
     returnKey: 'paragraph', whenClosed: 'quit', checkUpdates: false,
-    updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false, exporters: [], lastExporter: '' })
+    updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false, exporters: [], lastExporter: '',
+    imageUploader: 'none', imageAutoUpload: false, pailBucket: '', pailPrefix: '', pailAccount: '', pailUrlKind: '', pailConflict: '' })
   // Where a note's pictures go is one of the four places, and anything else is `assets`.
   loadPreferences('{"imageStore":"sibling"}')
   expect(prefs().imageStore).toBe('sibling')

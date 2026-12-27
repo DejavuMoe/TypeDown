@@ -1,4 +1,4 @@
-import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, type JSX } from 'nsh'
+import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, untracked, type JSX } from 'nsh'
 import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
 import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
@@ -7,6 +7,9 @@ import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ow
 import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
 import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probeTool, validateExporter,
   type ExporterError, type ExternalExporter, type ExternalPreset, type ExternalTool, type ToolProbe } from './external'
+import { UPLOAD_TOOLS, cleanPailAccount, cleanPailBucket, cleanPailPrefix, isUploadCli, isValidPailBucket,
+  probeUploader, testUploader, uploadConfigOf, type ImageUploader, type PailConflict, type PailUrlKind,
+  type UploadCli, type UploadProbe } from './upload'
 import { chrome } from './chrome'
 import { Action, ChromeBar, Segments, Tool, WindowControls, glide, ring, settle, tip } from './panels'
 import { Paper, TemplatePicker } from './templates'; import { socialPaletteIds, socialPalettes, templates,
@@ -89,6 +92,159 @@ function Stepper(p: { id: string; label: string; value: number; min: number; max
     {button('plus', '+', p.by, p.value >= p.max)}
   </View>
 }
+// Optional local CLI image uploader configuration (Pail, PicGo, PicList); isolated for clean maintenance.
+function ImageUploadSection() {
+  const probes = signal<Partial<Record<UploadCli, UploadProbe>>>({})
+  const checking = signal(false), feedback = signal<{ ok: boolean; text: string } | null>(null)
+  const initial = untracked(prefs)
+  const bucket = signal(initial.pailBucket), prefix = signal(initial.pailPrefix), account = signal(initial.pailAccount)
+  let seenBucket = initial.pailBucket, seenPrefix = initial.pailPrefix, seenAccount = initial.pailAccount
+  let lastProvider: ImageUploader | undefined, checkSeq = 0
+  let alive = true; cleanup(() => { alive = false })
+  effect(() => {
+    const p = prefs()
+    if (p.pailBucket !== seenBucket) { seenBucket = p.pailBucket; bucket.set(p.pailBucket) }
+    if (p.pailPrefix !== seenPrefix) { seenPrefix = p.pailPrefix; prefix.set(p.pailPrefix) }
+    if (p.pailAccount !== seenAccount) { seenAccount = p.pailAccount; account.set(p.pailAccount) }
+  })
+  async function checkCli(tool: UploadCli, fresh = false) {
+    const seq = ++checkSeq
+    checking.set(true)
+    const found = await probeUploader(tool, undefined, undefined, fresh)
+    if (!alive || seq !== checkSeq) return
+    probes.update(prev => ({ ...prev, [tool]: found }))
+    checking.set(false)
+  }
+  async function runTest() {
+    const provider = prefs().imageUploader
+    if (!isUploadCli(provider)) return
+    commitBucket(); commitPrefix(); commitAccount()
+    const seq = ++checkSeq
+    checking.set(true); feedback.set(null)
+    const res = await testUploader(uploadConfigOf(prefs()), undefined, undefined, t)
+    if (!alive || seq !== checkSeq) return
+    if (res.probe) probes.update(prev => ({ ...prev, [provider]: res.probe }))
+    feedback.set({ ok: res.ok, text: res.message })
+    checking.set(false)
+  }
+  effect(() => {
+    const provider = prefs().imageUploader
+    if (provider === lastProvider) return
+    lastProvider = provider
+    checkSeq++; checking.set(false); feedback.set(null)
+    if (isUploadCli(provider) && !untracked(() => probes()[provider])) void checkCli(provider, false)
+  })
+  const commitBucket = () => {
+    const next = cleanPailBucket(bucket())
+    bucket.set(next); seenBucket = next
+    if (next !== prefs().pailBucket) configure({ pailBucket: next })
+  }
+  const commitPrefix = () => {
+    const next = cleanPailPrefix(prefix())
+    prefix.set(next); seenPrefix = next
+    if (next !== prefs().pailPrefix) configure({ pailPrefix: next })
+  }
+  const commitAccount = () => {
+    const next = cleanPailAccount(account())
+    account.set(next); seenAccount = next
+    if (next !== prefs().pailAccount) configure({ pailAccount: next })
+  }
+  const activeTool = (): UploadCli | null => { const p = prefs().imageUploader; return isUploadCli(p) ? p : null }
+  const activeProbe = () => { const tool = activeTool(); return tool ? probes()[tool] : undefined }
+  const cliNote = () => {
+    const tool = activeTool(); if (!tool) return ''
+    const fb = feedback()
+    if (fb) return fb.text
+    const p = activeProbe()
+    if (!p && checking()) return t('正在检测…', 'Checking…')
+    if (p?.ok) return formatToolVersion(p.version)
+    if (p?.reason === 'denied') return t('未获得运行权限', 'Permission denied')
+    if (p?.reason === 'error') return p.message || t('无法检测', 'Unavailable')
+    return t(`未在系统 PATH 中找到 ${UPLOAD_TOOLS[tool].label}`, `${UPLOAD_TOOLS[tool].label} not found in PATH`)
+  }
+  const bucketMissing = () => prefs().imageUploader === 'pail' && prefs().imageAutoUpload && !isValidPailBucket(bucket())
+  const box = 'h-[30px] w-[224px] rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground'
+  const conflictValue = () => {
+    const c = prefs().pailConflict
+    return c === 'rename' || c === 'overwrite' || c === 'skip' ? c : c === '' ? 'default' : ''
+  }
+  return <Group id="image-upload" title={t('图片上传', 'Image Upload')}
+    footer={prefs().imageUploader !== 'none' ? <Text testID="image-upload-boundary-hint" class={hint + ' px-0.5'}>{t(
+      '仅调用本机已安装的命令行工具传入单张图片，不开启应用内 HTTP POST；凭据由工具自行保管。',
+      'Runs locally installed CLI tools on a single image path without in-app HTTP POST; credentials stay with the tool.')}</Text> : undefined}>
+    <Line first label={t('上传工具', 'Uploader')} note={prefs().imageUploader === 'none' ? t(
+      '默认仅保存在本地；可选调用本机 Pail、PicGo 或 PicList 上传。',
+      'Saved locally by default; optionally upload via local Pail, PicGo or PicList CLI.') : undefined}>
+      <View class="w-[264px]"><Segments id="image-uploader" value={prefs().imageUploader}
+        change={v => configure({ imageUploader: v as ImageUploader })}
+        options={[['none', t('关闭', 'Off')], ['pail', 'Pail'], ['picgo', 'PicGo'], ['piclist', 'PicList']]} /></View>
+    </Line>
+    <If when={prefs().imageUploader !== 'none'}>
+      <Line label={t('插入或粘贴时自动上传', 'Auto-Upload on Insert & Paste')} note={t(
+        '上传失败或取消时自动回退到本地保存，不会丢失图片。',
+        'Falls back to local storage if upload fails or is cancelled.')}>
+        <Toggle id="image-auto-upload" label={t('插入或粘贴时自动上传', 'Auto-Upload on Insert & Paste')}
+          on={prefs().imageAutoUpload} change={() => configure({ imageAutoUpload: !prefs().imageAutoUpload })} />
+      </Line>
+    </If>
+    <If when={prefs().imageUploader === 'pail'}>
+      <View class="border-t border-border/70">
+        <Line first label={t('存储桶', 'Bucket')} note={t('目标 S3 / R2 存储桶名称。', 'Target S3 / R2 bucket name.')}>
+          <Input testID="pail-bucket" value={bucket()} autoCorrect={false} autoCapitalize="none"
+            accessibilityLabel={t('Pail 存储桶', 'Pail Bucket')} placeholder="my-bucket"
+            onChange={e => { bucket.set(e.value); feedback.set(null) }} onSubmit={commitBucket} onBlur={commitBucket}
+            class={box} style={{ fontFamily: mono }} />
+        </Line>
+        <If when={bucketMissing()}>
+          <Text testID="pail-bucket-warning" role="alert" class="pb-2.5 text-xs text-warning">{t(
+            '请填写存储桶名称，否则上传将自动回退到本地保存。',
+            'Enter a bucket name or uploads will fall back to local storage.')}</Text>
+        </If>
+      </View>
+      <Line label={t('路径前缀', 'Path Prefix')} note={t('可选，留空上传到存储桶根目录。',
+        'Optional; leave blank to upload to bucket root.')}>
+        <Input testID="pail-prefix" value={prefix()} autoCorrect={false} autoCapitalize="none"
+          accessibilityLabel={t('Pail 路径前缀', 'Pail Path Prefix')} placeholder="images/blog"
+          onChange={e => { prefix.set(e.value); feedback.set(null) }} onSubmit={commitPrefix} onBlur={commitPrefix}
+          class={box} style={{ fontFamily: mono }} />
+      </Line>
+      <Line label={t('链接类型', 'URL Kind')} note={t('默认跟随 Pail 自身设置。', 'Follows Pail’s default when unset.')}>
+        <View class={column}><Segments id="pail-url-kind"
+          value={prefs().pailUrlKind || 'default'}
+          change={v => configure({ pailUrlKind: (v === 'default' ? '' : v) as PailUrlKind })}
+          options={[['default', t('默认', 'Default')], ['cdn', 'CDN'], ['public', t('公开', 'Public')]]} /></View>
+      </Line>
+      <Line label={t('同名冲突', 'On Conflict')} note={t('默认跟随 Pail 自身策略。', 'Follows Pail’s default policy when unset.')}>
+        <View class="w-[264px]"><Segments id="pail-conflict" value={conflictValue()}
+          change={v => configure({ pailConflict: (v === 'default' ? '' : v) as PailConflict })}
+          options={[['default', t('默认', 'Default')], ['rename', t('重命名', 'Rename')],
+            ['overwrite', t('覆盖', 'Overwrite')], ['skip', t('跳过', 'Skip')]]} /></View>
+      </Line>
+      <Line label={t('账号', 'Account')} note={t('可选，留空使用 Pail 默认账号；凭据由系统钥匙串保管。',
+        'Optional; blank uses Pail’s default account. Credentials stay in Pail’s OS keychain.')}>
+        <Input testID="pail-account" value={account()} autoCorrect={false} autoCapitalize="none"
+          accessibilityLabel={t('Pail 账号', 'Pail Account')} placeholder={t('默认账号', 'Default account')}
+          onChange={e => { account.set(e.value); feedback.set(null) }} onSubmit={commitAccount} onBlur={commitAccount}
+          class={box} style={{ fontFamily: mono }} />
+      </Line>
+    </If>
+    <If when={prefs().imageUploader !== 'none'}>
+      <Line label={t('命令行状态', 'CLI Status')} note={cliNote()}>
+        <View class="flex-row items-center gap-2">
+          <View class={`flex-row items-center gap-1.5 rounded-full px-2 py-0.5 ${activeProbe()?.ok ? 'bg-primary/12' : 'bg-muted'}`}>
+            <View class={`size-1.5 rounded-full ${activeProbe()?.ok ? 'bg-primary' : 'bg-muted-foreground/50'}`} />
+            <Text testID="image-upload-status" class={`text-[11px] ${activeProbe()?.ok ? 'font-medium text-primary' :
+              'text-muted-foreground'}`}>
+              {!activeProbe() && checking() ? t('检测中', 'Checking') : activeProbe()?.ok ? t('可用', 'Ready') : t('未找到', 'Not Found')}
+            </Text>
+          </View>
+          <Action compact id="image-upload-test" disabled={checking()} onPress={() => void runTest()}
+            label={checking() ? t('检测中…', 'Testing…') : t('检测', 'Test')} />
+        </View>
+      </Line>
+    </If>
+  </Group>
+}
 function General() { const versions = signal<number>(), path = w.active().path()
   if (path) listVersions(path).then(list => versions.set(list.length), () => {})
   const count = () => !path ? t('保存后开始记录版本', 'Versions start once saved') : versions() == null ? '…' :
@@ -130,7 +286,7 @@ function General() { const versions = signal<number>(), path = w.active().path()
         options={[['assets', 'assets/'], ['sibling', t('同名.assets', 'Note.assets')],
           ['original', t('原路径', 'Original')]]} /></View>
     </Line>
-  </Group>, <Group id="privacy" title={t('网络与隐私', 'Network & Privacy')}>
+  </Group>, <ImageUploadSection />, <Group id="privacy" title={t('网络与隐私', 'Network & Privacy')}>
     <Line first label={t('允许加载远程图片', 'Load Pictures from the Web')}>
       <Toggle id="remote-images" label={t('允许加载远程图片', 'Load Pictures from the Web')} on={prefs().remoteImages}
         change={() => configure({ remoteImages: !prefs().remoteImages })} />

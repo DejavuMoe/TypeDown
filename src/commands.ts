@@ -7,6 +7,7 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, comm
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { nameOf, parentPath, type ImageStore } from './disk'
 import { cleanExporters, exporterLabel, type ExternalExporter } from './external'
+import { IMAGE_UPLOAD_DEFAULTS, sanitizeUploadPrefs } from './upload'
 import type { IconName } from './icons'
 import { alertNode, blockPlace, isAlertKind, resolve } from './markdown'; import { textWidth } from './picture'
 import { isSocialPalette, isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type EditorialGround,
@@ -64,7 +65,9 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   // Whether what the app does is written to a file of its own, for finding a fault afterwards.
   log: false,
   // External Markdown converters configured in Preferences → Export (allowlisted CLI tools only).
-  exporters: [] as ExternalExporter[], lastExporter: '' }
+  exporters: [] as ExternalExporter[], lastExporter: '',
+  // Optional local CLI image uploaders configured in Preferences → General (disabled by default).
+  ...IMAGE_UPLOAD_DEFAULTS }
 export type Preferences = typeof defaults
 export const PREFERENCES_SCHEMA = 1, PREFERENCES_IMPORT_LIMIT = 256 << 10
 const MACHINE_LOCAL = new Set<keyof Preferences>(['updateChecked', 'skippedUpdate', 'log'])
@@ -120,6 +123,7 @@ export function persistPreferences() {
   if (!['quit', 'tray'].includes(p.whenClosed)) p.whenClosed = 'quit'
   if (!['start', 'day', 'week', 'month'].includes(p.updateEvery)) p.updateEvery = 'week'
   if (!['mirror', 'github'].includes(p.updateSource)) p.updateSource = 'mirror'
+  sanitizeUploadPrefs(p)
   if (normalizeLists) {
     p.keymap = ownKeys(p.keymap)
     p.exporters = cleanExporters(p.exporters)

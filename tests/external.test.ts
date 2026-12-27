@@ -12,6 +12,7 @@ import { EXTERNAL_EXECUTE, EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExporters, cle
   ensureResourcePath, expandArgs, exportExternal, listZipEntries, makeExporterId, parseArgs, parseConverterWarnings,
   presetToExporter, probeTool, stageWebpImages, transcodeWebpWithCanvas, validateExporter, validateOutputBytes,
   webpInfo, type CommandRun, type ExternalExporter, type WebpTranscoder } from '../src/external'
+import { UPLOAD_EXECUTE } from '../src/upload'
 import { createTab, createWorkspace, type Workspace } from '../src/workspace'
 import { inFolder, launch, menu as pickMenu } from './kit'
 
@@ -125,8 +126,8 @@ afterEach(async () => {
   loadPreferences(null)
 })
 
-test('nsh.json allows only Pandoc and Weavon executables and their standard macOS paths, with no shell or wildcards', () => {
-  expect(project.capabilities.process.execute).toEqual([...EXTERNAL_EXECUTE])
+test('nsh.json allows only allowlisted external CLI executables and their standard macOS paths, with no shell or wildcards', () => {
+  expect(project.capabilities.process.execute).toEqual([...EXTERNAL_EXECUTE, ...UPLOAD_EXECUTE])
   expect(project.capabilities.process.execute.every(cmd => !/[*?]/.test(cmd) && !/(?:^|\/)(?:sh|bash|zsh|cmd|powershell)$/i.test(cmd)))
     .toBe(true)
 })
