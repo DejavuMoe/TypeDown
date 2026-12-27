@@ -1,6 +1,19 @@
-# TypeDown 0.2.8 功能与验证清单
+# TypeDown 0.2.9 功能与验证清单
 
-这是 `0.2.8`（build 37）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.9`（build 38）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.9 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 可选本机命令行图床上传（[#139](https://github.com/DejavuMoe/TypeDown/issues/139)） | 新增 `src/upload.ts` 并在「偏好设置 → 通用」增加默认关闭的「图片上传」配置组，仅经 `capabilities.process.execute` 白名单直接调用本机已安装的 `pail`、`picgo` 或 `piclist`（含 macOS Homebrew/usr-local 绝对路径，不经 shell，不向 `capabilities.network.http` 放行 `POST`，凭据由工具自行保管）；支持 Pail 存储桶、路径前缀、URL 类型、冲突策略与账号配置、本机 CLI 状态检测与测试、上传进度与取消、阅读模式异步竞态防护，以及失败或取消时自动回退本地保存不丢图；同步 `scripts/nsh.mjs` `verifyPackage`（`PROCESS_EXECUTE`）与 `AGENTS.md` 边界声明 |
+| 打字时大纲当前章节高亮零闪烁（[#145](https://github.com/DejavuMoe/TypeDown/issues/145)） | `src/analysis.ts` 新增 `activeRichHeading`、`activeSourceHeading`、`richHeadings` 与 `sourceOffset`，在防抖索引尚未刷新期间以 O(log H) 实时解析标题位置（带唯一键映射回退）；`src/workspace.ts` 跟踪 `indexedRev` / `indexedSize` / `indexedText` 并在 `refresh()` 中批量同步 `index` 与 `outlineRow`；`src/panels.tsx` 固定 `Outline` `<List>` 的 `keyExtractor` 为 `r.key`；`src/shell.tsx` 将富文本与源码滚动采样收紧至真实滚动位移触发并避开打字机居中动画与输入窗口 |
+| `Ctrl/⌘+K` 行内直接插链与选区卡片分离（[#146](https://github.com/DejavuMoe/TypeDown/issues/146)） | 将 `mod+k`（`w.insertLink()`）与 `SelectionBar` 的 `do-link`（`LinkCard`）解耦：在富文本与源码视图按下 `Ctrl/⌘+K` 按 Typora 习惯就地插入或展开 `[文本](链接)` / `[]()`（剪贴板含有效网址时自动预填，一步可撤销，代码块与阅读模式保护，且在已展开行内/标题标记收起后精确重映射偏移），选区浮动条链接按钮继续打开浮动 `LinkCard` |
+| 上下文感知纯文本粘贴与短代码 URL 保护（[#147](https://github.com/DejavuMoe/TypeDown/issues/147)） | 解析与往返时屏蔽 Hugo/模板短代码（`{{< ... >}}` / `{{% ... %}}`）内的网址避免被 GFM 自动转链破坏；在短代码、引号属性、行内代码、原生 HTML 标签与已展开 Markdown 链接目标内粘贴网址或文字时保持纯文本，不误转为 Markdown 链接 |
+| 源码模式粗体标题光标对齐修复（[#148](https://github.com/DejavuMoe/TypeDown/issues/148)） | 将 `src/source.ts` 源码视图标题装饰由不参与文本度量的 `class: 'font-bold'` 改为参与原生文本度量的 `EditorDecoration.fontWeight: 'bold'`，修复中英文粗体标题光标定位与选区边界偏移 |
+| 应用内更新重启确认、偏好设置过渡与连续进度条（[#149](https://github.com/DejavuMoe/TypeDown/issues/149)、[#150](https://github.com/DejavuMoe/TypeDown/issues/150)、[#151](https://github.com/DejavuMoe/TypeDown/issues/151)） | 点击「安装并重启」前前置未保存文稿纸面确认（`confirmUpdateRestart`，支持保存／保存全部／不保存／取消，按 `(id, serial)` 追踪已确认放弃的草稿保护下载期间的新编辑），并新增独立 `'restarting'` 状态避免 `'waiting'` 闪烁；为偏好设置开合与分页切换加入合成层 `sheetMotion` + `lingers` + `pageTurn` 过渡（离场禁用命中与无障碍隐藏，遵循减少动态效果并还原编辑器焦点），将「关于」页署名统一为 `Made with ❤️ by Dejavu Moe · Under MIT License`；引入 `progressMotion` + `<ProgressBar>` 以临界阻尼弹簧与上限 `0.95` 的渐近爬升驱动更新下载与右下角忙碌进度条 |
+| 侧栏大目录折叠动效修复与超长文件名中间省略（[#153](https://github.com/DejavuMoe/TypeDown/issues/153)） | 修复 `src/slide.ts` 与 `src/panels.tsx` 大目录折叠/展开残影重叠与视口外过度拉伸问题：改用固定宽度 `overflow-hidden` 裁切盒与 GPU 合成层 `slides.inner(one)` 抽屉保持与下方兄弟行在 `v ∈ [0, 1]` 全程齐平、将 `room` 限制在文件夹下方的可见行数内、以 `knownRows` 差异阻止后台 `ahead()` 预读中断折叠动画并加 `foldSeq` 防过时回调与越界回退；全面审计 `Fill`、`Documents`、`FindBar`、`Growing` 的 `reduceMotion()` 守卫并将 `Documents` 布局动画收敛至单行关闭；为侧栏文件树、`Leaving`、根文件夹名、拖拽预览、已打开文稿、快速打开、「移动到…」与顶栏 `doc-title-text` 启用原生 `textOverflow: 'ellipsis-middle'` 中间省略 |
+| 验证范围 | 无界面全量测试 38/38 文件（613 项 NSH 测试 + 5 项打包测试）通过（0 类型错误，含 Lucide 67/67 图标与声明核对、文档/链接/孤图/快捷键校验），Windows 原生界面测试 9/9 文件（144/144 项）全部通过，发布模式基准 5/5 通过（`editP50` `0.175 ms` / `P95` `0.196 ms`、`syntaxMoveP50` `0.288 ms`、`syntaxTypeP50` `0.14 ms`），官网 21/21 与 `--preview` 构建通过，Windows 打包（`TypeDown.exe` 31,638,016 字节、便携 ZIP 13,386,992 字节 / 79 项 SHA-256 零 `fileTypes`、`.iss` 补丁与 `verifyPackage` 权限/更新器/白名单核对）全部通过；macOS 与 Linux 由 CI 验证 |
 
 ## 0.2.8 新增
 
