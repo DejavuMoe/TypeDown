@@ -13,7 +13,10 @@ test('themes, views, sidebars and documents change many times over while cards a
     for (const [i, name] of names.entries()) await writeFile(join(root, name), (await readFile(resolve(from[i]), 'utf8'))
       .replace(/src="(?:docs|resources)\/[^"]+"/g, 'src="pic.png"'))
     const app = await launch({ storage: { preferences: JSON.stringify({ remoteImages: false }) } })
-    for (const name of names) await openPath(app, join(root, name))
+    for (const name of names) {
+      await openPath(app, join(root, name))
+      await app.waitUntil(() => app.accessibility('id:doc-title')?.label === name)
+    }
     await app.waitUntil(() => app.texts().includes('产品边界'))
     async function theme(id: string) {
       await app.keyboard.press('mod+,')
@@ -38,7 +41,11 @@ test('themes, views, sidebars and documents change many times over while cards a
       await app.waitFor('id:outline-rail')
     }
     // More documents than stay awake: the first ones rest and wake again with their words.
-    for (const i of [1, 2, 3, 4]) await openPath(app, join(root, names[i % 3]))
+    for (const i of [1, 2, 3, 4]) {
+      const name = names[i % 3]
+      await openPath(app, join(root, name))
+      await app.waitUntil(() => app.accessibility('id:doc-title')?.label === name)
+    }
     await app.keyboard.press('mod+n')
     await app.type('id:rich', 'Spare')
     await app.keyboard.press('mod+n')
