@@ -343,7 +343,9 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
   }
   return { open, draft, value, begin, done, keep, blurred, bindKeys, caretAt: (at: number) => { caret = at } }
 }
-type Picture = { ok: true; url: string; width: number; height: number; label: string; baseline?: number } |
+type MathFrame = Extract<ReturnType<MathModule['frameMath']>, { ok: true }>
+type Picture = { ok: true; url: string; width: number; height: number; label: string } |
+  (MathFrame & { label: string }) |
   { ok: false; error: string; waiting?: boolean }
 type Card = { id: 'diagram' | 'math'; attr: 'source' | 'tex'; title: () => string; empty: () => string
   draw: (source: string, paper: Look) => Picture }
@@ -353,15 +355,30 @@ const diagramCard: Card = { id: 'diagram', attr: 'source', title: () => t('图�
     return d.ok ? { ok: true, url: svgUrl(d.svg), width: d.width, height: d.height, label: kindLabel(d.kind) } : d } }
 const mathCard: Card = { id: 'math', attr: 'tex', title: () => t('公式', 'Formula'),
   empty: () => t('输入 TeX 公式，例如 E = mc^2', 'Type a TeX formula, such as E = mc^2'),
-  draw(tex, dark) { const m = formula(tex, true, dark, Math.round(prefs().fontSize * 1.12))
+  draw(tex, dark) {
+    const size = Math.round(prefs().fontSize * 1.12)
+    if (os === 'windows' && mathMod) {
+      const frame = mathMod.frameMath(tex, true, size)
+      return frame.ok ? { ...frame, label: 'TeX' } : frame
+    }
+    const m = formula(tex, true, dark, size)
     return m.ok ? { ok: true, url: svgUrl(m.svg), width: m.width, height: m.height, label: 'TeX' } : m } }
 function Figure(p: { picture: Picture; room: number; id: string; dim?: boolean }) {
-  const scale = () => p.picture.ok ? Math.min(1, Math.max(40, p.room) / p.picture.width) : 1
-  return <If when={p.picture.ok}>
-    <Image testID={p.id} src={(p.picture as { url: string }).url}
-      accessibilityLabel={(p.picture as { label: string }).label}
-      style={{ width: (p.picture as { width: number }).width * scale(),
-        height: (p.picture as { height: number }).height * scale(), opacity: p.dim ? 0.45 : 1 }} />
+  const scale = () => p.picture?.ok ? Math.min(1, Math.max(40, p.room) / p.picture.width) : 1
+  const bounds = () => p.picture?.ok ? { width: p.picture.width * scale(), height: p.picture.height * scale(),
+    opacity: p.dim ? 0.45 : 1 } : {}
+  return <If when={p.picture?.ok && 'box' in p.picture} else={
+    <Image testID={p.id} src={p.picture?.ok && 'url' in p.picture ? p.picture.url : ''}
+      accessibilityLabel={p.picture?.ok ? p.picture.label : undefined} style={bounds()} />}>
+    <Canvas testID={p.id} accessibilityLabel="TeX" style={bounds()} draw={ctx => {
+      const m = p.picture
+      if (!m?.ok || !('box' in m)) return
+      // Fit wide equations in layout coordinates before painting the glyphs and rules.
+      const k = scale()
+      ctx.save(); ctx.scale(k, k)
+      mathMod!.drawMath(ctx, m.box, m.px, m.baseline, ink(look()))
+      ctx.restore()
+    }} />
   </If>
 }
 // A card that can be opened answers the pointer and wears an edge while it is chosen. One that is only read does neither.

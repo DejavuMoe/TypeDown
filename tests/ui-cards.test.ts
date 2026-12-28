@@ -169,6 +169,32 @@ test('pressing a formula edits its TeX in a popover beside it, as one change', a
   expect(await source(app)).toBe('Area $r^2$ end\n\n$$\nE = mc^2 + \\frac{1}{2}\n$$')
 }, 22000)
 
+test('wide display math fits the page and keeps its last valid preview while editing', async () => {
+  const app = await launch({ platform: 'windows', width: 980, reducedMotion: true,
+    storage: { preferences: JSON.stringify({ showFiles: false, showOutline: false, width: 900 }) } })
+  const term = '\\frac{1}{n}\\sum_{i=1}^{n}(\\hat{y}_i-y_i)^2'
+  await app.paste('id:rich', { text: 'Before\n\n$$\n' + Array(9).fill(term).join('+') + '\n$$\n\nAfter' })
+  await app.waitFor('id:math-image')
+  const image = () => box(app, 'math-image')
+  await app.waitUntil(() => image().width > box(app, 'math-view').width * 0.8)
+  const wide = image()
+  await app.setViewport(700, 660)
+  await app.waitUntil(() => image().width < wide.width - 10)
+  const narrow = image()
+  expect(narrow.width).toBeLessThan(box(app, 'math-view').width)
+  expect(Math.abs(narrow.height - wide.height * narrow.width / wide.width)).toBeLessThan(2)
+  await app.press('id:math-view')
+  await app.waitFor('id:math-preview')
+  await app.type('id:math-input', '+\\frac{')
+  await app.waitFor('id:math-problem')
+  expect(Math.abs(box(app, 'math-preview').width - narrow.width)).toBeLessThan(2)
+  await app.type('id:math-input', '1}{2}')
+  await app.waitFor('id:math-problem', { state: 'gone' })
+  await app.keyboard.press('escape')
+  await app.waitFor('id:math-image')
+  expect(await source(app)).toContain('+\\frac{1}{2}')
+}, 22000)
+
 test('footnotes read as raised labels and quiet notes whose links work, and a note opens for its Markdown', async () => {
   const app = await launch(), note = 'See [PC 版](https://example.org/pc) and **bold**'
   await app.paste('id:rich', { text: `Body[^1] here.\n\n[^1]: ${note}` })
