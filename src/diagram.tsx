@@ -2,11 +2,13 @@ import { Canvas, Image, Text, View, cleanup, computed, effect, keymap, platform,
   untracked, type InputRef, type JSX } from 'nsh'
 import { Collapsible, Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
   type RichNodeViewProps } from 'nsh/base'
+import { windowState } from 'nsh/desktop'
 import { bodyFont, look, mono, monoFont, prefs, t } from './commands'
 import { canvasFontList } from './fonts'
 import { canvasRuler, measureRaw } from './measure'
 import { lookName, type Look } from './themes'
 import { alive, holdKeys } from './live'; import { SPRING } from './motion'
+import type { MathBox } from './math'
 import type { TextMeasurer } from './vendor/pele.js'
 // Diagrams fenced as `mermaid` or `pele` are drawn by pele as SVG and made concrete here: every CSS variable
 // becomes the paper's own color, and nothing that could load, link or run stays in the picture. The editor and
@@ -230,6 +232,47 @@ export function formula(tex: string, display: boolean, paper: Look | boolean, si
     : { ok: false, error: raw.error }
   return formulas.set(key, result)
 }
+// Theme-independent Canvas layout frames for interactive editor rendering: repeated formulas parse and lay out
+// once, memory stays bounded by count and estimated MathBox bytes, and theme switches repaint in place with zero
+// TeX re-layouts.
+export type FormulaFrame =
+  | { ok: true; box: MathBox; px: number; width: number; height: number; baseline: number }
+  | { ok: false; error: string; waiting?: boolean }
+const frameWeight = (f: FormulaFrame) => {
+  if (!f.ok) return 96 + f.error.length * 2
+  let n = 96
+  for (const it of f.box.items) n += 64 + (it.k === 'g' ? it.s.length * 2 : it.k === 'p' ? it.d.length * 2 : 0)
+  return n
+}
+export const FORMULA_FRAME_CACHE = 192, FORMULA_FRAME_BYTES = 2 << 20
+export const formulaFrames = new Recent<FormulaFrame>(FORMULA_FRAME_CACHE, FORMULA_FRAME_BYTES, frameWeight)
+let frameLayouts = 0
+export const formulaFrameLayouts = () => frameLayouts
+export function formulaFrame(tex: string, display: boolean, size: number): FormulaFrame {
+  const key = `${+display}/${size}\n${tex}`, known = formulaFrames.get(key)
+  if (known) return known
+  if (!tex.trim()) return formulaFrames.set(key, { ok: false, error: t('公式为空', 'The formula is empty') })
+  if (tex.length > FORMULA_SOURCE_LIMIT)
+    return formulaFrames.set(key, { ok: false, error: t('公式超过 8 KiB', 'The formula is longer than 8 KiB') })
+  if (!mathMod) {
+    const state = mathArrived()
+    if (state >= 0) loadMath().catch(() => {})
+    return state < 0
+      ? { ok: false, error: t('公式引擎无法载入', 'The math engine cannot be loaded') }
+      : { ok: false, waiting: true, error: t('正在准备公式…', 'Preparing the formula…') }
+  }
+  frameLayouts++
+  const raw = mathMod.frameMath(tex, display, size)
+  const result: FormulaFrame = raw.ok
+    ? { ok: true, box: raw.box, px: raw.px, width: raw.width, height: raw.height, baseline: raw.baseline }
+    : { ok: false, error: raw.error }
+  return formulaFrames.set(key, result)
+}
+// Display pixel scale for SVG diagram previews in the editor: half-step ceiling clamped to 1..3 so fractional
+// scales (125%, 150%) and Retina screens (200%) stay sharp without upscaling or excessive cache keys.
+export function displayScale(factor = windowState()?.scaleFactor ?? 1) {
+  return Number.isFinite(factor) && factor > 1 ? Math.min(3, Math.ceil(factor * 2) / 2) : 1
+}
 // A node view is given an editor object of its own, so a document is known by a key: its session is bound to
 // it, and its cards' extensions carry it in their options.
 const keys = new WeakMap<Editor, string>(); let made = 0
@@ -343,26 +386,22 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
   }
   return { open, draft, value, begin, done, keep, blurred, bindKeys, caretAt: (at: number) => { caret = at } }
 }
-type MathFrame = Extract<ReturnType<MathModule['frameMath']>, { ok: true }>
+type MathFrame = Extract<FormulaFrame, { ok: true }>
 type Picture = { ok: true; url: string; width: number; height: number; label: string } |
   (MathFrame & { label: string }) |
   { ok: false; error: string; waiting?: boolean }
 type Card = { id: 'diagram' | 'math'; attr: 'source' | 'tex'; title: () => string; empty: () => string
-  draw: (source: string, paper: Look) => Picture }
+  draw: (source: string) => Picture }
 const diagramCard: Card = { id: 'diagram', attr: 'source', title: () => t('图表', 'Diagram'),
   empty: () => t('输入 Mermaid 或 Pele 源码，例如 flowchart LR', 'Type Mermaid or Pele source, such as flowchart LR'),
-  draw(source, dark) { const d = renderMermaidSvg(source, dark)
+  draw(source) { const d = renderMermaidSvg(source, look(), 'pele', displayScale())
     return d.ok ? { ok: true, url: svgUrl(d.svg), width: d.width, height: d.height, label: kindLabel(d.kind) } : d } }
 const mathCard: Card = { id: 'math', attr: 'tex', title: () => t('公式', 'Formula'),
   empty: () => t('输入 TeX 公式，例如 E = mc^2', 'Type a TeX formula, such as E = mc^2'),
-  draw(tex, dark) {
-    const size = Math.round(prefs().fontSize * 1.12)
-    if (os === 'windows' && mathMod) {
-      const frame = mathMod.frameMath(tex, true, size)
-      return frame.ok ? { ...frame, label: 'TeX' } : frame
-    }
-    const m = formula(tex, true, dark, size)
-    return m.ok ? { ok: true, url: svgUrl(m.svg), width: m.width, height: m.height, label: 'TeX' } : m } }
+  draw(tex) {
+    const frame = formulaFrame(tex, true, Math.round(prefs().fontSize * 1.12))
+    return frame.ok ? { ...frame, label: 'TeX' } : frame
+  } }
 function Figure(p: { picture: Picture; room: number; id: string; dim?: boolean }) {
   const scale = () => p.picture?.ok ? Math.min(1, Math.max(40, p.room) / p.picture.width) : 1
   const bounds = () => p.picture?.ok ? { width: p.picture.width * scale(), height: p.picture.height * scale(),
@@ -389,8 +428,8 @@ export const cardLook = (open: boolean, selected: boolean) => open ? 'border-for
 // opens its source over it and moves it down, where it follows the typing. It is one picture all the way.
 function SourceCard(props: RichNodeViewProps, card: Card) {
   const live = useLiveSource(props, { attr: card.attr }), source = live.value
-  const dark = look, room = signal(0)
-  const shown = computed(() => card.draw(source(), dark()))
+  const room = signal(0)
+  const shown = computed(() => card.draw(source()))
   const waiting = () => { const now = shown(); return !now.ok && !!now.waiting }
   const preview = signal<Picture>(shown()), good = signal<Picture | undefined>(shown().ok ? shown() : undefined)
   let timer: ReturnType<typeof setTimeout> | undefined, fine = true, input: InputRef | undefined
@@ -399,8 +438,11 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
   effect(() => { if (live.open()) untracked(() => { const now = shown(); preview.set(now)
     good.set(now.ok ? now : undefined) }) })
   // The preview follows the typing a moment later; while the source is broken it checks again sooner.
-  effect(() => { const text = live.draft(), theme = dark(); arrived(); mathArrived(); if (!live.open()) return; clearTimeout(timer)
-    timer = setTimeout(() => { const next = card.draw(text, theme); fine = next.ok; preview.set(next)
+  // Math cards paint cached frames on Canvas with reactive `ink(look())`, so theme switches never re-layout TeX.
+  effect(() => { const text = live.draft()
+    if (card.id === 'diagram') { look(); displayScale(); arrived() } else { prefs().fontSize; mathArrived() }
+    if (!live.open()) return; clearTimeout(timer)
+    timer = setTimeout(() => { const next = card.draw(text); fine = next.ok; preview.set(next)
       if (next.ok) good.set(next) }, fine ? 160 : 100) })
   // Each opening makes a field of its own, which is drawn until the source has closed again. Its keys go at once.
   const times = signal(0); let shut = 0, held = false
@@ -454,29 +496,22 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
 }
 export const DiagramCard = (props: RichNodeViewProps) => SourceCard(props, diagramCard)
 export const MathCard = (props: RichNodeViewProps) => SourceCard(props, mathCard)
-// Small SVG glyphs can be resampled at fractional Windows display scales. Paint short formulas directly
-// on that platform. Keep larger layouts out of the node view and all layout trees out of the shared cache.
-function inlineDrawing(tex: string, paper: Look, size: number) {
-  return os === 'windows' && tex.length <= 256 && mathMod ? mathMod.frameMath(tex, false, size) :
-    formula(tex, false, paper, size)
-}
-function InlinePicture(p: { drawing: ReturnType<typeof inlineDrawing> }) {
+// Paint inline formulas directly on native Canvas from the theme-independent frame cache on all desktop platforms,
+// keeping fractional-DPI Windows/Linux and macOS Retina glyphs crisp without 1× SVG resampling.
+function InlinePicture(p: { drawing: FormulaFrame }) {
   const bounds = () => p.drawing.ok ? { width: p.drawing.width, height: p.drawing.height } : {}
-  return <If when={'box' in p.drawing} else={
-    <Image src={'svg' in p.drawing ? svgUrl(p.drawing.svg) : ''} style={bounds()} />}>
-    <Canvas style={bounds()} draw={ctx => {
-      const m = p.drawing
-      if ('box' in m) mathMod!.drawMath(ctx, m.box, m.px, m.baseline, ink(look()))
-    }} />
-  </If>
+  return <Canvas style={bounds()} draw={ctx => {
+    const m = p.drawing
+    if (m.ok) mathMod!.drawMath(ctx, m.box, m.px, m.baseline, ink(look()))
+  }} />
 }
 // A formula in a line of text, standing on the line's baseline. Pressing it opens a small editor beside it,
 // whose typing goes into the formula as it is typed; Return, Escape or a press elsewhere close it.
 export function MathInline(props: RichNodeViewProps): JSX.Element {
   const live = useLiveSource(props, { attr: 'tex', inline: true, clean: s => s.replace(/\s*\n\s*/g, ' ').trim() })
-  const tex = live.value, dark = look, size = () => prefs().fontSize
-  const shown = computed(() => inlineDrawing(tex(), dark(), size())); let input: InputRef | undefined
-  const preview = computed(() => inlineDrawing(live.draft(), dark(), size()))
+  const tex = live.value, size = () => prefs().fontSize
+  const shown = computed(() => formulaFrame(tex(), false, size())); let input: InputRef | undefined
+  const preview = computed(() => formulaFrame(live.draft(), false, size()))
   const chip = <View testID="math-inline" role={pageHooks.reading() ? 'image' : 'button'}
     accessibilityLabel={tex() || t('公式', 'Formula')}
     class={`rounded ${pageHooks.reading() ? '' : 'cursor-text'} ${props.selected || live.open() ? 'bg-primary/15' : ''}`}

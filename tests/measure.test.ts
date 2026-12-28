@@ -1,5 +1,8 @@
+import { computed } from 'nsh'
 import { expect, test } from 'nsh/test'
-import { formula, formulas, loadMath } from '../src/diagram'
+import { look, prefs } from '../src/commands'
+import { FORMULA_FRAME_BYTES, FORMULA_FRAME_CACHE, displayScale, formula, formulaFrame, formulaFrameLayouts,
+  formulaFrames, formulas, loadMath } from '../src/diagram'
 import { HIGHLIGHT_CACHE, HIGHLIGHT_CACHE_BYTES, createHighlighter } from '../src/highlight'
 import { MEASURE_CACHE_BYTES, MEASURE_CACHE_COUNT, clearMeasureCache, guessTextWidth, measure,
   measureCacheStats, measureRaw } from '../src/measure'
@@ -36,6 +39,55 @@ test('canvas and SVG use the same metrics and reject the same broken TeX', async
       expect([frame.width, frame.height, frame.baseline]).toEqual([svg.width, svg.height, svg.baseline])
     } else expect(frame).toEqual(svg)
   }
+})
+
+test('formulaFrame reuses cached MathBox frames within count/byte bounds, handles >256-char formulas, and never re-layouts on theme switch', async () => {
+  await loadMath()
+  formulaFrames.clear()
+  const before = formulaFrameLayouts()
+  // Repeated identical formula (50x) parses and lays out only once.
+  const first = formulaFrame('\\mathbf{x}', false, 19)
+  expect(first.ok).toBe(true)
+  for (let i = 0; i < 49; i++) expect(formulaFrame('\\mathbf{x}', false, 19)).toBe(first)
+  expect(formulaFrameLayouts()).toBe(before + 1)
+  expect(formulaFrames.size).toBe(1)
+  expect(formulaFrames.bytes).toBeGreaterThan(96)
+
+  // Formulas longer than 256 chars (up to 8 KiB) still use cached Canvas frames without a 256-char cliff.
+  const longTex = Array(40).fill('x_i+y_i').join('+')
+  expect(longTex.length).toBeGreaterThan(256)
+  const longFrame = formulaFrame(longTex, false, 19)
+  expect(longFrame.ok && 'box' in longFrame).toBe(true)
+  expect(formulaFrame(longTex, false, 19)).toBe(longFrame)
+
+  // Theme switches change look() but trigger ZERO formulaFrame re-evaluations or TeX re-layouts.
+  const prevPrefs = prefs()
+  try {
+    let reactiveRuns = 0
+    const reactive = computed(() => { reactiveRuns++; return formulaFrame('\\mathbf{b}^\\top\\mathbf{x}', false, 19) })
+    expect(reactive().ok).toBe(true)
+    const layoutsAfterInit = formulaFrameLayouts(), runsAfterInit = reactiveRuns
+    for (const appearance of ['light', 'dark', 'kami', 'light'] as const) {
+      prefs.set({ ...prevPrefs, appearance })
+      expect(look()).toBe(appearance)
+      expect(reactive().ok).toBe(true)
+    }
+    expect(formulaFrameLayouts()).toBe(layoutsAfterInit)
+    expect(reactiveRuns).toBe(runsAfterInit)
+  } finally {
+    prefs.set(prevPrefs)
+  }
+
+  // LRU count & byte bounds are enforced strictly.
+  formulaFrames.clear()
+  for (let i = 0; i < FORMULA_FRAME_CACHE + 25; i++) formulaFrame(`x_{${i}}`, false, 16)
+  expect(formulaFrames.size).toBe(FORMULA_FRAME_CACHE)
+  expect(formulaFrames.bytes).toBeLessThanOrEqual(FORMULA_FRAME_BYTES)
+
+  // displayScale clamps cleanly to 1..3 in half-step ceilings.
+  expect([displayScale(0.75), displayScale(1), displayScale(1.25), displayScale(1.5),
+    displayScale(1.75), displayScale(2), displayScale(2.5), displayScale(3), displayScale(4)])
+    .toEqual([1, 1, 1.5, 1.5, 2, 2, 2.5, 3, 3])
 })
 
 test('shared measure() and measureRaw() support editor stacks, explicit families, and count/byte LRU bounds', () => {
