@@ -1,6 +1,17 @@
-# TypeDown 0.2.9 功能与验证清单
+# TypeDown 0.2.10 功能与验证清单
 
-这是 `0.2.9`（build 38）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.10`（build 39）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.10 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 独立「偏好设置 → 图片」分页与移除 `openLinks` 开关（[#158](https://github.com/DejavuMoe/TypeDown/issues/158)） | 新增 Lucide `image.svg`（共 68 枚 1.75px 图标，同步 `THIRD_PARTY_NOTICES.md`），在偏好设置「外观」与「导出」之间新增独立「图片」分页，将本地图片存储、远程图片加载与图片上传集中管理；移除多余的「在浏览器中打开链接」开关与空「网络与隐私」分组，外部 `http`/`https`/`mailto` 链接默认直接打开（其余协议继续拦截），并保留旧版 JSON 配置备份导入兼容 |
+| 多图床独立配置、自定义 HTTP API 图床上传与四语指南（[#159](https://github.com/DejavuMoe/TypeDown/issues/159)、[#160](https://github.com/DejavuMoe/TypeDown/issues/160)） | Pail、PicGo、PicList 与自定义 HTTP API 各自独立持久化配置（切换/卸载自动提交草稿，兼容 `0.2.9` 扁平 `pail*` 字段）；新增自定义 HTTP API 上传器，支持 `POST`/`PUT`、`multipart`/`binary`/`json` 请求体（安全 JSON 转义与 `{path}` 临时路径）、敏感请求头/字段掩码与显隐开关、配置备份自动脱敏（请求头/表单字段/查询参数/URL 用户凭据）、带原型链防护的 JSON 路径 `||` 回退链、纯文本与 URL 模板解析、URL 前缀、6 套内置主流图床预设、严格 `http(s)://` 校验、30 秒超时与取消、1×1 PNG 探针测试上传以及失败/取消自动回退本地保存；更新 `nsh.json` `network.http` 白名单至 `GET`/`POST`/`PUT`（同步 `verifyPackage`、`tests/packaging.test.mjs` 与 `AGENTS.md`）；新增 `docs/image-upload.md` 并同步 README、用户手册与官网四语图床示例 |
+| 单行独立块级公式（`$$...$$`）（[#154](https://github.com/DejavuMoe/TypeDown/issues/154)、PR [#156](https://github.com/DejavuMoe/TypeDown/pull/156)，由 `xingcanlee` 贡献核心解析） | 识别独占一行的单行 `$$...$$` 段落为块级数学公式；源码模式新增 `COMPACT_MATH` 为定界符淡色与等宽公式体着色并避免 `*` 斜体误判和表格模式误切；所见即所得模式 `formulaBlockAt` 支持在单行 `$$...$$` 末尾按回车直接转为公式块（光标落于下方、一步可撤销），编辑后按多行写回、未编辑块逐字保留单行原文 |
+| 有界缓存 `<Canvas>` 公式绘制与 HiDPI Mermaid 预览（[#155](https://github.com/DejavuMoe/TypeDown/issues/155)、PR [#157](https://github.com/DejavuMoe/TypeDown/pull/157)，由 `xingcanlee` 贡献 Canvas 渲染基础） | `src/diagram.tsx` 新增主题无关的有界 LRU `formulaFrames` 缓存（192 条 / 2 MiB），移除跨平台 256 字符渲染断层并保持导出 SVG 缓存剥离 AST，切换明暗/和纸主题触发零次 TeX 重排（直接用 `ink(look())` 重绘 `<Canvas>`）；`src/math.ts` `extent()` 与 `py = 0.16 * size` 修复 125%+ 缩放下上标顶部裁切；`diagramCard.draw` 接入响应式 `displayScale()`（`pixelScale` 纳入 `renderMermaidSvg` 缓存键）实现 HiDPI 清晰 Mermaid 预览 |
+| macOS 清空或改绑查找快捷键后保持点击可用（[#80](https://github.com/DejavuMoe/TypeDown/issues/80)、PR [#152](https://github.com/DejavuMoe/TypeDown/pull/152)，由 `catouse` 协助提交） | `src/commands.ts` `installCommands` 在 macOS 清空或改绑查找快捷键后，在空白窗口与源码模式接住未分配的 `mod+f` 防止后续点击失效（不影响自定义绑定与已聚焦控件），补齐 `docs/design.md` 说明与 `tests/ui-find.test.ts` 4 项原生界面回归测试 |
+| 验证范围 | 无界面全量测试 38/38 文件（630 项 NSH 测试 + 5 项打包测试）通过（0 类型错误，含 Lucide 68/68 图标与声明核对、文档/链接/孤图/快捷键校验），Windows 原生界面测试 9/9 文件（150/150 项）全部通过，发布模式基准 5/5 通过（`editP50` `0.176 ms` / `P95` `0.247 ms`、`syntaxMoveP50` `0.272 ms`、`syntaxTypeP50` `0.112 ms`），官网 21/21 与 `--preview`（4 语 `0.2.10`）构建通过，Windows 打包（`TypeDown.exe` 32,914,432 字节、便携 ZIP 13,929,377 字节 / 80 项 SHA-256 零 `fileTypes`、`.iss` 补丁与 `verifyPackage` 权限 `GET`/`POST`/`PUT`、更新器与白名单核对）全部通过；macOS 与 Linux 由 CI 验证 |
 
 ## 0.2.9 新增
 
