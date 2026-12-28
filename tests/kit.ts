@@ -78,6 +78,7 @@ export const undo = (app: App) => menu(app, 'edit', 'undo')
 // Opens a file, or a folder in the tree, by its path in Quick Open.
 export async function openPath(app: App, path: string) {
   await app.keyboard.press('mod+p')
+  await app.waitFor('id:chooser')
   await app.type('id:chooser', path)
   await app.keyboard.press('enter')
   await app.waitFor('id:panel', { state: 'gone' })
