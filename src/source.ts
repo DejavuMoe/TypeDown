@@ -12,6 +12,8 @@ const INLINE = new RegExp('(?<!`)(`+)(?!`)[^\\n]*?(?<!`)\\1(?!`)|' +
   '<\\/?[a-zA-Z][^>\\n]*>|(?<![*\\\\])(\\*)(?![*\\s])[^*\\n]*[^*\\s](\\*)(?!\\*)', 'g')
 // The line under a table's header.
 const TABLE = /^ {0,3}(?=.*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
+// A standalone single-line display formula (`$$...$$`), matching `compactMath` in `src/markdown.ts`.
+const COMPACT_MATH = /^( {0,3})\$\$(?![ \t]*\$\$)(?:[^$\\\n]|\\[^\n])+\$\$[ \t]*$/
 export function sourceMarks(text: string, code?: Pick<EditorDecoration, 'fontFamily' | 'fontSize'>) {
   const out: EditorDecoration[] = []; if (text.length > SOURCE_LIMIT) return out
   const lines = text.split('\n').map(line => line.endsWith('\r') ? line.slice(0, -1) : line)
@@ -44,9 +46,14 @@ export function sourceMarks(text: string, code?: Pick<EditorDecoration, 'fontFam
     const fenced = /^ {0,3}(`{3,}|~{3,}|\$\$(?=[ \t]*$))/.exec(line)
     if (fence) { if (fenced && fenced[1][0] === fence[0] && fenced[1].length >= fence.length &&
       !line.slice(fenced[0].length).trim()) { fence = ''; put(n, 0, line.length, quiet) } continue }
-    table = line.includes('|') && (table || TABLE.test(lines[n + 1] ?? ''))
-    fixed(n, !!fenced || table)
+    const compact = !fenced ? COMPACT_MATH.exec(line) : null
+    table = !compact && line.includes('|') && (table || TABLE.test(lines[n + 1] ?? ''))
+    fixed(n, !!fenced || !!compact || table)
     if (fenced) { fence = fenced[1]; put(n, 0, line.length, quiet); continue }
+    if (compact) {
+      const open = compact[1].length, close = line.trimEnd().length - 2
+      put(n, open, open + 2, quiet); put(n, close, close + 2, quiet); continue
+    }
     const quote = /^(?: {0,3}> ?)+/.exec(line); let at = quote ? quote[0].length : 0; put(n, 0, at, quiet)
     const rest = line.slice(at), head = /^ {0,3}#{1,6}(?=[ \t]|$)/.exec(rest)
     if (head) { put(n, at, at + head[0].length, quiet); bold(n, at + head[0].length, line.length)

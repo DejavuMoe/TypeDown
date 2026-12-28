@@ -195,6 +195,26 @@ test('wide display math fits the page and keeps its last valid preview while edi
   expect(await source(app)).toContain('+\\frac{1}{2}')
 }, 22000)
 
+test('typing standalone single-line $$...$$ and Enter renders a display card with caret below and one-step undo', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.type('id:rich', '$$E = mc^2$$')
+  await app.keyboard.press('enter')
+  await app.waitFor('id:math-image')
+  expect(app.shows('id:math-input')).toBe(false)
+  // One-step undo restores raw $$E = mc^2$$ text cleanly without losing what was typed.
+  await undo(app)
+  await app.waitFor('id:math-image', { state: 'gone' })
+  expect((await source(app))?.trim()).toBe('$$E = mc^2$$')
+  // Typing a fresh single-line display equation and continuing below lands on the paragraph after the card.
+  await app.keyboard.press('mod+n')
+  await app.type('id:rich', '$$a^2 + b^2 = c^2$$')
+  await app.keyboard.press('enter')
+  await app.waitFor('id:math-image')
+  expect(app.shows('id:math-input')).toBe(false)
+  await app.type('id:rich', 'After')
+  expect(await source(app)).toBe('$$\na^2 + b^2 = c^2\n$$\n\nAfter')
+}, 22000)
+
 test('footnotes read as raised labels and quiet notes whose links work, and a note opens for its Markdown', async () => {
   const app = await launch(), note = 'See [PC 版](https://example.org/pc) and **bold**'
   await app.paste('id:rich', { text: `Body[^1] here.\n\n[^1]: ${note}` })

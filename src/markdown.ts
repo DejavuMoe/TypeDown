@@ -1,6 +1,6 @@
 import { dirname, join } from 'path'; import { signal } from 'nsh'
 import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteRange, first, goToNextCell,
-  insertContentAt, liftListItem, markdown, markRule, RichEditorPlugin, RichImage, StarterKit, suggestion, TableKit,
+  insertContentAt, liftListItem, markdown, markRule, RichEditorPlugin, RichImage, setMeta, StarterKit, suggestion, TableKit,
   textRule, updateAttributes, type RichEditorSession as Editor, type RichNodeJSON as Node,
   type RichNodeViewProps, type RichSliceJSON, type RichTransactionJSON } from 'nsh/base'
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
@@ -1176,13 +1176,19 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     } catch { /* The text it was typed in has changed. */ } })
   } function formulaBlockAt(at: Position) { if (at.parent !== 'paragraph' || at.start < 3) return
     const before = resolve(editor, at.start - 2)
+    if (before.parent !== 'paragraph' || before.depth !== 1) return
     const opened = editor.textBetween(before.start, before.end), list = toc.test(opened)
-    if (before.parent !== 'paragraph' || before.depth !== 1 || !list && opened !== '$$') return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
+    const compact = !list && compactMath.test(opened) &&
+      (editor.nodeAt(before.start - 1)?.content?.every(n => n.text != null && !isCode(n)) ?? false)
+    if (!list && !compact && opened !== '$$') return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
       if (!live || now.start !== at.start || now.end !== at.end ||
         editor.textBetween(before.start, before.end) !== opened) return
       // The list takes the place of its line, and the caret stays in the one below.
       if (list) return void editor.run(insertContentAt({ from: before.start - 1, to: before.end + 1 }, { type: 'toc',
         attrs: { source: opened } }, { updateSelection: false }))
+      if (compact) return void editor.run(chain([setMeta('closeHistory$', true),
+        insertContentAt({ from: before.start - 1, to: before.end + 1 }, { type: 'mathBlock',
+          attrs: { tex: opened.trim().slice(2, -2).trim() } }, { updateSelection: false })]))
       openNext(editor, 'mathBlock', '')
       editor.run(insertContentAt({ from: before.start - 1, to: at.end + 1 }, { type: 'mathBlock', attrs: { tex: '' } }))
     })
