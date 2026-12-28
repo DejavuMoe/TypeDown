@@ -102,6 +102,34 @@ test('$$ blocks are display formulas in a document and its export copy, written 
   d.dispose()
 })
 
+test('a single line enclosed by $$ is a display even between lines of prose', () => {
+  const tex = '\\frac{\\mathbf{b}^\\top\\mathbf{x}}{\\mathbf{b}^\\top\\mathbf{b}}'
+  for (const eol of ['\n', '\r\n']) for (const readOnly of [false, true]) {
+    const source = ['Before', '  $$ ' + tex + ' $$  ', '$$x_1 * y_2$$', 'After'].join(eol)
+    const d = createDocument(source, '', readOnly)
+    expect(d.editor.doc.content!.map(n => n.type)).toEqual(['paragraph', 'mathBlock', 'mathBlock', 'paragraph'])
+    expect(d.editor.doc.content!.slice(1, 3).map(n => n.attrs!.tex)).toEqual([tex, 'x_1 * y_2'])
+    expect(d.snapshot()).toBe(source)
+    d.dispose()
+  }
+  const d = createDocument('$$a$$')
+  expect(d.editor.run(setNodeAttribute(at(d, 'mathBlock'), 'tex', 'b'))).toBe(true)
+  expect(d.snapshot()).toBe('$$\nb\n$$')
+  expect(d.editor.run(undo())).toBe(true)
+  expect(d.snapshot()).toBe('$$a$$')
+  d.dispose()
+})
+
+test('compact displays leave code, prose, escaped and unmatched delimiters alone', () => {
+  for (const source of ['cost $$x$$', '$$x$$ more', '$$a$$ and $$b$$', '$$  $$', '$$$x$$$', '$$x', '\\$$x$$',
+    '$$x\\$$', '    $$x$$', '`$$x$$`', '```tex\n$$x$$\n```']) {
+    const d = createDocument(source)
+    expect(at(d, 'mathBlock')).toBe(-1)
+    expect(d.snapshot()).toBe(source)
+    d.dispose()
+  }
+})
+
 test('an inline formula edited in its popover is one change, and a broken one keeps its source', () => {
   const source = 'Area $r^2$ and $\\frac{a$ here', d = createDocument(source), pos = at(d, 'mathInline')
   expect(pos).toBe(6)
