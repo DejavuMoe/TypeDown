@@ -62,3 +62,31 @@ test("#148 heading bold uses measured EditorDecoration.fontWeight and never metr
     fontSize: 15,
   })
 })
+
+test("#154 standalone single-line $$...$$ gets dimmed delimiters and monospace face without inline italic false positives", () => {
+  const code = { fontFamily: "Mono", fontSize: 15 }
+  expect(marks("$$x_1 * y_2 * z_3$$")).toEqual(["$$", "$$"])
+  expect(marks("  $$ a * b * c $$  ")).toEqual(["$$", "$$"])
+  expect(marks("$$a\\$b * c$$")).toEqual(["$$", "$$"])
+  const decs = sourceMarks("Before *em*\n  $$ x_1 * y_2 * z_3 $$  \nAfter", code)
+  const mathLine = decs.filter(d => d.range.start.line === 1)
+  expect(mathLine).toEqual([
+    { range: { start: { line: 1, column: 2 }, end: { line: 1, column: 4 } }, class: "text-muted-foreground" },
+    { range: { start: { line: 1, column: 21 }, end: { line: 1, column: 23 } }, class: "text-muted-foreground" },
+    { range: { start: { line: 1, column: 0 }, end: { line: 1, column: 25 } }, fontFamily: "Mono", fontSize: 15 },
+  ])
+  // Pipe inside compact math must not flip table mode on for neighboring lines.
+  const pipeDecs = sourceMarks("$$|x| + |y|$$\nplain | text", code)
+  expect(pipeDecs.filter(d => d.fontFamily)).toEqual([
+    { range: { start: { line: 0, column: 0 }, end: { line: 0, column: 13 } }, fontFamily: "Mono", fontSize: 15 },
+  ])
+  // Guards: fences, frontmatter, multiline math, indented code, empty or inline $$ stay untouched.
+  expect(marks("---\n$$x * y$$\n---\n```tex\n$$x * y$$\n```\n$$\n$$x$$\n$$")).toEqual([
+    "---", "---", "```tex", "```", "$$", "$$",
+  ])
+  for (const nonCompact of ["cost $$x *y*$$", "$$x$$ more", "$$a$$ and $$b$$", "$$  $$", "$$$x$$$",
+    "$$x\\$$", "    $$x$$"]) {
+    const faceMarks = sourceMarks(nonCompact, code).filter(d => d.fontFamily)
+    expect(faceMarks).toEqual([])
+  }
+})

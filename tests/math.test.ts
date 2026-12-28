@@ -1,7 +1,7 @@
-import { setNodeAttribute, undo } from 'nsh/base'
+import { command, insertText, setNodeAttribute, undo } from 'nsh/base'
 import { expect, test } from 'nsh/test'
 import { renderText } from '../src/export'
-import { MATH_LIMIT, layoutMath, renderMathSvg } from '../src/math'
+import { MATH_LIMIT, frameMath, layoutMath, renderMathSvg } from '../src/math'
 import { createDocument, sizeOf, type MarkdownDocument } from '../src/markdown'
 
 const ink = { ink: '#25282D' }
@@ -102,6 +102,34 @@ test('$$ blocks are display formulas in a document and its export copy, written 
   d.dispose()
 })
 
+test('a single line enclosed by $$ is a display even between lines of prose', () => {
+  const tex = '\\frac{\\mathbf{b}^\\top\\mathbf{x}}{\\mathbf{b}^\\top\\mathbf{b}}'
+  for (const eol of ['\n', '\r\n']) for (const readOnly of [false, true]) {
+    const source = ['Before', '  $$ ' + tex + ' $$  ', '$$x_1 * y_2$$', 'After'].join(eol)
+    const d = createDocument(source, '', readOnly)
+    expect(d.editor.doc.content!.map(n => n.type)).toEqual(['paragraph', 'mathBlock', 'mathBlock', 'paragraph'])
+    expect(d.editor.doc.content!.slice(1, 3).map(n => n.attrs!.tex)).toEqual([tex, 'x_1 * y_2'])
+    expect(d.snapshot()).toBe(source)
+    d.dispose()
+  }
+  const d = createDocument('$$a$$')
+  expect(d.editor.run(setNodeAttribute(at(d, 'mathBlock'), 'tex', 'b'))).toBe(true)
+  expect(d.snapshot()).toBe('$$\nb\n$$')
+  expect(d.editor.run(undo())).toBe(true)
+  expect(d.snapshot()).toBe('$$a$$')
+  d.dispose()
+})
+
+test('compact displays leave code, prose, escaped and unmatched delimiters alone', () => {
+  for (const source of ['cost $$x$$', '$$x$$ more', '$$a$$ and $$b$$', '$$  $$', '$$$x$$$', '$$x', '\\$$x$$',
+    '$$x\\$$', '    $$x$$', '`$$x$$`', '```tex\n$$x$$\n```']) {
+    const d = createDocument(source)
+    expect(at(d, 'mathBlock')).toBe(-1)
+    expect(d.snapshot()).toBe(source)
+    d.dispose()
+  }
+})
+
 test('an inline formula edited in its popover is one change, and a broken one keeps its source', () => {
   const source = 'Area $r^2$ and $\\frac{a$ here', d = createDocument(source), pos = at(d, 'mathInline')
   expect(pos).toBe(6)
@@ -120,4 +148,50 @@ test('an inline formula edited in its popover is one change, and a broken one ke
   expect(renderText(again.editor.doc.content!)).toBe('Area $a_1 * b_2 = [x]$ and $\\frac{a$ here')
   again.dispose()
   d.dispose()
+})
+
+test('#154 pressing Enter after standalone single-line $$...$$ converts to mathBlock with one-step undo', async () => {
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+  const d = createDocument('')
+  d.editor.run(insertText('  $$ E = mc^2 $$  '))
+  d.editor.run(command('splitBlock'))
+  await wait(50)
+  expect(d.editor.doc.content!.map(n => n.type)).toEqual(['mathBlock', 'paragraph'])
+  expect(d.editor.doc.content![0].attrs!.tex).toBe('E = mc^2')
+  // Caret remains on the new empty paragraph below the display equation.
+  expect(d.editor.selection.head).toBe(2)
+  // One-step undo restores the raw single-line $$...$$ text without re-triggering conversion.
+  expect(d.editor.run(undo())).toBe(true)
+  await wait(50)
+  expect(d.editor.doc.content!.map(n => n.type)).toEqual(['paragraph', 'paragraph'])
+  expect(d.editor.doc.content![0].content?.[0]?.text).toBe('  $$ E = mc^2 $$  ')
+  d.dispose()
+
+  // Invalid / non-standalone lines must never convert on Enter.
+  for (const line of ['$$  $$', 'cost $$x$$', '$$a$$ and $$b$$', '$$x\\$$', '    $$x$$']) {
+    const g = createDocument('')
+    g.editor.run(insertText(line))
+    g.editor.run(command('splitBlock'))
+    await wait(40)
+    expect(at(g, 'mathBlock')).toBe(-1)
+    g.dispose()
+  }
+})
+
+test('#155 superscript symbols and accents reserve vertical headroom in frameMath and renderMathSvg', () => {
+  const base = frameMath('\\mathbf{b}', false, 19)
+  const transpose = frameMath('\\mathbf{b}^\\top(\\mathbf{x}-c\\mathbf{b})=0', false, 19)
+  if (!base.ok || !transpose.ok) throw Error('expected valid frames')
+  // `^\top` must lift the frame above plain `\mathbf{b}` instead of using x-height (0.46em) and clipping at y=0.
+  expect(transpose.baseline).toBeGreaterThan(base.baseline + 2)
+  expect(transpose.height).toBeGreaterThan(base.height + 2)
+  for (const tex of ['\\mathbf{b}^\\top(\\mathbf{x}-c\\mathbf{b})=0', '\\hat{y}', '\\vec{a}', '\\overline{x}',
+    '\\tilde{x}', '\\sqrt{\\frac{1}{2}}', 'x^{\\mathbb{R}}', 'x^\\dagger']) {
+    for (const size of [13, 19, 28]) {
+      const f = frameMath(tex, false, size), s = renderMathSvg(tex, false, ink, size)
+      if (!f.ok || !s.ok) throw Error(`${tex}: failed`)
+      expect([f.width, f.height, f.baseline]).toEqual([s.width, s.height, s.baseline])
+      expect(f.baseline - f.box.h).toBeGreaterThanOrEqual(0.15 * size)
+    }
+  }
 })

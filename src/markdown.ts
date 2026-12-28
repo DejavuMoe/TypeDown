@@ -1,6 +1,6 @@
 import { dirname, join } from 'path'; import { signal } from 'nsh'
 import { addRowAfter, chain, command, createRichEditor, defineExtension, deleteRange, first, goToNextCell,
-  insertContentAt, liftListItem, markdown, markRule, RichEditorPlugin, RichImage, StarterKit, suggestion, TableKit,
+  insertContentAt, liftListItem, markdown, markRule, RichEditorPlugin, RichImage, setMeta, StarterKit, suggestion, TableKit,
   textRule, updateAttributes, type RichEditorSession as Editor, type RichNodeJSON as Node,
   type RichNodeViewProps, type RichSliceJSON, type RichTransactionJSON } from 'nsh/base'
 import { DIAGRAMS_PER_DOCUMENT, DiagramCard, MathCard, MathInline, bindDocument, documentKey, flushDrafts,
@@ -144,6 +144,8 @@ function wholeContainer(lines: string[], from: number, tag: string) {
   } return -1
 }
 const starts = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\x60{3,}|~{3,}|\[[^\]\n]+\]:|\[toc\][ \t]*$|\$\$\s*$)/i
+// A compact display occupies its whole line. Don't join separate pairs or close on an escaped dollar.
+const compactMath = /^ {0,3}\$\$(?![ \t]*\$\$)(?:[^$\\\n]|\\[^\n])+\$\$[ \t]*$/
 const simple = /^[\s>+*~_<$\[\x60-]|^\d{1,9}[.)](?:\s|$)/
 const lf = (s: string) => s.includes('\r') ? s.replace(/\r\n?/g, '\n') : s
 const literalTypes = new Map(Object.entries({ markdown: noteStart, latex: /^\$\$\s*\n[\s\S]*\$\$\s*$/,
@@ -182,6 +184,8 @@ function splitSource(text: string) {
       else if (whole > i) last = whole
       else while (last + 1 < lines.length && lines[last + 1].trim()) last++
       literal = tag ? 'html' : undefined
+    } else if (!lone && compactMath.test(line)) {
+      literal = 'latex'
     } else if (math || !lone && !i && /^(?:---|\+\+\+)[ \t]*$/.test(line)) {
       const open = line.trim(), ends = open === '---' ? [open, '...'] : [open]
       const close = lines.findIndex((s, j) => j > i && ends.includes(math ? s.trim() : s.trimEnd()))
@@ -196,7 +200,7 @@ function splitSource(text: string) {
         const setext = !gap && !note && !items && /^ {0,3}(=+|-+)[ \t]*$/.test(next)
         if (!next || setext || (note ? !indent || noteStart.test(next) :
             gap ? !(items && (indent || list.test(next)) || code && indented.test(next)) :
-            !(items && indent) && (starts.test(next) || shortcode.test(next)))) { last += +setext
+            !(items && indent) && (starts.test(next) || compactMath.test(next) || shortcode.test(next)))) { last += +setext
           break
         } last = j
       } }; for (; i < last; i++) offset = skip(offset + lines[i].length); offset += lines[i++].length
@@ -903,9 +907,10 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     // A `$$` block is a formula, and a block fenced as `mermaid` or `pele` and nothing more a diagram, up to the
     // diagrams a document may draw.
     const note = block.literal === 'markdown' && noteStart.exec(raw)
-    if (block.literal === 'latex')
-      nodes = [{ type: 'mathBlock', attrs: { tex: raw.split('\n').slice(1, -1).join('\n') } }]
-    else if (block.literal === 'yaml' || block.literal === 'toml')
+    if (block.literal === 'latex') {
+      const tex = raw.includes('\n') ? raw.split('\n').slice(1, -1).join('\n') : raw.trim().slice(2, -2).trim()
+      nodes = [{ type: 'mathBlock', attrs: { tex } }]
+    } else if (block.literal === 'yaml' || block.literal === 'toml')
       nodes = [{ type: 'frontmatter', attrs: { source: raw, format: block.literal } }]
     else if (note) nodes = [{ type: 'footnoteDef', attrs: { label: note[1], text: raw.slice(note[0].length) } }]
     else if (block.literal === 'html') nodes = [{ type: 'htmlBlock', attrs: { source: raw } }]
@@ -1171,13 +1176,19 @@ export function createDocument(source: string, path = '', readOnly = false, lock
     } catch { /* The text it was typed in has changed. */ } })
   } function formulaBlockAt(at: Position) { if (at.parent !== 'paragraph' || at.start < 3) return
     const before = resolve(editor, at.start - 2)
+    if (before.parent !== 'paragraph' || before.depth !== 1) return
     const opened = editor.textBetween(before.start, before.end), list = toc.test(opened)
-    if (before.parent !== 'paragraph' || before.depth !== 1 || !list && opened !== '$$') return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
+    const compact = !list && compactMath.test(opened) &&
+      (editor.nodeAt(before.start - 1)?.content?.every(n => n.text != null && !isCode(n)) ?? false)
+    if (!list && !compact && opened !== '$$') return; later(() => { const now = resolve(editor, editor.selection.head ?? 0)
       if (!live || now.start !== at.start || now.end !== at.end ||
         editor.textBetween(before.start, before.end) !== opened) return
       // The list takes the place of its line, and the caret stays in the one below.
       if (list) return void editor.run(insertContentAt({ from: before.start - 1, to: before.end + 1 }, { type: 'toc',
         attrs: { source: opened } }, { updateSelection: false }))
+      if (compact) return void editor.run(chain([setMeta('closeHistory$', true),
+        insertContentAt({ from: before.start - 1, to: before.end + 1 }, { type: 'mathBlock',
+          attrs: { tex: opened.trim().slice(2, -2).trim() } }, { updateSelection: false })]))
       openNext(editor, 'mathBlock', '')
       editor.run(insertContentAt({ from: before.start - 1, to: at.end + 1 }, { type: 'mathBlock', attrs: { tex: '' } }))
     })

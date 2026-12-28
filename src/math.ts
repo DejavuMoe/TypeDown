@@ -80,12 +80,13 @@ function measure(s: string, face: Face, z: number) {
 // How far a string of glyphs reaches above and below its baseline, in ems.
 function extent(s: string, face: Face): [number, number] {
   if (/[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(s)) return [0.86, 0.14]
-  const tall = /[()[\]{}|‖⟨⟩⌊⌋⌈⌉∫∬∭∮∑∏∐⋃⋂⨁⨂⋁⋀\/\\]/.test(s)
-  const high = tall || /[A-Zbdfhklt0-9!?#%&@βδζθλξϑϕφψΓΔΘΛΞΠΣΥΦΨΩ∂ℓ∀∃∄∇ℏℜℑℵ∞√′″]/.test(s)
-  const low = tall || /[gjpqyβγζημξρφχψςϕϱ,;]/.test(s) || face === 'it' && s.includes('f')
+  const tall = /[()[\]{}|‖⟨⟩⌊⌋⌈⌉∫∬∭∮∑∏∐⋃⋂⨁⨂⋁⋀\/\\↑↓↕⇑⇓†‡§¶]/.test(s)
+  const high = tall || /[A-Zbdfhklt0-9!?#%&@βδζθλξϑϕφψΓΔΘΛΞΠΣΥΦΨΩ∂ℓ∀∃∄∇ℏℜℑℵ∞√′″⊤⊥⊢⊣⊨∅∠△▽□■◊★✓©®♭♮♯°¬∖℧∁℘ℶð⋮⋱↗↘↙↖♣♢♡♠\u2100-\u214f]/.test(s) ||
+    /\ud835[\udc00-\udfff]/.test(s)
+  const low = tall || /[gjpqyβγζημξρφχψςϕϱ,;℘ℶ♭♮♯]/.test(s) || face === 'it' && s.includes('f')
   if (!high && /^[+\-−=<>±∓×÷⋅∗∘∙≤≥≠≈≡∼≃≅∝≪≫⊂⊃⊆⊇∈∉∋→←↔⇒⇐⇔⟶⟵⟷⟹⟸⟺↦⟼∪∩∧∨⊕⊗⊖⊙]+$/.test(s))
     return [0.6, 0.1]
-  return [tall ? 0.76 : high ? 0.7 : /[ij]/.test(s) ? 0.66 : 0.46, tall ? 0.25 : low ? 0.21 : 0]
+  return [tall ? 0.78 : high ? 0.74 : /[ij]/.test(s) ? 0.68 : 0.46, tall ? 0.25 : low ? 0.21 : 0]
 }
 const greek: Record<string, string> = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', varepsilon: 'ε',
   zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ', varkappa: 'ϰ', lambda: 'λ', mu: 'μ', nu: 'ν',
@@ -558,12 +559,18 @@ export function layoutMath(tex: string, display: boolean, size = 16): { ok: true
     return { ok: true, box } } catch (e) {
     return { ok: false, error: e instanceof Problem ? e.message : t('公式无法排版', 'The formula cannot be set') } }
 }
+// Keep the same insets and baseline when a line paints the glyphs directly instead of placing the SVG.
+export function frameMath(tex: string, display: boolean, size: number) {
+  const set = layoutMath(tex, display, size); if (!set.ok) return set
+  const { box } = set, px = (display ? 0.2 : 0.06) * size, py = 0.16 * size
+  const width = Math.ceil(box.w + 2 * px), height = Math.ceil(box.h + box.d + 2 * py), baseline = box.h + py
+  return { ok: true as const, box, px, width, height, baseline }
+}
 // An SVG of nothing but text, rules and paths in concrete colors: `baseline` is where the formula's baseline lies
 // from the top, so a line of text can stand the image on it.
 export function renderMathSvg(tex: string, display: boolean, palette: MathPalette, size = 16): MathResult {
-  const set = layoutMath(tex, display, size); if (!set.ok) return set
-  const { box } = set, px = (display ? 0.2 : 0.06) * size, py = 0.12 * size
-  const width = Math.ceil(box.w + 2 * px), height = Math.ceil(box.h + box.d + 2 * py), baseline = box.h + py
+  const frame = frameMath(tex, display, size); if (!frame.ok) return frame
+  const { box, px, width, height, baseline } = frame
   const parts = box.items.map(it => it.k === 'g' ? `<text x="${f(it.x)}" y="${f(it.y)}" font-family="` +
     `${families[it.face].map(quote).join(', ')}" font-size="${f(it.z)}"${italic(it.face) ? ' font-style="italic"' :
     ''}${bold(it.face) ? ' font-weight="bold"' : ''}>${escape(it.s)}</text>` : it.k === 'r' ?
