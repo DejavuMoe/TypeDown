@@ -158,12 +158,14 @@ function offer(system) { for (const one of all('.files a')) one.classList.toggle
 offer(systemOf(navigator.userAgent, navigator.maxTouchPoints))
 navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then(hints => offer(systemOf(navigator.userAgent, navigator.maxTouchPoints, hints)), () => {})
 
-// The command is copied by its button, and is left selected where the clipboard is closed.
-const copy = $('.command button'), label = copy.title; let copied = 0
-copy.addEventListener('click', async () => { const code = $('.command code')
-  try { await navigator.clipboard.writeText(code.textContent) } catch { return getSelection().selectAllChildren(code) }
-  copy.classList.add('copied'); copy.title = copy.dataset.copied; copy.setAttribute('aria-label', copy.title); clearTimeout(copied)
-  copied = setTimeout(() => { copy.classList.remove('copied'); copy.title = label; copy.setAttribute('aria-label', label) }, 1800) })
+// Commands and config snippets are copied by their button, and left selected where the clipboard is closed.
+for (const copy of all('.command button')) {
+  const label = copy.title; let copied = 0
+  copy.addEventListener('click', async () => { const code = copy.closest('.command').querySelector('code')
+    try { await navigator.clipboard.writeText(code.textContent) } catch { return getSelection().selectAllChildren(code) }
+    copy.classList.add('copied'); copy.title = copy.dataset.copied; copy.setAttribute('aria-label', copy.title); clearTimeout(copied)
+    copied = setTimeout(() => { copy.classList.remove('copied'); copy.title = label; copy.setAttribute('aria-label', label) }, 1800) })
+}
 for (const link of all('.languages a')) link.addEventListener('click', () => {
   try { localStorage.setItem('language', link.pathname.replaceAll('/', '') || 'en') } catch { /* Not kept. */ } })
 addEventListener('click', e => { const menu = $('.languages'); if (!menu.contains(e.target)) menu.open = false

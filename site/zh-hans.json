@@ -66,10 +66,58 @@
     ["里面没有浏览器", "TypeDown 用系统自己的控件绘制，不带 WebView。Windows 版的主程序是 31.6 MB。"],
     ["十万词，依然跟手", "在十万词的文稿里，半数按键在 0.176 毫秒内处理完，95% 不超过 0.358 毫秒。这是 0.2.0 在 Windows 11 工作站上九次测量的中位数。"],
     ["没动过的字，一个字节也不改", "换行符和行尾空格也原样留着。别的程序改了同一个文件，页面跟着更新；你有没保存的编辑时，TypeDown 先问你，不会悄悄覆盖。"],
-    ["写下的，只在你的电脑上", "没有账号、遥测和云同步。只有加载网络图片、打开链接和检查更新会联网，都可以不用。"],
+    ["写下的，只在你的电脑上", "没有账号、遥测和云同步。远程图片和更新检查都可以关闭，图片上传仅在你主动开启时运行。"],
     ["写完，带走", "导出 PDF、长图或 3:4 卡片、HTML 和纯文本，有五套版式可选，也可以交给本机安装的 Pandoc 或 Weavon 转换。PDF 里的文字可以选中和查找，链接和目录可以点。"],
     ["关错了，也还在", "没保存的文字会留着，下次打开接着写，每篇都停在你离开的地方。保存过的，还有本地历史版本。"]
   ],
+  "imagesTitle": "图片：本地优先，按需上传",
+  "imagesLead": "偏好设置 → 图片",
+  "imageModes": [
+    ["默认保存在本地", "粘贴的截图可存入 `assets/`、`同名.assets` 或保持原路径，未保存草稿自动暂存临时目录。上传失败或取消时自动回退到本地保存，不丢图。"],
+    ["Pail、PicGo 与 PicList CLI", "直接调用本机已安装的 `pail`、`picgo` 或 `piclist`（不经 shell），凭据保存在系统钥匙串或工具配置中；切换或关闭上传方式均独立保留各自配置。"],
+    ["自定义 HTTP API", "支持 `POST` / `PUT` 与 `Multipart`、`二进制`、`JSON` 请求体，提供 URL 与 JSON 占位符、自定义请求头，以及 `JSON 路径`（支持 `||` 回退）、`纯文本` 与 `URL 模板` 解析。"],
+    ["按需触发与凭据脱敏", "默认关闭，仅在插入或粘贴单张图片时上传。含敏感词的请求头与表单字段在界面掩码显示，导出配置备份时自动脱敏清空。"]
+  ],
+  "imageExamples": [
+    [
+      "Pail、PicGo 与 PicList 命令行",
+      "先在终端确认工具可用，再到「**偏好设置 → 图片**」选择对应工具并点击「**检测**」。",
+      [
+        "**Pail（S3 / R2 / MinIO）**：填写 **存储桶**、可选 **路径前缀**、**链接类型**（`默认` / `CDN` / `公开`）、**同名冲突**（`重命名` / `覆盖` / `跳过`）与 **账号**。",
+        "**PicGo / PicList CLI**：先用 `picgo set uploader` 或 `piclist set uploader` 配置图床；TypeDown 直接调用 `picgo u <file>` 或 `piclist u <file>`。"
+      ],
+      "pail cp ./test.png s3://my-bucket/notes/test.png && pail url --kind cdn s3://my-bucket/notes/test.png"
+    ],
+    [
+      "Lsky Pro v2 · EasyImage 2.0 · Chevereto · SM.MS",
+      "在「**自定义 API → 常用预设**」一键填入模板，替换域名与令牌即可使用：",
+      [
+        "**Lsky Pro v2**：`POST /api/v1/upload`，`Multipart` 文件字段 `file`，请求头 `Authorization: Bearer <token>` 与 `Accept: application/json`，JSON 路径 `data.links.url`。",
+        "**EasyImage 2.0**：`POST /api/index.php`，`Multipart` 文件字段 `image`，附加表单字段 `token`，JSON 路径 `url`。",
+        "**Chevereto**：`POST /api/1/upload`，`Multipart` 文件字段 `source`，请求头 `X-API-Key`，JSON 路径 `image.url`。",
+        "**SM.MS**：`POST https://sm.ms/api/v2/upload`，`Multipart` 文件字段 `smfile`，请求头 `Authorization`，JSON 路径 `data.url || images`。"
+      ],
+      ""
+    ],
+    [
+      "PicGo / PicList 本地服务（127.0.0.1:36677）",
+      "直接复用已运行的 PicGo 或 PicList 桌面应用内置 Server，无需另装 CLI：",
+      [
+        "**接口地址**：`POST http://127.0.0.1:36677/upload`，**请求体格式**：`JSON`，**JSON 路径**：`result[0]`。"
+      ],
+      "{\"list\":[\"{path}\"]}"
+    ],
+    [
+      "Cloudflare Worker / WebDAV 原始 PUT",
+      "用 `PUT` 直接发送原始图片字节，再按占位符拼出公开 CDN 链接：",
+      [
+        "**请求**：`PUT`，**请求体格式**：`二进制`，请求头 `Authorization: Bearer <token>`。",
+        "**响应解析**：`URL 模板` → `https://cdn.example.com/{year}/{month}/{uuid}.{ext}`。"
+      ],
+      "https://upload.example.com/{year}/{month}/{uuid}.{ext}"
+    ]
+  ],
+  "imagesNote": "完整占位符列表、六个平台示例与安全说明见 [图片上传配置指南](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md)。",
   "version": "版本",
   "windows": "Windows 安装程序",
   "portable": "Windows 便携版",
