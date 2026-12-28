@@ -558,12 +558,18 @@ export function layoutMath(tex: string, display: boolean, size = 16): { ok: true
     return { ok: true, box } } catch (e) {
     return { ok: false, error: e instanceof Problem ? e.message : t('公式无法排版', 'The formula cannot be set') } }
 }
-// An SVG of nothing but text, rules and paths in concrete colors: `baseline` is where the formula's baseline lies
-// from the top, so a line of text can stand the image on it.
-export function renderMathSvg(tex: string, display: boolean, palette: MathPalette, size = 16): MathResult {
+// Keep the same insets and baseline when a line paints the glyphs directly instead of placing the SVG.
+export function frameMath(tex: string, display: boolean, size: number) {
   const set = layoutMath(tex, display, size); if (!set.ok) return set
   const { box } = set, px = (display ? 0.2 : 0.06) * size, py = 0.12 * size
   const width = Math.ceil(box.w + 2 * px), height = Math.ceil(box.h + box.d + 2 * py), baseline = box.h + py
+  return { ok: true as const, box, px, width, height, baseline }
+}
+// An SVG of nothing but text, rules and paths in concrete colors: `baseline` is where the formula's baseline lies
+// from the top, so a line of text can stand the image on it.
+export function renderMathSvg(tex: string, display: boolean, palette: MathPalette, size = 16): MathResult {
+  const frame = frameMath(tex, display, size); if (!frame.ok) return frame
+  const { box, px, width, height, baseline } = frame
   const parts = box.items.map(it => it.k === 'g' ? `<text x="${f(it.x)}" y="${f(it.y)}" font-family="` +
     `${families[it.face].map(quote).join(', ')}" font-size="${f(it.z)}"${italic(it.face) ? ' font-style="italic"' :
     ''}${bold(it.face) ? ' font-weight="bold"' : ''}>${escape(it.s)}</text>` : it.k === 'r' ?

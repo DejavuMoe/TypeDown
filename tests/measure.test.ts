@@ -26,6 +26,16 @@ test('diagram.formula lazy-loads src/math on demand and strips MathBox AST from 
   expect(formula('a^2 + b^2 = c^2', true, 'light', 18)).toBe(drawn)
 })
 
+test('inline canvas and SVG use the same metrics and reject the same broken TeX', async () => {
+  const math = await loadMath()
+  for (const size of [13, 19, 28]) for (const tex of ['\\mathbf{x}', 'b^\\top(x-cb)=0', '\\sqrt{\\frac{1}{2}}', '\\frac{a']) {
+    const frame = math.frameMath(tex, false, size), svg = formula(tex, false, 'light', size)
+    if (frame.ok && svg.ok) {
+      expect([frame.width, frame.height, frame.baseline]).toEqual([svg.width, svg.height, svg.baseline])
+    } else expect(frame).toEqual(svg)
+  }
+})
+
 test('shared measure() and measureRaw() support editor stacks, explicit families, and count/byte LRU bounds', () => {
   clearMeasureCache()
   expect(measureCacheStats()).toEqual({ size: 0, bytes: 0, maxCount: MEASURE_CACHE_COUNT, maxBytes: MEASURE_CACHE_BYTES })
