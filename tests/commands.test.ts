@@ -439,7 +439,7 @@ test('settings are validated the same way from storage and from the panel', () =
     '"uiFont":"SimSun","bodyFont":7,"exportFontMode":"other","exportEditorialGround":"grey","exportSocialPalette":"neon",' +
     '"exportSocialLayout":"grid","lastExporter":"bad/id","showAllFiles":"yes","imageStore":"cloud","imageUploader":"ftp","imageAutoUpload":"yes","pailUrlKind":"raw","pailConflict":"boom","returnKey":"tab","whenClosed":"nap","updateEvery":"hour","updateSource":"cdn"}')
   expect(prefs()).toEqual({ appearance: 'system', language: 'en', fontSize: 28, followWindow: false, width: 520, sideWidth: 244,
-    railWidth: 232, showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, openLinks: true, reading: false,
+    railWidth: 232, showFiles: true, showOutline: true, autoSave: true, lineHeight: 2.2, remoteImages: true, reading: false,
     showHidden: false,
     keymap: { bold: mac ? 'ctrl+shift+j' : 'mod+shift+j', italic: '' }, systemLight: 'light', exportTemplate: 'editorial',
     exportDpi: 216, exportPageSize: 'a4', exportLongScale: 2, exportHeaderFooter: true,
@@ -447,14 +447,19 @@ test('settings are validated the same way from storage and from the panel', () =
     uiFont: '', bodyFont: '', monoFont: 'Fira Code', ownUi: '', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
     returnKey: 'paragraph', whenClosed: 'quit', checkUpdates: false,
     updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false, exporters: [], lastExporter: '',
-    imageUploader: 'none', imageAutoUpload: false, pailBucket: '', pailPrefix: '', pailAccount: '', pailUrlKind: '', pailConflict: '' })
+    imageUploader: 'none', imageAutoUpload: false, pailBucket: '', pailPrefix: '', pailAccount: '', pailUrlKind: '', pailConflict: '',
+    customUpload: {
+      preset: '', url: '', method: 'POST', bodyMode: 'multipart', fileField: 'file', headers: [], formFields: [],
+      jsonTemplate: '{"file":"{base64}","filename":"{filename}"}', responseMode: 'json', responsePath: 'data.url || url',
+      urlTemplate: '', urlPrefix: '',
+    } })
   // Where a note's pictures go is one of the four places, and anything else is `assets`.
   loadPreferences('{"imageStore":"sibling"}')
   expect(prefs().imageStore).toBe('sibling')
   loadPreferences('{"imageStore":"original"}')
   expect(prefs().imageStore).toBe('original')
   // Switches that left Preferences are gone from the settings, so an old file cannot bring them back.
-  for (const gone of ['restore', 'exportAsk', 'embedImages', 'imageTheme', 'headingFont']) expect(gone in prefs()).toBe(false)
+  for (const gone of ['restore', 'exportAsk', 'embedImages', 'imageTheme', 'headingFont', 'openLinks']) expect(gone in prefs()).toBe(false)
   // The new papers, five templates and export prefs are checked the same way: invalid values fall back.
   loadPreferences('{"appearance":"kami","systemLight":"kami","exportTemplate":"report","exportFontMode":"editor",' +
     '"exportEditorialGround":"white","exportSocialPalette":"ink","exportSocialLayout":"cards","lastExporter":"pandoc-docx"}')
@@ -464,10 +469,11 @@ test('settings are validated the same way from storage and from the panel', () =
   loadPreferences('{"appearance":"washi","systemLight":"dark","exportTemplate":"poster"}')
   expect([prefs().appearance, prefs().systemLight, prefs().exportTemplate]).toEqual(['system', 'light',
     'editorial'])
-  // The one sidebar of 0.1.7 becomes the files', and a switch that is not a boolean keeps its default.
+  // The one sidebar of 0.1.7 becomes the files', legacy openLinks is ignored cleanly, and non-boolean switches keep defaults.
   loadPreferences('{"showSide":false,"remoteImages":"no","openLinks":false,"showHidden":1}')
-  expect([prefs().showFiles, prefs().showOutline, prefs().remoteImages, prefs().openLinks, prefs().showHidden])
-    .toEqual([false, true, true, false, false])
+  expect([prefs().showFiles, prefs().showOutline, prefs().remoteImages, prefs().showHidden])
+    .toEqual([false, true, true, false])
+  expect('openLinks' in prefs()).toBe(false)
   expect('showSide' in prefs()).toBe(false)
   loadPreferences('{"showSide":false,"showFiles":true}')
   expect(prefs().showFiles).toBe(true)
@@ -987,10 +993,10 @@ test('#64 preferences export and import JSON preserves portable settings, exclud
     uiFont: 'Inter, sans-serif', ownUi: 'Inter, sans-serif', bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono',
     lastExporter: 'pandoc-docx',
   })
-  // Reset and round-trip via parsePreferencesJson: portable keys restore, machine-local keys are ignored.
+  // Reset and round-trip via parsePreferencesJson: portable keys restore, machine-local & legacy openLinks keys are ignored.
   const injected = JSON.stringify({
     app: 'TypeDown', schema: PREFERENCES_SCHEMA,
-    preferences: { ...parsed.preferences, unknownField: 123, log: true, updateChecked: 999, skippedUpdate: '9.9.9' },
+    preferences: { ...parsed.preferences, openLinks: false, unknownField: 123, log: true, updateChecked: 999, skippedUpdate: '9.9.9' },
   })
   const restored = parsePreferencesJson(injected)
   expect(restored).toMatchObject({
@@ -999,7 +1005,7 @@ test('#64 preferences export and import JSON preserves portable settings, exclud
     exportSocialPalette: 'teal', exportSocialLayout: 'cards', uiFont: 'Inter, sans-serif', ownUi: 'Inter, sans-serif',
     bodyFont: 'Lora, serif', monoFont: 'JetBrains Mono', lastExporter: 'pandoc-docx',
   })
-  for (const local of ['updateChecked', 'skippedUpdate', 'log', 'unknownField']) expect(local in restored).toBe(false)
+  for (const local of ['updateChecked', 'skippedUpdate', 'log', 'unknownField', 'openLinks']) expect(local in restored).toBe(false)
   // Missing v0.2.5 portable keys (v0.2.4 backup) restore cleanly with defaults, and invalid values clamp safely.
   const partial = parsePreferencesJson(JSON.stringify({
     app: 'TypeDown', schema: PREFERENCES_SCHEMA,
