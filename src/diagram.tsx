@@ -1,4 +1,4 @@
-import { Image, Text, View, cleanup, computed, effect, keymap, platform, signal,
+import { Canvas, Image, Text, View, cleanup, computed, effect, keymap, platform, signal,
   untracked, type InputRef, type JSX } from 'nsh'
 import { Collapsible, Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
   type RichNodeViewProps } from 'nsh/base'
@@ -343,7 +343,9 @@ export function useLiveSource(props: RichNodeViewProps, o: LiveOptions) {
   }
   return { open, draft, value, begin, done, keep, blurred, bindKeys, caretAt: (at: number) => { caret = at } }
 }
-type Picture = { ok: true; url: string; width: number; height: number; label: string; baseline?: number } |
+type MathFrame = Extract<ReturnType<MathModule['frameMath']>, { ok: true }>
+type Picture = { ok: true; url: string; width: number; height: number; label: string } |
+  (MathFrame & { label: string }) |
   { ok: false; error: string; waiting?: boolean }
 type Card = { id: 'diagram' | 'math'; attr: 'source' | 'tex'; title: () => string; empty: () => string
   draw: (source: string, paper: Look) => Picture }
@@ -353,15 +355,30 @@ const diagramCard: Card = { id: 'diagram', attr: 'source', title: () => t('图�
     return d.ok ? { ok: true, url: svgUrl(d.svg), width: d.width, height: d.height, label: kindLabel(d.kind) } : d } }
 const mathCard: Card = { id: 'math', attr: 'tex', title: () => t('公式', 'Formula'),
   empty: () => t('输入 TeX 公式，例如 E = mc^2', 'Type a TeX formula, such as E = mc^2'),
-  draw(tex, dark) { const m = formula(tex, true, dark, Math.round(prefs().fontSize * 1.12))
+  draw(tex, dark) {
+    const size = Math.round(prefs().fontSize * 1.12)
+    if (os === 'windows' && mathMod) {
+      const frame = mathMod.frameMath(tex, true, size)
+      return frame.ok ? { ...frame, label: 'TeX' } : frame
+    }
+    const m = formula(tex, true, dark, size)
     return m.ok ? { ok: true, url: svgUrl(m.svg), width: m.width, height: m.height, label: 'TeX' } : m } }
 function Figure(p: { picture: Picture; room: number; id: string; dim?: boolean }) {
-  const scale = () => p.picture.ok ? Math.min(1, Math.max(40, p.room) / p.picture.width) : 1
-  return <If when={p.picture.ok}>
-    <Image testID={p.id} src={(p.picture as { url: string }).url}
-      accessibilityLabel={(p.picture as { label: string }).label}
-      style={{ width: (p.picture as { width: number }).width * scale(),
-        height: (p.picture as { height: number }).height * scale(), opacity: p.dim ? 0.45 : 1 }} />
+  const scale = () => p.picture?.ok ? Math.min(1, Math.max(40, p.room) / p.picture.width) : 1
+  const bounds = () => p.picture?.ok ? { width: p.picture.width * scale(), height: p.picture.height * scale(),
+    opacity: p.dim ? 0.45 : 1 } : {}
+  return <If when={p.picture?.ok && 'box' in p.picture} else={
+    <Image testID={p.id} src={p.picture?.ok && 'url' in p.picture ? p.picture.url : ''}
+      accessibilityLabel={p.picture?.ok ? p.picture.label : undefined} style={bounds()} />}>
+    <Canvas testID={p.id} accessibilityLabel="TeX" style={bounds()} draw={ctx => {
+      const m = p.picture
+      if (!m?.ok || !('box' in m)) return
+      // Fit wide equations in layout coordinates before painting the glyphs and rules.
+      const k = scale()
+      ctx.save(); ctx.scale(k, k)
+      mathMod!.drawMath(ctx, m.box, m.px, m.baseline, ink(look()))
+      ctx.restore()
+    }} />
   </If>
 }
 // A card that can be opened answers the pointer and wears an edge while it is chosen. One that is only read does neither.
@@ -437,13 +454,29 @@ function SourceCard(props: RichNodeViewProps, card: Card) {
 }
 export const DiagramCard = (props: RichNodeViewProps) => SourceCard(props, diagramCard)
 export const MathCard = (props: RichNodeViewProps) => SourceCard(props, mathCard)
+// Small SVG glyphs can be resampled at fractional Windows display scales. Paint short formulas directly
+// on that platform. Keep larger layouts out of the node view and all layout trees out of the shared cache.
+function inlineDrawing(tex: string, paper: Look, size: number) {
+  return os === 'windows' && tex.length <= 256 && mathMod ? mathMod.frameMath(tex, false, size) :
+    formula(tex, false, paper, size)
+}
+function InlinePicture(p: { drawing: ReturnType<typeof inlineDrawing> }) {
+  const bounds = () => p.drawing.ok ? { width: p.drawing.width, height: p.drawing.height } : {}
+  return <If when={'box' in p.drawing} else={
+    <Image src={'svg' in p.drawing ? svgUrl(p.drawing.svg) : ''} style={bounds()} />}>
+    <Canvas style={bounds()} draw={ctx => {
+      const m = p.drawing
+      if ('box' in m) mathMod!.drawMath(ctx, m.box, m.px, m.baseline, ink(look()))
+    }} />
+  </If>
+}
 // A formula in a line of text, standing on the line's baseline. Pressing it opens a small editor beside it,
 // whose typing goes into the formula as it is typed; Return, Escape or a press elsewhere close it.
 export function MathInline(props: RichNodeViewProps): JSX.Element {
   const live = useLiveSource(props, { attr: 'tex', inline: true, clean: s => s.replace(/\s*\n\s*/g, ' ').trim() })
   const tex = live.value, dark = look, size = () => prefs().fontSize
-  const shown = computed(() => formula(tex(), false, dark(), size())); let input: InputRef | undefined
-  const preview = computed(() => formula(live.draft(), false, dark(), size()))
+  const shown = computed(() => inlineDrawing(tex(), dark(), size())); let input: InputRef | undefined
+  const preview = computed(() => inlineDrawing(live.draft(), dark(), size()))
   const chip = <View testID="math-inline" role={pageHooks.reading() ? 'image' : 'button'}
     accessibilityLabel={tex() || t('公式', 'Formula')}
     class={`rounded ${pageHooks.reading() ? '' : 'cursor-text'} ${props.selected || live.open() ? 'bg-primary/15' : ''}`}
@@ -451,8 +484,7 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
       (shown() as { baseline: number }).baseline) : 0 }}>
     <If when={shown().ok} else={<Text class={!shown().ok && (shown() as { waiting?: boolean }).waiting ? 'text-muted-foreground' : 'text-warning'} style={{ fontFamily: mono, fontSize: size() - 2 }}>
       {tex() ? `$${tex()}$` : t('公式', 'Formula')}</Text>}>
-      <Image src={shown().ok ? svgUrl((shown() as { svg: string }).svg) : ''} style={{
-        width: (shown() as { width: number }).width, height: (shown() as { height: number }).height }} />
+      <InlinePicture drawing={shown()} />
     </If>
   </View>
   function Keys() { live.bindKeys(); return <View /> }
@@ -470,8 +502,7 @@ export function MathInline(props: RichNodeViewProps): JSX.Element {
     <View class="min-h-[44px] items-center justify-center rounded-lg bg-muted/60 px-2 py-2">
       <If when={preview().ok} else={<Text testID="math-inline-problem" class="text-xs text-warning">
         {live.draft().trim() ? (preview() as { error: string }).error : t('输入 TeX 公式', 'Type a TeX formula')}</Text>}>
-        <Image src={preview().ok ? svgUrl((preview() as { svg: string }).svg) : ''} style={{
-          width: (preview() as { width: number }).width, height: (preview() as { height: number }).height }} />
+        <InlinePicture drawing={preview()} />
       </If>
     </View>
   </Popover>
