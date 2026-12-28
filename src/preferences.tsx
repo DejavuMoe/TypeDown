@@ -1,4 +1,4 @@
-import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, untracked, type JSX } from 'nsh'
+import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, untracked, type JSX, type Signal } from 'nsh'
 import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
 import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
@@ -7,9 +7,11 @@ import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ow
 import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
 import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probeTool, validateExporter,
   type ExporterError, type ExternalExporter, type ExternalPreset, type ExternalTool, type ToolProbe } from './external'
-import { UPLOAD_TOOLS, cleanPailAccount, cleanPailBucket, cleanPailPrefix, isUploadCli, isValidPailBucket,
-  probeUploader, testUploader, uploadConfigOf, type ImageUploader, type PailConflict, type PailUrlKind,
-  type UploadCli, type UploadProbe } from './upload'
+import { UPLOAD_HTTP_PRESETS, UPLOAD_TOOLS, cleanCustomUploadConfig, cleanPailAccount, cleanPailBucket,
+  cleanPailPrefix, cloneCustomUploadConfig, isSensitiveField, isUploadCli, isValidPailBucket, probeUploader,
+  testUploader, uploadConfigOf, validateCustomUploadConfig, type CustomUploadBodyMode, type CustomUploadConfig,
+  type CustomUploadMethod, type CustomUploadPair, type CustomUploadResponseMode, type ImageUploader,
+  type PailConflict, type PailUrlKind, type UploadCli, type UploadHttpPreset, type UploadProbe } from './upload'
 import { chrome } from './chrome'
 import { Action, ChromeBar, ProgressBar, Segments, Tool, WindowControls, glide, ring, settle, tip } from './panels'
 import { pageTurn, sheetMotion } from './motion'
@@ -19,11 +21,11 @@ import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
 import { stays } from './tray'; import { RELEASES, updates, type NotePart } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
-// returns to the document as it was left. Six pages, and no switch that does not earn its place.
+// returns to the document as it was left. Seven pages, and no switch that does not earn its place.
 const sections: [Section, IconName, string, string][] = [['general', 'sliders', '通用', 'General'],
-  ['appearance', 'palette', '外观', 'Appearance'], ['export', 'fileOutput', '导出', 'Export'],
-  ['shortcuts', 'keyboard', '快捷键', 'Shortcuts'], ['updates', 'circleArrowUp', '更新', 'Updates'],
-  ['about', 'info', '关于', 'About']]
+  ['appearance', 'palette', '外观', 'Appearance'], ['images', 'image', '图片', 'Images'],
+  ['export', 'fileOutput', '导出', 'Export'], ['shortcuts', 'keyboard', '快捷键', 'Shortcuts'],
+  ['updates', 'circleArrowUp', '更新', 'Updates'], ['about', 'info', '关于', 'About']]
 const hint = 'text-xs leading-[18px] text-muted-foreground'
 const sectionTitle = 'px-0.5 text-[12.5px] font-semibold text-muted-foreground'
 const paperCard = 'rounded-xl border border-border/75 bg-card'
@@ -93,20 +95,54 @@ function Stepper(p: { id: string; label: string; value: number; min: number; max
     {button('plus', '+', p.by, p.value >= p.max)}
   </View>
 }
-// Optional local CLI image uploader configuration (Pail, PicGo, PicList); isolated for clean maintenance.
+// Optional image uploader configuration (local Pail, PicGo, PicList CLIs + Custom HTTP API) with independent
+// per-provider saved settings; isolated for clean maintenance.
+type PairRow = { id: number; key: Signal<string>; value: Signal<string> }
 function ImageUploadSection() {
   const probes = signal<Partial<Record<UploadCli, UploadProbe>>>({})
   const checking = signal(false), feedback = signal<{ ok: boolean; text: string } | null>(null)
   const initial = untracked(prefs)
   const bucket = signal(initial.pailBucket), prefix = signal(initial.pailPrefix), account = signal(initial.pailAccount)
   let seenBucket = initial.pailBucket, seenPrefix = initial.pailPrefix, seenAccount = initial.pailAccount
+
+  let nextRowId = 1
+  const toRows = (pairs: CustomUploadPair[]): PairRow[] =>
+    pairs.map(item => ({ id: nextRowId++, key: signal(item.key), value: signal(item.value) }))
+  const fromRows = (rows: PairRow[]): CustomUploadPair[] =>
+    rows.map(row => ({ key: row.key(), value: row.value() }))
+
+  const customUrl = signal(initial.customUpload.url)
+  const customFileField = signal(initial.customUpload.fileField)
+  const customJsonTemplate = signal(initial.customUpload.jsonTemplate)
+  const customResponsePath = signal(initial.customUpload.responsePath)
+  const customUrlTemplate = signal(initial.customUpload.urlTemplate)
+  const customUrlPrefix = signal(initial.customUpload.urlPrefix)
+  const customHeaders = signal<PairRow[]>(toRows(initial.customUpload.headers))
+  const customFormFields = signal<PairRow[]>(toRows(initial.customUpload.formFields))
+  const revealed = signal<Record<string, boolean>>({})
+  let seenCustomJson = JSON.stringify(initial.customUpload)
   let lastProvider: ImageUploader | undefined, checkSeq = 0
-  let alive = true; cleanup(() => { alive = false })
+  let alive = true; cleanup(() => { alive = false; untracked(commitAll) })
+
+  function syncCustomDraft(next: CustomUploadConfig) {
+    seenCustomJson = JSON.stringify(next)
+    customUrl.set(next.url)
+    customFileField.set(next.fileField)
+    customJsonTemplate.set(next.jsonTemplate)
+    customResponsePath.set(next.responsePath)
+    customUrlTemplate.set(next.urlTemplate)
+    customUrlPrefix.set(next.urlPrefix)
+    customHeaders.set(toRows(next.headers))
+    customFormFields.set(toRows(next.formFields))
+    revealed.set({})
+  }
   effect(() => {
     const p = prefs()
     if (p.pailBucket !== seenBucket) { seenBucket = p.pailBucket; bucket.set(p.pailBucket) }
     if (p.pailPrefix !== seenPrefix) { seenPrefix = p.pailPrefix; prefix.set(p.pailPrefix) }
     if (p.pailAccount !== seenAccount) { seenAccount = p.pailAccount; account.set(p.pailAccount) }
+    const nextCustomJson = JSON.stringify(p.customUpload)
+    if (nextCustomJson !== seenCustomJson) syncCustomDraft(p.customUpload)
   })
   async function checkCli(tool: UploadCli, fresh = false) {
     const seq = ++checkSeq
@@ -116,25 +152,6 @@ function ImageUploadSection() {
     probes.update(prev => ({ ...prev, [tool]: found }))
     checking.set(false)
   }
-  async function runTest() {
-    const provider = prefs().imageUploader
-    if (!isUploadCli(provider)) return
-    commitBucket(); commitPrefix(); commitAccount()
-    const seq = ++checkSeq
-    checking.set(true); feedback.set(null)
-    const res = await testUploader(uploadConfigOf(prefs()), undefined, undefined, t)
-    if (!alive || seq !== checkSeq) return
-    if (res.probe) probes.update(prev => ({ ...prev, [provider]: res.probe }))
-    feedback.set({ ok: res.ok, text: res.message })
-    checking.set(false)
-  }
-  effect(() => {
-    const provider = prefs().imageUploader
-    if (provider === lastProvider) return
-    lastProvider = provider
-    checkSeq++; checking.set(false); feedback.set(null)
-    if (isUploadCli(provider) && !untracked(() => probes()[provider])) void checkCli(provider, false)
-  })
   const commitBucket = () => {
     const next = cleanPailBucket(bucket())
     bucket.set(next); seenBucket = next
@@ -150,6 +167,61 @@ function ImageUploadSection() {
     account.set(next); seenAccount = next
     if (next !== prefs().pailAccount) configure({ pailAccount: next })
   }
+  const readCustomDraft = (patch: Partial<CustomUploadConfig> = {}): CustomUploadConfig => cleanCustomUploadConfig({
+    ...prefs().customUpload,
+    url: customUrl(),
+    fileField: customFileField(),
+    jsonTemplate: customJsonTemplate(),
+    responsePath: customResponsePath(),
+    urlTemplate: customUrlTemplate(),
+    urlPrefix: customUrlPrefix(),
+    headers: fromRows(customHeaders()),
+    formFields: fromRows(customFormFields()),
+    ...patch,
+  })
+  const commitCustom = (patch: Partial<CustomUploadConfig> = {}) => {
+    const next = readCustomDraft(patch)
+    const serialized = JSON.stringify(next)
+    if (serialized === seenCustomJson) return
+    seenCustomJson = serialized
+    configure({ customUpload: next })
+  }
+  const updateCustom = (patch: Partial<CustomUploadConfig>) => {
+    feedback.set(null)
+    commitCustom(patch)
+  }
+  const applyPreset = (preset: UploadHttpPreset) => {
+    const next = cloneCustomUploadConfig(preset.config)
+    feedback.set(null)
+    syncCustomDraft(next)
+    configure({ customUpload: next })
+  }
+  const commitAll = () => {
+    commitBucket(); commitPrefix(); commitAccount(); commitCustom()
+  }
+  const switchProvider = (next: ImageUploader) => {
+    commitAll()
+    configure({ imageUploader: next })
+  }
+  async function runTest() {
+    const provider = prefs().imageUploader
+    if (provider === 'none') return
+    commitAll()
+    const seq = ++checkSeq
+    checking.set(true); feedback.set(null)
+    const res = await testUploader(uploadConfigOf(prefs()), undefined, undefined, t)
+    if (!alive || seq !== checkSeq) return
+    if (res.probe && isUploadCli(provider)) probes.update(prev => ({ ...prev, [provider]: res.probe }))
+    feedback.set({ ok: res.ok, text: res.message })
+    checking.set(false)
+  }
+  effect(() => {
+    const provider = prefs().imageUploader
+    if (provider === lastProvider) return
+    lastProvider = provider
+    checkSeq++; checking.set(false); feedback.set(null)
+    if (isUploadCli(provider) && !untracked(() => probes()[provider])) void checkCli(provider, false)
+  })
   const activeTool = (): UploadCli | null => { const p = prefs().imageUploader; return isUploadCli(p) ? p : null }
   const activeProbe = () => { const tool = activeTool(); return tool ? probes()[tool] : undefined }
   const cliNote = () => {
@@ -163,22 +235,97 @@ function ImageUploadSection() {
     if (p?.reason === 'error') return p.message || t('无法检测', 'Unavailable')
     return t(`未在系统 PATH 中找到 ${UPLOAD_TOOLS[tool].label}`, `${UPLOAD_TOOLS[tool].label} not found in PATH`)
   }
+  const customDraftError = () => prefs().imageUploader === 'custom'
+    ? validateCustomUploadConfig(readCustomDraft(), t) : ''
+  const customTestNote = () => {
+    const fb = feedback()
+    if (fb) return fb.text
+    const err = customDraftError()
+    if (err) return err
+    return t('发送 1×1 测试 PNG 验证接口连通性与链接提取规则。',
+      'Uploads a 1×1 test PNG to verify connectivity and URL extraction.')
+  }
   const bucketMissing = () => prefs().imageUploader === 'pail' && prefs().imageAutoUpload && !isValidPailBucket(bucket())
+  const customInvalid = () => prefs().imageUploader === 'custom' && prefs().imageAutoUpload && !!customDraftError()
   const box = 'h-[30px] w-[224px] rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground'
+  const fullBox = 'h-[30px] w-full rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground'
   const conflictValue = () => {
     const c = prefs().pailConflict
     return c === 'rename' || c === 'overwrite' || c === 'skip' ? c : c === '' ? 'default' : ''
   }
+  const toggleReveal = (tokenKey: string) =>
+    revealed.update(prev => ({ ...prev, [tokenKey]: !prev[tokenKey] }))
+
+  function PairEditor(p: {
+    id: string; prefix: string; title: string; note: string; addLabel: string
+    keyPlaceholder: string; valuePlaceholder: string; rows: Signal<PairRow[]>
+  }) {
+    const addRow = () => {
+      p.rows.update(list => list.length >= 32 ? list : [...list, { id: nextRowId++, key: signal(''), value: signal('') }])
+      feedback.set(null)
+    }
+    const removeRow = (id: number) => {
+      p.rows.update(list => list.filter(row => row.id !== id))
+      feedback.set(null)
+      commitCustom()
+    }
+    return <View testID={p.id} class="gap-2 border-t border-border/70 py-3">
+      <View class="flex-row items-center justify-between gap-3">
+        <View class="flex-1 gap-0.5">
+          <Text class="text-[14px] font-medium text-foreground">{p.title}</Text>
+          <Text class={hint}>{p.note}</Text>
+        </View>
+        <Action compact id={p.prefix + '-add'} disabled={p.rows().length >= 32} label={p.addLabel} onPress={addRow} />
+      </View>
+      <If when={p.rows().length > 0}>
+        <View class="gap-1.5">
+          <Each of={p.rows()}>{(row, i) => {
+            const tokenKey = () => `${p.prefix}-${row().id}`
+            const sensitive = () => isSensitiveField(row().key())
+            const shown = () => !!revealed()[tokenKey()]
+            return <View class="flex-row items-center gap-1.5">
+              <Input testID={`${p.prefix}-key-${i()}`} value={row().key()} autoCorrect={false} autoCapitalize="none"
+                accessibilityLabel={p.keyPlaceholder} placeholder={p.keyPlaceholder}
+                onChange={e => { row().key.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
+                onBlur={() => commitCustom()}
+                class="h-[30px] w-[152px] rounded-[7px] border border-border bg-background px-2 text-[12.5px] text-foreground"
+                style={{ fontFamily: mono }} />
+              <Input testID={`${p.prefix}-value-${i()}`} value={row().value()} masked={sensitive() && !shown()}
+                autoCorrect={false} autoCapitalize="none"
+                accessibilityLabel={p.valuePlaceholder} placeholder={p.valuePlaceholder}
+                onChange={e => { row().value.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
+                onBlur={() => commitCustom()}
+                class="h-[30px] flex-1 rounded-[7px] border border-border bg-background px-2 text-[12.5px] text-foreground"
+                style={{ fontFamily: mono }} />
+              <If when={sensitive()}>
+                <Action compact id={`${p.prefix}-reveal-${i()}`}
+                  label={shown() ? t('隐藏', 'Hide') : t('显示', 'Show')}
+                  onPress={() => toggleReveal(tokenKey())} />
+              </If>
+              <Tool small icon="trash" id={`${p.prefix}-remove-${i()}`} label={t('删除', 'Remove')}
+                onPress={() => removeRow(row().id)} />
+            </View>
+          }}</Each>
+        </View>
+      </If>
+    </View>
+  }
+
   return <Group id="image-upload" title={t('图片上传', 'Image Upload')}
-    footer={prefs().imageUploader !== 'none' ? <Text testID="image-upload-boundary-hint" class={hint + ' px-0.5'}>{t(
-      '仅调用本机已安装的命令行工具传入单张图片，不开启应用内 HTTP POST；凭据由工具自行保管。',
-      'Runs locally installed CLI tools on a single image path without in-app HTTP POST; credentials stay with the tool.')}</Text> : undefined}>
-    <Line first label={t('上传工具', 'Uploader')} note={prefs().imageUploader === 'none' ? t(
-      '默认仅保存在本地；可选调用本机 Pail、PicGo 或 PicList 上传。',
-      'Saved locally by default; optionally upload via local Pail, PicGo or PicList CLI.') : undefined}>
-      <View class="w-[264px]"><Segments id="image-uploader" value={prefs().imageUploader}
-        change={v => configure({ imageUploader: v as ImageUploader })}
-        options={[['none', t('关闭', 'Off')], ['pail', 'Pail'], ['picgo', 'PicGo'], ['piclist', 'PicList']]} /></View>
+    footer={prefs().imageUploader !== 'none' ? <Text testID="image-upload-boundary-hint" class={hint + ' px-0.5'}>{
+      prefs().imageUploader === 'custom'
+        ? t('仅在你启用自动上传或点击测试后向配置接口发送单张图片；敏感请求头与令牌在界面掩码显示，导出配置备份时自动脱敏。',
+          'Sends a single image to your configured endpoint only when enabled or tested; sensitive headers and tokens are masked in UI and redacted on backup export.')
+        : t('仅调用本机已安装的命令行工具传入单张图片，凭据由工具自行保管；各方式配置独立保存。',
+          'Runs locally installed CLI tools on a single image path; credentials stay with the tool. Each provider’s config is saved independently.')
+    }</Text> : undefined}>
+    <Line first label={t('上传方式', 'Uploader')} note={prefs().imageUploader === 'none' ? t(
+      '默认仅保存在本地；可选用本机 Pail、PicGo、PicList 或自定义 HTTP 接口，各配置独立保存。',
+      'Saved locally by default; optionally upload via Pail, PicGo, PicList, or a Custom HTTP API. Each provider’s config is saved independently.') : undefined}>
+      <View class="w-[368px]"><Segments id="image-uploader" value={prefs().imageUploader}
+        change={v => switchProvider(v as ImageUploader)}
+        options={[['none', t('关闭', 'Off')], ['pail', 'Pail'], ['picgo', 'PicGo'], ['piclist', 'PicList'],
+          ['custom', t('自定义 API', 'Custom API')]]} /></View>
     </Line>
     <If when={prefs().imageUploader !== 'none'}>
       <Line label={t('插入或粘贴时自动上传', 'Auto-Upload on Insert & Paste')} note={t(
@@ -229,7 +376,122 @@ function ImageUploadSection() {
           class={box} style={{ fontFamily: mono }} />
       </Line>
     </If>
-    <If when={prefs().imageUploader !== 'none'}>
+    <If when={prefs().imageUploader === 'custom'}>
+      <View testID="custom-upload-presets" class="gap-2 border-t border-border/70 py-3">
+        <View class="gap-0.5">
+          <Text class="text-[14px] font-medium text-foreground">{t('常用预设', 'Presets')}</Text>
+          <Text class={hint}>{t('一键填入常见图床与自建接口模板，随后修改域名与令牌即可。',
+            'Fill common image host templates in one click, then enter your endpoint and token.')}</Text>
+        </View>
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          {UPLOAD_HTTP_PRESETS.map(p => <Action compact id={'custom-preset-' + p.id}
+            primary={prefs().customUpload.preset === p.id}
+            label={t(p.nameZh, p.nameEn)} onPress={() => applyPreset(p)} />)}
+        </View>
+      </View>
+      <View class="gap-1.5 border-t border-border/70 py-3">
+        <Text class="text-[14px] font-medium text-foreground">{t('接口地址', 'Endpoint URL')}</Text>
+        <Input testID="custom-upload-url" value={customUrl()} autoCorrect={false} autoCapitalize="none"
+          accessibilityLabel={t('接口地址', 'Endpoint URL')} placeholder="https://img.example.com/api/v1/upload"
+          onChange={e => { customUrl.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
+          onBlur={() => commitCustom()} class={fullBox} style={{ fontFamily: mono }} />
+        <Text class={hint}>{t('支持 http(s):// 及占位符：{filename} {name} {ext} {uuid} {year} {month} {day} {timestamp}',
+          'Supports http(s):// and placeholders: {filename} {name} {ext} {uuid} {year} {month} {day} {timestamp}')}</Text>
+        <If when={customInvalid()}>
+          <Text testID="custom-upload-warning" role="alert" class="pt-0.5 text-xs text-warning">{customDraftError()}</Text>
+        </If>
+      </View>
+      <Line label={t('请求方法', 'HTTP Method')}>
+        <View class={column}><Segments id="custom-upload-method" value={prefs().customUpload.method}
+          change={v => updateCustom({ method: v as CustomUploadMethod })}
+          options={[['POST', 'POST'], ['PUT', 'PUT']]} /></View>
+      </Line>
+      <Line label={t('请求体格式', 'Request Body')} note={prefs().customUpload.bodyMode === 'binary' ? t(
+        '直接发送图片原始字节，自动附带对应图片的 Content-Type。',
+        'Sends raw image bytes directly with the image’s Content-Type.') : undefined}>
+        <View class="w-[264px]"><Segments id="custom-upload-body-mode" value={prefs().customUpload.bodyMode}
+          change={v => updateCustom({ bodyMode: v as CustomUploadBodyMode })}
+          options={[['multipart', 'Multipart'], ['binary', t('二进制', 'Binary')], ['json', 'JSON']]} /></View>
+      </Line>
+      <If when={prefs().customUpload.bodyMode === 'multipart'}>
+        <Line label={t('文件字段名', 'File Field')} note={t('Multipart 表单中的文件字段名，常见如 file、image、smfile、source。',
+          'Multipart form field name for the file, e.g. file, image, smfile, or source.')}>
+          <Input testID="custom-upload-file-field" value={customFileField()} autoCorrect={false} autoCapitalize="none"
+            accessibilityLabel={t('文件字段名', 'File Field')} placeholder="file"
+            onChange={e => { customFileField.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
+            onBlur={() => commitCustom()} class={box} style={{ fontFamily: mono }} />
+        </Line>
+        <PairEditor id="custom-upload-form-fields" prefix="custom-form" title={t('附加表单字段', 'Extra Form Fields')}
+          note={t('可选，随 Multipart 请求附带的额外文本字段（含 token/key/secret 自动掩码）。',
+            'Optional extra form fields sent with multipart requests (token/key/secret masked automatically).')}
+          addLabel={t('+ 添加字段', '+ Add Field')} keyPlaceholder="token" valuePlaceholder={t('字段值', 'Value')}
+          rows={customFormFields} />
+      </If>
+      <If when={prefs().customUpload.bodyMode === 'json'}>
+        <View class="gap-1.5 border-t border-border/70 py-3">
+          <Text class="text-[14px] font-medium text-foreground">{t('JSON 请求体模板', 'JSON Body Template')}</Text>
+          <Input testID="custom-upload-json-template" value={customJsonTemplate()} autoCorrect={false} autoCapitalize="none"
+            accessibilityLabel={t('JSON 请求体模板', 'JSON Body Template')} placeholder='{"list":["{path}"]}'
+            onChange={e => { customJsonTemplate.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
+            onBlur={() => commitCustom()} class={fullBox} style={{ fontFamily: mono }} />
+          <Text class={hint}>{t('可用占位符：{base64} {dataUrl} {filename} {name} {ext} {mime} {path}（自动 JSON 转义）。',
+            'Placeholders: {base64} {dataUrl} {filename} {name} {ext} {mime} {path} (JSON-escaped automatically).')}</Text>
+        </View>
+      </If>
+      <PairEditor id="custom-upload-headers" prefix="custom-header" title={t('请求头', 'Headers')}
+        note={t('例如 Authorization、X-API-Key、Accept（敏感请求头自动掩码）。',
+          'e.g. Authorization, X-API-Key, Accept (sensitive headers are masked automatically).')}
+        addLabel={t('+ 添加请求头', '+ Add Header')} keyPlaceholder="Authorization" valuePlaceholder="Bearer ..."
+        rows={customHeaders} />
+      <Line label={t('响应解析', 'Response Mode')}>
+        <View class="w-[264px]"><Segments id="custom-upload-response-mode" value={prefs().customUpload.responseMode}
+          change={v => updateCustom({ responseMode: v as CustomUploadResponseMode })}
+          options={[['json', 'JSON'], ['text', t('纯文本', 'Plain Text')], ['template', t('URL 模板', 'URL Template')]]} /></View>
+      </Line>
+      <If when={prefs().customUpload.responseMode === 'json'}>
+        <Line label={t('JSON 路径', 'JSON Path')} note={t(
+          '支持点号、数组下标与 || 回退链（如 data.links.url、result[0]、data.url || images）。',
+          'Supports dot notation, array indices and || fallbacks (e.g. data.links.url, result[0], data.url || images).')}>
+          <Input testID="custom-upload-response-path" value={customResponsePath()} autoCorrect={false} autoCapitalize="none"
+            accessibilityLabel={t('JSON 路径', 'JSON Path')} placeholder="data.links.url"
+            onChange={e => { customResponsePath.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
+            onBlur={() => commitCustom()} class={box} style={{ fontFamily: mono }} />
+        </Line>
+      </If>
+      <If when={prefs().customUpload.responseMode === 'template'}>
+        <View class="gap-1.5 border-t border-border/70 py-3">
+          <Text class="text-[14px] font-medium text-foreground">{t('URL 模板', 'URL Template')}</Text>
+          <Input testID="custom-upload-url-template" value={customUrlTemplate()} autoCorrect={false} autoCapitalize="none"
+            accessibilityLabel={t('URL 模板', 'URL Template')} placeholder="https://cdn.example.com/{year}/{month}/{uuid}.{ext}"
+            onChange={e => { customUrlTemplate.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
+            onBlur={() => commitCustom()} class={fullBox} style={{ fontFamily: mono }} />
+          <Text class={hint}>{t('可用占位符：{filename} {name} {ext} {uuid} {year} {month} {day} {timestamp} {response}',
+            'Placeholders: {filename} {name} {ext} {uuid} {year} {month} {day} {timestamp} {response}')}</Text>
+        </View>
+      </If>
+      <Line label={t('URL 前缀', 'URL Prefix')} note={t('可选，仅当接口返回相对路径时自动拼接。',
+        'Optional; prepended only when the response returns a relative path.')}>
+        <Input testID="custom-upload-url-prefix" value={customUrlPrefix()} autoCorrect={false} autoCapitalize="none"
+          accessibilityLabel={t('URL 前缀', 'URL Prefix')} placeholder="https://cdn.example.com/"
+          onChange={e => { customUrlPrefix.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
+          onBlur={() => commitCustom()} class={box} style={{ fontFamily: mono }} />
+      </Line>
+      <Line label={t('接口测试', 'API Test')} note={customTestNote()}>
+        <View class="flex-row items-center gap-2">
+          <View class={`flex-row items-center gap-1.5 rounded-full px-2 py-0.5 ${feedback()?.ok ? 'bg-primary/12' : 'bg-muted'}`}>
+            <View class={`size-1.5 rounded-full ${feedback()?.ok ? 'bg-primary' : 'bg-muted-foreground/50'}`} />
+            <Text testID="image-upload-status" class={`text-[11px] ${feedback()?.ok ? 'font-medium text-primary' :
+              'text-muted-foreground'}`}>
+              {checking() ? t('测试中', 'Testing') : feedback()?.ok ? t('通过', 'Passed') :
+                feedback() ? t('失败', 'Failed') : customDraftError() ? t('待完善', 'Incomplete') : t('已就绪', 'Ready')}
+            </Text>
+          </View>
+          <Action compact id="image-upload-test" disabled={checking()} onPress={() => void runTest()}
+            label={checking() ? t('测试中…', 'Testing…') : t('测试上传', 'Test Upload')} />
+        </View>
+      </Line>
+    </If>
+    <If when={isUploadCli(prefs().imageUploader)}>
       <Line label={t('命令行状态', 'CLI Status')} note={cliNote()}>
         <View class="flex-row items-center gap-2">
           <View class={`flex-row items-center gap-1.5 rounded-full px-2 py-0.5 ${activeProbe()?.ok ? 'bg-primary/12' : 'bg-muted'}`}>
@@ -245,6 +507,22 @@ function ImageUploadSection() {
       </Line>
     </If>
   </Group>
+}
+function ImagesPage() {
+  return [<Group id="image-storage" title={t('本地保存', 'Local Storage')}>
+    <Line first label={t('文件夹内图片', 'Folder Images')} note={t('单篇文稿的剪贴板截图存入 TypeDown 临时目录。',
+      'Standalone screenshots use a temp folder.')}>
+      <View class="w-[264px]"><Segments id="image-store" value={prefs().imageStore === 'sibling' ? 'sibling' :
+        prefs().imageStore === 'assets' ? 'assets' : 'original'} change={imageStore => configure({ imageStore })}
+        options={[['assets', 'assets/'], ['sibling', t('同名.assets', 'Note.assets')],
+          ['original', t('原路径', 'Original')]]} /></View>
+    </Line>
+  </Group>, <Group id="image-remote" title={t('网络图片', 'Remote Images')}>
+    <Line first label={t('允许加载远程图片', 'Load Pictures from the Web')}>
+      <Toggle id="remote-images" label={t('允许加载远程图片', 'Load Pictures from the Web')} on={prefs().remoteImages}
+        change={() => configure({ remoteImages: !prefs().remoteImages })} />
+    </Line>
+  </Group>, <ImageUploadSection />]
 }
 function General() { const versions = signal<number>(), path = w.active().path()
   if (path) listVersions(path).then(list => versions.set(list.length), () => {})
@@ -280,28 +558,10 @@ function General() { const versions = signal<number>(), path = w.active().path()
       <Action id="prefs-versions" label={t('查看本地版本…', 'Local Versions…')} disabled={!path}
         onPress={() => run(w, 'versions')} />
     </Line>
-    <Line label={t('文件夹内图片', 'Folder Images')} note={t('单篇文稿的剪贴板截图存入 TypeDown 临时目录。',
-      'Standalone screenshots use a temp folder.')}>
-      <View class="w-[264px]"><Segments id="image-store" value={prefs().imageStore === 'sibling' ? 'sibling' :
-        prefs().imageStore === 'assets' ? 'assets' : 'original'} change={imageStore => configure({ imageStore })}
-        options={[['assets', 'assets/'], ['sibling', t('同名.assets', 'Note.assets')],
-          ['original', t('原路径', 'Original')]]} /></View>
-    </Line>
-  </Group>, <ImageUploadSection />, <Group id="privacy" title={t('网络与隐私', 'Network & Privacy')}>
-    <Line first label={t('允许加载远程图片', 'Load Pictures from the Web')}>
-      <Toggle id="remote-images" label={t('允许加载远程图片', 'Load Pictures from the Web')} on={prefs().remoteImages}
-        change={() => configure({ remoteImages: !prefs().remoteImages })} />
-    </Line>
-    <Line label={t('允许点击打开外部链接', 'Open Links in the Browser')}
-      note={t(`${mac ? '⌘' : 'Ctrl'}+点按链接，交给系统浏览器打开。`,
-        `${mac ? '⌘' : 'Ctrl'}-press a link to open it in the system browser.`)}>
-      <Toggle id="open-links" label={t('允许点击打开外部链接', 'Open Links in the Browser')} on={prefs().openLinks}
-        change={() => configure({ openLinks: !prefs().openLinks })} />
-    </Line>
   </Group>, <Group id="prefs-transfer" title={t('配置备份', 'Settings Backup')}>
     <Line first label={t('导出或导入偏好设置', 'Export or Import Preferences')} note={t(
-      '保存外观、字体、快捷键、导出与更新策略为 JSON；不含运行日志与打开中的文稿。',
-      'Saves appearance, fonts, shortcuts, export and update settings as JSON; excludes logs and open tabs.')}>
+      '保存外观、字体、图片、快捷键、导出与更新策略为 JSON；不含运行日志、打开中的文稿及上传凭据。',
+      'Saves appearance, fonts, images, shortcuts, export and update settings as JSON; excludes logs, open tabs and upload secrets.')}>
       <View class="flex-row items-center gap-2">
         <Action id="prefs-backup-export" label={t('导出…', 'Export…')} onPress={() => w.invoke(() => w.exportPreferences())} />
         <Action id="prefs-backup-import" label={t('导入…', 'Import…')} onPress={() => w.invoke(() => w.importPreferences())} />
@@ -994,8 +1254,8 @@ function ExportPage() {
     </If>
   </View>]
 }
-const pages: Record<Section, () => JSX.Element> = { general: General, appearance: Appearance, export: ExportPage,
-  shortcuts: Shortcuts, updates: UpdatesPage, about: About }
+const pages: Record<Section, () => JSX.Element> = { general: General, appearance: Appearance, images: ImagesPage,
+  export: ExportPage, shortcuts: Shortcuts, updates: UpdatesPage, about: About }
 export function Preferences(p: { section?: () => Section; leaving?: () => boolean } = {}) {
   const leaving = p.leaving ?? (() => false)
   const section = () => p.section?.() ?? w.settings() ?? 'general'

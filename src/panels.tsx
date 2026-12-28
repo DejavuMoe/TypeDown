@@ -684,7 +684,7 @@ export function LinkCard() {
     <If when={url().trim()}>
       <Tool icon="copy" id="link-copy" label={t('复制链接地址', 'Copy Link Address')} onPress={() => copyLink(url())} />
     </If>
-    <If when={web(url()) && prefs().openLinks}>
+    <If when={web(url())}>
       <Tool icon="externalLink" id="link-open" label={t('在浏览器中打开', 'Open in Browser')}
         onPress={() => w.invoke(() => w.openLink(url()))} />
     </If>
@@ -700,7 +700,7 @@ export function LinkCard() {
     onPosition={({ placement }) => up.set(placement === 'top')}
     onCancel={close} onPressOutside={() => { if (armed) close() }}>{content}</Overlay>
 } // A link followed with ⌘ or Ctrl that is not opened at once: adaptive compact card with its address, inline copy,
-// and browser open when Preferences allow it. Escape or a press beside it puts it away.
+// and browser open for web/mail links. Escape or a press beside it puts it away.
 export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPeek.set(undefined)
   const outward = web(peek.href), open = () => { close(); w.invoke(() => w.openLink(peek.href)) }
   const up = signal(false)
@@ -716,7 +716,7 @@ export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPee
       <View class="shrink-0 flex-row items-center gap-0.5">
         <Tool icon="copy" id="link-peek-copy" label={t('复制链接地址', 'Copy Link Address')}
           onPress={() => { copyLink(peek.href); close() }} />
-        <If when={outward && prefs().openLinks}>
+        <If when={outward}>
           <Tool icon="externalLink" id="link-peek-open" label={t('在浏览器中打开', 'Open in Browser')}
             onPress={open} />
         </If>

@@ -7,10 +7,12 @@ import project from '../nsh.json'
 import { configure, exportPreferencesJson, loadPreferences, parsePreferencesJson, prefs } from '../src/commands'
 import { removeRecovery, stashImage } from '../src/disk'
 import { EXTERNAL_EXECUTE } from '../src/external'
-import { IMAGE_UPLOAD_DEFAULTS, UPLOAD_EXECUTE, buildPailDest, cleanPailAccount, cleanPailBucket,
-  cleanPailPrefix, clearUploadProbeCache, isValidPailBucket, parsePailCpOutput, parsePailUrlOutput,
-  parsePicGoOutput, probeUploader, sanitizeUploadPrefs, testUploader, uploadConfigOf, uploadImage,
-  validateImageUrl, type UploadRunner } from '../src/upload'
+import { CUSTOM_UPLOAD_DEFAULTS, IMAGE_UPLOAD_DEFAULTS, UPLOAD_EXECUTE, UPLOAD_HTTP_PRESETS, applyUrlPrefix,
+  buildPailDest, bytesToBase64, cleanPailAccount, cleanPailBucket, cleanPailPrefix, clearUploadProbeCache,
+  cloneCustomUploadConfig, extractJsonPath, isSensitiveField, isValidPailBucket, parsePailCpOutput, parsePailUrlOutput,
+  parsePicGoOutput, probeUploader, redactSensitiveUrl, redactUploadSecrets, sanitizeUploadPrefs, testUploader,
+  uploadConfigOf, uploadImage, validateCustomUploadConfig, validateImageUrl,
+  type UploadFetcher, type UploadRunner } from '../src/upload'
 import { createWorkspace, type Workspace } from '../src/workspace'
 import { inFolder, launch } from './kit'
 
@@ -27,17 +29,18 @@ afterEach(async () => {
   loadPreferences(null)
 })
 
-test('nsh.json and verifyPackage allowlist include pail/picgo/piclist and keep network.http GET-only', async () => {
+test('nsh.json and verifyPackage allowlist include pail/picgo/piclist and limit network.http to GET/POST/PUT', async () => {
   expect(project.capabilities.process.execute).toEqual([...EXTERNAL_EXECUTE, ...UPLOAD_EXECUTE])
   expect(project.capabilities.process.execute.every(cmd => !/[*?]/.test(cmd) && !/(?:^|\/)(?:sh|bash|zsh|cmd|powershell)$/i.test(cmd)))
     .toBe(true)
-  expect(project.capabilities.network.http).toEqual([{ host: '*', methods: ['GET'], schemes: ['http', 'https'] }])
-  // Confirm verifyPackage in scripts/nsh.mjs asserts the exact same allowlist.
+  expect(project.capabilities.network.http).toEqual([{ host: '*', methods: ['GET', 'POST', 'PUT'], schemes: ['http', 'https'] }])
+  // Confirm verifyPackage in scripts/nsh.mjs asserts the exact same allowlists.
   const nshScript = await readFile(resolve('scripts/nsh.mjs'), 'utf8')
   for (const entry of UPLOAD_EXECUTE) expect(nshScript).toContain(`'${entry}'`)
+  expect(nshScript).toContain("methods: ['GET', 'POST', 'PUT']")
 })
 
-test('upload preferences default to disabled, sanitize cleanly, and round-trip in backup JSON', () => {
+test('upload preferences default to disabled, preserve independent per-provider configs, redact secrets on export, and support v0.2.9 migration', () => {
   loadPreferences(null)
   expect(uploadConfigOf(prefs())).toEqual({
     provider: 'none',
@@ -47,6 +50,7 @@ test('upload preferences default to disabled, sanitize cleanly, and round-trip i
     pailAccount: '',
     pailUrlKind: '',
     pailConflict: '',
+    customUpload: CUSTOM_UPLOAD_DEFAULTS,
   })
   expect(cleanPailBucket('  s3://my-bucket/  ')).toBe('my-bucket')
   expect([isValidPailBucket('my-bucket'), isValidPailBucket('media.2026_1'), isValidPailBucket('bad..bucket'),
@@ -64,6 +68,14 @@ test('upload preferences default to disabled, sanitize cleanly, and round-trip i
     pailAccount: ' prod ',
     pailUrlKind: 'signed' as '',
     pailConflict: 'explode' as '',
+    customUpload: {
+      ...cloneCustomUploadConfig(),
+      preset: 'unknown',
+      method: 'DELETE' as 'POST',
+      bodyMode: 'xml' as 'multipart',
+      responseMode: 'html' as 'json',
+      fileField: '   ',
+    },
   })
   expect(dirty).toEqual({
     imageUploader: 'none',
@@ -73,28 +85,85 @@ test('upload preferences default to disabled, sanitize cleanly, and round-trip i
     pailAccount: 'prod',
     pailUrlKind: '',
     pailConflict: '',
+    customUpload: {
+      ...CUSTOM_UPLOAD_DEFAULTS,
+    },
   })
 
+  // v0.2.9 storage JSON without customUpload loads cleanly and keeps all flat Pail keys.
+  loadPreferences(JSON.stringify({
+    imageUploader: 'pail', imageAutoUpload: true,
+    pailBucket: 'legacy-bucket', pailPrefix: 'img/2026', pailAccount: 'r2', pailUrlKind: 'cdn', pailConflict: 'rename',
+    openLinks: false,
+  }))
+  expect(prefs()).toMatchObject({
+    imageUploader: 'pail', imageAutoUpload: true,
+    pailBucket: 'legacy-bucket', pailPrefix: 'img/2026', pailAccount: 'r2', pailUrlKind: 'cdn', pailConflict: 'rename',
+    customUpload: CUSTOM_UPLOAD_DEFAULTS,
+  })
+
+  // Configure Custom HTTP alongside Pail; switching across providers and Off never loses either provider's settings.
   configure({
-    imageUploader: 'pail',
-    imageAutoUpload: true,
-    pailBucket: 's3://team-assets/',
-    pailPrefix: '/notes/2026/',
-    pailAccount: 'r2',
-    pailUrlKind: 'cdn',
-    pailConflict: 'rename',
+    imageUploader: 'custom',
+    customUpload: {
+      ...cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS[0].config),
+      url: 'https://user:pass@img.example.com/api/v1/upload?token=topsecret&key=abc&format=json#top',
+      headers: [
+        { key: 'Authorization', value: 'Bearer secret-jwt-123' },
+        { key: 'X-API-Key', value: 'api-key-999' },
+        { key: 'Accept', value: 'application/json' },
+      ],
+      formFields: [
+        { key: 'token', value: 'form-secret-456' },
+        { key: 'album_id', value: '42' },
+      ],
+    },
   }, false)
+  for (const next of ['picgo', 'piclist', 'none', 'pail', 'custom'] as const) {
+    configure({ imageUploader: next }, false)
+    expect(prefs().pailBucket).toBe('legacy-bucket')
+    expect(prefs().pailPrefix).toBe('img/2026')
+    expect(prefs().customUpload.headers[0].value).toBe('Bearer secret-jwt-123')
+    expect(prefs().customUpload.formFields[0].value).toBe('form-secret-456')
+  }
+
+  // Backup JSON redacts sensitive headers, sensitive form fields, sensitive URL query params & userinfo.
+  expect([isSensitiveField('Authorization'), isSensitiveField('X-API-Key'), isSensitiveField('my_token'),
+    isSensitiveField('client_secret'), isSensitiveField('Password'), isSensitiveField('Accept'), isSensitiveField('album_id')])
+    .toEqual([true, true, true, true, true, false, false])
+  expect(redactSensitiveUrl('https://alice:pw@img.example.com/u?token=abc&api_key=xyz&format=json#h'))
+    .toBe('https://img.example.com/u?token=&api_key=&format=json#h')
+
   const exported = exportPreferencesJson()
+  expect(exported).not.toContain('secret-jwt-123')
+  expect(exported).not.toContain('api-key-999')
+  expect(exported).not.toContain('form-secret-456')
+  expect(exported).not.toContain('topsecret')
+  expect(exported).not.toContain('user:pass@')
   const imported = parsePreferencesJson(exported)
   expect(imported).toMatchObject({
-    imageUploader: 'pail',
+    imageUploader: 'custom',
     imageAutoUpload: true,
-    pailBucket: 'team-assets',
-    pailPrefix: 'notes/2026',
+    pailBucket: 'legacy-bucket',
+    pailPrefix: 'img/2026',
     pailAccount: 'r2',
     pailUrlKind: 'cdn',
     pailConflict: 'rename',
   })
+  expect(imported.customUpload).toMatchObject({
+    preset: 'lsky',
+    url: 'https://img.example.com/api/v1/upload?token=&key=&format=json#top',
+    headers: [
+      { key: 'Authorization', value: '' },
+      { key: 'X-API-Key', value: '' },
+      { key: 'Accept', value: 'application/json' },
+    ],
+    formFields: [
+      { key: 'token', value: '' },
+      { key: 'album_id', value: '42' },
+    ],
+  })
+  expect(redactUploadSecrets(prefs().customUpload).headers[2]).toEqual({ key: 'Accept', value: 'application/json' })
 })
 
 test('URL validator accepts only http(s) URLs and rejects unsafe or malformed destinations', () => {
@@ -396,12 +465,19 @@ test('workspace image insert/drop respects disabled-by-default, uploads on opt-i
     expect(w.busyTask()).toBeUndefined()
   }))
 
-test('Preferences Image Upload section stays minimal when off and reveals provider controls cleanly when enabled', async () => {
+test('Preferences → Images hosts Local Storage, Remote Images, and independent multi-provider Image Upload UI', async () => {
   const app = await launch({ reducedMotion: true })
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
-  expect(app.shows('id:image-upload')).toBe(true)
-  expect(app.shows('id:image-uploader-none')).toBe(true)
+  // Image upload & remote images moved out of General into the dedicated Images tab.
+  expect(app.shows('id:image-upload')).toBe(false)
+  expect(app.shows('id:open-links')).toBe(false)
+  await app.press('id:prefs-images')
+  await app.waitFor('id:image-upload')
+  expect([app.shows('id:image-storage'), app.shows('id:image-remote'), app.shows('id:image-upload')]).toEqual([true, true, true])
+  for (const id of ['none', 'pail', 'picgo', 'piclist', 'custom']) {
+    expect([id, app.shows('id:image-uploader-' + id)]).toEqual([id, true])
+  }
   expect(app.shows('id:image-auto-upload')).toBe(false)
   expect(app.shows('id:pail-bucket')).toBe(false)
 
@@ -422,9 +498,46 @@ test('Preferences Image Upload section stays minimal when off and reveals provid
   expect(app.value('id:pail-bucket')).toBe('draft-bucket')
   expect(app.shows('id:pail-bucket-warning')).toBe(false)
 
-  // Selecting PicGo hides Pail-specific inputs while keeping auto-upload and CLI check visible.
+  // Switching to Custom API preserves Pail bucket and reveals presets, endpoint, headers & response controls.
+  await app.press('id:image-uploader-custom')
+  await app.waitFor('id:custom-upload-url')
+  for (const p of UPLOAD_HTTP_PRESETS) expect([p.id, app.shows('id:custom-preset-' + p.id)]).toEqual([p.id, true])
+  // Apply Lsky preset -> populates URL, multipart file field, Authorization header (with sensitive Show/Hide toggle), JSON path.
+  await app.press('id:custom-preset-lsky')
+  await app.waitFor('id:custom-header-reveal-0')
+  expect(app.value('id:custom-upload-url')).toBe('https://img.example.com/api/v1/upload')
+  expect(app.value('id:custom-upload-file-field')).toBe('file')
+  expect(app.value('id:custom-upload-response-path')).toBe('data.links.url')
+  expect(app.value('id:custom-header-key-0')).toBe('Authorization')
+  await app.press('id:custom-header-reveal-0')
+  // Adding and removing a custom header row works cleanly.
+  await app.press('id:custom-header-add')
+  await app.waitFor('id:custom-header-key-2')
+  await app.type('id:custom-header-key-2', 'X-Custom-Token')
+  await app.waitFor('id:custom-header-reveal-2')
+  await app.press('id:custom-header-remove-2')
+  await app.waitFor('id:custom-header-key-2', { state: 'gone' })
+  // Apply PicGo Server preset -> switches to JSON body template.
+  await app.press('id:custom-preset-picgo-server')
+  await app.waitFor('id:custom-upload-json-template')
+  expect(app.value('id:custom-upload-json-template')).toBe('{"list":["{path}"]}')
+  expect(app.value('id:custom-upload-response-path')).toBe('result[0]')
+  // Apply Cloudflare Worker / PUT preset -> switches to PUT + Binary + URL template.
+  await app.press('id:custom-preset-worker-put')
+  await app.waitFor('id:custom-upload-url-template')
+  expect(app.value('id:custom-upload-url-template')).toBe('https://cdn.example.com/{year}/{month}/{uuid}.{ext}')
+
+  // Switching back to Pail still has draft-bucket intact; switching back to Custom still has Worker PUT config!
+  await app.press('id:image-uploader-pail')
+  await app.waitFor('id:pail-bucket')
+  expect(app.value('id:pail-bucket')).toBe('draft-bucket')
+  await app.press('id:image-uploader-custom')
+  await app.waitFor('id:custom-upload-url-template')
+  expect(app.value('id:custom-upload-url-template')).toBe('https://cdn.example.com/{year}/{month}/{uuid}.{ext}')
+
+  // Selecting PicGo hides provider-specific forms while keeping auto-upload and CLI check visible.
   await app.press('id:image-uploader-picgo')
-  await app.waitFor('id:pail-bucket', { state: 'gone' })
+  await app.waitFor('id:custom-upload-url', { state: 'gone' })
   expect(app.shows('id:image-auto-upload')).toBe(true)
   expect(app.shows('id:image-upload-test')).toBe(true)
 
@@ -432,3 +545,236 @@ test('Preferences Image Upload section stays minimal when off and reveals provid
   await app.press('id:image-uploader-none')
   await app.waitFor('id:image-auto-upload', { state: 'gone' })
 }, 60000)
+
+test('extractJsonPath, applyUrlPrefix, and validateCustomUploadConfig cover fallbacks, safety and presets', () => {
+  expect(UPLOAD_HTTP_PRESETS.map(p => p.id)).toEqual(['lsky', 'easyimage', 'chevereto', 'smms', 'picgo-server', 'worker-put'])
+  for (const preset of UPLOAD_HTTP_PRESETS) {
+    expect([preset.id, validateCustomUploadConfig(preset.config)]).toEqual([preset.id, ''])
+  }
+  const sample = {
+    data: { links: { url: 'https://a.example/1.png' }, 'image-url': 'https://a.example/k.png' },
+    result: ['https://a.example/r0.png', { href: 'https://a.example/r1.png' }],
+    images: 'https://sm.ms/repeat.png',
+  }
+  expect(extractJsonPath(sample, 'data.links.url')).toBe('https://a.example/1.png')
+  expect(extractJsonPath(sample, 'result[0]')).toBe('https://a.example/r0.png')
+  expect(extractJsonPath(sample, 'result[1].href')).toBe('https://a.example/r1.png')
+  expect(extractJsonPath(sample, 'data["image-url"]')).toBe('https://a.example/k.png')
+  expect(extractJsonPath(sample, 'data.url || images')).toBe('https://sm.ms/repeat.png')
+  expect(extractJsonPath([{ imgUrl: 'https://arr.example/x.png' }], '[0].imgUrl')).toBe('https://arr.example/x.png')
+  // Rejects prototype traversal.
+  expect(extractJsonPath({}, '__proto__.toString')).toBeNull()
+  expect(extractJsonPath({}, 'constructor.name')).toBeNull()
+
+  expect(applyUrlPrefix('/img/a.png', 'https://cdn.example.com/')).toBe('https://cdn.example.com/img/a.png')
+  expect(applyUrlPrefix('https://other.example/a.png', 'https://cdn.example.com/')).toBe('https://other.example/a.png')
+
+  expect(validateCustomUploadConfig({ ...CUSTOM_UPLOAD_DEFAULTS, url: 'ftp://bad.example/u' })).toMatch(/http/i)
+  expect(validateCustomUploadConfig({ ...CUSTOM_UPLOAD_DEFAULTS, url: 'https://ok.example/u', bodyMode: 'json', jsonTemplate: '{bad json' }))
+    .toMatch(/JSON/i)
+  expect(validateCustomUploadConfig({ ...CUSTOM_UPLOAD_DEFAULTS, url: 'https://ok.example/u', responseMode: 'json', responsePath: '' }))
+    .toMatch(/JSON/i)
+  expect(validateCustomUploadConfig({ ...CUSTOM_UPLOAD_DEFAULTS, url: 'https://ok.example/u', responseMode: 'template', urlTemplate: 'javascript:alert(1)' }))
+    .toMatch(/http/i)
+})
+
+test('uploadImage Custom HTTP supports multipart, binary PUT, JSON base64/path, presets, text/template/prefix, testUploader, timeout & cancel', () =>
+  inFolder({}, async root => {
+    const tempBase = join(root, 'data')
+    const fixedNow = new Date(2026, 4, 9, 12, 30, 0)
+    const fixedUuid = () => '11111111-2222-4333-8444-555555555555'
+    const jsonRes = (obj: unknown, status = 200) =>
+      new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } })
+
+    // 1. Lsky Pro v2 multipart POST with custom headers (Content-Type omitted for FormData boundary).
+    let seenReq: { url: string; method?: string; headers?: Record<string, string>; body?: BodyInit | null } | undefined
+    const lskyFetcher: UploadFetcher = async (url, init) => {
+      seenReq = { url, method: init?.method, headers: init?.headers as Record<string, string>, body: init?.body }
+      return jsonRes({ status: true, data: { links: { url: 'https://lsky.example/i/shot.png' } } })
+    }
+    const lskyPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'lsky')!.config)
+    lskyPreset.headers = [
+      { key: 'Authorization', value: 'Bearer tok-1' },
+      { key: 'Accept', value: 'application/json' },
+      { key: 'Content-Type', value: 'should-be-ignored-for-multipart' },
+    ]
+    const lskyUrl = await uploadImage(
+      { name: 'shot.png', data: png(1) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: lskyPreset },
+      { fetcher: lskyFetcher, tempBase },
+    )
+    expect(lskyUrl).toBe('https://lsky.example/i/shot.png')
+    expect(seenReq?.method).toBe('POST')
+    expect(seenReq?.headers).toEqual({ Authorization: 'Bearer tok-1', Accept: 'application/json' })
+    expect(seenReq?.body instanceof FormData).toBe(true)
+    expect((seenReq?.body as FormData).get('file')).not.toBeNull()
+
+    // 2. EasyImage 2.0 multipart with extra form field + relative path + urlPrefix.
+    const easyPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'easyimage')!.config)
+    easyPreset.formFields = [{ key: 'token', value: 'easy-tok' }]
+    easyPreset.urlPrefix = 'https://cdn.easy.example/'
+    const easyFetcher: UploadFetcher = async (_url, init) => {
+      const fd = init?.body as FormData
+      expect(fd.get('token')).toBe('easy-tok')
+      expect(fd.get('image')).not.toBeNull()
+      return jsonRes({ result: 'success', url: '/2026/05/pic.png' })
+    }
+    expect(await uploadImage(
+      { name: 'pic.png', data: png(2) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: easyPreset },
+      { fetcher: easyFetcher },
+    )).toBe('https://cdn.easy.example/2026/05/pic.png')
+
+    // 3. SM.MS duplicate image fallback (`data.url || images`).
+    const smmsPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'smms')!.config)
+    smmsPreset.headers = [{ key: 'Authorization', value: 'smms-key' }]
+    const smmsFetcher: UploadFetcher = async () =>
+      jsonRes({ success: false, code: 'image_repeated', images: 'https://s2.loli.net/dup.png' })
+    expect(await uploadImage(
+      { name: 'dup.png', data: png(3) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: smmsPreset },
+      { fetcher: smmsFetcher },
+    )).toBe('https://s2.loli.net/dup.png')
+
+    // 4. PicGo Server JSON `{"list":["{path}"]}` stages temp file, JSON-escapes path (including Windows backslashes), and cleans up.
+    const picgoSrvPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'picgo-server')!.config)
+    let stagedPath = ''
+    const picgoSrvFetcher: UploadFetcher = async (url, init) => {
+      expect(url).toBe('http://127.0.0.1:36677/upload')
+      expect((init?.headers as Record<string, string>)['Content-Type']).toBe('application/json')
+      const parsed = JSON.parse(String(init?.body)) as { list: string[] }
+      stagedPath = parsed.list[0]
+      expect(await lstat(stagedPath).then(s => s.isFile(), () => false)).toBe(true)
+      return jsonRes({ success: true, result: ['https://picgo.example/srv.png'] })
+    }
+    expect(await uploadImage(
+      { name: 'srv.png', data: png(4) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: picgoSrvPreset },
+      { fetcher: picgoSrvFetcher, tempBase },
+    )).toBe('https://picgo.example/srv.png')
+    // Temp file cleaned up immediately after upload.
+    expect(await lstat(stagedPath).then(() => true, () => false)).toBe(false)
+
+    // 5. JSON body with {base64} and {dataUrl} + plain text response mode.
+    const b64Bytes = png(5)
+    const b64Cfg = {
+      ...cloneCustomUploadConfig(),
+      url: 'https://api.example.com/b64',
+      bodyMode: 'json' as const,
+      jsonTemplate: '{"b64":"{base64}","data":"{dataUrl}","mime":"{mime}","name":"{filename}"}',
+      responseMode: 'text' as const,
+    }
+    const b64Fetcher: UploadFetcher = async (_url, init) => {
+      const parsed = JSON.parse(String(init?.body)) as Record<string, string>
+      expect(parsed.b64).toBe(bytesToBase64(b64Bytes))
+      expect(parsed.data).toBe(`data:image/png;base64,${bytesToBase64(b64Bytes)}`)
+      expect(parsed.mime).toBe('image/png')
+      expect(parsed.name).toBe('clip.png')
+      return new Response('Uploaded ok: https://text.example/clip.png\n', { status: 200 })
+    }
+    expect(await uploadImage(
+      { name: 'clip.png', data: b64Bytes },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: b64Cfg },
+      { fetcher: b64Fetcher },
+    )).toBe('https://text.example/clip.png')
+
+    // 6. Cloudflare Worker raw binary PUT + empty 201 body + matching URL template placeholders.
+    const putPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'worker-put')!.config)
+    putPreset.headers = [{ key: 'Authorization', value: 'Bearer cf-tok' }]
+    let putUrl = ''
+    const putFetcher: UploadFetcher = async (url, init) => {
+      putUrl = url
+      expect(init?.method).toBe('PUT')
+      expect((init?.headers as Record<string, string>)['Content-Type']).toBe('image/png')
+      expect(init?.body instanceof Blob).toBe(true)
+      return new Response('', { status: 201 })
+    }
+    const cdnUrl = await uploadImage(
+      { name: 'hero.png', data: png(6) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: putPreset },
+      { fetcher: putFetcher, now: fixedNow, uuid: fixedUuid },
+    )
+    expect(putUrl).toBe('https://upload.example.com/2026/05/11111111-2222-4333-8444-555555555555.png')
+    expect(cdnUrl).toBe('https://cdn.example.com/2026/05/11111111-2222-4333-8444-555555555555.png')
+
+    // 7. Rejects non-http(s) extracted URLs and HTTP error responses clearly.
+    const unsafeFetcher: UploadFetcher = async () => jsonRes({ data: { links: { url: 'javascript:alert(1)' } } })
+    await expect(uploadImage(
+      { name: 'x.png', data: png(7) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: lskyPreset },
+      { fetcher: unsafeFetcher },
+    )).rejects.toThrow(/valid http\(s\) image URL/)
+
+    const errFetcher: UploadFetcher = async () => jsonRes({ message: 'Invalid token' }, 401)
+    await expect(uploadImage(
+      { name: 'x.png', data: png(8) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: lskyPreset },
+      { fetcher: errFetcher },
+    )).rejects.toThrow(/HTTP 401: Invalid token/)
+
+    // 8. Timeout & AbortSignal cancellation.
+    const slowFetcher: UploadFetcher = () => new Promise(() => {})
+    await expect(uploadImage(
+      { name: 'slow.png', data: png(9) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: lskyPreset },
+      { fetcher: slowFetcher, timeoutMs: 25 },
+    )).rejects.toMatchObject({ code: 'ETIMEDOUT' })
+
+    const ctrl = new AbortController()
+    setTimeout(() => ctrl.abort(), 15)
+    await expect(uploadImage(
+      { name: 'abort.png', data: png(10) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: lskyPreset },
+      { fetcher: slowFetcher, signal: ctrl.signal, timeoutMs: 5000 },
+    )).rejects.toMatchObject({ code: 'ERR_CANCELLED' })
+
+    // 9. testUploader for custom uploads 1x1 PNG probe and reports URL or error cleanly.
+    const testOk = await testUploader(
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', customUpload: lskyPreset },
+      undefined, 'linux', (_zh, en) => en, lskyFetcher, tempBase,
+    )
+    expect(testOk).toMatchObject({ ok: true, url: 'https://lsky.example/i/shot.png' })
+    const testFail = await testUploader(
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', customUpload: lskyPreset },
+      undefined, 'linux', (_zh, en) => en, errFetcher, tempBase,
+    )
+    expect(testFail.ok).toBe(false)
+    expect(testFail.message).toContain('HTTP 401')
+  }))
+
+test('workspace Custom HTTP upload inserts remote URL on success and falls back to local storage on HTTP failure', () =>
+  inFolder({ 'note.md': '图：' }, async root => {
+    const file = join(root, 'note.md'), tempDir = join(root, 'stash')
+    const chevereto = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'chevereto')!.config)
+    chevereto.headers = [{ key: 'X-API-Key', value: 'secret-key' }]
+
+    // 1. Success inserts remote URL without local copy.
+    const okFetch: UploadFetcher = async () =>
+      new Response(JSON.stringify({ image: { url: 'https://chv.example/img/ok.png' } }), { status: 200 })
+    w = createWorkspace({}, (data, name) => stashImage(data, name, tempDir), undefined, okFetch)
+    w.showFolder(root)
+    await new Promise(r => setTimeout(r, 20))
+    await w.open(file)
+    w.active().editor()!.run(setTextSelection(3))
+    configure({ language: 'en', imageUploader: 'custom', imageAutoUpload: true, customUpload: chevereto }, false)
+    await w.image([{ name: 'ok.png', data: png(1) }])
+    expect(w.active().snapshot()).toBe('图：![](https://chv.example/img/ok.png)')
+    expect(w.toast()).toBeUndefined()
+    for (const tab of w.tabs()) tab.dispose()
+
+    // 2. HTTP 500 falls back to local assets/ with warning toast.
+    const failFetch: UploadFetcher = async () =>
+      new Response(JSON.stringify({ error: { message: 'Storage full' } }), { status: 500 })
+    w = createWorkspace({}, (data, name) => stashImage(data, name, tempDir), undefined, failFetch)
+    w.showFolder(root)
+    await new Promise(r => setTimeout(r, 20))
+    await w.open(file)
+    w.active().editor()!.run(setTextSelection(3))
+    configure({ language: 'en', imageUploader: 'custom', imageAutoUpload: true, customUpload: chevereto }, false)
+    await w.image([{ name: 'fail.png', data: png(2) }])
+    expect(w.active().snapshot()).toBe('图：![](assets/fail.png)')
+    expect(w.toast()?.warning).toBe(true)
+    expect(w.toast()?.text).toContain('HTTP 500')
+    expect(w.toast()?.text).toMatch(/saved locally/i)
+    expect(await lstat(join(root, 'assets', 'fail.png')).then(s => s.isFile(), () => false)).toBe(true)
+  }))

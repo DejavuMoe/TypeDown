@@ -22,6 +22,7 @@ import heading1 from '../resources/lucide/heading-1.svg'
 import heading2 from '../resources/lucide/heading-2.svg'
 import heading3 from '../resources/lucide/heading-3.svg'
 import highlight from '../resources/lucide/highlighter.svg'
+import image from '../resources/lucide/image.svg'
 import imageOff from '../resources/lucide/image-off.svg'
 import info from '../resources/lucide/info.svg'
 import italic from '../resources/lucide/italic.svg'
@@ -67,7 +68,7 @@ import restore from '../resources/lucide/squares-unite.svg'
 import x from '../resources/lucide/x.svg'
 export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, book, bulletList, caseSensitive, check,
   chevronRight, circleArrowUp, code, codeBlock, copy, externalLink, fileOutput, fileText, folder, folderInput, folderOpen, folderPlus, heading1,
-  heading2, heading3, highlight, imageOff, indent, info, italic, keyboard, lamp, lightbulb, link, maximize, menu, messageSquareWarning, minimize, more,
+  heading2, heading3, highlight, image, imageOff, indent, info, italic, keyboard, lamp, lightbulb, link, maximize, menu, messageSquareWarning, minimize, more,
   octagonAlert, orderedList, palette, pencil, plus, quote, regex, reset, restore, rule, search, settings, sidebar, sigma, signature,
   sliders, sparkles, squarePen, strike, table, taskList, textSelect, trash, triangleAlert, underline, wholeWord, workflow, x }
 export type IconName = keyof typeof icons

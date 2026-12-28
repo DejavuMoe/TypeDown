@@ -73,10 +73,9 @@ test('a picture from the web loads only while Preferences allow it, and a blocke
   // Allowed, it is asked for, and one that does not come is the same badge saying so. The Markdown stays.
   await app.keyboard.press('mod+,')
   await app.waitFor('id:preferences')
-  await app.press('id:prefs-general')
+  await app.press('id:prefs-images')
   await app.waitFor('id:remote-images')
-  expect([app.accessibility('id:remote-images')?.checked, app.accessibility('id:open-links')?.checked]).toEqual([
-    'false', 'true'])
+  expect(app.accessibility('id:remote-images')?.checked).toBe('false')
   await app.press('id:remote-images')
   await app.keyboard.press('escape')
   await app.waitFor('id:preferences', { state: 'gone' })

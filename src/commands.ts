@@ -7,7 +7,7 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, comm
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { nameOf, parentPath, type ImageStore } from './disk'
 import { cleanExporters, exporterLabel, type ExternalExporter } from './external'
-import { IMAGE_UPLOAD_DEFAULTS, sanitizeUploadPrefs } from './upload'
+import { IMAGE_UPLOAD_DEFAULTS, redactUploadSecrets, sanitizeUploadPrefs } from './upload'
 import type { IconName } from './icons'
 import { alertNode, blockPlace, isAlertKind, resolve } from './markdown'; import { textWidth } from './picture'
 import { isSocialPalette, isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type EditorialGround,
@@ -30,8 +30,8 @@ export const mono = MONO
 // The NSH release TypeDown is built with, as `scripts/nsh-release.json` pins it.
 export const NSH_VERSION = '0.11.1'
 // The files sidebar at the left and the outline rail at the right open and close on their own. Remote pictures
-// and opening links in the browser are on until Preferences turn them off; build and hidden folders stay out of
-// the tree until asked for. The last session always comes back, and the Export sheet always asks.
+// are on until Preferences → Images turns them off; build and hidden folders stay out of the tree until asked for.
+// The last session always comes back, and the Export sheet always asks.
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 export type ExportDpi = 144 | 216 | 300
 export type ExportPageSize = 'a4' | 'letter'
@@ -42,7 +42,7 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   language: 'system' as 'system' | 'zh' | 'en', showFiles: true, showOutline: true, autoSave: false,
   // Whether the window is only read in, which lasts until it is turned off.
   reading: false,
-  lineHeight: 1.72, remoteImages: true, openLinks: true, showHidden: false, keymap: {} as Record<string, string>,
+  lineHeight: 1.72, remoteImages: true, showHidden: false, keymap: {} as Record<string, string>,
   // The light paper System pairs with Charcoal Ink, and the template exports start from: the last one chosen.
   systemLight: 'light' as 'light' | 'kami', exportTemplate: 'editorial' as TemplateId,
   // Built-in PDF / PNG / HTML export parameters.
@@ -66,7 +66,7 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   log: false,
   // External Markdown converters configured in Preferences → Export (allowlisted CLI tools only).
   exporters: [] as ExternalExporter[], lastExporter: '',
-  // Optional local CLI image uploaders configured in Preferences → General (disabled by default).
+  // Optional image uploaders (local CLI or Custom HTTP API) configured in Preferences → Images (disabled by default).
   ...IMAGE_UPLOAD_DEFAULTS }
 export type Preferences = typeof defaults
 export const PREFERENCES_SCHEMA = 1, PREFERENCES_IMPORT_LIMIT = 256 << 10
@@ -154,11 +154,13 @@ export function configure(patch: Partial<Preferences>, persist = true) { const p
   for (const key in p) if (typeof saved[key] === typeof p[key]) p[key] = saved[key]
   configure(p as typeof defaults, false)
 }
-// Portable preferences serialized as a versioned JSON snapshot (excluding machine-local runtime state).
+// Portable preferences serialized as a versioned JSON snapshot (excluding machine-local runtime state and upload secrets).
 export function exportPreferencesJson(current: Preferences = prefs()) {
   const portable: Record<string, unknown> = {}
   for (const key of Object.keys(defaults) as (keyof Preferences)[]) {
-    if (!MACHINE_LOCAL.has(key)) portable[key] = current[key]
+    if (!MACHINE_LOCAL.has(key)) {
+      portable[key] = key === 'customUpload' ? redactUploadSecrets(current.customUpload) : current[key]
+    }
   }
   return JSON.stringify({ app: 'TypeDown', schema: PREFERENCES_SCHEMA, preferences: portable }, null, 2) + '\n'
 }

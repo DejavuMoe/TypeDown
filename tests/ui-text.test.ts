@@ -512,18 +512,20 @@ test('hovering a link shows no floating tooltip, while inline link syntax and se
   await app.wait(200)
   // No floating link-tip popup on hover (#84).
   expect(app.shows('id:link-tip')).toBe(false)
-  // Settings for picture storage and opening links still work cleanly.
+  // Settings for picture storage live in Preferences → Images; open-links toggle is removed (#158).
   await app.press('id:do-settings')
-  await app.waitFor('id:open-links')
+  await app.waitFor('id:preferences')
+  expect(app.shows('id:open-links')).toBe(false)
+  await app.press('id:prefs-images')
+  await app.waitFor('id:image-store-assets')
   // One compact row decides where a folder's pictures go: three choices, each label on one line and in its segment.
   for (const choice of ['assets', 'sibling', 'original']) expect(box(app, 'image-store-' + choice).width).toBeGreaterThan(70)
   expect(app.layout('text:同名.assets')!.height).toBeLessThan(20)
   await app.press('id:image-store-sibling')
   await app.waitUntil(() => app.accessibility('id:image-store-sibling')?.selected === true)
   await app.press('id:image-store-assets')
-  await app.press('id:open-links')
   await app.keyboard.press('escape')
-  await app.waitFor('id:open-links', { state: 'gone' })
+  await app.waitFor('id:preferences', { state: 'gone' })
   await app.hover('id:do-settings')
   await app.hover('id:rich')
   await app.wait(200)
@@ -570,12 +572,12 @@ test('editing an existing link in its card saves the new address after the caret
     expect(await readFile(file, 'utf8')).toBe('前文 [TypeDown](https://new.example) 后文')
   }), 20000)
 
-test('a link opens in the browser from its card while Preferences allow it, and offers its address to copy when not',
+test('a web link opens directly in the browser or copies from its card, while non-web schemes omit browser open',
   async () => {
   const app = await launch(), url = 'https://example.org/lake'
   await app.paste('id:rich', { text: `前文 [山湖的网站](${url})` })
   expect(app.openedUrls()).toEqual([])
-  // Selecting the link opens SelectionBar; its Link icon opens LinkCard with the browser button beside the address.
+  // Selecting the link opens SelectionBar; its Link icon opens LinkCard with browser open & copy buttons.
   await app.keyboard.press('shift+left'); await app.keyboard.press('shift+left')
   await app.waitFor('id:do-link')
   await app.press('id:do-link')
@@ -583,21 +585,12 @@ test('a link opens in the browser from its card while Preferences allow it, and 
   expect(app.value('id:url')).toBe(url)
   await app.press('id:link-open')
   await app.waitUntil(() => app.openedUrls().includes(url))
-  await app.press('label:关闭')
-  await app.keyboard.press('mod+,')
-  await app.waitFor('id:preferences')
-  await app.press('id:prefs-general')
-  await app.press('id:open-links')
-  expect(app.accessibility('id:open-links')?.checked).toBe('false')
-  await app.keyboard.press('escape')
-  await app.waitFor('id:preferences', { state: 'gone' })
-  // Turned off, nothing leaves the window: the address is there to copy.
-  await app.waitFor('id:do-link')
-  await app.press('id:do-link')
-  await app.waitFor('id:link-card')
-  expect([app.shows('id:link-open'), app.shows('id:link-copy'), app.openedUrls().length]).toEqual([false, true, 1])
   await app.press('id:link-copy')
   await app.waitUntil(() => app.clipboard() === url)
+  // Non-web/mailto schemes do not offer the browser open button.
+  await app.clear('id:url')
+  await app.type('id:url', 'ftp://example.org/file')
+  expect([app.shows('id:link-open'), app.shows('id:link-copy')]).toEqual([false, true])
   await app.press('label:关闭')
   await app.waitFor('id:link-card', { state: 'gone' })
   expect(await source(app)).toBe(`前文 [山湖的网站](${url})`)

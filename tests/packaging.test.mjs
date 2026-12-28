@@ -52,10 +52,12 @@ test('Linux AppImage AppRun desktop entry registers Markdown only (no inode/dire
   assert.ok(!appRun.includes('inode/directory'))
 })
 
-test('verifyPackage PROCESS_EXECUTE matches nsh.json allowlist and network.http stays GET-only', () => {
+test('verifyPackage PROCESS_EXECUTE matches nsh.json allowlist and network.http allows only GET/POST/PUT', () => {
   const nshJson = JSON.parse(readFileSync(resolve('nsh.json'), 'utf8'))
   assert.deepEqual(nshJson.capabilities.process.execute, PROCESS_EXECUTE)
-  assert.deepEqual(nshJson.capabilities.network.http, [{ host: '*', methods: ['GET'], schemes: ['http', 'https'] }])
+  assert.deepEqual(nshJson.capabilities.network.http, [{ host: '*', methods: ['GET', 'POST', 'PUT'], schemes: ['http', 'https'] }])
+  assert.ok(!nshJson.capabilities.network.http[0].methods.includes('DELETE'))
+  assert.ok(!nshJson.capabilities.network.http[0].methods.includes('PATCH'))
   assert.ok(PROCESS_EXECUTE.includes('pail'))
   assert.ok(PROCESS_EXECUTE.includes('/opt/homebrew/bin/pail'))
   assert.ok(PROCESS_EXECUTE.includes('/usr/local/bin/pail'))

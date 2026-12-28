@@ -19,7 +19,7 @@ import { basename, collectMarkdown, createEntry, documentStamp, entryName, entry
   type Entry, type Hit, type Stamp, type Version } from './disk'
 import type { Format } from './export'
 import type { ExternalExporter } from './external'
-import type { UploadRunner } from './upload'
+import type { UploadFetcher, UploadRunner } from './upload'
 import { editorKey, openNext, pageHooks } from './diagram'
 import { alike, alive, contentSize, createDocument, decorate, resolve, sizeOf, type MarkdownDocument } from './markdown'
 import { log, named } from './log'; import { findReference } from './notes'
@@ -33,7 +33,7 @@ type Source = { kind: 'source'; ref?: EditorRef; selections?: EditorSelection[];
 type Timer = ReturnType<typeof setTimeout>; type Choice = 'primary' | 'discard' | 'cancel'
 type Panel = 'open' | 'commands' | 'search' | 'versions' | 'compare' | 'link' | 'move' | 'exportOther' | null
 // The pages of Preferences, which take the window's place while they are open.
-export type Section = 'general' | 'appearance' | 'export' | 'shortcuts' | 'updates' | 'about'
+export type Section = 'general' | 'appearance' | 'images' | 'export' | 'shortcuts' | 'updates' | 'about'
 // A `/` typed at the start of a line, with what follows it: the blocks it offers are being chosen from.
 export type Slash = { query: string; from: number; to: number }
 // A question TypeDown asks in a card of its own. With `input` it asks for a name, and `act` runs on the
@@ -408,7 +408,7 @@ export const SETTLES = { after: 1000 }
 // Below this width the outline gives the page its room, and comes back only when asked for.
 export const NARROW = 980
 export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof stashImage = stashImage,
-  uploadRunner?: UploadRunner) {
+  uploadRunner?: UploadRunner, uploadFetcher?: UploadFetcher) {
   const system = { ...desktop, ...own }
   const first = createTab(), active = signal(first), tabs = signal([first]), typewriter = signal(false)
   // No document is in front: the last one was closed, or none was open when TypeDown was left. A new one is made only
@@ -1275,7 +1275,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
           busy(label, cancel, list.length > 1 ? i / list.length : undefined)
           try {
             src = await uploadImage(picture, config, {
-              runner: uploadRunner, docDir, signal: controller.signal, t,
+              runner: uploadRunner, fetcher: uploadFetcher, docDir, signal: controller.signal, t,
             })
           } catch (e) {
             if ((e as { code?: string } | null)?.code === 'EINVAL') throw e
@@ -1450,9 +1450,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     invoke(() => carry(from, to, directory))
     if (folders().has(parentPath(to)) || folder() && under(parentPath(to), folder())) await browse(parentPath(to))
     remember()
-  } // A link followed from the page: a web or mail address opens in the system's browser while Preferences allow
-  // it, a Markdown file beside the document opens here and a heading of the page is glided to. Anything else is
-  // shown under the pointer, to be copied.
+  } // A link followed from the page: a web or mail address opens in the system's browser, a Markdown file beside the
+  // document opens here and a heading of the page is glided to. Anything else is shown under the pointer, to be copied.
   // A file the link names beside the document's own file, or nothing for an address of another kind.
   function linkTarget(href: string) { const url = href.trim(), tab = active()
     const file = unescape(url.split(/[?#]/)[0]), local = !/^[a-z][\w+.-]*:/i.test(url) && !!tab.path() && !!file
@@ -1464,8 +1463,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   async function openLink(href: string, at?: Point) { const url = href.trim(), tab = active(); if (!url) return
     const from = here()
     if (url.startsWith('#')) return toHeading(tab, url.slice(1)) ? leave(from) : linkPeek.set({ href: url, at })
-    if (/^(?:https?|mailto):/i.test(url)) { if (!prefs().openLinks) { await copy(url)
-        return notify(t('已复制链接：打开外部链接已在偏好设置中关闭', 'Link copied: opening links is off in Preferences')) }
+    if (/^(?:https?|mailto):/i.test(url)) {
       const { opened } = await system.browse(url)
       return opened ? undefined : notify(t('系统没有打开这个链接', 'The system did not open the link'), true) }
     const path = linkTarget(url), anchor = /#(.+)$/.exec(url)?.[1]

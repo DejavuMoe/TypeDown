@@ -621,9 +621,10 @@ export const PROCESS_EXECUTE = [
 function verifyPackage(platform, folder = platform) {
   const app = platform === 'macos' ? 'TypeDown.app/Contents/Resources' : 'TypeDown'
   const manifest = resolve('dist', folder, app, 'nsh/capabilities.json')
-  // Pictures on the web are fetched with GET over HTTP(S) only, and only web and mail links leave the app.
+  // Pictures on the web use GET; optional user-configured Custom HTTP image upload uses POST or PUT over HTTP(S).
+  // Only web and mail links leave the app.
   deepStrictEqual(JSON.parse(readFileSync(manifest, 'utf8')), {
-    network: { hosts: [], http: [{ host: '*', methods: ['GET'], schemes: ['http', 'https'] }] },
+    network: { hosts: [], http: [{ host: '*', methods: ['GET', 'POST', 'PUT'], schemes: ['http', 'https'] }] },
     process: { execute: [...PROCESS_EXECUTE], exit: false, env: [] },
     fs: { read: ['/', '${dataDir}'], write: ['/', '${dataDir}'] },
     statusBar: false, clipboard: true, picker: true, application: true, homeDir: true,

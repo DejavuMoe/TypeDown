@@ -41,7 +41,7 @@
     "clipboard": true,
     "homeDir": true,
     "openUrl": { "schemes": ["http", "https", "mailto"] },
-    "network": { "http": [{ "host": "*", "methods": ["GET"], "schemes": ["http", "https"] }] },
+    "network": { "http": [{ "host": "*", "methods": ["GET", "POST", "PUT"], "schemes": ["http", "https"] }] },
     "process": { "execute": ["pandoc", "weavon", "/opt/homebrew/bin/pandoc", "/usr/local/bin/pandoc", "/opt/homebrew/bin/weavon", "/usr/local/bin/weavon", "pail", "picgo", "piclist", "/opt/homebrew/bin/pail", "/usr/local/bin/pail", "/opt/homebrew/bin/picgo", "/usr/local/bin/picgo", "/opt/homebrew/bin/piclist", "/usr/local/bin/piclist"] },
     "fs": { "read": ["/", "${dataDir}"], "write": ["/", "${dataDir}"] }
   }

@@ -36,11 +36,13 @@ test('source edits, focus mode, Preferences and quick open use native controls',
   expect([app.shows('id:side'), app.shows('id:outline-rail')]).toEqual([true, true])
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
-  for (const id of ['autosave', 'lang-system', 'prefs-versions', 'remote-images', 'open-links']) {
+  for (const id of ['autosave', 'lang-system', 'prefs-versions', 'prefs-images']) {
     expect(app.shows('id:' + id)).toBe(true)
   }
-  // No switch that is not needed: the session always comes back, and the files' toggles live in the files' header.
-  for (const id of ['restore', 'show-hidden', 'show-all-files', 'history']) expect(app.shows('id:' + id)).toBe(false)
+  // Image settings moved to Preferences → Images and open-links / Network & Privacy are removed from General.
+  for (const id of ['restore', 'show-hidden', 'show-all-files', 'history', 'remote-images', 'open-links', 'privacy', 'image-store', 'image-upload']) {
+    expect(app.shows('id:' + id)).toBe(false)
+  }
   expect(app.texts().some(text => /恢复上次会话|显示隐藏|显示非 Markdown/.test(text))).toBe(false)
   expect(app.accessibility('id:autosave')?.checked).toBe('false')
   await app.press('id:autosave')
@@ -193,15 +195,21 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
   const right = (id: string) => { const b = box(app, id); return Math.round((b.x + b.width) * 2) / 2 }
-  // Unified Preferences sidebar scale (#124).
+  // Unified Preferences sidebar scale (#124) and Images tab placement between Appearance and Export (#158).
   expect(box(app, 'prefs-general').height).toBe(34)
+  expect(box(app, 'prefs-images').y).toBeGreaterThan(box(app, 'prefs-appearance').y)
+  expect(box(app, 'prefs-images').y).toBeLessThan(box(app, 'prefs-export').y)
   // General: the segmented control (inside its 3 point rail), the action and the switches end on one line.
   const edge = right('lang-en') + 3
-  expect([right('prefs-versions'), right('autosave'), right('remote-images'), right('open-links')])
-    .toEqual([edge, edge, edge, edge])
+  expect([right('prefs-versions'), right('autosave'), right('log')]).toEqual([edge, edge, edge])
   expect([box(app, 'prefs-versions').height, app.viewStyle('id:prefs-versions')?.cornerRadii?.[0]]).toEqual([30, 7])
-  expect(app.texts().filter(text => /^(?:本地版本|网络与隐私|语言|文稿)$/.test(text)).length).toBe(4)
+  expect(app.texts().filter(text => /^(?:本地版本|语言|文稿|诊断)$/.test(text)).length).toBe(4)
   expect(app.texts().some(text => /^每次保存都会在本机/.test(text))).toBe(false)
+  // Images tab consolidates Local Storage, Remote Images, and Image Upload on the same right-edge grid.
+  await app.press('id:prefs-images')
+  await app.waitFor('id:image-store-assets')
+  expect([right('image-store-original') + 3, right('remote-images'), right('image-uploader-custom') + 3])
+    .toEqual([edge, edge, edge])
   // Appearance: both steppers are 30 high and narrower than the column, with the unit inside, and the rest line up with them.
   await app.press('id:prefs-appearance')
   await app.waitFor('id:fontSize')

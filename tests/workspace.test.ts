@@ -1559,16 +1559,13 @@ test('a link from the page opens the browser, a note beside the document or a he
   await w.openLink('https://nobody.example/')
   expect([calls, w.toast()]).toEqual([['browse https://example.org/a', 'browse https://nobody.example/'],
     { text: 'The system did not open the link', warning: true }])
-  // Turned off in Preferences, a web or mail address is copied and said so, and nothing is opened.
-  configure({ openLinks: false }, false)
+  // Mailto links also open directly in the system handler without a toggle; non-web/mailto schemes stay blocked.
   await w.openLink('mailto:me@example.org', { x: 3, y: 4 })
-  expect([calls.length, copied, w.linkPeek(), w.toast()?.text]).toEqual([2, ['mailto:me@example.org'], undefined,
-    'Link copied: opening links is off in Preferences'])
-  configure({ openLinks: true }, false)
+  expect([calls.at(-1), copied, w.linkPeek()]).toEqual(['browse mailto:me@example.org', [], undefined])
   const tab = w.active(), second = tab.refresh().headings[1].pos
   await w.openLink('#second-part')
   expect(tab.editor()!.selection.head).toBe(second)
-  for (const odd of ['#missing', 'ftp://example.org/x', 'picture.png']) {
+  for (const odd of ['#missing', 'ftp://example.org/x', 'javascript:alert(1)', 'picture.png']) {
     w.linkPeek.set(undefined)
     await w.openLink(odd)
     expect(w.linkPeek()?.href).toBe(odd)
@@ -1578,7 +1575,7 @@ test('a link from the page opens the browser, a note beside the document or a he
   expect(calls.at(-1)).toBe('reveal ' + join(root, 'spec.pdf'))
   // A note beside the document opens here, at the heading its anchor names.
   await w.openLink('%E6%97%81%E8%BE%B9%20%E7%9A%84.md#%E6%B7%B1%E5%A4%84')
-  expect([w.active().path(), calls.length]).toEqual([join(root, '旁边 的.md'), 3])
+  expect([w.active().path(), calls.length]).toEqual([join(root, '旁边 的.md'), 4])
   const beside = w.active(), deep = beside.refresh().headings[1].pos
   await until(() => beside.position === deep)
   expect(beside.outlineRow()).toBe(1)
