@@ -9,7 +9,7 @@ import {
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
   collectMarkdown, createEntry, entryName, exists, isMissing, linkExisting, linkOf, moveVersions, nameOf,
   freeName, isTaken, listFolders, moveEntry, renameEntry, stashImage, tempImages,
-  EXPORT_LIMIT, PICTURE_LIMIT, exportStamp, pictureKind, pictureKinds,
+  EXPORT_LIMIT, PICTURE_BOUNDS, PICTURE_LIMIT, PICTURE_WRITE_LIMIT, exportStamp, pictureKind, pictureKinds,
 } from "../src/disk";
 import { makeFolder, removeFolder } from "./kit";
 
@@ -646,7 +646,7 @@ function makeTiff(little = true): Uint8Array {
 
 test("#177 BMP, SVG and TIFF are detected accurately and stored byte-for-byte without format conversion, up to 48 MiB", async () => {
   expect(pictureKinds).toEqual(["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "tif", "tiff"]);
-  expect(PICTURE_LIMIT).toBe(48 << 20);
+  expect([PICTURE_LIMIT, PICTURE_WRITE_LIMIT]).toEqual([48 << 20, 8 << 20]);
 
   // BMP magic + header validation: INFO (40B), V4 (108B), V5 (124B), CORE (12B), top-down negative height, and >8 MiB 2K BMP.
   const bmp24 = makeBmp(4, 3, 40);
@@ -707,6 +707,28 @@ test("#177 BMP, SVG and TIFF are detected accurately and stored byte-for-byte wi
   expect(stashedSvg).toMatch(/\/-badge--\d{8}-\d{6}(?:-\d+)?\.svg$/);
   expect(await readFile(stashedBmp)).toEqual(Buffer.from(bmpTopDown));
   expect(await readFile(stashedSvg)).toEqual(Buffer.from(svgProlog));
+
+  // In-memory 8..48 MiB clipboard bitmap (10 MiB) fails before fs.writeFile with distinct local-write-limit message.
+  const bmp10M = makeBmp(4, 3, 40, 10 << 20);
+  await expect(importImage(path, bmp10M, "clip.bmp")).rejects.toMatchObject({
+    code: "ERR_OUT_OF_RANGE",
+    message: "Clipboard picture exceeds 8 MiB local write limit.",
+  });
+  await expect(stashImage(bmp10M, "clip.bmp", root)).rejects.toMatchObject({
+    code: "ERR_OUT_OF_RANGE",
+    message: "Clipboard picture exceeds 8 MiB local write limit.",
+  });
+
+  // On-disk local image exceeding PICTURE_BOUNDS.write (up to PICTURE_BOUNDS.read) validates via readFile and links directly without writeFile.
+  const onDiskLarge = join(root, "uhd shot.bmp");
+  await writeFile(onDiskLarge, makeBmp(4, 3, 40, 64 << 10));
+  PICTURE_BOUNDS.write = 16 << 10;
+  try {
+    expect(await importImage(path, onDiskLarge)).toBe("uhd%20shot.bmp");
+    expect(await exists(join(root, "assets", "uhd-shot.bmp"))).toBe(false);
+  } finally {
+    PICTURE_BOUNDS.write = PICTURE_WRITE_LIMIT;
+  }
 
   // Images > 48 MiB reject cleanly with ERR_OUT_OF_RANGE ("Picture exceeds 48 MiB.").
   const over48 = new Uint8Array(PICTURE_LIMIT + 1);

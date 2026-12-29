@@ -201,6 +201,8 @@ const said: [RegExp, string, string][] = [
   [/assets is not a folder/, '文稿旁的 assets 不是文件夹，无法存放图片', 'The assets beside the document is no folder'],
   [/no place for temporary pictures/, '没有可存放临时图片的位置', 'There is no place to keep temporary pictures'],
   [/Too many pictures/, '同名图片过多，请改名后重试', 'Too many pictures share this name. Rename it and try again'],
+  [/8 MiB local write limit/, '剪贴板图片超过 8 MiB 本地写入上限，请先保存为文件再插入或启用自定义 HTTP 上传',
+    'Clipboard picture exceeds the 8 MiB local write limit; save it as a file first or use Custom HTTP upload'],
   [/48 MiB/, '图片超过 48 MiB，无法处理', 'Picture exceeds 48 MiB'],
   [/ERR_NAME/, '名称不可用：不能为空或以点开头，也不能包含 \\ / : * ? " < > |',
     'That name cannot be used: no \\ / : * ? " < > | and no leading dot'],

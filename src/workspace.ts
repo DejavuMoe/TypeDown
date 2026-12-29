@@ -1,6 +1,6 @@
 import { extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'; import { fileURLToPath } from 'url'
-import { Clipboard, Picker, Storage, batch, colorScheme, computed, openUrl, reduceMotion, signal, untracked, windowSize, type Bounds,
+import { Clipboard, Storage, batch, colorScheme, computed, openUrl, reduceMotion, signal, untracked, windowSize, type Bounds,
   type ClipboardImage, type PasteEvent, type Point, type ViewRef } from 'nsh'
 import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink, setNodeAttribute,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
@@ -11,11 +11,11 @@ import { activeHeading, activeRichHeading, activeSourceHeading, buildIndex, canc
   type DocumentIndex, type Extent, type Rest, type Tally } from './analysis'
 import { PREFERENCES_IMPORT_LIMIT, configure, exportPreferencesJson, friendlyError, loadPreferences, mac,
   parsePreferencesJson, persistPreferences, prefs, t, windows, type Target } from './commands'
-import { PICTURE_LIMIT, basename, collectMarkdown, createEntry, documentStamp, entryName, entryShown, exists, exportStamp, freeName,
+import { PICTURE_BOUNDS, basename, collectMarkdown, createEntry, documentStamp, entryName, entryShown, exists, exportStamp, freeName,
   importImage, inOrder, isConflict, isFolder, isMarkdownFile, isMissing, isOpenable, isTaken, linkExisting, linkOf, listFolder,
-  listRecoveries, listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureKinds,
+  listRecoveries, listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureFileSize, pictureKinds,
   readBoundedText, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameMeta, sameStamp, saveFile,
-  stashImage, unfitting, uniqueId, writeRecovery,
+  stashImage, unfitting, uniqueId, verifyPicture, writeRecovery,
   type Entry, type Hit, type Stamp, type Version } from './disk'
 import type { Format } from './export'
 import type { ExternalExporter } from './external'
@@ -1257,7 +1257,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     }
     if (!img) { v.ref?.run('paste'); return }
     const data = await system.readImageBytes(img.url)
-    if (data.length > PICTURE_LIMIT) return pasteTooLarge()
+    if (data.length > PICTURE_BOUNDS.read) return pasteTooLarge()
     await image([{ name: '', data }])
   }
   async function pasteSource(event: Pick<PasteEvent, 'text' | 'files' | 'tooLarge' | 'uris'>) {
@@ -1267,8 +1267,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (event.files.length || event.uris.length || event.tooLarge.length) tell()
       return
     }
-    const over = event.tooLarge.length > 0 || event.files.some(f => f.size > PICTURE_LIMIT)
-    const valid = event.files.filter(f => f.size <= PICTURE_LIMIT)
+    const over = event.tooLarge.length > 0 || event.files.some(f => f.size > PICTURE_BOUNDS.read)
+    const valid = event.files.filter(f => f.size <= PICTURE_BOUNDS.read)
     if (valid.length || event.uris.length) {
       const files = await Promise.all(valid.map(async f => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })))
       await drop(event.uris, files)
@@ -1315,16 +1315,22 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (!tab.closed && v?.kind === 'rich' && v.doc.editor === editor) decorate(editor, 'typedown-reveal', [])
     }, 1800) } async function image(list?: Picture[]) {
     const tab = active(), stop = () => tab.closed || tab.composing || active() !== tab || reading()
+    let pickedTooLarge = false
     if (!list) {
       if (stop()) return
-      const picked = await Picker.pickFiles({ multiple: true, limit: 16, maxSize: PICTURE_LIMIT,
-        filters: [{ name: t('图片', 'Images'), extensions: pictureKinds }] })
-      const over = picked.some(f => f.status === 'tooLarge')
-      list = await Promise.all(picked.filter(f => f.file != null)
-        .map(async f => ({ name: f.name, data: new Uint8Array(await f.file!.arrayBuffer()) })))
-      if (over && !list.length)
-        return notify(t('图片超过 48 MiB，无法导入', 'Picture exceeds 48 MiB and cannot be imported'), true)
-      if (over) notify(t('图片超过 48 MiB，无法导入', 'Picture exceeds 48 MiB and cannot be imported'), true)
+      const files = await pick(() => system.pickFiles({ title: t('插入图片', 'Insert Image'), directory: near(tab),
+        filters: [{ name: t('图片', 'Images'), extensions: pictureKinds }] }))
+      if (!files?.length || stop()) return
+      const kept: Picture[] = []
+      for (const p of files.slice(0, 16)) {
+        if ((await pictureFileSize(p)) > PICTURE_BOUNDS.read) pickedTooLarge = true
+        else kept.push({ name: '', data: p })
+      }
+      list = kept
+      if (!list.length) {
+        if (pickedTooLarge) notify(t('图片超过 48 MiB，无法导入', 'Picture exceeds 48 MiB and cannot be imported'), true)
+        return
+      }
     }
     if (!list.length || stop()) return
     const p = prefs(), shouldUpload = p.imageAutoUpload && p.imageUploader !== 'none'
@@ -1334,6 +1340,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         if (v.kind === 'source') insertInSource(tab, v, `![](${src})`)
         else v.doc.editor.insertContent({ type: 'image', attrs: { src } })
       }
+      if (pickedTooLarge) notify(t('图片超过 48 MiB，无法导入', 'Picture exceeds 48 MiB and cannot be imported'), true)
       return
     }
     const { isUploadCancelled, uploadConfigOf, uploadImage } = await import('./upload')
@@ -1381,6 +1388,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
           ? t(`图片上传失败（${lastError}），已改存到本地`, `Image upload failed (${lastError}); saved locally instead`)
           : t('图片上传失败，已改存到本地', 'Image upload failed; saved locally instead')
       notify(msg, true)
+    } else if (pickedTooLarge) {
+      notify(t('图片超过 48 MiB，无法导入', 'Picture exceeds 48 MiB and cannot be imported'), true)
     }
   } // Where a picture goes, and the link that names it. A note inside the open folder follows Preferences: the
   // `assets` folder beside it, a folder of its own name, or (for a picture that is a file already) where it is. A
@@ -1391,7 +1400,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const own = doc ? basename(doc).slice(0, basename(doc).length - extname(doc).length) + '.assets' : ''
     if (inside && store === 'assets') return importImage(doc, data, name)
     if (inside && store === 'sibling') return importImage(doc, data, name, own)
-    return typeof data === 'string' ? linkExisting(doc, data) : linkOf(await stash(data, name))
+    if (typeof data === 'string') { await verifyPicture(data); return linkExisting(doc, data) }
+    return linkOf(await stash(data, name))
   } async function drop(uris: string[], files: Picture[] = []) {
     const rest = await openIncoming(uris.map(uri => fileURLToPath(uri))), pictures = rest.filter(p =>
       pictureKinds.includes(extname(p).toLowerCase().slice(1)))

@@ -848,7 +848,7 @@ test('#177 uploadImage preserves authentic .bmp, .svg, and .tif bytes/MIME/exten
     expect(cliSeen[1].path.endsWith('logo.svg')).toBe(true)
     expect(cliSeen[1].bytes).toEqual(svgBytes)
 
-    // 3. > 8 MiB uncompressed 2K BMP screenshot (12 MiB) uploads in memory via Custom HTTP API; > 48 MiB rejects with ERR_OUT_OF_RANGE.
+    // 3. > 8 MiB uncompressed 2K BMP screenshot (12 MiB) uploads in memory via Custom HTTP API; CLI temp-file staging rejects before fs.writeFile; > 48 MiB rejects with ERR_OUT_OF_RANGE.
     const bmp12M = makeBmp(4, 4, 12 << 20)
     expect(await uploadImage(
       { name: 'uhd.bmp', data: bmp12M },
@@ -856,6 +856,11 @@ test('#177 uploadImage preserves authentic .bmp, .svg, and .tif bytes/MIME/exten
       { fetcher: binFetcher },
     )).toBe('https://cdn.example.com/uhd.bmp')
     expect(seen.at(-1)).toMatchObject({ ct: 'image/bmp', size: bmp12M.length, head: 0x42, tail: 0x55 })
+    await expect(uploadImage(
+      { name: 'uhd.bmp', data: bmp12M },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'picgo', autoUpload: true },
+      { runner: cliRunner, os: 'windows', tempBase },
+    )).rejects.toMatchObject({ code: 'ERR_OUT_OF_RANGE', message: 'Clipboard picture exceeds 8 MiB local write limit.' })
 
     const over48M = makeBmp(2, 2, (48 << 20))
     await expect(uploadImage(

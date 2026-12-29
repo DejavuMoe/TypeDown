@@ -67,6 +67,8 @@ export const entryShown = (name: string, directory: boolean, all: boolean, every
 // The pictures TypeDown takes into a document and shows on its page.
 export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'tif', 'tiff']
 export const PICTURE_LIMIT = 48 << 20
+export const PICTURE_WRITE_LIMIT = max
+export const PICTURE_BOUNDS = { read: PICTURE_LIMIT, write: PICTURE_WRITE_LIMIT }
 const SVG_LIMIT = 16 << 20
 // A name's extension with its dot, as Node gives it, also for a hidden note (`.draft.md`): a leading dot alone
 // starts none.
@@ -588,24 +590,38 @@ async function place(dir: string, bytes: Uint8Array, stem: string, kind: string,
   await mkdir(dir, { recursive: true }); for (let n = 1; n < 100; n++) {
     const file = stem + (n > 1 ? '-' + n : '') + kind
     const path = join(dir, file), info = await lstat(path).catch(missing)
-    if (!info) await atomic(path, bytes, undefined, PICTURE_LIMIT)
-    if (!info || info.isFile() && info.size === bytes.length && same((await stable(path, PICTURE_LIMIT)).bytes)) return file
+    if (!info) {
+      if (bytes.length > PICTURE_BOUNDS.write)
+        fail('ERR_OUT_OF_RANGE', 'Clipboard picture exceeds 8 MiB local write limit.')
+      await atomic(path, bytes, undefined, PICTURE_BOUNDS.write)
+    }
+    if (!info || info.isFile() && info.size === bytes.length && same((await stable(path, PICTURE_BOUNDS.read)).bytes)) return file
   } return fail('EEXIST', 'Too many pictures share this name.')
 }
 async function read(source: Uint8Array | string, name: string) {
   const from = typeof source === 'string' ? source : ''
-  if (!from && (source as Uint8Array).length > PICTURE_LIMIT) fail('ERR_OUT_OF_RANGE', 'Picture exceeds 48 MiB.')
-  const bytes = from ? (await stable(from, PICTURE_LIMIT)).bytes : source as Uint8Array
+  if (!from && (source as Uint8Array).length > PICTURE_BOUNDS.read) fail('ERR_OUT_OF_RANGE', 'Picture exceeds 48 MiB.')
+  const bytes = from ? (await stable(from, PICTURE_BOUNDS.read)).bytes : source as Uint8Array
   const kind = pictureKind(bytes) ?? fail('EINVAL', 'Expected a PNG, JPEG, GIF, WebP, BMP, SVG or TIFF image.')
   const stem = basename(from || name).replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 48) ||
     'image'
   return { bytes, kind, stem }
 }
+export async function pictureFileSize(path: string): Promise<number> {
+  const info = await lstat(check(path))
+  if (!info.isFile()) fail('EINVAL', 'Select a local file.')
+  return info.size
+}
+export async function verifyPicture(path: string): Promise<void> {
+  await read(path, '')
+}
 // Copies a picture into the folder beside a saved document: `assets`, or the document's own `Name.assets`.
-// Gives the link to write, relative to the document.
+// When an existing local file exceeds NSH's 8 MiB `fs.writeFile` limit (up to 48 MiB), links it directly in place.
 export async function importImage(document: string, source: Uint8Array | string, name = '', folder = 'assets') {
-  const { bytes, kind, stem } = await read(source, name), file = await place(join(dirname(check(document)), folder),
-    bytes, stem, kind, folder); return (folder === 'assets' ? folder : linkOf(folder)) + '/' + file }
+  const doc = check(document), { bytes, kind, stem } = await read(source, name)
+  if (typeof source === 'string' && bytes.length > PICTURE_BOUNDS.write) return linkExisting(doc, source)
+  const file = await place(join(dirname(doc), folder), bytes, stem, kind, folder)
+  return (folder === 'assets' ? folder : linkOf(folder)) + '/' + file }
 // Keeps a picture in TypeDown's own folder, for what has no folder of its own. Gives the path to write, in forward
 // slashes, under a name that carries the time so that no two shots meet.
 export async function stashImage(source: Uint8Array | string, name = '', base = process.dataDir ?? process.cacheDir) {
@@ -615,7 +631,7 @@ export async function stashImage(source: Uint8Array | string, name = '', base = 
     file.endsWith(kind) && /^\d{8}-\d{6}(-\d+)?$/.test(file.slice(stem.length + 1, -kind.length))).sort().slice(-8)
   for (const file of kept.reverse()) { const path = join(dir, file), info = await lstat(path).catch(missing)
     if (info?.isFile() && info.size === bytes.length &&
-      Buffer.from((await stable(path, PICTURE_LIMIT)).bytes).toString('base64') === Buffer.from(bytes).toString('base64'))
+      Buffer.from((await stable(path, PICTURE_BOUNDS.read)).bytes).toString('base64') === Buffer.from(bytes).toString('base64'))
       return path.replace(/\\/g, '/') }
   const file = await place(dir, bytes, `${stem}-${stampOf()}`, kind, 'temp-images')
   return join(dir, file).replace(/\\/g, '/')

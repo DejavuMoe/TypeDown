@@ -2,7 +2,7 @@ import { lstat, mkdir, readFile, rmdir, unlink, writeFile } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 import process from 'process'
-import { PICTURE_LIMIT, basename, local, pictureKind, uniqueId } from './disk'
+import { PICTURE_BOUNDS, PICTURE_LIMIT, basename, local, pictureKind, uniqueId } from './disk'
 import { log } from './log'
 
 // Local CLI image uploaders allowed by `nsh.json` (`capabilities.process.execute`) plus optional user-configured
@@ -1112,6 +1112,9 @@ async function prepareImageFile(
   const mime = MIME_BY_EXT[kind] ?? 'application/octet-stream'
   if (!needTempFile) {
     return { filePath: '', remoteName, stem, ext, mime, bytes, cleanup: async () => {} }
+  }
+  if (bytes.length > PICTURE_BOUNDS.write) {
+    throw Object.assign(Error('Clipboard picture exceeds 8 MiB local write limit.'), { code: 'ERR_OUT_OF_RANGE' })
   }
   const base = tempBase ?? process.dataDir ?? process.cacheDir ?? docDir ?? ''
   if (!base) throw Object.assign(Error('No temporary folder is available for image upload.'), { code: 'ERR_UNAVAILABLE' })

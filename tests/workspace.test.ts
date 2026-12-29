@@ -8,7 +8,7 @@ import { insertContentAt, redo, setTextSelection, undo } from 'nsh/base'
 import { sourceOffset } from '../src/analysis'
 import { configure, loadPreferences, prefs, resting, rowOf } from '../src/commands'
 import { editorKey, pageHooks } from '../src/diagram'
-import { basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
+import { PICTURE_BOUNDS, PICTURE_LIMIT, PICTURE_WRITE_LIMIT, basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
 import { footprint } from '../src/weight'
 import { AWAKE, SETTLES, createTab, createWorkspace, type Workspace } from '../src/workspace'
 import { box, launch, makeFolder, menu, remove, removeFolder } from './kit'
@@ -2482,4 +2482,66 @@ test('#177 Source Mode pastes clipboard screenshots & SVG/BMP files without form
   w.perform('paste')
   await until(() => !!w.toast())
   expect(w.toast()).toEqual({ text: 'Picture exceeds 48 MiB and cannot be pasted', warning: true })
+
+  // 8..48 MiB (~10 MiB) in-memory clipboard BMP local paste produces a clear localized toast instead of raw English fs.writeFile error.
+  clipQuotaExceeded = false
+  const bmp10M = (() => {
+    const row = 12, pix = row * 2, extra = 10 << 20
+    const buf = new Uint8Array(54 + pix + extra), dv = new DataView(buf.buffer)
+    buf[0] = 0x42; buf[1] = 0x4d
+    dv.setUint32(2, buf.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
+    dv.setInt32(18, 3, true); dv.setInt32(22, 2, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
+    dv.setUint32(34, pix, true)
+    return buf
+  })()
+  clipImage = { url: 'blob:nsh/shot-10m', bytes: bmp10M }
+  configure({ language: 'zh' }, false)
+  w.toast.set(undefined)
+  w.perform('paste')
+  await until(() => !!w.toast())
+  expect(w.toast()).toEqual({
+    text: '剪贴板图片超过 8 MiB 本地写入上限，请先保存为文件再插入或启用自定义 HTTP 上传',
+    warning: true,
+  })
+  configure({ language: 'en' }, false)
+  w.toast.set(undefined)
+  w.perform('paste')
+  await until(() => !!w.toast())
+  expect(w.toast()).toEqual({
+    text: 'Clipboard picture exceeds the 8 MiB local write limit; save it as a file first or use Custom HTTP upload',
+    warning: true,
+  })
+
+  // 8..48 MiB local .bmp file on disk dropped or picked via FileDialog (`system.pickFiles`) into a folder note (`assets` mode) links directly without writeFile crash, and >48 MiB picked file warns cleanly.
+  const pickedQueue: string[][] = []
+  for (const t2 of w.tabs()) t2.dispose()
+  w = make({
+    pickFiles: async () => pickedQueue.shift() ?? [],
+  }, (data, name) => stashImage(data, name, tempDir))
+  await w.browse(root, true)
+  const note2 = join(root, 'large-local.md'), diskBmp = join(root, 'uhd-screen.bmp')
+  const bigOnDisk = new Uint8Array(54 + 24 + (64 << 10))
+  bigOnDisk.set(bmp)
+  new DataView(bigOnDisk.buffer).setUint32(2, bigOnDisk.length, true)
+  await writeFile(note2, '')
+  await writeFile(diskBmp, bigOnDisk)
+  await w.open(note2)
+  configure({ language: 'zh', imageStore: 'assets', imageUploader: 'none', imageAutoUpload: false }, false)
+  PICTURE_BOUNDS.write = 16 << 10
+  try {
+    await w.drop([pathToFileURL(diskBmp).href])
+    expect(w.active().snapshot()).toBe('![](uhd-screen.bmp)')
+    pickedQueue.push([diskBmp])
+    await w.image()
+    expect(w.active().snapshot()).toBe('![](uhd-screen.bmp)![](uhd-screen.bmp)')
+    expect(await lstat(join(root, 'assets', 'uhd-screen.bmp')).then(() => true, () => false)).toBe(false)
+    PICTURE_BOUNDS.read = 32 << 10
+    w.toast.set(undefined)
+    pickedQueue.push([diskBmp])
+    await w.image()
+    expect(w.toast()).toEqual({ text: '图片超过 48 MiB，无法导入', warning: true })
+  } finally {
+    PICTURE_BOUNDS.write = PICTURE_WRITE_LIMIT
+    PICTURE_BOUNDS.read = PICTURE_LIMIT
+  }
 })
