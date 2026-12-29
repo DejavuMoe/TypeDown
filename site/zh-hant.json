@@ -73,51 +73,12 @@
   "imagesTitle": "圖片：本機優先，按需上傳",
   "imagesLead": "偏好設定 → 圖片",
   "imageModes": [
-    ["預設儲存在本機", "貼上的截圖可存入 `assets/`、`同名.assets` 或保留原路徑，未儲存草稿自動暫存臨時目錄。上傳失敗或取消時自動回退到本機儲存，不丟圖。"],
-    ["Pail、PicGo 與 PicList CLI", "直接呼叫本機已安裝的 `pail`、`picgo` 或 `piclist`（不經 shell），憑證儲存在系統鑰匙圈或工具設定中；切換或關閉上傳方式均獨立保留各自設定。"],
-    ["自訂 HTTP API", "支援 `POST` / `PUT` 與 `Multipart`、`二進位`、`JSON` 請求體，提供 URL 與 JSON 佔位符、自訂請求標頭，以及 `JSON 路徑`（支援 `||` 回退）、`純文字` 與 `URL 範本` 解析。"],
-    ["按需觸發與憑證脫敏", "預設關閉，僅在插入或貼上單張圖片時上傳。含敏感詞的請求標頭與表單欄位在介面遮罩顯示，匯出設定備份時自動脫敏清空。"]
+    ["預設儲存在本機", "貼上的截圖可存入 `assets/`、`同名.assets` 或保留原路徑，未儲存草稿暫存臨時目錄。上傳失敗或取消時自動回退到本機儲存。"],
+    ["Pail 物件儲存 CLI", "直接呼叫本機 `pail`（不經 shell）上傳至 S3、Cloudflare R2 或 MinIO，憑證由系統鑰匙圈安全託管。"],
+    ["自訂 HTTP API 與預設範本", "支援 `POST` / `PUT`（`Multipart`、`二進位`、`JSON`），內建 Lsky Pro、EasyImage、Chevereto、SM.MS、PicGo / PicList 本機服務與 Cloudflare Worker 範本。"],
+    ["按需觸發與隱私保護", "預設關閉，僅在插入或貼上單張圖片時觸發上傳；敏感請求標頭與權杖不會寫入設定備份。"]
   ],
-  "imageExamples": [
-    [
-      "Pail、PicGo 與 PicList 命令列",
-      "先在終端機確認工具可用，再到「**偏好設定 → 圖片**」選擇對應工具並點擊「**檢測**」。",
-      [
-        "**Pail（S3 / R2 / MinIO）**：填寫 **儲存桶**、可選 **路徑前綴**、**連結類型**（`預設` / `CDN` / `公開`）、**同名衝突**（`重新命名` / `覆寫` / `略過`）與 **帳號**。",
-        "**PicGo / PicList CLI**：先用 `picgo set uploader` 或 `piclist set uploader` 設定圖床；TypeDown 直接呼叫 `picgo u <file>` 或 `piclist u <file>`。"
-      ],
-      "pail cp ./test.png s3://my-bucket/notes/test.png && pail url --kind cdn s3://my-bucket/notes/test.png"
-    ],
-    [
-      "Lsky Pro v2 · EasyImage 2.0 · Chevereto · SM.MS",
-      "在「**自訂 API → 常用預設**」一鍵填入範本，替換網域與權杖即可使用：",
-      [
-        "**Lsky Pro v2**：`POST /api/v1/upload`，`Multipart` 檔案欄位 `file`，請求標頭 `Authorization: Bearer <token>` 與 `Accept: application/json`，JSON 路徑 `data.links.url`。",
-        "**EasyImage 2.0**：`POST /api/index.php`，`Multipart` 檔案欄位 `image`，附加表單欄位 `token`，JSON 路徑 `url`。",
-        "**Chevereto**：`POST /api/1/upload`，`Multipart` 檔案欄位 `source`，請求標頭 `X-API-Key`，JSON 路徑 `image.url`。",
-        "**SM.MS**：`POST https://sm.ms/api/v2/upload`，`Multipart` 檔案欄位 `smfile`，請求標頭 `Authorization`，JSON 路徑 `data.url || images`。"
-      ],
-      ""
-    ],
-    [
-      "PicGo / PicList 本機服務（127.0.0.1:36677）",
-      "直接沿用已執行的 PicGo 或 PicList 桌面應用程式內建 Server，無需另裝 CLI：",
-      [
-        "**介面位址**：`POST http://127.0.0.1:36677/upload`，**請求體格式**：`JSON`，**JSON 路徑**：`result[0]`。"
-      ],
-      "{\"list\":[\"{path}\"]}"
-    ],
-    [
-      "Cloudflare Worker / WebDAV 原始 PUT",
-      "用 `PUT` 直接傳送原始圖片位元組，再按佔位符拼出公開 CDN 連結：",
-      [
-        "**請求**：`PUT`，**請求體格式**：`二進位`，請求標頭 `Authorization: Bearer <token>`。",
-        "**回應解析**：`URL 範本` → `https://cdn.example.com/{year}/{month}/{uuid}.{ext}`。"
-      ],
-      "https://upload.example.com/{year}/{month}/{uuid}.{ext}"
-    ]
-  ],
-  "imagesNote": "完整佔位符列表、六個平台範例與安全說明見 [圖片上傳設定指南](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md)。",
+  "imagesNote": "佔位符列表、常用範本與詳細設定範例見 [圖片上傳設定指南](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md)。",
   "version": "版本",
   "windows": "Windows 安裝程式",
   "portable": "Windows 可攜版",
@@ -126,7 +87,7 @@
   "linux": "Linux x64，GTK 4",
   "appimage": "Linux x64，AppImage",
   "deb": "Linux x64，deb",
-  "macNote": "介面目前提供簡體中文和英文。Mac 版沒有經過 Apple 公證。可攜版和 Linux 壓縮檔解壓縮後請保留整個資料夾。AppImage 是單一檔案，加上執行權限就能開啟，自帶 GTK 4。Linux 壓縮檔和 deb 使用系統的 GTK，需要 4.14 或更新的版本，也就是 Debian 13、Ubuntu 24.04 或更新的系統。",
+  "macNote": "Mac 版沒有經過 Apple 公證。可攜版和 Linux 壓縮檔解壓縮後請保留整個資料夾。AppImage 是單一檔案，加上執行權限就能開啟，自帶 GTK 4。Linux 壓縮檔和 deb 使用系統的 GTK，需要 4.14 或更新的版本，也就是 Debian 13、Ubuntu 24.04 或更新的系統。",
   "macRun": "把 TypeDown 移到「應用程式」，第一次開啟前在終端機執行：",
   "copy": "複製指令",
   "copied": "已複製",

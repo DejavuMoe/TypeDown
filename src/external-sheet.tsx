@@ -1,16 +1,17 @@
 import { Image, Scroll, Text, View, cleanup, computed, effect, keymap, signal, type JSX } from 'nsh'
-import { Dialog } from 'nsh/base'
 import { configure, mono, prefs, t } from './commands'
 import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, presetToExporter, probeTool, type ExternalExporter,
   type ExternalTool, type ToolProbe } from './external'
 import { icons } from './icons'
+import { ModalSheet } from './paper'
 import { w } from './workspace'
 // Unified "Export Other…" paper sheet for local Pandoc and Weavon converters.
 const card = 'rounded-lg border border-border bg-popover shadow-lg'
 const glide = 'transition duration-[130ms] motion-reduce:transition-none'
 const ring = 'focus-visible:ring-2 focus-visible:ring-primary/45'
 const keys = { scope: 'app', when: 'always', overFocused: true } as const
-export function ExportOtherSheet(): JSX.Element {
+export function ExportOtherSheet(p: { leaving?: () => boolean } = {}): JSX.Element {
+  const leaving = p.leaving ?? (() => false)
   const probes = signal<Partial<Record<ExternalTool, ToolProbe>>>({})
   const checking = signal(true)
   const configured = computed(() => prefs().exporters)
@@ -66,10 +67,11 @@ export function ExportOtherSheet(): JSX.Element {
     w.invoke(() => w.exportWith(item))
   }
   function openSettings() {
-    close()
-    w.showSettings('export')
+    if (leaving()) return
+    w.openExportSettings({ kind: 'exportOther' })
   }
   effect(() => {
+    if (leaving()) return
     const offNav = keymap.bind({
       up: () => move(-1),
       down: () => move(1),
@@ -99,10 +101,10 @@ export function ExportOtherSheet(): JSX.Element {
     return t(`未检测到 ${label}，请先安装并确认其在系统 PATH 中。`,
       `${label} was not found in PATH. Install it to export with this format.`)
   }
-  return <Dialog testID="export-other-sheet" role="dialog" animation="fade" backdropClass="bg-black/25"
-    backdropTestID="export-other-backdrop" accessibilityLabel={t('导出其他格式', 'Export Other Formats')}
-    accessibilityDescription={t('选择本机 Pandoc 或 Weavon 外部导出格式', 'Choose a local Pandoc or Weavon export format')}
-    onCancel={close} onOpenChange={e => { if (!e.open) close() }}
+  return <ModalSheet id="export-other-sheet" role="dialog" backdropClass="bg-black/25"
+    backdropTestID="export-other-backdrop" label={t('导出其他格式', 'Export Other Formats')}
+    description={t('选择本机 Pandoc 或 Weavon 外部导出格式', 'Choose a local Pandoc or Weavon export format')}
+    leaving={leaving} fast={w.panelByKey} onCancel={close}
     class={card + ' m-auto w-[520px] max-w-[94%] gap-3.5 p-5'}>
     <View class="gap-1">
       <View class="flex-row items-center justify-between gap-2">
@@ -208,5 +210,5 @@ export function ExportOtherSheet(): JSX.Element {
         </View>
       </View>
     </View>
-  </Dialog>
+  </ModalSheet>
 }

@@ -654,6 +654,37 @@ test('an entry is moved by the name of a folder, and a name that is taken there 
     expect((await readdir(root)).sort()).toEqual(['空', '笔记', '草稿'].sort())
   }), 40000)
 
+test('#175 Mover resizes dynamically with filtered matches and truncates long parent paths without crushing folder names', () =>
+  inFolder({
+    'note.md': '# Note',
+    'f1/a.md': '', 'f2/a.md': '', 'f3/a.md': '', 'f4/a.md': '', 'f5/a.md': '',
+    'f6/a.md': '', 'f7/a.md': '', 'f8/a.md': '', 'f9/a.md': '',
+    'archive/2026/editorial-drafts/deep-nested-chapter-folder/target-harbor/a.md': '',
+  }, async root => {
+    const app = await launch({ reducedMotion: true })
+    await openPath(app, root)
+    await app.waitFor('id:file-note.md')
+    await app.hover('id:file-note.md')
+    await app.press('id:file-menu-note.md')
+    await app.waitFor('id:menu-moveTo')
+    await app.press('id:menu-moveTo')
+    await app.waitFor('id:mover')
+    await app.waitUntil(() => app.texts().includes('target-harbor'))
+    await app.wait(60)
+    const fullCard = box(app, 'panel-card')
+    expect(fullCard.height).toBeGreaterThan(320)
+
+    // Filtering down to 1 match shrinks the card height dynamically and keeps the target folder name readable.
+    await app.type('id:mover', 'harbor')
+    await app.waitUntil(() => !app.texts('id:mover').some(t => t.includes('f1')))
+    await app.waitUntil(() => box(app, 'panel-card').height < fullCard.height - 180)
+    const folderLabel = app.layout('text:target-harbor')!
+    expect(folderLabel.width).toBeGreaterThanOrEqual(96)
+    await app.keyboard.press('escape')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:panel', { state: 'gone' })
+  }), 30000)
+
 test('status dots mark only unsaved edits and external conflicts, and switching auto-closes clean in-tree files', () =>
   inFolder({ '甲/一.md': '# 一', '甲/深/二.md': '# 二', '乙.md': '# 乙', '丙.md': '# 丙', '账目.txt': '12' }, async root => {
     const app = await launch(), told = (name: string) => app.accessibility('id:file-' + name)?.description ?? ''

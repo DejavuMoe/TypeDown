@@ -95,12 +95,8 @@ test('the theme gallery offers four papers, and each paints its own ground on th
   await app.press('id:theme-kami')
   expect(app.accessibility('id:theme-kami')?.checked).toBe('true')
   await app.waitUntil(() => kamiHex.test(ground()))
-  // Quiet unboxed hint clarifies that Appearance themes only affect the editor window (#118, #124).
-  expect(app.shows('id:theme-export-hint')).toBe(true)
-  expect(app.texts()).toContain('外观主题仅影响写作界面，导出成品版式请在「导出」中设置。')
-  expect([app.viewStyle('id:theme-export-hint')?.backgroundColor,
-    app.viewStyle('id:theme-export-hint')?.borderWidths].flat().filter(Boolean)).toEqual([])
-  expect(box(app, 'theme-export-hint').y).toBeGreaterThan(box(app, 'theme-light').y + box(app, 'theme-light').height)
+  // Redundant theme-export-hint disclaimer footer removed per #163.
+  expect(app.shows('id:theme-export-hint')).toBe(false)
   await app.press('id:theme-dark')
   await app.waitUntil(() => /^#16181cff$/i.test(ground()))
   await app.press('id:theme-light')
@@ -115,7 +111,7 @@ test('the theme gallery offers four papers, and each paints its own ground on th
     /"systemLight":"kami"/.test(app.storage().preferences ?? ''))
   await app.press('id:theme-kami')
   await app.waitUntil(() => /"appearance":"kami"/.test(app.storage().preferences ?? ''))
-  expect(app.shows('id:system-light-kami')).toBe(false)
+  await app.waitFor('id:system-light-kami', { state: 'gone' })
   await app.keyboard.press('escape')
   await app.waitFor('id:preferences', { state: 'gone' })
   expect(String(app.viewStyle('id:shell')?.backgroundColor)).toMatch(kamiHex)
@@ -1083,12 +1079,7 @@ test('Preferences → Export adds, edits and removes external exporters and expo
   expect(formatToolVersion('custom-build')).toBe('custom-build')
   expect(formatToolVersion('')).toBe('')
   await app.waitUntil(() => !app.texts().includes('检测中'))
-  const missingAny = app.texts().includes('未找到')
-  expect(app.shows('id:export-tools-hint')).toBe(missingAny)
-  if (missingAny) {
-    expect([app.viewStyle('id:export-tools-hint')?.backgroundColor,
-      app.viewStyle('id:export-tools-hint')?.borderWidths].flat().filter(Boolean)).toEqual([])
-  }
+  expect(app.shows('id:export-tools-hint')).toBe(false)
   expect(app.texts().some(text => text.includes('compatible with Pandoc'))).toBe(false)
 
   // One press adds a preset, marks the chip with ✓, and shows it with its format & engine badges in the list and ≡ File menu.
@@ -1468,3 +1459,180 @@ test('#176 opening Preferences steps shell-stage back and hides background works
   await app.waitFor('id:preferences', { state: 'gone' })
   await app.waitUntil(() => (app.accessibility('id:shell-stage')?.children.length ?? 0) > 0)
 }, 20000)
+
+test('#163 Preferences trims redundant disclaimer copy, exposes Guide ↗ on Images, and keeps site locales synced', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  expect(app.shows('id:images-guide')).toBe(false)
+  expect(app.texts().some(t => t.includes('不含运行日志、打开中的文稿及上传凭据'))).toBe(false)
+
+  await app.press('id:prefs-images')
+  await app.waitFor('id:images-guide')
+  expect(app.accessibility('id:images-guide')?.role).toBe('link')
+  expect(app.shows('id:image-upload-boundary-hint')).toBe(false)
+  await app.press('id:image-uploader-pail')
+  await app.waitFor('id:pail-bucket')
+  expect(app.shows('id:image-upload-boundary-hint')).toBe(false)
+  await app.press('id:image-uploader-custom')
+  await app.waitFor('id:custom-upload-url')
+  expect(app.shows('id:image-upload-boundary-hint')).toBe(false)
+  expect(app.texts().some(t => t.includes('发送 1×1 测试 PNG') || t.includes('一键填入常见图床'))).toBe(false)
+  await app.press('id:images-guide')
+  await app.waitUntil(() => app.openedUrls().includes('https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md'))
+
+  // Landing page locales share identical keys without bloated imageExamples manuals.
+  const locales = ['en', 'zh-hans', 'zh-hant', 'ja']
+  const parsed = await Promise.all(locales.map(async id =>
+    [id, JSON.parse(await readFile(resolve(`site/${id}.json`), 'utf8'))] as const))
+  const enKeys = Object.keys(parsed[0][1])
+  expect(enKeys.includes('imageExamples')).toBe(false)
+  for (const [id, data] of parsed) {
+    expect([id, Object.keys(data)]).toEqual([id, enKeys])
+    expect([id, data.imageModes.length]).toEqual([id, 4])
+    expect(String(data.imagesNote)).toContain('https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md')
+  }
+}, 25000)
+
+test('#175 Local Versions shows relative time, morphs continuously into Compare, and ← Versions restores selection', () =>
+  inFolder(async root => {
+    const file = join(root, 'history.md')
+    const app = await launch()
+    await openPath(app, root)
+    await app.press('id:new-note')
+    await app.submit('id:naming-input')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === '未命名.md')
+    await app.type('id:rich', '# 第一版\n\n初稿段落')
+    await app.keyboard.press('mod+s')
+    await app.wait(60)
+    await app.type('id:rich', '\n\n第二版补充')
+    await app.keyboard.press('mod+s')
+    await app.wait(60)
+    await app.type('id:rich', '\n\n当前未保存改动')
+
+    // Compare with Disk (not opened from Local Versions) does NOT render ← Versions back button.
+    await menu(app, 'file', 'compare')
+    await app.waitFor('id:compare')
+    expect(app.shows('id:compare-back')).toBe(false)
+    await app.press('id:panel-close')
+    await app.waitFor('id:panel', { state: 'gone' })
+
+    // Open Local Versions: 520pt card with relative time labels on rows.
+    await menu(app, 'file', 'versions')
+    await app.waitFor('id:chooser')
+    const versionsCard = box(app, 'panel-card')
+    expect(Math.round(versionsCard.width)).toBe(520)
+    expect(app.texts().some(t => t === '刚刚' || /分钟前$/.test(t))).toBe(true)
+
+    // Pick the second (older) snapshot -> morphs into 880pt Compare with ← Versions back button and timestamp header.
+    await app.keyboard.press('down')
+    await app.keyboard.press('enter')
+    await app.waitFor('id:compare')
+    expect([app.shows('id:panel'), app.shows('id:compare-back'), app.shows('id:compare-relative')]).toEqual([true, true, true])
+    await app.waitUntil(() => Math.round(box(app, 'panel-card').width) === 880)
+
+    // Pressing ← Versions shrinks smoothly back to 520pt Versions with the inspected snapshot highlighted.
+    await app.press('id:compare-back')
+    await app.waitFor('id:chooser')
+    await app.waitUntil(() => Math.round(box(app, 'panel-card').width) === 520)
+    // Pressing Enter immediately re-opens that same older snapshot (which lacks '第二版补充'), and Alt+Left returns again.
+    await app.keyboard.press('enter')
+    await app.waitFor('id:compare')
+    await app.keyboard.press('alt+left')
+    await app.waitFor('id:chooser')
+    await app.waitUntil(() => Math.round(box(app, 'panel-card').width) === 520)
+
+    // Re-enter Compare under normal motion (reducedMotion: false), close it, and immediately press Backspace during the
+    // 110ms POPOVER_EXIT linger: Backspace must edit the refocused document, NEVER reopen Local Versions.
+    await app.keyboard.press('enter')
+    await app.waitFor('id:compare')
+    await app.press('id:panel-close')
+    await app.keyboard.press('backspace')
+    await app.waitUntil(() => app.texts().some(t => t.includes('当前未保存改') && !t.includes('当前未保存改动')))
+    expect([app.shows('id:chooser'), app.shows('id:panel')]).toEqual([false, false])
+    expect(file.endsWith('history.md')).toBe(true)
+  }), 35000)
+
+test('#176 Preferences deep-links back to Export & ExportOtherSheet, wraps cleanly at 680×460, and PaperMenu resets hover across tabs', () =>
+  inFolder({ 'note.md': '# Deep Link & Responsive\n\nBody text\n' }, async root => {
+  const app = await launch({ reducedMotion: true })
+  await openPath(app, join(root, 'note.md'))
+  await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'note.md')
+  await app.keyboard.press('mod+s')
+
+  // 1. Export as PDF -> Export Settings… -> General -> Local Versions… opens Local Versions alone (never stacking
+  // Export sheet), returns to Preferences → General with returnOrigin intact, and Back to Export restores Export PDF.
+  await menu(app, 'file', 'exportPdf')
+  await app.waitFor('id:export-sheet')
+  await app.press('id:template-social')
+  await app.press('id:export-open-settings')
+  await app.waitFor('id:export-builtin')
+  expect(app.accessibility('id:prefs-back')?.label).toBe('返回导出')
+  await app.press('id:export-dpi-144')
+  await app.press('id:prefs-general')
+  await app.waitFor('id:prefs-versions')
+  await app.press('id:prefs-versions')
+  await app.waitFor('id:chooser')
+  await app.wait(80)
+  expect([app.shows('id:panel'), app.shows('id:versions-back'), app.shows('id:preferences'),
+    app.shows('id:confirm'), app.shows('id:export-sheet')]).toEqual([true, true, false, false, false])
+  await app.press('id:versions-back')
+  await app.waitFor('id:prefs-versions')
+  expect([app.shows('id:panel'), app.shows('id:preferences'),
+    app.accessibility('id:prefs-back')?.label]).toEqual([false, true, '返回导出'])
+  await app.press('id:prefs-back')
+  await app.waitFor('id:export-sheet')
+  expect(app.texts().some(t => t.includes('144 DPI'))).toBe(true)
+  expect(app.accessibility('id:template-social')?.checked).toBe('true')
+  await app.press('id:confirm-cancel')
+  await app.waitFor('id:confirm', { state: 'gone' })
+
+  // 2. ExportOtherSheet -> Export Settings… -> add preset -> Back to Export returns directly to ExportOtherSheet.
+  await menu(app, 'file', 'exportOther')
+  await app.waitFor('id:export-other-sheet')
+  await app.press('id:export-other-settings')
+  await app.waitFor('id:export-presets')
+  expect(app.accessibility('id:prefs-back')?.label).toBe('返回导出')
+  await app.press('id:exporter-preset-pandoc-docx')
+  await app.waitFor('id:exporter-row-pandoc-docx')
+  await app.press('id:prefs-back')
+  await app.waitFor('id:export-other-sheet')
+  expect(app.shows('id:export-other-item-pandoc-docx')).toBe(true)
+  expect(app.shows('id:export-other-presets-hint')).toBe(false)
+  await app.press('id:export-other-cancel')
+  await app.waitFor('id:export-other-sheet', { state: 'gone' })
+
+  // 3. PaperMenu tab switch syncs Grow height on the same frame and clears stale menu-tile hover coordinates.
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  await app.press('id:menu-tab-file')
+  const fileHeight = box(app, 'paper-menu').height
+  await app.hover('id:menu-exportOther')
+  expect(app.viewStyle('id:menu-tile')?.opacity ?? 1).toBe(1)
+  await app.press('id:menu-tab-view')
+  const viewHeight = box(app, 'paper-menu').height
+  expect(viewHeight).not.toBe(fileHeight)
+  expect(app.viewStyle('id:menu-tile')?.opacity).toBe(0)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+
+  // 4. Narrow 680×460 minimum window size: Preferences controls wrap cleanly without overflowing or crushing labels.
+  await app.setViewport(680, 460)
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  expect(app.accessibility('id:prefs-back')?.label).toBe('返回写作')
+  await app.press('id:prefs-appearance')
+  await app.waitFor('id:width-window')
+  const widthLabel = app.layout('text:正文宽度')!, widthSeg = box(app, 'width-wide'), content = box(app, 'preferences-content')
+  expect(widthLabel.width).toBeGreaterThanOrEqual(160)
+  expect(widthSeg.x + widthSeg.width).toBeLessThanOrEqual(content.x + content.width)
+  await app.press('id:prefs-images')
+  await app.waitFor('id:image-uploader-custom')
+  const uploaderLabel = app.layout('text:上传方式')!, uploaderSeg = box(app, 'image-uploader-custom')
+  expect(uploaderLabel.width).toBeGreaterThanOrEqual(160)
+  expect(uploaderSeg.x + uploaderSeg.width).toBeLessThanOrEqual(content.x + content.width)
+  await app.press('id:prefs-shortcuts')
+  await app.waitFor('id:shortcut-filters')
+  expect(app.accessibility('id:shortcut-filters')?.role).toBe('tablist')
+  expect(box(app, 'shortcut-filters').width).toBeLessThanOrEqual(content.width)
+  }), 40000)

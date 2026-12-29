@@ -1,8 +1,8 @@
 import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } from 'path'
-import { Image, List, Overlay, Text, View, batch, cleanup, computed, effect, keymap, reduceMotion, signal, token,
-  untracked, windowSize, type InputRef, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
-import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
-  type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'
+import { AnimatedValue, Image, List, Overlay, Text, View, batch, cleanup, computed, effect, keymap, reduceMotion, signal,
+  token, untracked, windowSize, type InputRef, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
+import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type CommandItem,
+  type CommandRef, type DiffLayout, type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'
 import { createCarry, homeOf } from './carry'; import { chrome, framed } from './chrome'
 import { SIDE_MIN, sideCap } from './columns'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
@@ -12,8 +12,8 @@ import { ExportOtherSheet } from './external-sheet'; import { through } from './
 import { icons, type IconName } from './icons'
 import { LINK_MORPH_EXIT, LINK_MORPH_KEYBOARD, LINK_MORPH_POINTER, glideTo, hangs, linkMorphMotion, lingers,
   morphLayout, popoverMotion, progressMotion, quick, steady } from './motion'
-import { measure } from './measure'; import { createSlides, type Slide } from './slide'
-import { fits, standing, under, w, type Naming, type Peek, type Tab as Doc } from './workspace'
+import { measure } from './measure'; import { ModalSheet } from './paper'; import { createSlides, type Slide } from './slide'
+import { fits, relativeTime, standing, under, w, type Comparison, type Naming, type Peek, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
 export const row = 'flex-row items-center justify-between gap-4', label = 'text-[13px] text-foreground'
@@ -1086,9 +1086,21 @@ function QuickOpenLabel(p: { text: string; active: boolean }) {
       {p.text.slice(0, sep) + ' /'}</Text>
     <Text style={middleEllipsis} class={label + ' min-w-0 shrink line-clamp-1'}>{p.text.slice(sep + 3)}</Text>
   </View>
-}; function Chooser() {
-  const kind = w.panel(), query = signal(''), hits = signal<Hits>([])
+}
+export const VERSIONS_MORPH = { duration: 240, easing: [0.22, 1, 0.36, 1] as [number, number, number, number] } as const
+function Chooser(p: { kind?: ReturnType<typeof w.panel>; leaving?: () => boolean } = {}) {
+  const kind = p.kind ?? w.panel(), leaving = p.leaving ?? (() => false)
+  const savedQuery = kind === 'search' ? untracked(w.folderSearch.query) : ''
+  const savedHits = kind === 'search' ? untracked(w.folderSearch.hits) : ([] as Hits)
+  const query = signal(savedQuery), hits = signal<Hits>(savedHits)
   const busy = signal(false); let request = 0, timer: ReturnType<typeof setTimeout> | undefined
+  let cmdRef: CommandRef | undefined, replaceOnFirstEdit = kind === 'search' && savedQuery.length > 0
+  let strippedPrefix = false
+  const syncSearch = (q: string, h?: Hits) => {
+    if (kind !== 'search') return
+    w.folderSearch.query.set(q)
+    if (h) w.folderSearch.hits.set(h)
+  }
   const typed = () => [normalize(query().trim().replace(/^~(?=[\\/]|$)/, homedir))].filter(isAbsolute)
   const listed = () => (w.folders().get(w.folder()) ?? []).filter(e => !e.directory).map(e => e.path)
   const inside = (path: string) => w.folder() && under(path, w.folder()) ?
@@ -1096,16 +1108,23 @@ function QuickOpenLabel(p: { text: string; active: boolean }) {
   // A folder in the open one is written from that one's name on, and any other in full.
   const at = (path: string) => inside(path) === path ? path : join(nameOf(w.folder()), inside(path))
   // Lines of notes, under the note each is in. Quick Open keeps a few of each note and says how many there are.
+  // Partial-limit notice sits pinned above the scroll view rather than buried at the bottom of 200 items (#175).
   const lines = () => { const totals = new Map(hits().filter(h => h.of).map(h => [h.path, h.of]))
-    return [...hits().map((h, i) => ({ id: 'hit:' + i, label: h.line + 1 + '  ' + h.text, group: inside(h.path) +
-      (totals.has(h.path) ? t(`　共 ${totals.get(h.path)} 行`, `  ${totals.get(h.path)} lines`) : '') })),
-    ...(hits().partial ? [{ id: 'partial', label: t('搜索已达上限，仅显示部分结果',
-      'The search reached its limits. These are partial results.'), disabled: true }] : [])] }
+    return hits().map((h, i) => ({ id: 'hit:' + i, label: h.line + 1 + '  ' + h.text, group: inside(h.path) +
+      (totals.has(h.path) ? t(`　共 ${totals.get(h.path)} 行`, `  ${totals.get(h.path)} lines`) : '') })) }
   // A name or a path answers a query when it holds each of its words.
   const holds = (...texts: string[]) => { const text = texts.join('\n').toLowerCase()
     return query().toLowerCase().split(/\s+/).every(word => text.includes(word)) }
-  const items = () => kind === 'commands' ? palette(w) : kind === 'versions' ?
-    w.versions().map(v => ({ id: v.id, label: new Date(v.updatedAt).toLocaleString() })) : kind === 'search' ?
+  const versionRel = (id: string) => {
+    const v = w.versions().find(item => item.id === id)
+    return v ? relativeTime(v.updatedAt) : ''
+  }
+  const rawItems = (): CommandItem[] => kind === 'commands' ? palette(w) : kind === 'versions' ?
+    w.versions().map(v => {
+      const rel = relativeTime(v.updatedAt)
+      return { id: v.id, label: new Date(v.updatedAt).toLocaleString(), keywords: [rel],
+        checked: w.selectedVersionId() === v.id }
+    }) : kind === 'search' ?
     lines() : typed().length ?
     // A typed path is the one row, so Return opens it and not a recent note under it.
     typed().map(path => ({ id: path, label: nameOf(path), group: parentPath(path) })) :
@@ -1116,51 +1135,120 @@ function QuickOpenLabel(p: { text: string; active: boolean }) {
     ...[...new Set([...w.recent(), ...listed(), ...hits().names ?? []])].filter(path => holds(inside(path), w.displayPath(path).label) &&
       !w.tabs().some(doc => doc.path() === path)).map(path => ({ id: path, label: w.displayPath(path).label,
       group: at(parentPath(path)) })), ...lines()]
+  let keptItems: CommandItem[] = []
+  const items = computed(() => leaving() ? keptItems : keptItems = rawItems())
   const found = (id: string) => id.startsWith('hit:') ? hits()[+id.slice(4)] : undefined
   const ask = kind === 'commands' ? t('搜索命令', 'Search commands') : kind === 'versions' ?
     t('选择要比较的版本', 'Choose a version to compare') : kind === 'search' ?
     t('在文件夹的 Markdown 文稿中查找', 'Find in the folder’s Markdown files') :
     w.folder() ? t('搜索文稿名和内容，或输入完整路径', 'Search names and text, or enter a full path') :
-    t('搜索文件名，或输入完整路径', 'Search by name, or enter a full path'); function search(text: string) {
-    const id = ++request, word = text.trim(), quick = kind === 'open'
-    query.set(text); clearTimeout(timer); if (kind !== 'search' && (!quick || !w.folder())) return
-    // One letter is in every note: Quick Open looks for it in names alone, and a character of Chinese is a word.
-    if (!word || quick && (typed().length || /^[\x00-\x7f]$/.test(word))) {
-      hits.set([]); busy.set(false); return }
-    busy.set(true); timer = setTimeout(() => w.invoke(async () => {
+    t('搜索文件名，或输入完整路径', 'Search by name, or enter a full path')
+  function runFolderSearch(word: string, id: number, quick: boolean) {
+    w.invoke(async () => {
       const edited = w.tabs().filter(tab => tab.dirty() && tab.path())
         .map(tab => [tab.path(), tab.snapshot()] as const)
-      const lines = await searchFolder(w.folder(), word, () => id === request, new Map(edited),
+      const foundLines = await searchFolder(w.folder(), word, () => id === request, new Map(edited),
         quick ? 3 : undefined)
-      if (id === request) batch(() => { hits.set(lines); busy.set(false) }) }), 200)
-  } cleanup(() => { request++; clearTimeout(timer) }); function choose(id: string) {
+      if (id === request) batch(() => { hits.set(foundLines); busy.set(false); syncSearch(query(), foundLines) })
+    })
+  }
+  if (kind === 'search' && savedQuery.trim() && w.folder()) {
+    const id = ++request
+    runFolderSearch(savedQuery.trim(), id, false)
+  }
+  effect(() => {
+    if (kind !== 'versions') return
+    const target = w.selectedVersionId(), list = w.versions()
+    if (target && list.some(v => v.id === target)) {
+      queueMicrotask(() => cmdRef?.highlight(target))
+    }
+  })
+  function search(rawText: string) {
+    if (replaceOnFirstEdit && rawText === savedQuery) return
+    let text = rawText
+    if (replaceOnFirstEdit) {
+      replaceOnFirstEdit = false
+      if (rawText.length > savedQuery.length && rawText.startsWith(savedQuery)) {
+        strippedPrefix = true
+        text = rawText.slice(savedQuery.length)
+      } else if (rawText === savedQuery.slice(0, -1)) {
+        text = ''
+      }
+    } else if (strippedPrefix) {
+      if (rawText.length > savedQuery.length && rawText.startsWith(savedQuery)) text = rawText.slice(savedQuery.length)
+      else strippedPrefix = false
+    }
+    const id = ++request, word = text.trim(), quick = kind === 'open'
+    query.set(text); syncSearch(text); clearTimeout(timer)
+    if (kind !== 'search' && (!quick || !w.folder())) return
+    // One letter is in every note: Quick Open looks for it in names alone, and a character of Chinese is a word.
+    if (!word || quick && (typed().length || /^[\x00-\x7f]$/.test(word))) {
+      const empty = [] as Hits
+      hits.set(empty); busy.set(false); syncSearch(text, empty); return }
+    busy.set(true); timer = setTimeout(() => runFolderSearch(word, id, quick), 200)
+  }
+  cleanup(() => { request++; clearTimeout(timer) })
+  function choose(id: string) {
     const version = w.versions().find(v => v.id === id), hit = found(id)
     if (kind === 'versions') return w.invoke(() => w.compare(version)); w.showPanel(null)
     if (kind === 'commands') return run(w, id); const doc = w.tabs().find(tab => 'doc:' + tab.id === id)
     w.invoke(async () => { await (kind === 'open' && doc ? w.activate(doc) : hit ? w.reveal(hit, query().trim()) :
       w.open(id)); w.follow() })
-  }; return <Command testID="chooser" autoFocus items={items()} loading={busy()}
-    filterable={kind === 'commands' || kind === 'versions'}
-    onSelect={({ id }) => choose(id)} onQueryChange={e => search(e.query)} onCancel={() => w.showPanel(null)}
-    placeholder={ask} searchAccessibilityLabel={ask} searchClass={field + ' h-9 text-[15px]'}
-    style={{ maxHeight: tallest() - AROUND }} listClass="pt-2" groupClass="px-2 pt-2 pb-1 text-[11px] text-muted-foreground"
-    itemClass="group h-8 cursor-pointer flex-row items-center gap-2 rounded-lg px-2 focus:bg-accent"
-    empty={<Text class="p-4 text-[13px] text-muted-foreground">{kind === 'versions' ?
-      t('保存后将在这里列出本地版本。', 'Saved versions are listed here.') : kind === 'search' && !query().trim() ?
-      t('查找范围：', 'Looking in ') + w.folder() : t('没有匹配项', 'No matches')}</Text>}
-    renderItem={e => { const hit = found(e.id)
-      return <View class="flex-1 flex-row items-center gap-2">
-        <If when={hit} else={<View class="min-w-0 flex-1 flex-row items-center gap-2">
-          <QuickOpenLabel text={e.label} active={kind === 'open'} />
-          <If when={e.checked}><Image src={icons.check} class="size-3.5 tint-foreground" /></If></View>}>
-          <Text class="w-9 text-right text-[11px] tabular-nums text-muted-foreground" style={{ fontFamily: mono }}>
-            {String((hit?.line ?? 0) + 1)}</Text>
-          <Text testID={e.id.replace(':', '-')} class={label + ' flex-1 line-clamp-1'}>{marked(hit?.text ?? '', query())
-            .map(([text, on]) => on ? <Text class="rounded-sm bg-amber-400/35 font-semibold text-foreground">
-              {text}</Text> : text)}</Text>
-        </If>
-        <Text class="text-[11.5px] text-muted-foreground/85" style={{ fontFamily: mono }}>{e.shortcutLabel ?? ''}</Text>
-      </View> }} />
+  }
+  const showPartial = () => (kind === 'search' || kind === 'open') && !!hits().partial && hits().length > 0
+  const fromPrefs = () => kind === 'versions' && !!w.versionsOrigin()
+  return <View class="relative">
+    <If when={fromPrefs()}>
+      <View class="mb-1.5 flex-row items-center px-0.5">
+        <View testID="versions-back" role="button" accessibilityLabel={t('返回偏好设置', 'Back to Preferences')}
+          onPress={() => { if (!leaving()) w.showPanel(null) }}
+          class={`group h-7 cursor-pointer flex-row items-center gap-1 rounded-[7px] border border-border
+            bg-background px-2 ${glide} hover:bg-accent/50 active:scale-[0.96] ${ring}`}>
+          <Image src={icons.arrowLeft} class="size-3.5 tint-muted-foreground group-hover:tint-foreground" />
+          <Text class="text-xs font-medium text-foreground">{t('← 偏好设置', '← Preferences')}</Text>
+        </View>
+      </View>
+    </If>
+    <Command testID="chooser" ref={ref => { cmdRef = ref }} autoFocus={!leaving()} items={items()}
+      query={kind === 'search' ? query() : undefined} loading={busy()}
+      filterable={kind === 'commands' || kind === 'versions'}
+      onSelect={({ id }) => choose(id)} onQueryChange={e => search(e.query)} onCancel={() => w.showPanel(null)}
+      placeholder={ask} searchAccessibilityLabel={ask} searchClass={field + ' h-9 text-[15px]'}
+      style={{ maxHeight: tallest() - AROUND }} listClass={showPartial() ? 'pt-8' : 'pt-2'}
+      groupClass="px-2 pt-2 pb-1 text-[11px] text-muted-foreground"
+      itemClass="group h-8 cursor-pointer flex-row items-center gap-2 rounded-lg px-2 focus:bg-accent"
+      empty={<Text class="p-4 text-[13px] text-muted-foreground">{kind === 'versions' ?
+        t('保存后将在这里列出本地版本。', 'Saved versions are listed here.') : kind === 'search' && !query().trim() ?
+        t('查找范围：', 'Looking in ') + w.folder() : t('没有匹配项', 'No matches')}</Text>}
+      renderItem={e => { const hit = found(e.id), rel = kind === 'versions' ? versionRel(e.id) : ''
+        return <View class="min-w-0 flex-1 flex-row items-center gap-2">
+          <If when={hit} else={<View class="min-w-0 flex-1 flex-row items-center gap-2">
+            <QuickOpenLabel text={e.label} active={kind === 'open'} />
+            <If when={e.checked && kind !== 'versions'}><Image src={icons.check} class="size-3.5 tint-foreground" /></If></View>}>
+            <Text class="w-9 text-right text-[11px] tabular-nums text-muted-foreground" style={{ fontFamily: mono }}>
+              {String((hit?.line ?? 0) + 1)}</Text>
+            <Text testID={e.id.replace(':', '-')} class={label + ' flex-1 line-clamp-1'}>{marked(hit?.text ?? '', query())
+              .map(([text, on]) => on ? <Text class="rounded-sm bg-amber-400/35 font-semibold text-foreground">
+                {text}</Text> : text)}</Text>
+          </If>
+          <If when={rel}>
+            <Text testID={'version-rel-' + e.id} class="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
+              {rel}</Text>
+          </If>
+          <If when={e.shortcutLabel}>
+            <Text class="text-[11.5px] text-muted-foreground/85" style={{ fontFamily: mono }}>{e.shortcutLabel ?? ''}</Text>
+          </If>
+        </View> }} />
+    <If when={showPartial()}>
+      <View testID="search-partial" role="status" style={{ pointerEvents: 'none' }}
+        class="absolute inset-x-0 top-9 h-7 flex-row items-center border-b border-border/60 bg-popover px-2.5">
+        <Text class="text-[11.5px] text-muted-foreground line-clamp-1">
+          {t(`搜索已达上限（200 条 / 512 个文件），仅显示前 ${hits().length} 条结果`,
+            `Search limit reached (200 hits / 512 files); showing first ${hits().length} results`)}
+        </Text>
+      </View>
+    </If>
+  </View>
 } // A line found in the folder, in pieces: the query wherever it is in it, whatever its case, and the rest.
 export function marked(text: string, query: string) { const needle = query.trim().toLowerCase()
   const out: [string, boolean][] = [], lower = text.toLowerCase(); let at = 0
@@ -1168,36 +1256,65 @@ export function marked(text: string, query: string) { const needle = query.trim(
     if (i > at) out.push([text.slice(at, i), false]); out.push([text.slice(i, i + needle.length), true])
     at = i + needle.length }
   if (at < text.length) out.push([text.slice(at), false]); return out
-}; function Compare() { const c = w.comparison()!, large = c.before.length + c.after.length > 4 << 20
-  const note = large ? t('文稿过大，无法显示逐行差异。', 'Too large for a line-by-line view.') :
+}; function Compare(p: { data?: Comparison; active?: () => boolean } = {}) {
+  const c = () => p.data ?? w.comparison()!
+  const active = p.active ?? (() => true)
+  const large = () => c().before.length + c().after.length > 4 << 20
+  const note = () => large() ? t('文稿过大，无法显示逐行差异。', 'Too large for a line-by-line view.') :
     t('两个版本内容相同', 'The versions are identical')
   const layout = signal<DiffLayout>('unified'), manual = signal(false), diff = signal<DiffViewRef>()
-  const stats = signal({ added: 0, deleted: 0 }); let statsRequest = 0; effect(() => {
-    if (!manual()) layout.set(windowSize().width < 760 ? 'unified' : 'split')
-  }); effect(() => { const ref = diff(), request = ++statsRequest; if (ref) ref.stats().then(value => {
-      if (request === statsRequest) stats.set({ added: value.added, deleted: value.deleted }) })
-  }); return <View testID="compare" class="flex-1 gap-2 p-2">
+  const stats = signal({ added: 0, deleted: 0 }); let statsRequest = 0
+  effect(() => { if (!manual()) layout.set(windowSize().width < 760 ? 'unified' : 'split') })
+  effect(() => { const ref = diff(), request = ++statsRequest; if (ref) ref.stats().then(value => {
+      if (request === statsRequest) stats.set({ added: value.added, deleted: value.deleted }) }) })
+  effect(() => {
+    if (!active() || !c().fromVersions) return
+    const back = () => { if (active()) w.backToVersions() }
+    return keymap.bind({
+      'alt+left': back,
+      'mod+[': back,
+      backspace: back,
+    }, { scope: 'app', when: 'always', overFocused: true })
+  })
+  return <View testID="compare" class="flex-1 gap-2 p-2">
     <View class="flex-row items-center gap-2">
-      <Text class={label + ' flex-1 line-clamp-1'}>{c.label}  →  {t('当前编辑', 'Current edits')}</Text>
-      <View class="w-40">
+      <If when={c().fromVersions}>
+        <View testID="compare-back" role="button" accessibilityLabel={t('返回版本列表', 'Back to Versions')}
+          tooltip={tip(t('返回版本列表', 'Back to Versions'), mac ? 'mod+[' : 'alt+left')}
+          onPress={() => w.backToVersions()}
+          class={`group h-[30px] shrink-0 cursor-pointer flex-row items-center gap-1 rounded-[7px] border border-border
+            bg-background px-2.5 ${glide} hover:bg-accent/50 active:scale-[0.96] ${ring}`}>
+          <Image src={icons.arrowLeft} class="size-3.5 tint-muted-foreground group-hover:tint-foreground" />
+          <Text class="text-xs font-medium text-foreground">{t('← 版本列表', '← Versions')}</Text>
+        </View>
+      </If>
+      <View class="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+        <Text testID="compare-title" class={label + ' shrink font-medium line-clamp-1'}>
+          {c().label}  →  {t('当前编辑', 'Current edits')}</Text>
+        <If when={c().relative}>
+          <Text testID="compare-relative" class="shrink-0 text-xs text-muted-foreground">({c().relative})</Text>
+        </If>
+      </View>
+      <View class="w-40 shrink-0">
         <Segments id="compare-layout" value={layout()} options={[[
           'unified', t('统一', 'Unified')], ['split', t('并排', 'Split')]]}
           change={value => { manual.set(true); layout.set(value) }} />
       </View>
-      <Text testID="compare-stats" role="status" class="text-xs tabular-nums text-muted-foreground">
+      <Text testID="compare-stats" role="status" class="shrink-0 text-xs tabular-nums text-muted-foreground">
         +{stats().added} / -{stats().deleted}</Text>
-      <Action id="compare-copy" label={t('打开原文副本', 'Open Original Copy')} onPress={() => w.openCopy(c.before)} />
+      <Action id="compare-copy" label={t('打开原文副本', 'Open Original Copy')} onPress={() => w.openCopy(c().before)} />
       <Tool icon="x" id="panel-close" label={t('关闭', 'Close')} onPress={() => w.showPanel(null)} />
     </View>
-    <If when={!large && c.before !== c.after} else={<Text role="status" class={label + ' p-4'}>{note}</Text>}>
-      <DiffView ref={ref => diff.set(ref)} class="flex-1" oldValue={c.before} newValue={c.after}
+    <If when={!large() && c().before !== c().after} else={<Text role="status" class={label + ' p-4'}>{note()}</Text>}>
+      <DiffView ref={ref => diff.set(ref)} class="flex-1" oldValue={c().before} newValue={c().after}
         highlighting={false} inline="wordAlt" layout={layout()} softWrap fontFamily={mono}
         accessibilityLabel={t('逐行差异', 'Line changes')} />
     </If>
   </View>
 } // The folders of the tree to move an entry to, the open one first, narrowed by a name typed. A folder's place in the
 // tree is its indent, and beside a name searched for it is written out.
-function Mover() { const { path, directory } = w.placing()!, root = w.folder()
+function Mover(p: { leaving?: () => boolean } = {}) { const { path, directory } = w.placing()!, root = w.folder()
+  const leaving = p.leaving ?? (() => false)
   const places = signal<Place[]>(), query = signal('')
   w.invoke(async () => places.set((await listFolders(root, prefs().showHidden))
     .filter(place => !directory || !under(place.path, path))))
@@ -1206,9 +1323,8 @@ function Mover() { const { path, directory } = w.placing()!, root = w.folder()
     disabled: !fits(path, place.path) }))
   const placeOf = (id: string) => places()?.find(place => place.path === id)
   const within = (id: string) => parentPath(id).slice(root.length).replace(/^[\\/]/, '').replace(/\\/g, '/')
-  // As tall as all of the folders need, so the field stays where it is while its text leaves fewer of them.
-  return <Command testID="mover" autoFocus items={items()} loading={!places()} placeholder={ask}
-    style={{ height: Math.min(420, 44 + Math.max(1, items().length) * 30) }} listClass="pt-2"
+  return <Command testID="mover" autoFocus={!leaving()} items={items()} loading={!places()} placeholder={ask}
+    style={{ maxHeight: tallest() - AROUND }} listClass="pt-2"
     searchAccessibilityLabel={ask} searchClass={field + ' h-9 text-[15px]'}
     itemClass="group h-[30px] cursor-pointer flex-row items-center rounded-lg px-2 focus:bg-accent
       disabled:cursor-default disabled:opacity-50"
@@ -1216,13 +1332,19 @@ function Mover() { const { path, directory } = w.placing()!, root = w.folder()
     onSelect={({ id }) => { w.showPanel(null); w.invoke(() => w.move({ path, directory }, id)) }}
     empty={<Text class="px-2 py-1.5 text-[13px] text-muted-foreground">
       {t('没有这个名字的文件夹。', 'No folder has this name.')}</Text>}
-    renderItem={e => <View class="flex-1 flex-row items-center gap-1.5"
-      style={{ paddingLeft: named() ? 0 : (placeOf(e.id)?.depth ?? 0) * 14 }}>
-      <Image src={e.id === root ? icons.folderOpen : icons.folder} class="size-4 tint-folder" />
-      <Text style={middleEllipsis} class={label + ' shrink line-clamp-1'}>{e.label}</Text>
-      <Text class="ml-auto shrink-0 text-[11.5px] text-muted-foreground line-clamp-1">{e.disabled ?
-        t('现在的位置', 'Where it is') : named() ? within(e.id) : ''}</Text>
-    </View>} />
+    renderItem={e => {
+      const suffix = () => e.disabled ? t('现在的位置', 'Where it is') : named() ? within(e.id) : ''
+      return <View class="min-w-0 flex-1 flex-row items-center gap-2"
+        style={{ paddingLeft: named() ? 0 : Math.min(140, (placeOf(e.id)?.depth ?? 0) * 14) }}>
+        <Image src={e.id === root ? icons.folderOpen : icons.folder} class="size-4 shrink-0 tint-folder" />
+        <Text style={middleEllipsis} class={label + ' min-w-[96px] flex-1 shrink line-clamp-1'}>{e.label}</Text>
+        <If when={suffix()}>
+          <Text style={e.disabled ? undefined : middleEllipsis}
+            class={`ml-auto text-[11.5px] text-muted-foreground line-clamp-1 ${e.disabled ? 'shrink-0' : 'max-w-[46%] shrink'}`}>
+            {suffix()}</Text>
+        </If>
+      </View>
+    }} />
 } // A card to choose from is as tall as what it lists, up to a limit, and stands where the tallest one would be in the
 // middle of the window. So the field at its top stays where it is while its text leaves fewer rows or finds more, and
 // only the lower edge follows.
@@ -1239,13 +1361,100 @@ function Growing(p: { children: JSX.Element }) { const tall = signal(0); let box
       {p.children}</View>
   </View>
 }
-export function Panels() { const kind = w.panel()
-  if (kind === 'exportOther') return <ExportOtherSheet />
-  const wide = kind === 'compare', plain = wide || kind === 'move'
-  return <Dialog testID="panel" animation="fade" backdropClass="bg-black/20"
-    onOpenChange={e => { if (!e.open) w.showPanel(null) }}
-    class={plain ? `${card} m-auto max-h-[88%] max-w-[94%] p-2 ${wide ? 'h-[88%] w-[880px]' : 'w-[380px]'}` :
-      'mx-auto mb-auto w-[520px] max-w-[94%]'}
-    style={plain ? {} : { marginTop: Math.round((windowSize().height - tallest()) / 2) }}>
-    {kind === 'move' ? <Mover /> : wide ? <Compare /> : <Growing><Chooser /></Growing>}
-  </Dialog> }
+export function Panels(p: { kind?: () => ReturnType<typeof w.panel> | undefined; leaving?: () => boolean } = {}) {
+  const leaving = p.leaving ?? (() => false)
+  let keptKind = untracked(() => p.kind?.() ?? w.panel())
+  const kind = () => { const cur = p.kind?.() ?? w.panel(); if (cur && cur !== 'link') keptKind = cur; return keptKind }
+  if (untracked(kind) === 'exportOther') return <ExportOtherSheet leaving={leaving} />
+  const close = () => { if (!leaving()) w.showPanel(null) }
+  const inHistory = () => kind() === 'versions' || kind() === 'compare'
+  if (!untracked(inHistory)) {
+    return <ModalSheet dialog={Dialog} id="panel" backdropClass="bg-black/20" leaving={leaving} fast={w.panelByKey} onCancel={close}
+      class={`mx-auto mb-auto max-w-[94%] ${untracked(kind) === 'move' ? 'w-[420px]' : 'w-[520px]'}`}
+      placeStyle={() => ({ marginTop: Math.round((windowSize().height - tallest()) / 2) })}>
+      <Growing>{untracked(kind) === 'move' ? <Mover leaving={leaving} /> : <Chooser kind={untracked(kind)} leaving={leaving} />}</Growing>
+    </ModalSheet>
+  }
+  const initialCompare = untracked(kind) === 'compare'
+  const morph = new AnimatedValue(initialCompare ? 1 : 0)
+  const listOpacity = morph.interpolate({ inputRange: [0, 0.3, 1], outputRange: [1, 0, 0] })
+  const diffOpacity = morph.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, 0, 1] })
+  const listTall = signal(0), morphing = signal(false)
+  let cardBox: ViewRef | undefined, listNow = 0, listFrame = 0, morphTimer: ReturnType<typeof setTimeout> | undefined
+  let lastComp: Comparison | undefined = untracked(w.comparison)
+  effect(() => { const c = w.comparison(); if (c) lastComp = c })
+  cleanup(() => { cancelAnimationFrame(listFrame); clearTimeout(morphTimer) })
+  const followList = () => {
+    const was = listTall()
+    if (listNow <= 0 || Math.abs(listNow - was) < 0.5) return
+    if (was && untracked(kind) === 'versions' && !untracked(morphing) && !untracked(reduceMotion)) cardBox?.animateLayout(quick)
+    listTall.set(listNow)
+  }
+  let prevKind = untracked(kind)
+  effect(() => {
+    const cur = kind()
+    if (cur === prevKind) return
+    prevKind = cur
+    const toCompare = cur === 'compare'
+    clearTimeout(morphTimer)
+    if (!untracked(reduceMotion)) cardBox?.animateLayout(steady)
+    if (untracked(reduceMotion)) {
+      morphing.set(false)
+      morph.set(toCompare ? 1 : 0)
+      return
+    }
+    morphing.set(true)
+    morph.timing(toCompare ? 1 : 0, VERSIONS_MORPH)
+    morphTimer = setTimeout(() => morphing.set(false), VERSIONS_MORPH.duration + 16)
+  })
+  const isCompare = () => kind() === 'compare'
+  const targetWidth = () => Math.min(isCompare() ? 880 : 520, Math.floor(windowSize().width * 0.94))
+  const compareHeight = () => Math.round(windowSize().height * 0.88)
+  const versionsTop = () => Math.round((windowSize().height - tallest()) / 2)
+  const compareTop = () => Math.round((windowSize().height - compareHeight()) / 2)
+  const cardStyle = () => ({
+    width: targetWidth(),
+    marginTop: isCompare() ? compareTop() : versionsTop(),
+    ...(isCompare() ? { height: compareHeight() } : listTall() ? { height: listTall() + 2 } : {}),
+  })
+  return <ModalSheet dialog={Dialog} id="panel" backdropClass="bg-black/20" leaving={leaving} fast={w.panelByKey} onCancel={close}
+    class="mx-auto mb-auto items-center">
+    <View testID="panel-card" ref={node => { cardBox = node }} class={card + ' overflow-hidden'} style={cardStyle()}>
+      <If when={!isCompare()}>
+        <View style={{ opacity: listOpacity }}
+          class={'p-2 ' + (listTall() ? 'absolute inset-x-0 top-0' : '')}
+          onLayout={e => {
+            listNow = e.bounds.size.height
+            cancelAnimationFrame(listFrame)
+            listFrame = requestAnimationFrame(() => { listFrame = requestAnimationFrame(followList) })
+          }}>
+          <Chooser kind="versions" leaving={leaving} />
+        </View>
+      </If>
+      <If when={isCompare() && morphing()}>
+        <View accessibilityElementsHidden style={{ opacity: listOpacity, pointerEvents: 'none' }}
+          class="absolute inset-x-0 top-0 gap-2 p-2">
+          <View class={field + ' h-9 justify-center'}>
+            <Text class="text-[15px] text-muted-foreground">{t('选择要比较的版本', 'Choose a version to compare')}</Text>
+          </View>
+          <View class="gap-0.5 pt-1">
+            {w.versions().slice(0, 10).map(v => <View class={`h-8 flex-row items-center justify-between rounded-lg px-2
+              ${w.selectedVersionId() === v.id ? 'bg-accent' : ''}`}>
+              <Text class={label + ' line-clamp-1'}>{new Date(v.updatedAt).toLocaleString()}</Text>
+              <Text class="text-[11.5px] tabular-nums text-muted-foreground">{relativeTime(v.updatedAt)}</Text>
+            </View>)}
+          </View>
+        </View>
+      </If>
+      <If when={isCompare() || (morphing() && !!lastComp)}>
+        <View accessibilityElementsHidden={!isCompare()}
+          style={{ opacity: diffOpacity, pointerEvents: isCompare() ? 'auto' : 'none' }}
+          class={isCompare() ? 'flex-1' : 'absolute inset-0'}>
+          <If when={w.comparison() ?? lastComp}>
+            <Compare data={(w.comparison() ?? lastComp)!} active={() => !leaving() && isCompare()} />
+          </If>
+        </View>
+      </If>
+    </View>
+  </ModalSheet>
+}

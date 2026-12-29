@@ -122,7 +122,6 @@ const papers = Object.entries(palettes).map(([name, tokens]) => `${name === 'lig
 // The Mac app is not notarized: this takes off the mark that keeps macOS from opening a downloaded copy.
 const commandBox = (say, code, label = '') => `<div class="command">${label ? `<p>${label}</p>` : ''}<div><code>${escape(code)}</code><button type="button" data-copied="${say.copied}" title="${say.copy}" aria-label="${say.copy}">${icon('copy')}${icon('check')}</button></div></div>`
 const quarantine = say => commandBox(say, 'xattr -dr com.apple.quarantine /Applications/TypeDown.app', say.macRun)
-const guides = say => `<div class="guides">${say.imageExamples.map(([head, text, rows, code], i) => `<details${i ? '' : ' open'}><summary>${escape(head)}</summary><div class="guide-body"><p>${inline(text)}</p><ul>${rows.map(row => `<li>${inline(row)}</li>`).join('')}</ul>${code ? commandBox(say, code) : ''}</div></details>`).join('\n')}</div>`
 // What search engines read about the program. Nothing here that the page does not say.
 const facts = (say, url, lang) => ({ '@context': 'https://schema.org', '@graph': [
   { '@type': 'WebSite', '@id': `${SITE}/#site`, name: 'TypeDown', url: `${SITE}/` },
@@ -132,7 +131,7 @@ const facts = (say, url, lang) => ({ '@context': 'https://schema.org', '@graph':
     license: `${REPO}/blob/master/LICENSE`, sameAs: REPO, isAccessibleForFree: true, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' } }] })
 function page([id, path, lang, suffixes]) { const say = strings(id), url = `${SITE}/${path}`
   if (JSON.stringify(Object.keys(say)) !== keys) throw Error(`site/${id}.json does not have the strings of site/en.json`)
-  for (const key of ['steps', 'facts', 'doc', 'imageModes', 'imageExamples']) if (say[key].length !== strings('en')[key].length) throw Error(`site/${id}.json: ${key} is not as long as in site/en.json`)
+  for (const key of ['steps', 'facts', 'doc', 'imageModes']) if (say[key].length !== strings('en')[key].length) throw Error(`site/${id}.json: ${key} is not as long as in site/en.json`)
   const size = name => files.includes(name) ? `${(statSync(resolve(folder, name)).size / 1e6).toFixed(1)} MB` : ''
   const [typed, set] = turned(say), gets = { windows: say.getWindows, macos: say.getMacos, intel: say.getMacos, linux: say.getLinux }
   const tool = (name, picture, label) => `<button type="button" data-tool="${name}" title="${label}" aria-label="${label}">${icon(picture)}</button>`
@@ -200,7 +199,6 @@ ${languages.filter(([other]) => other !== id).map(([other]) => `<meta property="
 <section class="part"><h2>${say.factsTitle}</h2><dl class="facts">${say.facts.map(([head, text]) => `<div><dt>${head}</dt><dd>${text}</dd></div>`).join('')}</dl></section>
 <section class="part" id="images"><div><h2>${say.imagesTitle}</h2><p class="quiet">${say.imagesLead}</p></div>
 <div><dl class="facts">${say.imageModes.map(([head, text]) => `<div><dt>${head}</dt><dd>${inline(text)}</dd></div>`).join('')}</dl>
-${guides(say)}
 <p class="fine">${inline(say.imagesNote)}</p></div></section>
 <section class="part" id="download"><div><h2>${say.downloadTitle}</h2><p class="quiet">${say.version} ${version}</p></div>
 <div><ul class="files">${downloads.map(([kind, name]) => `<li${kind === lastMac ? ' class="told"' : ''}><a href="${away(name) ? `${REPO}/releases/download/v${version}` : '/download'}/${name}" data-file="${kind}"${gets[kind] ? ` data-get="${gets[kind]}"` : ''}>${icon('download')}${say[kind]}<span>${size(name)}</span></a>${kind === lastMac ? quarantine(say) : ''}</li>`).join('')}</ul>

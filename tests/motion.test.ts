@@ -3,12 +3,16 @@ import { readFile } from 'fs/promises'
 import { basename, resolve } from 'path'
 import { AnimatedValue, reduceMotion, signal } from 'nsh'
 import { expect, open, test } from 'nsh/test'
+import { configure } from '../src/commands'
 import { lessOf } from '../src/grow'
-import { LINK_MORPH_EXIT, LINK_MORPH_KEYBOARD, LINK_MORPH_POINTER, MENU_CLOSE, MENU_OPEN, PROGRESS_CREEP_CAP,
-  PROGRESS_CREEP_DELAY, PROGRESS_CREEP_DURATION, PROGRESS_CREEP_EASING, PROGRESS_FINISH, PROGRESS_SPRING, SHEET_CLOSE,
-  SHEET_EXIT, SHEET_OPEN, SHUTS, STATUS_SHIFT, linkMorphMotion, menuMotion, progressCeiling, progressMotion,
-  sheetMotion, sheetStepBack, statusMotion } from '../src/motion'
+import { LINK_MORPH_EXIT, LINK_MORPH_KEYBOARD, LINK_MORPH_POINTER, MENU_CLOSE, MENU_OPEN, POPOVER_CLOSE,
+  POPOVER_OPEN, PROGRESS_CREEP_CAP, PROGRESS_CREEP_DELAY, PROGRESS_CREEP_DURATION, PROGRESS_CREEP_EASING,
+  PROGRESS_FINISH, PROGRESS_SPRING, SHEET_CLOSE, SHEET_EXIT, SHEET_OPEN, SHUTS, STATUS_SHIFT, linkMorphMotion,
+  menuMotion, progressCeiling, progressMotion, sheetMotion, sheetStepBack, statusMotion } from '../src/motion'
+import { VERSIONS_MORPH } from '../src/panels'
+import { DIALOG_FAST, dialogMotion } from '../src/paper'
 import { createSlides } from '../src/slide'
+import { relativeTime } from '../src/workspace'
 import { inFolder } from './kit'
 
 test('rows glide only while some of them go and the others keep their order', () => {
@@ -391,4 +395,56 @@ mount(() => {
     await calm.waitUntil(() => calm.texts().includes('1,0,-5'))
     expect(calm.texts()).toContain('1,0,-5')
   })
+})
+
+test('#175 dialogMotion scales 0.96 -> 1 with lift, accelerates for keyboard triggers, and relativeTime formats concise buckets', () => {
+  expect(VERSIONS_MORPH).toEqual({ duration: 240, easing: [0.22, 1, 0.36, 1] })
+  expect(DIALOG_FAST).toEqual({ duration: 140, easing: [0.22, 1, 0.36, 1] })
+
+  const realInterp = AnimatedValue.prototype.interpolate
+  const realTiming = AnimatedValue.prototype.timing
+  const calls: { to: number; options?: unknown }[] = []
+  AnimatedValue.prototype.interpolate = ((range: unknown) => range) as unknown as typeof realInterp
+  AnimatedValue.prototype.timing = (function (to: number, options?: unknown) {
+    calls.push({ to, options }); return Promise.resolve({ finished: true })
+  }) as unknown as typeof realTiming
+  try {
+    const leaving = signal(false), fast = signal(false)
+    const m = dialogMotion(leaving, fast)
+    expect(calls.at(-1)).toEqual({ to: 1, options: POPOVER_OPEN })
+    expect(m.style()).toEqual({
+      opacity: m.progress,
+      transform: [
+        { translateY: { inputRange: [0, 1], outputRange: [6, 0] } },
+        { scale: { inputRange: [0, 1], outputRange: [0.96, 1] } },
+      ],
+      pointerEvents: 'auto',
+    })
+    leaving.set(true)
+    expect(calls.at(-1)).toEqual({ to: 0, options: POPOVER_CLOSE })
+    expect(m.style().pointerEvents).toBe('none')
+    fast.set(true)
+    leaving.set(false)
+    expect(calls.at(-1)).toEqual({ to: 1, options: DIALOG_FAST })
+  } finally {
+    AnimatedValue.prototype.interpolate = realInterp
+    AnimatedValue.prototype.timing = realTiming
+  }
+
+  const base = new Date(2026, 5, 15, 14, 30, 0).getTime()
+  configure({ language: 'zh' })
+  expect(relativeTime(base - 10_000, base)).toBe('刚刚')
+  expect(relativeTime(base - 2 * 60_000, base)).toBe('2 分钟前')
+  expect(relativeTime(base - 3 * 3_600_000, base)).toBe('3 小时前')
+  expect(relativeTime(new Date(2026, 5, 14, 23, 50, 0).getTime(), base)).toBe('昨天')
+  expect(relativeTime(base - 4 * 86_400_000, base)).toBe('4 天前')
+  expect(relativeTime(base - 14 * 86_400_000, base)).toBe('2 周前')
+  expect(relativeTime(base - 90 * 86_400_000, base)).toBe('3 个月前')
+  expect(relativeTime(base - 400 * 86_400_000, base)).toBe('1 年前')
+
+  configure({ language: 'en' })
+  expect(relativeTime(base - 10_000, base)).toBe('Just now')
+  expect(relativeTime(base - 2 * 60_000, base)).toBe('2 min ago')
+  expect(relativeTime(new Date(2026, 5, 14, 23, 50, 0).getTime(), base)).toBe('Yesterday')
+  configure({ language: 'system' })
 })

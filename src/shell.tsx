@@ -1267,8 +1267,8 @@ function Vacant() {
     () => w.linkFromBar() ? LINK_MORPH_EXIT : POPOVER_EXIT)
   const linkMorphing = () => linkKept() === 'morph'
   const peekKept = lingers(w.linkPeek, POPOVER_EXIT)
-  const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
-  const asked = computed(() => [w.confirmDialog()].filter(Boolean))
+  const panelShown = lingers(w.panelSession, POPOVER_EXIT), dialog = computed(() => { const s = panelShown(); return s ? [s] : [] })
+  const askedShown = lingers(w.confirmDialog, POPOVER_EXIT), asked = computed(() => { const a = askedShown(); return a ? [a] : [] })
   const lastGone = signal(untracked(() => w.active().gone()))
   effect(() => { if (w.active().conflict()) lastGone.set(w.active().gone()) })
   const gone = () => w.active().conflict() ? w.active().gone() : lastGone()
@@ -1402,7 +1402,7 @@ function Vacant() {
       </View>
     </If>
     <If when={peekKept()}>{peek => <LinkPeek peek={peek} leaving={() => !w.linkPeek()} />}</If>
-    <Each of={dialog()}>{() => <Panels />}</Each>
-    <Each of={asked()}>{() => <Confirm />}</Each>
+    <Each of={dialog()}>{s => <Panels kind={() => s().kind()} leaving={() => w.panelSession() !== s()} />}</Each>
+    <Each of={asked()}>{item => <Confirm asked={item} leaving={() => w.confirmDialog() !== item()} />}</Each>
     <Each of={menu()}>{() => <PaperMenu />}</Each>
   </View><ResizeEdges /></View> }

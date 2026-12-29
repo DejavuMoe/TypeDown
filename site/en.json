@@ -73,51 +73,12 @@
   "imagesTitle": "Images, local or uploaded",
   "imagesLead": "Preferences → Images",
   "imageModes": [
-    ["Local first by default", "Keep pasted screenshots in `assets/`, `Note.assets`, or at their original path—or a temp folder for unsaved drafts. If an upload fails or is cancelled, TypeDown falls back to local storage."],
-    ["Pail, PicGo & PicList CLI", "Call locally installed `pail`, `picgo`, or `piclist` directly without a shell. Credentials stay in your OS keychain or tool config, and each provider keeps its own settings when you switch."],
-    ["Custom HTTP API", "Send `POST` or `PUT` as `Multipart`, `Binary`, or `JSON` with URL and JSON placeholders, custom headers, and `JSON Path` (with `||` fallbacks), `Plain Text`, or `URL Template` parsing."],
-    ["Opt-in & redacted", "Off by default and triggered only for the single image you insert or paste. Sensitive headers and form fields are masked in the UI and stripped automatically when exporting settings."]
+    ["Local first by default", "Keep pasted screenshots in `assets/`, `Note.assets`, or at their original path—or a temp folder for unsaved drafts. Failed or cancelled uploads fall back to local storage."],
+    ["Pail CLI for S3 & R2", "Call locally installed `pail` directly without a shell for S3, Cloudflare R2, or MinIO buckets while keeping object-storage credentials in your OS keychain."],
+    ["Custom HTTP API & presets", "Upload via `POST` or `PUT` (`Multipart`, `Binary`, or `JSON`) with built-in templates for Lsky Pro, EasyImage, Chevereto, SM.MS, PicGo / PicList Server, and Cloudflare Workers."],
+    ["Opt-in & private", "Off by default and triggered only for the single image you insert or paste. Sensitive headers and tokens stay out of settings backups."]
   ],
-  "imageExamples": [
-    [
-      "Pail, PicGo & PicList CLI",
-      "Verify the tool in your terminal first, then pick it in **Preferences → Images** and press **Test**.",
-      [
-        "**Pail (S3 / R2 / MinIO)**: fill **Bucket**, optional **Path Prefix**, **URL Kind** (`Default` / `CDN` / `Public`), **On Conflict** (`Rename` / `Overwrite` / `Skip`), and **Account**.",
-        "**PicGo / PicList CLI**: configure your uploader with `picgo set uploader` or `piclist set uploader`; TypeDown runs `picgo u <file>` or `piclist u <file>`."
-      ],
-      "pail cp ./test.png s3://my-bucket/notes/test.png && pail url --kind cdn s3://my-bucket/notes/test.png"
-    ],
-    [
-      "Lsky Pro v2 · EasyImage 2.0 · Chevereto · SM.MS",
-      "Pick a built-in preset under **Custom API → Presets**, then fill in your domain and token:",
-      [
-        "**Lsky Pro v2**: `POST /api/v1/upload`, `Multipart` field `file`, headers `Authorization: Bearer <token>` + `Accept: application/json`, JSON path `data.links.url`.",
-        "**EasyImage 2.0**: `POST /api/index.php`, `Multipart` field `image`, form field `token`, JSON path `url`.",
-        "**Chevereto**: `POST /api/1/upload`, `Multipart` field `source`, header `X-API-Key`, JSON path `image.url`.",
-        "**SM.MS**: `POST https://sm.ms/api/v2/upload`, `Multipart` field `smfile`, header `Authorization`, JSON path `data.url || images`."
-      ],
-      ""
-    ],
-    [
-      "PicGo / PicList Local Server (127.0.0.1:36677)",
-      "Reuse a running PicGo or PicList desktop app without installing a CLI tool:",
-      [
-        "**Endpoint**: `POST http://127.0.0.1:36677/upload`, **Request Body**: `JSON`, **JSON Path**: `result[0]`."
-      ],
-      "{\"list\":[\"{path}\"]}"
-    ],
-    [
-      "Cloudflare Worker / WebDAV raw PUT",
-      "Upload raw image bytes directly with `PUT` and build the final CDN link from placeholders:",
-      [
-        "**Request**: `PUT`, **Request Body**: `Binary`, header `Authorization: Bearer <token>`.",
-        "**Response Mode**: `URL Template` → `https://cdn.example.com/{year}/{month}/{uuid}.{ext}`."
-      ],
-      "https://upload.example.com/{year}/{month}/{uuid}.{ext}"
-    ]
-  ],
-  "imagesNote": "See the [Image Upload Guide](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md) for every placeholder, preset and safety rule.",
+  "imagesNote": "See the [Image Upload Guide](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md) for placeholders, presets and configuration examples.",
   "version": "Version",
   "windows": "Windows, installer",
   "portable": "Windows, portable",

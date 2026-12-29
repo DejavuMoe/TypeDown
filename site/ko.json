@@ -74,50 +74,11 @@
   "imagesLead": "환경설정 → 이미지",
   "imageModes": [
     ["기본은 로컬 저장", "붙여넣은 스크린샷은 `assets/`, `문서이름.assets`, 또는 원본 경로에 보관되며 저장 전 초안은 임시 폴더를 사용합니다. 업로드가 실패하거나 취소되어도 자동으로 로컬 저장으로 돌아갑니다."],
-    ["Pail · PicGo · PicList CLI", "로컬에 설치된 `pail`, `picgo`, `piclist`를 셸 없이 직접 호출합니다. 자격 증명은 OS 키체인이나 도구 설정에 머물며, 방식을 바꾸어도 각 설정은 개별적으로 유지됩니다."],
-    ["사용자 지정 HTTP API", "`POST` 또는 `PUT`으로 `Multipart`, `바이너리`, `JSON` 본문을 전송하며 URL·JSON 자리 표시자, 사용자 지정 헤더, `JSON 경로`(`||` 폴백 지원)·`일반 텍스트`·`URL 템플릿` 파싱을 지원합니다."],
-    ["선택적 실행 및 민감 정보 보호", "기본값은 꺼짐이며 삽입하거나 붙여넣는 단일 이미지에만 실행됩니다. 민감한 헤더와 폼 필드는 화면에서 마스킹되고 설정 백업을 내보낼 때 자동으로 제거됩니다."]
+    ["S3 · R2용 Pail CLI", "로컬에 설치된 `pail`을 셸 없이 직접 호출해 S3, Cloudflare R2, MinIO 버킷으로 업로드하며 객체 스토리지 자격 증명은 OS 키체인에 안전하게 보관합니다."],
+    ["사용자 지정 HTTP API 및 프리셋", "`POST` 또는 `PUT`(`Multipart`, `바이너리`, `JSON`)을 지원하며 Lsky Pro, EasyImage, Chevereto, SM.MS, PicGo / PicList 로컬 서버, Cloudflare Worker 기본 프리셋을 제공합니다."],
+    ["선택적 실행 및 개인정보 보호", "기본값은 꺼짐이며 삽입하거나 붙여넣는 단일 이미지에만 실행됩니다. 민감한 헤더와 토큰은 설정 백업에 포함되지 않습니다."]
   ],
-  "imageExamples": [
-    [
-      "Pail · PicGo · PicList CLI",
-      "먼저 터미널에서 도구가 정상 동작하는지 확인한 뒤 **환경설정 → 이미지**에서 선택하고 **테스트**를 누르세요.",
-      [
-        "**Pail (S3 / R2 / MinIO)**: **버킷**, 선택적 **경로 접두사**, **URL 유형**(`기본` / `CDN` / `공개`), **이름 충돌 시**(`이름 바꾸기` / `덮어쓰기` / `건너뛰기`), **계정**을 입력합니다.",
-        "**PicGo / PicList CLI**: `picgo set uploader` 또는 `piclist set uploader`로 업로더를 설정해 두면 TypeDown이 `picgo u <file>` 또는 `piclist u <file>`을 실행합니다."
-      ],
-      "pail cp ./test.png s3://my-bucket/notes/test.png && pail url --kind cdn s3://my-bucket/notes/test.png"
-    ],
-    [
-      "Lsky Pro v2 · EasyImage 2.0 · Chevereto · SM.MS",
-      "**사용자 지정 API → 프리셋**에서 템플릿을 선택한 뒤 도메인과 토큰만 채워 넣으세요:",
-      [
-        "**Lsky Pro v2**: `POST /api/v1/upload`, `Multipart` 필드 `file`, 헤더 `Authorization: Bearer <token>` + `Accept: application/json`, JSON 경로 `data.links.url`.",
-        "**EasyImage 2.0**: `POST /api/index.php`, `Multipart` 필드 `image`, 폼 필드 `token`, JSON 경로 `url`.",
-        "**Chevereto**: `POST /api/1/upload`, `Multipart` 필드 `source`, 헤더 `X-API-Key`, JSON 경로 `image.url`.",
-        "**SM.MS**: `POST https://sm.ms/api/v2/upload`, `Multipart` 필드 `smfile`, 헤더 `Authorization`, JSON 경로 `data.url || images`."
-      ],
-      ""
-    ],
-    [
-      "PicGo / PicList 로컬 서버 (127.0.0.1:36677)",
-      "별도 CLI 설치 없이 실행 중인 PicGo 또는 PicList 데스크톱 앱의 내장 서버를 그대로 활용합니다:",
-      [
-        "**엔드포인트**: `POST http://127.0.0.1:36677/upload`, **요청 본문**: `JSON`, **JSON 경로**: `result[0]`."
-      ],
-      "{\"list\":[\"{path}\"]}"
-    ],
-    [
-      "Cloudflare Worker / WebDAV 원본 PUT",
-      "`PUT`으로 이미지 원본 바이트를 직접 올리고 자리 표시자로 최종 CDN 링크를 조합합니다:",
-      [
-        "**요청**: `PUT`, **요청 본문**: `바이너리`, 헤더 `Authorization: Bearer <token>`.",
-        "**응답 파싱**: `URL 템플릿` → `https://cdn.example.com/{year}/{month}/{uuid}.{ext}`."
-      ],
-      "https://upload.example.com/{year}/{month}/{uuid}.{ext}"
-    ]
-  ],
-  "imagesNote": "모든 자리 표시자와 프리셋, 보안 규칙은 [이미지 업로드 가이드](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md)에서 확인할 수 있습니다.",
+  "imagesNote": "자리 표시자, 기본 프리셋, 구성 예시는 [이미지 업로드 가이드](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md)에서 확인할 수 있습니다.",
   "version": "버전",
   "windows": "Windows 설치 프로그램",
   "portable": "Windows 포터블",

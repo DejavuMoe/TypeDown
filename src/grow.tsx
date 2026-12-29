@@ -11,7 +11,7 @@ export const through = (leaving: () => boolean) => ({ pointerEvents: leaving() ?
 // that does not follow a motion, so round the card is a box that stays at the largest size while dynamic height changes
 // settle.
 export function Grow(p: { id: string; class: string; wide: number; tall: () => number; rows?: () => readonly unknown[]
-  from?: Size; up?: () => boolean; right?: () => boolean; leaving: () => boolean; back?: boolean; role?: 'menu'; label?: string
+  from?: Size; up?: () => boolean; right?: () => boolean; leaving: () => boolean; sync?: boolean; back?: boolean; role?: 'menu'; label?: string
   children: JSX.Element }) {
   const size = signal(untracked(p.tall)), room = signal(untracked(size)), motion = menuMotion(p.leaving, p.up)
   let box: ViewRef | undefined, rows = untracked(() => p.rows?.()) ?? [], frame = 0
@@ -28,7 +28,7 @@ export function Grow(p: { id: string; class: string; wide: number; tall: () => n
   // other: they are there at once, and only the edge follows them.
   effect(() => { const tall = p.tall(), now = p.rows?.() ?? [], old = rows; rows = now; untracked(() => {
     if (tall === size() && now === old) return
-    if (lessOf(old, now)) fit(); else next(() => { if (untracked(p.tall) !== untracked(size)) fit() }) }) })
+    if (p.sync || lessOf(old, now)) fit(); else next(() => { if (untracked(p.tall) !== untracked(size)) fit() }) }) })
   return <View style={{ width: p.wide, height: room(), pointerEvents: p.leaving() ? 'none' : 'box-none' }}>
     <View testID={p.id} ref={node => { box = node }} role={p.role} accessibilityLabel={p.label}
       accessibilityElementsHidden={p.leaving()} class={`${p.class} absolute overflow-hidden ${edge()}`}
