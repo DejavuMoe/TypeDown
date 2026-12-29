@@ -1,7 +1,7 @@
 import { extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'; import { fileURLToPath } from 'url'
 import { Clipboard, Picker, Storage, batch, colorScheme, computed, openUrl, reduceMotion, signal, untracked, windowSize, type Bounds,
-  type Point, type ViewRef } from 'nsh'
+  type ClipboardImage, type PasteEvent, type Point, type ViewRef } from 'nsh'
 import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink, setNodeAttribute,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
   type RichNodeJSON, type TreeItem } from 'nsh/base'
@@ -11,7 +11,7 @@ import { activeHeading, activeRichHeading, activeSourceHeading, buildIndex, canc
   type DocumentIndex, type Extent, type Rest, type Tally } from './analysis'
 import { PREFERENCES_IMPORT_LIMIT, configure, exportPreferencesJson, friendlyError, loadPreferences, mac,
   parsePreferencesJson, persistPreferences, prefs, t, windows, type Target } from './commands'
-import { basename, collectMarkdown, createEntry, documentStamp, entryName, entryShown, exists, exportStamp, freeName,
+import { PICTURE_LIMIT, basename, collectMarkdown, createEntry, documentStamp, entryName, entryShown, exists, exportStamp, freeName,
   importImage, inOrder, isConflict, isFolder, isMarkdownFile, isMissing, isOpenable, isTaken, linkExisting, linkOf, listFolder,
   listRecoveries, listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureKinds,
   readBoundedText, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameMeta, sameStamp, saveFile,
@@ -371,6 +371,10 @@ const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
   reveal: revealPath as (path: string) => Promise<unknown>, perform: (role: EditRole) => Menu.perform(role),
   copy: (text: string): Promise<string> => Clipboard.writeText(text),
   readClipboard: (): Promise<string> => Clipboard.readText(),
+  hasClipboardText: (): Promise<boolean> => Clipboard.hasText(),
+  readClipboardImage: (): Promise<ClipboardImage | null> => Clipboard.readImage(),
+  readClipboardFiles: (): Promise<string[]> => Clipboard.readFiles(),
+  readImageBytes: async (url: string): Promise<Uint8Array> => new Uint8Array(await (await fetch(url)).arrayBuffer()),
   browse: (url: string): Promise<{ opened: boolean }> => openUrl(url),
   pickFiles: (options: OpenFileOptions) => FileDialog.openFiles(options),
   pickFolder: (options: OpenFolderOptions) => FileDialog.openFolder(options) }
@@ -383,7 +387,7 @@ export function clipboardUrl(raw: string): string {
   if (/^mailto:[^\s<>@]+@[^\s<>@]+$/i.test(url)) return url
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return ''
   if (/^(?:\.\.?\/|\/(?!\/)|#(?=\S))[^\s<>]+$/.test(url)) return url
-  if (/^[^\s<>]+\.(?:md|markdown|mdx|html?|pdf|txt|png|jpe?g|gif|webp|svg)(?:[?#][^\s<>]*)?$/i.test(url)) return url
+  if (/^[^\s<>]+\.(?:md|markdown|mdx|html?|pdf|txt|png|jpe?g|gif|webp|bmp|svg|tiff?)(?:[?#][^\s<>]*)?$/i.test(url)) return url
   return ''
 }
 function inSourceCodeFence(lines: string[], targetLine: number): boolean {
@@ -1210,10 +1214,76 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     const cut = 'partial' in found && found.partial ? t('（已达上限，仅含部分文件）', ' (limits reached, partial)') : ''
     await copy(bundle); notify(t(`已复制 AI 上下文：${files.length} 个文件，约 ${tokens} tokens${cut}`,
       `Copied AI context: ${files.length} ${files.length > 1 ? 'files' : 'file'}, ~${tokens} tokens${cut}`))
-  } // The system's own edits from the menu TypeDown draws, in the document, which takes the focus back first.
+  } function insertInSource(tab: Tab, v: Source, snippet: string) {
+    if (v.ref) { v.ref.insert(snippet); return }
+    const lines = v.text.split('\n')
+    const primary = v.selections?.at(-1) ?? (() => {
+      const before = v.text.slice(0, Math.max(0, Math.min(v.text.length, v.start)))
+      const parts = before.split('\n'), pt = { line: parts.length - 1, column: parts.at(-1)!.length }
+      return { anchor: pt, head: pt }
+    })()
+    const beforePos = (a: { line: number; column: number }, b: { line: number; column: number }) =>
+      a.line < b.line || a.line === b.line && a.column <= b.column
+    const start = beforePos(primary.anchor, primary.head) ? primary.anchor : primary.head
+    const end = beforePos(primary.anchor, primary.head) ? primary.head : primary.anchor
+    const prefix = (lines[start.line] ?? '').slice(0, start.column), suffix = (lines[end.line] ?? '').slice(end.column)
+    const inserted = (prefix + snippet).split('\n')
+    const head = { line: start.line + inserted.length - 1, column: inserted.at(-1)!.length }
+    v.text = [...lines.slice(0, start.line), ...inserted.slice(0, -1), inserted.at(-1)! + suffix,
+      ...lines.slice(end.line + 1)].join('\n')
+    v.selections = [{ anchor: head, head }]
+    tab.select(v.text.split('\n').slice(0, head.line).reduce((n, l) => n + l.length + 1, 0) + head.column)
+    changed(tab, v)
+  }
+  const pasteTooLarge = () =>
+    notify(t('图片超过 48 MiB，无法粘贴', 'Picture exceeds 48 MiB and cannot be pasted'), true)
+  async function pasteSourceClipboard() {
+    const tab = active(), v = tab.view()
+    if (reading() || tab.closed || tab.composing || v.kind !== 'source') return
+    if (tab.plain() || await system.hasClipboardText().catch(() => false)) {
+      if (v.ref) v.ref.run('paste')
+      else {
+        const text = (await system.readClipboard().catch(() => '')).replace(/\r\n?/g, '\n')
+        if (text && !tab.closed && !tab.composing && active() === tab && tab.view() === v && !reading())
+          insertInSource(tab, v, text)
+      }
+      return
+    }
+    const uris = await system.readClipboardFiles().catch(() => [] as string[])
+    if (uris.length) return drop(uris)
+    let img: ClipboardImage | null = null
+    try { img = await system.readClipboardImage() } catch (e) {
+      if ((e as { code?: string } | null)?.code === 'ERR_NSH_QUOTA_EXCEEDED') return pasteTooLarge()
+    }
+    if (!img) { v.ref?.run('paste'); return }
+    const data = await system.readImageBytes(img.url)
+    if (data.length > PICTURE_LIMIT) return pasteTooLarge()
+    await image([{ name: '', data }])
+  }
+  async function pasteSource(event: Pick<PasteEvent, 'text' | 'files' | 'tooLarge' | 'uris'>) {
+    const tab = active()
+    if (tab.closed || tab.composing || tab.plain() || event.text) return
+    if (reading()) {
+      if (event.files.length || event.uris.length || event.tooLarge.length) tell()
+      return
+    }
+    const over = event.tooLarge.length > 0 || event.files.some(f => f.size > PICTURE_LIMIT)
+    const valid = event.files.filter(f => f.size <= PICTURE_LIMIT)
+    if (valid.length || event.uris.length) {
+      const files = await Promise.all(valid.map(async f => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })))
+      await drop(event.uris, files)
+      if (over) pasteTooLarge()
+      return
+    }
+    if (over) return pasteTooLarge()
+    await pasteSourceClipboard()
+  }
+  // The system's own edits from the menu TypeDown draws, in the document, which takes the focus back first.
   function perform(role: EditRole) { if (reading() && role !== 'copy' && role !== 'selectAll') return
     const v = active().view(), own = { undo, redo, selectAll }[role as 'undo']
-    v.ref?.focus(); if (v.kind === 'source') return v.ref?.run(role)
+    v.ref?.focus()
+    if (v.kind === 'source')
+      return role === 'paste' && !active().plain() ? invoke(() => pasteSourceClipboard()) : v.ref?.run(role)
     if (own) v.doc.editor.run(own()); else setTimeout(() => system.perform(role), 40)
   } async function pastePlain() {
     const tab = active(), v = tab.view(), text = (await Clipboard.readText()).replace(/\r\n?/g, '\n')
@@ -1245,15 +1315,23 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (!tab.closed && v?.kind === 'rich' && v.doc.editor === editor) decorate(editor, 'typedown-reveal', [])
     }, 1800) } async function image(list?: Picture[]) {
     const tab = active(), stop = () => tab.closed || tab.composing || active() !== tab || reading()
-    list ??= await Promise.all((await Picker.pickFiles({ multiple: true, limit: 16, maxSize: 8 << 20,
-      filters: [{ name: t('图片', 'Images'), extensions: pictureKinds }] }))
-      .map(async f => ({ name: f.name, data: new Uint8Array(await f.file?.arrayBuffer() ?? []) })))
+    if (!list) {
+      if (stop()) return
+      const picked = await Picker.pickFiles({ multiple: true, limit: 16, maxSize: PICTURE_LIMIT,
+        filters: [{ name: t('图片', 'Images'), extensions: pictureKinds }] })
+      const over = picked.some(f => f.status === 'tooLarge')
+      list = await Promise.all(picked.filter(f => f.file != null)
+        .map(async f => ({ name: f.name, data: new Uint8Array(await f.file!.arrayBuffer()) })))
+      if (over && !list.length)
+        return notify(t('图片超过 48 MiB，无法导入', 'Picture exceeds 48 MiB and cannot be imported'), true)
+      if (over) notify(t('图片超过 48 MiB，无法导入', 'Picture exceeds 48 MiB and cannot be imported'), true)
+    }
     if (!list.length || stop()) return
     const p = prefs(), shouldUpload = p.imageAutoUpload && p.imageUploader !== 'none'
     if (!shouldUpload) {
       for (const picture of list) {
         const src = await imageLink(tab, picture), v = tab.view(); if (stop()) return
-        if (v.kind === 'source') v.ref?.insert(`![](${src})`)
+        if (v.kind === 'source') insertInSource(tab, v, `![](${src})`)
         else v.doc.editor.insertContent({ type: 'image', attrs: { src } })
       }
       return
@@ -1290,7 +1368,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
           src = await imageLink(tab, picture)
         }
         const v = tab.view(); if (stop()) return
-        if (v.kind === 'source') v.ref?.insert(`![](${src})`)
+        if (v.kind === 'source') insertInSource(tab, v, `![](${src})`)
         else v.doc.editor.insertContent({ type: 'image', attrs: { src } })
       }
     } finally {
@@ -1533,7 +1611,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     held, answer, changed, remember, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
     exportFile, exportWith, close, closeOthers, confirmUpdateRestart, quit, putAway, edit, link, insertLink, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
     copyAiContext, copyPath, perform,
-    pastePlain, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
+    pastePlain, pasteSource, pasteTooLarge, spacing, reveal, image, drop, footnote, linkTarget, align, alignment, moveParagraph, duplicateParagraph,
     createIn, startNaming, cancelNaming, finishNaming, rename, renameActive, askPlace, move, trash, detach,
     revealInFolder: (path: string) => system.reveal(path) }
 }; export const w = createWorkspace()

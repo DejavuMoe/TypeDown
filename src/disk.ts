@@ -65,7 +65,9 @@ const folderShown = (name: string, all: boolean) => !hiddenFolders.has(name.toLo
 export const entryShown = (name: string, directory: boolean, all: boolean, every: boolean) => directory ?
   folderShown(name, all) : (all || !name.startsWith('.')) && (every || isMarkdownFile(name))
 // The pictures TypeDown takes into a document and shows on its page.
-export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp']
+export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'tif', 'tiff']
+export const PICTURE_LIMIT = 48 << 20
+const SVG_LIMIT = 16 << 20
 // A name's extension with its dot, as Node gives it, also for a hidden note (`.draft.md`): a leading dot alone
 // starts none.
 export const extensionOf = (s: string) => { const name = s.replace(/^.*[\\/]/, ''), at = name.lastIndexOf('.')
@@ -99,8 +101,9 @@ export const sameMeta = (a: Pick<Stamp, 'size' | 'mtimeMs'>, b: typeof a) => a.s
 // Two readings of a document hold the same words. When they were written says nothing: a program that syncs files, or
 // switches a branch and back, writes what was there.
 export const sameStamp = (a?: Stamp, b?: Stamp) => a === b || !!a && !!b && a.size === b.size && a.digest === b.digest
-async function stable(path: string) { const a = await lstat(check(path))
-  if (!a.isFile() || a.size > max) fail(a.isFile() ? 'ERR_OUT_OF_RANGE' : 'EINVAL', 'Expected a file up to 8 MiB.')
+async function stable(path: string, limit = max) { const a = await lstat(check(path))
+  if (!a.isFile() || a.size > limit)
+    fail(a.isFile() ? 'ERR_OUT_OF_RANGE' : 'EINVAL', `Expected a file up to ${limit >> 20} MiB.`)
   const bytes = await readFile(path), b = await lstat(path)
   if (!b.isFile() || a.birthtimeMs !== b.birthtimeMs || !sameMeta(a, b) || b.size !== bytes.length) conflict()
   return { bytes, size: b.size, mtimeMs: b.mtimeMs } }; export async function readDocument(path: string) {
@@ -468,11 +471,104 @@ export async function searchFolder(root: string, query: string, alive = () => tr
   }
   return Object.assign(hits, { partial: hits.partial || queue.length > 0 || hits.length >= 200 })
 }; const ascii = (bytes: Uint8Array, at: number, text: string) =>
-  [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0))
-// What a picture's first bytes say it is, as the extension it is stored under.
+  at + text.length <= bytes.length && [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0))
+const u16le = (b: Uint8Array, at: number) => b[at] | (b[at + 1] << 8)
+const u32le = (b: Uint8Array, at: number) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0
+const i32le = (b: Uint8Array, at: number) => b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)
+const bmpDibs = new Set([12, 16, 40, 52, 56, 64, 108, 124])
+function isBmp(b: Uint8Array): boolean {
+  if (b.length < 26 || b[0] !== 0x42 || b[1] !== 0x4d) return false
+  const offset = u32le(b, 10), dib = u32le(b, 14)
+  if (!bmpDibs.has(dib) || b.length < 14 + dib || offset < 14 + dib) return false
+  if (dib === 12) return u16le(b, 18) > 0 && u16le(b, 20) > 0 && u16le(b, 22) === 1
+  return i32le(b, 18) > 0 && i32le(b, 22) !== 0 && i32le(b, 22) !== -0x80000000 && u16le(b, 26) === 1
+}
+function isTiff(b: Uint8Array): boolean {
+  if (b.length < 16) return false
+  const le = b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a && b[3] === 0x00
+  const be = b[0] === 0x4d && b[1] === 0x4d && b[2] === 0x00 && b[3] === 0x2a
+  if (!le && !be) return false
+  const ifd = le ? u32le(b, 4) : ((b[4] << 24) | (b[5] << 16) | (b[6] << 8) | b[7]) >>> 0
+  return ifd >= 8 && ifd + 2 <= b.length
+}
+function afterDoctype(s: string, from: number): number {
+  let subset = false
+  for (let i = from; i < s.length; i++) {
+    const ch = s[i]
+    if (ch === '"' || ch === "'") {
+      const close = s.indexOf(ch, i + 1); if (close < 0) return -1; i = close
+    } else if (ch === '[') subset = true
+    else if (ch === ']') subset = false
+    else if (ch === '>' && !subset) return i + 1
+    else if (ch === '<' && subset) {
+      if (s.startsWith('!--', i + 1)) { const end = s.indexOf('-->', i + 4); if (end < 0) return -1; i = end + 2 }
+      else if (s[i + 1] === '?') { const end = s.indexOf('?>', i + 2); if (end < 0) return -1; i = end + 1 }
+    }
+  }
+  return -1
+}
+function isSvg(b: Uint8Array): boolean {
+  if (b.length < 12 || b.length > SVG_LIMIT) return false
+  let p = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0
+  while (p < b.length && (b[p] === 0x20 || b[p] === 0x09 || b[p] === 0x0a || b[p] === 0x0d)) p++
+  if (b[p] !== 0x3c) return false
+  let text: string
+  try { text = decoder.decode(b) } catch { return false }
+  if (control.test(text)) return false
+  let at = 0, seenDoctype = false
+  for (;;) {
+    while (at < text.length && /\s/.test(text[at])) at++
+    if (text.startsWith('<?', at)) {
+      if (/^<\?xml(?![\s?])/i.test(text.slice(at))) return false
+      const end = text.indexOf('?>', at + 2); if (end < 0) return false; at = end + 2
+    } else if (text.startsWith('<!--', at)) {
+      const end = text.indexOf('-->', at + 4); if (end < 0) return false; at = end + 3
+    } else if (!seenDoctype && /^<!DOCTYPE[\s]/i.test(text.slice(at))) {
+      if (!/^<!DOCTYPE\s+svg(?=[\s>\[])/i.test(text.slice(at))) return false
+      const end = afterDoctype(text, at + 2); if (end < 0) return false
+      seenDoctype = true; at = end
+    } else break
+  }
+  if (!text.startsWith('<svg', at) || !/[\s>/]/.test(text[at + 4] ?? '')) return false
+  let tagEnd = -1
+  for (let i = at + 4; i < text.length; i++) {
+    const ch = text[i]
+    if (ch === '"' || ch === "'") { const close = text.indexOf(ch, i + 1); if (close < 0) return false; i = close }
+    else if (ch === '<') return false
+    else if (ch === '>') { tagEnd = i; break }
+  }
+  if (tagEnd < 0) return false
+  const selfClosing = text[tagEnd - 1] === '/'
+  const attrs = text.slice(at + 4, selfClosing ? tagEnd - 1 : tagEnd).trim()
+  if (selfClosing) {
+    if (!attrs) return false
+    let tail = tagEnd + 1
+    for (;;) {
+      while (tail < text.length && /\s/.test(text[tail])) tail++
+      if (text.startsWith('<!--', tail)) {
+        const end = text.indexOf('-->', tail + 4); if (end < 0) return false; tail = end + 3
+      } else break
+    }
+    return tail === text.length
+  }
+  let end = text.length
+  for (;;) {
+    while (end > tagEnd + 1 && /\s/.test(text[end - 1])) end--
+    if (end >= tagEnd + 8 && text.slice(0, end).endsWith('-->')) {
+      const start = text.lastIndexOf('<!--', end - 3)
+      if (start <= tagEnd) return false
+      end = start
+    } else break
+  }
+  const inner = text.slice(tagEnd + 1, end), closeMatch = /<\/svg\s*>$/.exec(inner)
+  if (!closeMatch) return false
+  return !!(attrs || inner.slice(0, inner.length - closeMatch[0].length).trim())
+}
+// What a picture's bytes say it is, as the extension it is stored under.
 export const pictureKind = (b: Uint8Array) => b[0] === 0x89 && ascii(b, 1, 'PNG') ? '.png' :
   b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? '.jpg' : ascii(b, 0, 'GIF8') ? '.gif' :
-  ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP') ? '.webp' : undefined
+  ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP') ? '.webp' : isBmp(b) ? '.bmp' : isTiff(b) ? '.tif' :
+  isSvg(b) ? '.svg' : undefined
 export type ImageStore = 'assets' | 'sibling' | 'original' | 'temp'
 // A picture as it is written in a Markdown link: its folders and name in the file's own spelling, with the
 // characters that would end a link (spaces, parentheses, `%`, `<` and `>`) percent-encoded, and the page decodes them.
@@ -491,14 +587,16 @@ async function place(dir: string, bytes: Uint8Array, stem: string, kind: string,
   if (await lstat(dir).then(info => !info.isDirectory(), missing)) fail('ENOTDIR', `${what} is not a folder.`)
   await mkdir(dir, { recursive: true }); for (let n = 1; n < 100; n++) {
     const file = stem + (n > 1 ? '-' + n : '') + kind
-    const path = join(dir, file), info = await lstat(path).catch(missing); if (!info) await atomic(path, bytes)
-    if (!info || info.isFile() && info.size === bytes.length && same((await stable(path)).bytes)) return file
+    const path = join(dir, file), info = await lstat(path).catch(missing)
+    if (!info) await atomic(path, bytes, undefined, PICTURE_LIMIT)
+    if (!info || info.isFile() && info.size === bytes.length && same((await stable(path, PICTURE_LIMIT)).bytes)) return file
   } return fail('EEXIST', 'Too many pictures share this name.')
 }
 async function read(source: Uint8Array | string, name: string) {
   const from = typeof source === 'string' ? source : ''
-  const bytes = from ? (await stable(from)).bytes : source as Uint8Array
-  const kind = pictureKind(bytes) ?? fail('EINVAL', 'Expected a PNG, JPEG, GIF or WebP image.')
+  if (!from && (source as Uint8Array).length > PICTURE_LIMIT) fail('ERR_OUT_OF_RANGE', 'Picture exceeds 48 MiB.')
+  const bytes = from ? (await stable(from, PICTURE_LIMIT)).bytes : source as Uint8Array
+  const kind = pictureKind(bytes) ?? fail('EINVAL', 'Expected a PNG, JPEG, GIF, WebP, BMP, SVG or TIFF image.')
   const stem = basename(from || name).replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 48) ||
     'image'
   return { bytes, kind, stem }
@@ -516,8 +614,9 @@ export async function stashImage(source: Uint8Array | string, name = '', base = 
   const kept = (await readdir(dir).catch(() => [] as string[])).filter(file => file.startsWith(stem + '-') &&
     file.endsWith(kind) && /^\d{8}-\d{6}(-\d+)?$/.test(file.slice(stem.length + 1, -kind.length))).sort().slice(-8)
   for (const file of kept.reverse()) { const path = join(dir, file), info = await lstat(path).catch(missing)
-    if (info?.isFile() && info.size === bytes.length && Buffer.from((await stable(path)).bytes).toString('base64')
-      === Buffer.from(bytes).toString('base64')) return path.replace(/\\/g, '/') }
+    if (info?.isFile() && info.size === bytes.length &&
+      Buffer.from((await stable(path, PICTURE_LIMIT)).bytes).toString('base64') === Buffer.from(bytes).toString('base64'))
+      return path.replace(/\\/g, '/') }
   const file = await place(dir, bytes, `${stem}-${stampOf()}`, kind, 'temp-images')
   return join(dir, file).replace(/\\/g, '/')
 }

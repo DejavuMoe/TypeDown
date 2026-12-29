@@ -2,7 +2,7 @@ import { lstat, mkdir, readFile, rmdir, unlink, writeFile } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 import process from 'process'
-import { basename, local, pictureKind, uniqueId } from './disk'
+import { PICTURE_LIMIT, basename, local, pictureKind, uniqueId } from './disk'
 import { log } from './log'
 
 // Local CLI image uploaders allowed by `nsh.json` (`capabilities.process.execute`) plus optional user-configured
@@ -274,7 +274,7 @@ export const IMAGE_UPLOAD_DEFAULTS: ImageUploadPrefs = {
   customUpload: cloneCustomUploadConfig(),
 }
 
-const MAX_IMAGE_BYTES = 8 << 20
+const MAX_IMAGE_BYTES = PICTURE_LIMIT
 const MAX_RESPONSE_BYTES = 1 << 20
 const MAX_PAIRS = 32
 const DEFAULT_UPLOAD_TIMEOUT = 30_000
@@ -306,6 +306,9 @@ const MIME_BY_EXT: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.svg': 'image/svg+xml',
+  '.tif': 'image/tiff',
 }
 
 export const isImageUploader = (v: unknown): v is ImageUploader =>
@@ -1082,11 +1085,12 @@ async function prepareImageFile(
     if (!local(filePath)) throw Object.assign(Error('Select a local file.'), { code: 'EINVAL' })
     const info = await lstat(filePath)
     if (!info.isFile() || info.size > MAX_IMAGE_BYTES) {
-      throw Object.assign(Error('Expected a file up to 8 MiB.'), { code: info.isFile() ? 'ERR_OUT_OF_RANGE' : 'EINVAL' })
+      throw Object.assign(Error(info.isFile() ? 'Picture exceeds 48 MiB.' : 'Expected a file up to 48 MiB.'),
+        { code: info.isFile() ? 'ERR_OUT_OF_RANGE' : 'EINVAL' })
     }
     const bytes = new Uint8Array(await readFile(filePath))
     const kind = pictureKind(bytes)
-    if (!kind) throw Object.assign(Error('Expected a PNG, JPEG, GIF or WebP image.'), { code: 'EINVAL' })
+    if (!kind) throw Object.assign(Error('Expected a PNG, JPEG, GIF, WebP, BMP, SVG or TIFF image.'), { code: 'EINVAL' })
     const remoteName = cleanFileName(filePath, kind)
     return {
       filePath,
@@ -1099,9 +1103,9 @@ async function prepareImageFile(
     }
   }
   const bytes = picture.data
-  if (bytes.length > MAX_IMAGE_BYTES) throw Object.assign(Error('File exceeds 8 MiB.'), { code: 'ERR_OUT_OF_RANGE' })
+  if (bytes.length > MAX_IMAGE_BYTES) throw Object.assign(Error('Picture exceeds 48 MiB.'), { code: 'ERR_OUT_OF_RANGE' })
   const kind = pictureKind(bytes)
-  if (!kind) throw Object.assign(Error('Expected a PNG, JPEG, GIF or WebP image.'), { code: 'EINVAL' })
+  if (!kind) throw Object.assign(Error('Expected a PNG, JPEG, GIF, WebP, BMP, SVG or TIFF image.'), { code: 'EINVAL' })
   const remoteName = cleanFileName(picture.name, kind)
   const stem = remoteName.slice(0, remoteName.length - kind.length)
   const ext = kind.slice(1)

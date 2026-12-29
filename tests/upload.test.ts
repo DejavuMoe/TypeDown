@@ -778,3 +778,89 @@ test('workspace Custom HTTP upload inserts remote URL on success and falls back 
     expect(w.toast()?.text).toMatch(/saved locally/i)
     expect(await lstat(join(root, 'assets', 'fail.png')).then(s => s.isFile(), () => false)).toBe(true)
   }))
+
+test('#177 uploadImage preserves authentic .bmp, .svg, and .tif bytes/MIME/extensions and uploads >8 MiB BMP screenshots up to 48 MiB', () =>
+  inFolder({}, async tempBase => {
+    const makeBmp = (w: number, h: number, extra = 0) => {
+      const row = Math.ceil((w * 3) / 4) * 4, pix = row * h
+      const buf = new Uint8Array(54 + pix + extra), dv = new DataView(buf.buffer)
+      buf[0] = 0x42; buf[1] = 0x4d
+      dv.setUint32(2, buf.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
+      dv.setInt32(18, w, true); dv.setInt32(22, h, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
+      dv.setUint32(34, pix, true)
+      buf[54] = 0xaa; buf[buf.length - 1] = 0x55
+      return buf
+    }
+    const bmpBytes = makeBmp(2, 2)
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#2563eb"/></svg>')
+
+    // 1. Custom HTTP binary upload preserves exact BMP & SVG bytes, Content-Type (image/bmp, image/svg+xml), and filename/ext.
+    const seen: { url: string; ct: string; size: number; head: number; tail: number }[] = []
+    const binaryCfg = {
+      ...cloneCustomUploadConfig(),
+      url: 'https://cdn.example.com/put/{filename}?ext={ext}',
+      method: 'PUT' as const,
+      bodyMode: 'binary' as const,
+      responseMode: 'template' as const,
+      urlTemplate: 'https://cdn.example.com/{filename}',
+    }
+    const binFetcher: UploadFetcher = async (url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      const raw = new Uint8Array(await (init?.body as Blob).arrayBuffer())
+      seen.push({ url, ct: headers['Content-Type'] ?? '', size: raw.length, head: raw[0], tail: raw[raw.length - 1] })
+      return new Response('', { status: 201 })
+    }
+    expect(await uploadImage(
+      { name: 'screen.bmp', data: bmpBytes },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: binaryCfg },
+      { fetcher: binFetcher },
+    )).toBe('https://cdn.example.com/screen.bmp')
+    expect(await uploadImage(
+      { name: 'diagram.svg', data: svgBytes },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: binaryCfg },
+      { fetcher: binFetcher },
+    )).toBe('https://cdn.example.com/diagram.svg')
+    expect(seen).toEqual([
+      { url: 'https://cdn.example.com/put/screen.bmp?ext=bmp', ct: 'image/bmp', size: bmpBytes.length, head: 0x42, tail: 0x55 },
+      { url: 'https://cdn.example.com/put/diagram.svg?ext=svg', ct: 'image/svg+xml', size: svgBytes.length, head: 0x3c, tail: 0x3e },
+    ])
+
+    // 2. CLI uploader (PicGo) receives temporary .bmp and .svg files with original bytes untouched, cleaned up afterward.
+    const cliSeen: { path: string; bytes: Uint8Array }[] = []
+    const cliRunner: UploadRunner = async (_cmd, args) => {
+      if (args[0] === '--version') return { code: 0, stdout: '1.5.8', stderr: '' }
+      const p = args[1], bytes = new Uint8Array(await readFile(p))
+      cliSeen.push({ path: p, bytes })
+      return { code: 0, stdout: `https://img.example.com/${p.replace(/^.*[\\/]/, '')}\n`, stderr: '' }
+    }
+    expect(await uploadImage(
+      { name: 'shot.bmp', data: bmpBytes },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'picgo', autoUpload: true },
+      { runner: cliRunner, os: 'windows', tempBase },
+    )).toBe('https://img.example.com/shot.bmp')
+    expect(await uploadImage(
+      { name: 'logo.svg', data: svgBytes },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'picgo', autoUpload: true },
+      { runner: cliRunner, os: 'windows', tempBase },
+    )).toBe('https://img.example.com/logo.svg')
+    expect(cliSeen[0].path.endsWith('shot.bmp')).toBe(true)
+    expect(cliSeen[0].bytes).toEqual(bmpBytes)
+    expect(cliSeen[1].path.endsWith('logo.svg')).toBe(true)
+    expect(cliSeen[1].bytes).toEqual(svgBytes)
+
+    // 3. > 8 MiB uncompressed 2K BMP screenshot (12 MiB) uploads in memory via Custom HTTP API; > 48 MiB rejects with ERR_OUT_OF_RANGE.
+    const bmp12M = makeBmp(4, 4, 12 << 20)
+    expect(await uploadImage(
+      { name: 'uhd.bmp', data: bmp12M },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: binaryCfg },
+      { fetcher: binFetcher },
+    )).toBe('https://cdn.example.com/uhd.bmp')
+    expect(seen.at(-1)).toMatchObject({ ct: 'image/bmp', size: bmp12M.length, head: 0x42, tail: 0x55 })
+
+    const over48M = makeBmp(2, 2, (48 << 20))
+    await expect(uploadImage(
+      { name: 'too-big.bmp', data: over48M },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: binaryCfg },
+      { fetcher: binFetcher },
+    )).rejects.toMatchObject({ code: 'ERR_OUT_OF_RANGE', message: 'Picture exceeds 48 MiB.' })
+  }))

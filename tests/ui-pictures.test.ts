@@ -2,6 +2,7 @@
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { readFile, readdir, writeFile } from 'fs/promises'
 import { join } from 'path'
+import { pathToFileURL } from 'url'
 import { expect, open, test } from 'nsh/test'
 import { cardPaths } from '../src/export'
 import { readPng } from '../src/pdf'
@@ -56,6 +57,42 @@ test('a centered header of HTML puts its icon in the middle of the card', () => 
   const card = box(app, 'html-card'), picture = box(app, 'html-picture')
   expect(Math.abs(picture.x + picture.width / 2 - (card.x + card.width / 2))).toBeLessThan(4)
 }), 20000)
+
+test('#177 Rich Mode and Source Mode paste BMP screenshots and local SVG images, and render block/inline/HTML SVG & BMP pictures', () =>
+  inFolder(async root => {
+    const row = 16, pix = row * 3, bmp = new Uint8Array(54 + pix), dv = new DataView(bmp.buffer)
+    bmp[0] = 0x42; bmp[1] = 0x4d
+    dv.setUint32(2, bmp.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
+    dv.setInt32(18, 4, true); dv.setInt32(22, 3, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
+    dv.setUint32(34, pix, true); bmp.fill(0x66, 54)
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40" viewBox="0 0 80 40">' +
+      '<rect width="80" height="40" rx="6" fill="#2563eb"/></svg>'
+    const clipBmp = join(root, 'clip.bmp'), iconSvg = join(root, 'icon.svg'), note = join(root, 'note.md')
+    await writeFile(clipBmp, bmp)
+    await writeFile(iconSvg, svg)
+    await writeFile(note, '\n\nHello ![s](icon.svg) world\n\n<div align="center">\n<img src="icon.svg" width="80" alt="icon">\n</div>\n')
+
+    const app = await launch()
+    // Open folder + note so assets/ storage beside the note is active and SVG renders inline + inside HtmlCard.
+    await openPath(app, root)
+    await openPath(app, note)
+    await app.waitFor('id:inline-picture')
+    await app.waitFor('id:html-card')
+
+    // Paste BMP screenshot in Rich Mode -> saved as .bmp without format conversion and rendered as picture.
+    await app.paste('id:rich', { files: [clipBmp] })
+    await app.waitUntil(() => app.shows('id:picture') || app.shows('id:picture-pending'))
+    expect(await readFile(join(root, 'assets', 'clip.bmp'))).toEqual(Buffer.from(bmp))
+
+    // Switch to Source Code Mode (`Mod+/`), paste BMP screenshot + SVG file URI directly into `<Editor testID="source">`.
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:source')
+    await app.paste('id:source', { files: [clipBmp] })
+    await app.waitUntil(() => ((app.value('id:source') ?? '').match(/assets\/clip\.bmp/g)?.length ?? 0) >= 2)
+    await app.paste('id:source', { uris: [pathToFileURL(iconSvg).href] })
+    await app.waitUntil(() => (app.value('id:source') ?? '').includes('![](assets/icon.svg)'))
+    expect(await readFile(join(root, 'assets', 'icon.svg'), 'utf8')).toBe(svg)
+  }), 30000)
 
 test('a picture from the web loads only while Preferences allow it, and a blocked one is a badge with its address',
   async () => {

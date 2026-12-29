@@ -9,7 +9,7 @@ import {
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
   collectMarkdown, createEntry, entryName, exists, isMissing, linkExisting, linkOf, moveVersions, nameOf,
   freeName, isTaken, listFolders, moveEntry, renameEntry, stashImage, tempImages,
-  EXPORT_LIMIT, exportStamp, pictureKind,
+  EXPORT_LIMIT, PICTURE_LIMIT, exportStamp, pictureKind, pictureKinds,
 } from "../src/disk";
 import { makeFolder, removeFolder } from "./kit";
 
@@ -596,7 +596,7 @@ test('the folders to move to are those of the tree in its order, empty ones too,
   expect(await names(false, 4)).toEqual(['0 ' + basename(root), '1 A', '1 b', '1 vendor'])
 })
 
-test('concurrent folder search preserves deterministic order and skips binary files containing the query', async () => {
+test("concurrent folder search preserves deterministic order and skips binary files containing the query", async () => {
   await Promise.all(Array.from({ length: 60 }, (_, i) =>
     writeFile(join(root, `n${String(i).padStart(2, '0')}.md`), `line0\nmatch-${i} needle\n`)))
   await writeFile(join(root, 'n25-bin.md'), new Uint8Array([0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x00, 0x61]))
@@ -607,3 +607,116 @@ test('concurrent folder search preserves deterministic order and skips binary fi
   expect(hits.every(h => h.line === 1)).toBe(true)
   expect((await searchFolder(root, 'kelvin')).map(h => h.line)).toEqual([0])
 })
+
+function makeBmp(w: number, h: number, dib = 40, extra = 0): Uint8Array {
+  const row = Math.ceil((w * 3) / 4) * 4
+  const pix = row * Math.abs(h)
+  const buf = new Uint8Array(14 + dib + pix + extra)
+  const dv = new DataView(buf.buffer)
+  buf[0] = 0x42; buf[1] = 0x4d
+  dv.setUint32(2, buf.length, true)
+  dv.setUint32(10, 14 + dib, true)
+  dv.setUint32(14, dib, true)
+  if (dib === 12) {
+    dv.setUint16(18, w, true)
+    dv.setUint16(20, Math.abs(h), true)
+    dv.setUint16(22, 1, true)
+    dv.setUint16(24, 24, true)
+  } else {
+    dv.setInt32(18, w, true)
+    dv.setInt32(22, h, true)
+    dv.setUint16(26, 1, true)
+    dv.setUint16(28, 24, true)
+    dv.setUint32(34, pix, true)
+  }
+  for (let i = 14 + dib; i < 14 + dib + pix; i++) buf[i] = (i * 31) & 0xff
+  return buf
+}
+
+function makeTiff(little = true): Uint8Array {
+  const buf = new Uint8Array(8 + 2 + 12 * 2 + 4)
+  const dv = new DataView(buf.buffer)
+  buf[0] = little ? 0x49 : 0x4d; buf[1] = buf[0]
+  dv.setUint16(2, 42, little); dv.setUint32(4, 8, little)
+  dv.setUint16(8, 2, little)
+  dv.setUint16(10, 256, little); dv.setUint16(12, 3, little); dv.setUint32(14, 1, little); dv.setUint16(18, 4, little)
+  dv.setUint16(22, 257, little); dv.setUint16(24, 3, little); dv.setUint32(26, 1, little); dv.setUint16(30, 3, little)
+  return buf
+}
+
+test("#177 BMP, SVG and TIFF are detected accurately and stored byte-for-byte without format conversion, up to 48 MiB", async () => {
+  expect(pictureKinds).toEqual(["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "tif", "tiff"]);
+  expect(PICTURE_LIMIT).toBe(48 << 20);
+
+  // BMP magic + header validation: INFO (40B), V4 (108B), V5 (124B), CORE (12B), top-down negative height, and >8 MiB 2K BMP.
+  const bmp24 = makeBmp(4, 3, 40);
+  const bmpTopDown = makeBmp(4, -3, 40);
+  const bmpV4 = makeBmp(2, 2, 108);
+  const bmpV5 = makeBmp(2, 2, 124);
+  const bmpCore = makeBmp(2, 2, 12);
+  const bmp16M = makeBmp(4, 3, 40, 16 << 20);
+  for (const b of [bmp24, bmpTopDown, bmpV4, bmpV5, bmpCore, bmp16M]) expect(pictureKind(b)).toBe(".bmp");
+
+  // Plain text / Markdown starting with "BM", truncated headers, bad DIB sizes, 0 dimensions, or bad planes are rejected.
+  const enc = (s: string) => new TextEncoder().encode(s);
+  const badPlanes = makeBmp(2, 2); badPlanes[26] = 2;
+  const zeroWidth = makeBmp(2, 2); new DataView(zeroWidth.buffer).setInt32(18, 0, true);
+  const badOffset = makeBmp(2, 2); new DataView(badOffset.buffer).setUint32(10, 20, true);
+  for (const bad of [
+    enc("BM"),
+    enc("BM notes that start with BM and run well past fifty-four characters of plain Markdown text."),
+    badPlanes,
+    zeroWidth,
+    badOffset,
+  ]) expect(pictureKind(bad)).toBeUndefined();
+
+  // SVG root validation: standard XML/SVG, BOM + prolog + comments + <!DOCTYPE svg>, and self-closing <svg viewBox=.../>.
+  const svgSimple = enc('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#369"/></svg>\n');
+  const svgProlog = enc('\ufeff<?xml version="1.0" encoding="UTF-8"?>\n<!-- icon -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg width="16" height="16"><rect width="16" height="16"/></svg><!-- end -->');
+  const svgSelfClosing = enc('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"/>');
+  for (const s of [svgSimple, svgProlog, svgSelfClosing]) expect(pictureKind(s)).toBe(".svg");
+
+  // HTML, non-SVG XML, trailing sibling elements, binary/NUL bytes, invalid UTF-8, and empty zero-area <svg/> are rejected.
+  for (const bad of [
+    enc('<!DOCTYPE html><html><body><svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg></body></html>'),
+    enc('<html><body><svg viewBox="0 0 10 10"/></body></html>'),
+    enc('<?xml version="1.0"?><note><svg viewBox="0 0 10 10"/></note>'),
+    enc('<svg viewBox="0 0 10 10"></svg><script>alert(1)</script>'),
+    enc('<svg></svg>'),
+    enc('<svg/>'),
+    enc('<svg viewBox="0 0 10 10">\0</svg>'),
+    Uint8Array.from([...enc('<svg viewBox="0 0 10 10">'), 0xff, 0xfe, ...enc('</svg>')]),
+  ]) expect(pictureKind(bad)).toBeUndefined();
+
+  // TIFF little-endian & big-endian headers pass; text starting with "II*" fails.
+  const tiffLe = makeTiff(true), tiffBe = makeTiff(false);
+  expect([pictureKind(tiffLe), pictureKind(tiffBe), pictureKind(enc("II*\0not a valid tiff ifd offset"))])
+    .toEqual([".tif", ".tif", undefined]);
+
+  // importImage & stashImage preserve original .bmp, .svg, and .tif bytes & extensions byte-for-byte (ZERO conversion).
+  expect(await importImage(path, bmp24, "Win Shot.bmp")).toBe("assets/Win-Shot.bmp");
+  expect(await importImage(path, svgSimple, "diagram.svg")).toBe("assets/diagram.svg");
+  expect(await importImage(path, tiffLe, "scan.tiff")).toBe("assets/scan.tif");
+  expect(await readFile(join(root, "assets", "Win-Shot.bmp"))).toEqual(Buffer.from(bmp24));
+  expect(await readFile(join(root, "assets", "diagram.svg"))).toEqual(Buffer.from(svgSimple));
+  expect(await readFile(join(root, "assets", "scan.tif"))).toEqual(Buffer.from(tiffLe));
+
+  const stashedBmp = await stashImage(bmpTopDown, "", root);
+  const stashedSvg = await stashImage(svgProlog, " badge ", root);
+  expect(stashedBmp).toMatch(/\/image-\d{8}-\d{6}(?:-\d+)?\.bmp$/);
+  expect(stashedSvg).toMatch(/\/-badge--\d{8}-\d{6}(?:-\d+)?\.svg$/);
+  expect(await readFile(stashedBmp)).toEqual(Buffer.from(bmpTopDown));
+  expect(await readFile(stashedSvg)).toEqual(Buffer.from(svgProlog));
+
+  // Images > 48 MiB reject cleanly with ERR_OUT_OF_RANGE ("Picture exceeds 48 MiB.").
+  const over48 = new Uint8Array(PICTURE_LIMIT + 1);
+  over48.set(bmp24);
+  await expect(importImage(path, over48, "huge.bmp")).rejects.toMatchObject({
+    code: "ERR_OUT_OF_RANGE",
+    message: "Picture exceeds 48 MiB.",
+  });
+  await expect(stashImage(over48, "huge.bmp", root)).rejects.toMatchObject({
+    code: "ERR_OUT_OF_RANGE",
+    message: "Picture exceeds 48 MiB.",
+  });
+});

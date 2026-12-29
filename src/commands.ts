@@ -196,10 +196,12 @@ export function parsePreferencesJson(raw: string): Partial<Preferences> {
   return out as Partial<Preferences>
 } // System errors arrive in English with a number in them. What is shown says the same in the reader's words.
 const said: [RegExp, string, string][] = [
-  [/PNG, JPEG, GIF or WebP/, '仅支持 PNG、JPEG、GIF 或 WebP 图片', 'Only PNG, JPEG, GIF and WebP pictures are supported'],
+  [/PNG, JPEG, GIF/, '仅支持 PNG、JPEG、GIF、WebP、BMP、SVG 或 TIFF 图片',
+    'Only PNG, JPEG, GIF, WebP, BMP, SVG and TIFF pictures are supported'],
   [/assets is not a folder/, '文稿旁的 assets 不是文件夹，无法存放图片', 'The assets beside the document is no folder'],
   [/no place for temporary pictures/, '没有可存放临时图片的位置', 'There is no place to keep temporary pictures'],
   [/Too many pictures/, '同名图片过多，请改名后重试', 'Too many pictures share this name. Rename it and try again'],
+  [/48 MiB/, '图片超过 48 MiB，无法处理', 'Picture exceeds 48 MiB'],
   [/ERR_NAME/, '名称不可用：不能为空或以点开头，也不能包含 \\ / : * ? " < > |',
     'That name cannot be used: no \\ / : * ? " < > | and no leading dot'],
   [/ERR_CONFLICT/, '磁盘上的文件已更改，未覆盖', 'The file changed on disk. Nothing was overwritten'],
