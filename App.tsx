@@ -3,7 +3,7 @@ import { appInfo, cleanup, mount } from 'nsh'; import { Scrollbar } from 'nsh/ba
 import { Application, Window } from 'nsh/desktop'
 import { chrome, startChrome } from './src/chrome'; import { installCommands, mac } from './src/commands'
 import { log } from './src/log'; import { Shell } from './src/shell'
-import { closeWindow, startTray } from './src/tray'; import { updates } from './src/updates'
+import { watchReopen } from './src/tray'; import { updates } from './src/updates'
 import { w } from './src/workspace'; import './LICENSE?url'; import './resources/LICENSE-NSH?url'
 import './resources/lucide/LICENSE?url'; import './resources/pele/LICENSE?url'
 // The window opens once its chrome is known. macOS and Windows 11 keep the system's hidden title bar; an older
@@ -45,14 +45,15 @@ startChrome().then(() => mount(() => { const started = w.start(), launch = Appli
     if (visible && !minimized && w.ready()) w.look() }, 1500); cleanup(() => clearInterval(files))
   receive(appArgs(launch.args), launch.cwd); cleanup(Application.on('secondInstance', e => receive(appArgs(e.args), e.cwd)))
   cleanup(Application.on('openFiles', e => receive(e.paths.filter(p => !ownData(p)))))
-  cleanup(startTray(w)); cleanup(Application.on('quitRequest', () => w.quit()))
+  cleanup(watchReopen())
+  cleanup(Application.on('quitRequest', () => w.quit()))
   Application.setQuitRequestOptions({ system: true })
   const custom = chrome.custom()
   return <Window id="main" title={w.vacant() ? 'TypeDown' : w.active().title() + ' – TypeDown'} restoreBounds
     frame={custom ? 'none' : 'default'} transparent={chrome.transparent()} shadow
     titleBar={custom ? { style: 'default' } : { style: 'hidden', height: mac ? 40 : 36 }}
     defaultSize={{ width: 1090, height: 750 }} minSize={{ width: 680, height: 460 }} closeOnPress={false}
-    onClosePress={() => closeWindow(w)} onModeChange={({ mode }) => chrome.mode.set(mode)}
+    onClosePress={() => w.quit()} onModeChange={({ mode }) => chrome.mode.set(mode)}
     // Where each document is being read is kept as the window is left, not while one types or scrolls.
     onFocusChange={({ focused }) => { if (w.ready()) focused ? w.invoke(() => w.checkDisk()) : w.remember() }}>
     <If when={w.ready()}><Shell /></If></Window> }))

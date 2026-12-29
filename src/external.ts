@@ -5,7 +5,7 @@ import process from 'process'
 import { fileURLToPath } from 'url'
 import { OffscreenCanvas } from 'nsh'
 import { basename, exportStamp, local, parentPath, pickSave, sameMeta, uniqueId } from './disk'
-import { log } from './log'
+import { log, named } from './log'
 import type { Tab } from './workspace'
 // External Markdown converters allowed by `nsh.json` (`capabilities.process.execute`).
 // NSH matches executable names exactly with no shell, so only these tools and their standard macOS paths can run.
@@ -220,17 +220,17 @@ export async function transcodeWebpWithCanvas(webpPath: string, pngPath: string)
     await writeFile(pngPath, png)
     return true
   } catch (e) {
-    log('webp transcode skipped', webpPath, e)
+    log('webp transcode skipped', named(webpPath), e)
     return false
   }
 }
 type ImageTarget = { start: number; end: number; raw: string; kind: 'md' | 'html'; quote?: '"' | "'" | '' }
 const normalizeRefLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase()
 const HTML_ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: '\u00a0' }
-const decodeHtmlAttr = (value: string) => value.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (m, hex, dec, named) => {
+const decodeHtmlAttr = (value: string) => value.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (m, hex, dec, ent) => {
   if (hex) { const cp = parseInt(hex, 16); return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m }
   if (dec) { const cp = parseInt(dec, 10); return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m }
-  return HTML_ENTITIES[String(named).toLowerCase()] ?? m
+  return HTML_ENTITIES[String(ent).toLowerCase()] ?? m
 })
 const escapeHtmlAttr = (value: string) => value.replace(/[&"'<>]/g, c =>
   ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' })[c]!)
@@ -485,7 +485,7 @@ export async function stageWebpImages(source: string, baseDir: string, tempDir: 
     count++
     const pngPath = join(tempDir, `td-img-${uniqueId()}.png`)
     created.push(pngPath)
-    const ok = await transcode(abs, pngPath).catch(e => { log('webp transcode failed', abs, e); return false })
+    const ok = await transcode(abs, pngPath).catch(e => { log('webp transcode failed', named(abs), e); return false })
     if (ok && await lstat(pngPath).then(s => s.isFile() && s.size > 0, () => false)) mapped.set(key, pngPath)
   }
   if (!mapped.size) return source

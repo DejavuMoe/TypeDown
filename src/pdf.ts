@@ -1,13 +1,27 @@
 import { deflate, deflateSync, inflate, inflateSync } from 'zlib'
 import { Cancelled, yieldTurn, type Layer } from './pages'
-// A PDF made of page pictures. Each page is a PNG the canvas drew on paper it painted first, so the alpha channel
-// the canvas writes says nothing. A reader would still have to take it out of every pixel on every repaint (through
-// a color space that converts), which is what makes such a file slow to scroll: it is taken out once here, and the
-// page goes in as plain 8-bit gray or RGB, in PNG's own row filters, which PDF reads.
+// A PDF made of page pictures, with embedded JPEG (/DCTDecode) and native-resolution opaque PNG (/FlateDecode)
+// XObjects placed over the page background so photos and screenshots are never inflated into huge re-rasterized bitmaps.
+// Each page canvas is drawn on opaque paper first, so its unused alpha channel is stripped to plain 8-bit gray or RGB.
 export type Png = { width: number; height: number; colors: number; data: Uint8Array }
+export type PdfImage = { kind: 'jpeg' | 'png'; width: number; height: number; colors: 1 | 3; data: Uint8Array }
 const latin = new TextEncoder()
 const fail = (message: string): never => { throw Object.assign(Error(message), { code: 'EINVAL' }) }
 const u32 = (b: Uint8Array, at: number) => (b[at] << 24 | b[at + 1] << 16 | b[at + 2] << 8 | b[at + 3]) >>> 0
+const writeU32 = (n: number) => [n >>> 24 & 0xff, n >>> 16 & 0xff, n >>> 8 & 0xff, n & 0xff]
+
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  let c = n
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  return c >>> 0
+})
+function crc32(type: string, body: Uint8Array): number {
+  let c = 0xffffffff
+  for (let i = 0; i < 4; i++) c = CRC_TABLE[(c ^ type.charCodeAt(i)) & 0xff] ^ (c >>> 8)
+  for (let i = 0; i < body.length; i++) c = CRC_TABLE[(c ^ body[i]) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
 // The size, the channels and the compressed rows of a PNG with 8 bits a channel and no interlacing.
 export function readPng(bytes: Uint8Array): Png {
   const sign = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
@@ -26,11 +40,120 @@ export function readPng(bytes: Uint8Array): Png {
   const data = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0
   for (const part of parts) { data.set(part, at); at += part.length }; return { width, height, colors, data }
 }
+
+function hasPngTransparencyChunk(bytes: Uint8Array): boolean {
+  for (let at = 8; at + 8 <= bytes.length;) {
+    const size = u32(bytes, at), body = at + 8
+    if (body + size + 4 > bytes.length) return false
+    const t0 = bytes[at + 4], t1 = bytes[at + 5], t2 = bytes[at + 6], t3 = bytes[at + 7]
+    // tRNS
+    if (t0 === 0x74 && t1 === 0x52 && t2 === 0x4e && t3 === 0x53) return true
+    // IEND
+    if (t0 === 0x49 && t1 === 0x45 && t2 === 0x4e && t3 === 0x44) break
+    at = body + size + 4
+  }
+  return false
+}
+
+// Inspects a JPEG stream for direct PDF 1.4 /DCTDecode embedding: must be 8-bit 1- or 3-component baseline/extended/
+// progressive DCT with a scan segment and identity EXIF orientation (rotated/CMYK/lossless JPEGs fall back to Canvas).
+export function pdfJpegInfo(b: Uint8Array): { width: number; height: number; colors: 1 | 3 } | undefined {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return undefined
+  let found: { width: number; height: number; colors: 1 | 3 } | undefined
+  for (let at = 2; at + 2 <= b.length;) {
+    if (b[at] !== 0xff) return undefined
+    while (at < b.length && b[at] === 0xff) at++
+    if (at >= b.length) return undefined
+    const m = b[at++]
+    if (m === 0xda) return found
+    if (m === 0xd9) return undefined
+    if (m === 0xd8 || m === 0x01 || m >= 0xd0 && m <= 0xd7) continue
+    if (at + 2 > b.length) return undefined
+    const len = b[at] << 8 | b[at + 1]
+    if (len < 2 || at + len > b.length) return undefined
+    if (m === 0xe1 && len >= 16) {
+      const p = at + 2, end = at + len
+      if (b[p] === 0x45 && b[p + 1] === 0x78 && b[p + 2] === 0x69 && b[p + 3] === 0x66 && b[p + 4] === 0 && b[p + 5] === 0) {
+        const tiff = p + 6
+        const le = b[tiff] === 0x49 && b[tiff + 1] === 0x49
+        const be = b[tiff] === 0x4d && b[tiff + 1] === 0x4d
+        if ((le || be) && tiff + 8 <= end) {
+          const r16 = (o: number) => le ? b[o] | b[o + 1] << 8 : b[o] << 8 | b[o + 1]
+          const r32 = (o: number) => (le
+            ? b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24
+            : b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]) >>> 0
+          if (r16(tiff + 2) === 0x002a) {
+            const ifd = tiff + r32(tiff + 4)
+            if (ifd + 2 <= end) {
+              const count = r16(ifd)
+              for (let i = 0; i < count && ifd + 2 + (i + 1) * 12 <= end; i++) {
+                const entry = ifd + 2 + i * 12
+                if (r16(entry) === 0x0112) {
+                  const orient = r16(entry + 8)
+                  if (orient !== 1 && orient !== 0) return undefined
+                  break
+                }
+              }
+            }
+          }
+        }
+      }
+    } else if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+      if (m !== 0xc0 && m !== 0xc1 && m !== 0xc2 || len < 8 + 2) return undefined
+      const precision = b[at + 2]
+      const height = b[at + 3] << 8 | b[at + 4], width = b[at + 5] << 8 | b[at + 6], colors = b[at + 7]
+      if (precision !== 8 || !width || !height || colors !== 1 && colors !== 3) return undefined
+      found = { width, height, colors }
+    }
+    at += len
+  }
+  return undefined
+}
+
+function isAlphaAllOpaque(rows: Uint8Array, width: number, height: number, colors: number): boolean {
+  const stride = 1 + width * colors, alphaOffset = colors - 1
+  if (rows.length !== stride * height) return false
+  const prev = new Uint8Array(width)
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * stride, kind = rows[rowStart]
+    if (kind > 4) return false
+    let left = 0, upLeft = 0
+    for (let x = 0, at = rowStart + 1 + alphaOffset; x < width; x++, at += colors) {
+      const raw = rows[at], up = prev[x]
+      let guess = 0
+      if (kind === 1) guess = left
+      else if (kind === 2) guess = up
+      else if (kind === 3) guess = (left + up) >> 1
+      else if (kind === 4) {
+        const p = left + up - upLeft
+        const da = Math.abs(p - left), db = Math.abs(p - up), dc = Math.abs(p - upLeft)
+        guess = da <= db && da <= dc ? left : db <= dc ? up : upLeft
+      }
+      const alpha = (raw + guess) & 0xff
+      if (alpha !== 255) return false
+      upLeft = up; left = alpha; prev[x] = alpha
+    }
+  }
+  return true
+}
+
+function stripAlphaRows(rows: Uint8Array, width: number, height: number, colors: number): Uint8Array {
+  const keep = colors - 1, out = new Uint8Array((1 + width * keep) * height)
+  let to = 0, at = 0
+  for (let y = 0; y < height; y++) {
+    out[to++] = rows[at++]
+    if (keep === 3) for (let x = 0; x < width; x++, at += 4, to += 3) {
+      out[to] = rows[at]; out[to + 1] = rows[at + 1]; out[to + 2] = rows[at + 2]
+    } else for (let x = 0; x < width; x++, at += 2) out[to++] = rows[at]
+  }
+  return out
+}
+
 // Async zlib wrappers so multi-page high-DPI PDF assembly never blocks the main UI thread.
 const inflateAsync = (input: Uint8Array) => new Promise<Uint8Array>((resolve, reject) =>
   inflate(input, (err, res) => err ? reject(err) : resolve(new Uint8Array(res))))
 const deflateAsync = (input: Uint8Array) => new Promise<Uint8Array>((resolve, reject) =>
-  deflate(input, { level: 3 }, (err, res) => err ? reject(err) : resolve(new Uint8Array(res))))
+  deflate(input, { level: 6 }, (err, res) => err ? reject(err) : resolve(new Uint8Array(res))))
 const STRIP_ROWS = 256
 async function opaqueAsync(png: Png, alive: () => boolean) {
   const { width, height, colors } = png, stride = 1 + width * colors, keep = colors - 1
@@ -54,15 +177,96 @@ async function opaqueAsync(png: Png, alive: () => boolean) {
 // bytes one pixel before and one row above, so the bytes of the other channels stand as they are, filtered, and
 // only the alpha's leave: nothing is unfiltered, and the rows are compressed again as they were.
 function opaque(png: Png) {
-  const { width, height, colors } = png, stride = 1 + width * colors, rows = inflateSync(png.data), keep = colors - 1
+  const { width, height, colors } = png, stride = 1 + width * colors, rows = inflateSync(png.data)
   if (rows.length !== stride * height) fail('The PNG image does not match its size.')
-  const out = new Uint8Array((1 + width * keep) * height); let to = 0
-  for (let y = 0, at = 0; y < height; y++) { out[to++] = rows[at++]
-    if (keep === 3) for (let x = 0; x < width; x++, at += 4, to += 3) {
-      out[to] = rows[at]; out[to + 1] = rows[at + 1]; out[to + 2] = rows[at + 2] }
-    else for (let x = 0; x < width; x++, at += 2) out[to++] = rows[at] }
-  return { colors: keep, data: new Uint8Array(deflateSync(out)) }
+  const out = stripAlphaRows(rows, width, height, colors)
+  return { colors: colors - 1, data: new Uint8Array(deflateSync(out, { level: 6 })) }
 }
+
+// Prepares an image file for direct PDF XObject embedding when safe (JPEG /DCTDecode, or 100%-opaque 8-bit PNG).
+export function preparePdfImage(mime: string, bytes: Uint8Array): PdfImage | undefined {
+  if (mime === 'image/jpeg') {
+    const info = pdfJpegInfo(bytes)
+    return info && { kind: 'jpeg', width: info.width, height: info.height, colors: info.colors, data: bytes }
+  }
+  if (mime === 'image/png' && !hasPngTransparencyChunk(bytes)) {
+    try {
+      const png = readPng(bytes)
+      if (png.colors === 1 || png.colors === 3) {
+        return { kind: 'png', width: png.width, height: png.height, colors: png.colors, data: png.data }
+      }
+      const rows = inflateSync(png.data)
+      if (!isAlphaAllOpaque(rows, png.width, png.height, png.colors)) return undefined
+      const data = new Uint8Array(deflateSync(stripAlphaRows(rows, png.width, png.height, png.colors), { level: 6 }))
+      return { kind: 'png', width: png.width, height: png.height, colors: (png.colors - 1) as 1 | 3, data }
+    } catch { return undefined }
+  }
+  return undefined
+}
+
+export async function preparePdfImageAsync(mime: string, bytes: Uint8Array, alive = () => true): Promise<PdfImage | undefined> {
+  if (!alive()) throw new Cancelled()
+  if (mime === 'image/jpeg') {
+    const info = pdfJpegInfo(bytes)
+    return info && { kind: 'jpeg', width: info.width, height: info.height, colors: info.colors, data: bytes }
+  }
+  if (mime === 'image/png' && !hasPngTransparencyChunk(bytes)) {
+    try {
+      const png = readPng(bytes)
+      if (png.colors === 1 || png.colors === 3) {
+        return { kind: 'png', width: png.width, height: png.height, colors: png.colors, data: png.data }
+      }
+      const rows = await inflateAsync(png.data)
+      if (!alive()) throw new Cancelled()
+      if (!isAlphaAllOpaque(rows, png.width, png.height, png.colors)) return undefined
+      const stripped = stripAlphaRows(rows, png.width, png.height, png.colors)
+      const data = await deflateAsync(stripped)
+      if (!alive()) throw new Cancelled()
+      return { kind: 'png', width: png.width, height: png.height, colors: (png.colors - 1) as 1 | 3, data }
+    } catch (e) {
+      if (e instanceof Cancelled) throw e
+      return undefined
+    }
+  }
+  return undefined
+}
+
+export function encodePng(width: number, height: number, colors: 1 | 3, idat: Uint8Array): Uint8Array {
+  const ihdr = new Uint8Array([
+    ...writeU32(width), ...writeU32(height), 8, colors === 3 ? 2 : 0, 0, 0, 0,
+  ])
+  const empty = new Uint8Array(0)
+  const total = 8 + (12 + ihdr.length) + (12 + idat.length) + 12
+  const out = new Uint8Array(total)
+  let at = 0
+  const putChunk = (type: string, body: Uint8Array) => {
+    out.set(writeU32(body.length), at); at += 4
+    for (let i = 0; i < 4; i++) out[at++] = type.charCodeAt(i)
+    out.set(body, at); at += body.length
+    out.set(writeU32(crc32(type, body)), at); at += 4
+  }
+  out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0); at = 8
+  putChunk('IHDR', ihdr)
+  putChunk('IDAT', idat)
+  putChunk('IEND', empty)
+  return out
+}
+
+// Strips unused alpha from opaque OffscreenCanvas PNG exports (Long Image & Social Cards) and re-packs at zlib level 6.
+export async function compactPngAsync(bytes: Uint8Array, alive = () => true): Promise<Uint8Array> {
+  if (!alive()) throw new Cancelled()
+  try {
+    const png = readPng(bytes)
+    if (png.colors !== 2 && png.colors !== 4) return bytes
+    const stripped = await opaqueAsync(png, alive)
+    const packed = encodePng(png.width, png.height, stripped.colors as 1 | 3, stripped.data)
+    return packed.length < bytes.length ? packed : bytes
+  } catch (e) {
+    if (e instanceof Cancelled) throw e
+    return bytes
+  }
+}
+
 const hex = (n: number) => n.toString(16).padStart(4, '0').toUpperCase()
 const utf16 = (s: string) => Array.from({ length: s.length }, (_, i) => hex(s.charCodeAt(i))).join('')
 // A string for the document's information: ASCII as it is, anything else as UTF-16 with its byte order mark.
@@ -140,6 +344,28 @@ const toUnicode = (said: string[]) => { const rows = said.map((s, i) => `<${hex(
 const address = (href: string) => {
   try { return href.replace(/[^\x21-\x7e]+/g, encodeURIComponent) } catch { return '' } }
 type PdfMeta = { title: string; width: number; height: number; date?: Date }
+
+function collectSharedImages(layers: Layer[]) {
+  const byKey = new Map<string, { name: string; image: PdfImage }>()
+  for (const layer of layers) {
+    for (const placed of layer.images ?? []) {
+      if (!byKey.has(placed.key)) byKey.set(placed.key, { name: 'I' + byKey.size, image: placed.image })
+    }
+  }
+  return byKey
+}
+
+function pageContentText(w: number, h: number, pageHeight: number, layer: Layer | undefined, textLayer: string | undefined,
+  shared: Map<string, { name: string; image: PdfImage }>) {
+  let out = `q ${w} 0 0 ${h} 0 0 cm /P Do Q`
+  for (const im of layer?.images ?? []) {
+    const entry = shared.get(im.key)
+    if (entry) out += `\nq ${fixed(im.w)} 0 0 ${fixed(im.h)} ${fixed(im.x)} ${fixed(pageHeight - im.y - im.h)} cm /${entry.name} Do Q`
+  }
+  if (textLayer) out += '\n' + textLayer
+  return out
+}
+
 function assemblePdf(pages: Png[], meta: PdfMeta, layers: Layer[],
   compress: (value: string | Uint8Array) => Uint8Array,
   pre?: { texts: (Uint8Array | undefined)[]; font?: Uint8Array; cidMap?: Uint8Array; unicode?: Uint8Array }) {
@@ -153,7 +379,7 @@ function assemblePdf(pages: Png[], meta: PdfMeta, layers: Layer[],
   const w = +meta.width.toFixed(2), h = +meta.height.toFixed(2)
   put('%PDF-1.4\n'); put(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]))
   // Ids: 1 the catalog, 2 the page tree, 3 the information, then three a page: the page, its contents, its picture.
-  // After the pages stand the face of their text, in five, and the links.
+  // After the pages stand the face of their text, in six, the links, and any shared embedded JPEG/PNG XObjects.
   const found = signs(), face = 4 + 3 * pages.length, texts = layers.map(layer => unseen(layer, meta.height, found.of))
   const spots = new Map<string, string>(); layers.forEach((layer, i) => layer.spots.forEach((y, name) => {
     if (!spots.has(name)) spots.set(name, `[${4 + 3 * i} 0 R /XYZ null ${fixed(meta.height - y)} null]`) }))
@@ -162,17 +388,25 @@ function assemblePdf(pages: Png[], meta: PdfMeta, layers: Layer[],
       `/Dest ${spots.get(a.to)}` : ''; if (!go) return []
     links.push(`<< /Type /Annot /Subtype /Link /Border [0 0 0] /F 4 /Rect [${[a.x, meta.height - a.y - a.h, a.x + a.w,
       meta.height - a.y].map(fixed).join(' ')}] ${go} >>`); return `${face + 6 + links.length - 1} 0 R` }))
+  const shared = collectSharedImages(layers)
+  const firstImageId = layers.length ? face + 6 + links.length : face
+  const imageIds = new Map<string, number>(); let nextImageId = firstImageId
+  for (const key of shared.keys()) imageIds.set(key, nextImageId++)
   const kids = pages.map((_, i) => `${4 + 3 * i} 0 R`).join(' ')
   object(1, '<< /Type /Catalog /Pages 2 0 R >>')
   object(2, `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`)
   object(3, `<< /Title ${text(meta.title)} /Creator (TypeDown) /Producer (TypeDown) /CreationDate ` +
     `(${stamp(meta.date ?? new Date())}) >>`)
-  pages.forEach((png, i) => { const id = 4 + 3 * i
-    object(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /P ${id + 2} 0 R ` +
-      `>>${texts[i] ? ` /Font << /F ${face} 0 R >>` : ''} /ProcSet [/PDF /ImageC${texts[i] ? ' /Text' : ''}] >> ` +
+  pages.forEach((png, i) => { const id = 4 + 3 * i, layer = layers[i]
+    const pageImgKeys = [...new Set((layer?.images ?? []).map(im => im.key))]
+    const extraXObjects = pageImgKeys.map(k => ` /${shared.get(k)!.name} ${imageIds.get(k)!} 0 R`).join('')
+    const streamText = pageContentText(w, h, meta.height, layer, texts[i], shared)
+    const compressStream = !!(texts[i] || pageImgKeys.length)
+    object(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /P ${id + 2} 0 R` +
+      `${extraXObjects} >>${texts[i] ? ` /Font << /F ${face} 0 R >>` : ''} /ProcSet [/PDF /ImageC${texts[i] ? ' /Text' : ''}] >> ` +
       `${ways[i]?.length ? `/Annots [${ways[i].join(' ')}] ` : ''}/Contents ${id + 1} 0 R >>`)
-    const shown = `q ${w} 0 0 ${h} 0 0 cm /P Do Q`; if (!texts[i]) object(id + 1, '<< >>', latin.encode(shown))
-    else object(id + 1, '<< /Filter /FlateDecode >>', pre?.texts[i] ?? compress(shown + '\n' + texts[i]))
+    if (!compressStream) object(id + 1, '<< >>', latin.encode(streamText))
+    else object(id + 1, '<< /Filter /FlateDecode >>', pre?.texts[i] ?? compress(streamText))
     object(id + 2, `<< /Type /XObject /Subtype /Image /Width ${png.width} /Height ${png.height} /ColorSpace ` +
       `${png.colors === 3 ? '/DeviceRGB' : '/DeviceGray'} /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms ` +
       `<< /Predictor 15 /Colors ${png.colors} /BitsPerComponent 8 /Columns ${png.width} >> >>`, png.data) })
@@ -190,6 +424,15 @@ function assemblePdf(pages: Png[], meta: PdfMeta, layers: Layer[],
       compress(new Uint8Array([0, ...wide].flatMap(w => u16(boxOf(w))))))
     object(face + 5, '<< /Filter /FlateDecode >>', pre?.unicode ?? compress(toUnicode(said)))
     links.forEach((link, i) => object(face + 6 + i, link)) }
+  for (const [key, { image: im }] of shared) {
+    const id = imageIds.get(key)!
+    const space = im.colors === 3 ? '/DeviceRGB' : '/DeviceGray'
+    const filter = im.kind === 'jpeg'
+      ? '/Filter /DCTDecode'
+      : `/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors ${im.colors} /BitsPerComponent 8 /Columns ${im.width} >>`
+    object(id, `<< /Type /XObject /Subtype /Image /Width ${im.width} /Height ${im.height} /ColorSpace ${space} ` +
+      `/BitsPerComponent 8 ${filter} >>`, im.data)
+  }
   const xref = size, count = offsets.length
   put(`xref\n0 ${count}\n0000000000 65535 f \n` + offsets.slice(1).map(at =>
     String(at).padStart(10, '0') + ' 00000 n \n').join(''))
@@ -202,7 +445,7 @@ export function buildPdf(pictures: Uint8Array[], meta: PdfMeta, layers: Layer[] 
   const pages = pictures.map(picture => { const png = readPng(picture)
     return png.colors === 1 || png.colors === 3 ? png : { ...png, ...opaque(png) } })
   const flat = (value: string | Uint8Array) => new Uint8Array(deflateSync(typeof value === 'string' ?
-    latin.encode(value) : value))
+    latin.encode(value) : value, { level: 6 }))
   return assemblePdf(pages, meta, layers, flat)
 }
 // Non-blocking async PDF builder: strips alpha and compresses page images and text layers asynchronously with
@@ -219,13 +462,17 @@ export async function buildPdfAsync(pictures: Uint8Array[], meta: PdfMeta, layer
   }
   if (!alive()) throw new Cancelled()
   await yieldTurn()
-  const w = +meta.width.toFixed(2), h = +meta.height.toFixed(2), shown = `q ${w} 0 0 ${h} 0 0 cm /P Do Q`
+  const w = +meta.width.toFixed(2), h = +meta.height.toFixed(2)
   const found = signs(), texts = layers.map(layer => unseen(layer, meta.height, found.of))
+  const shared = collectSharedImages(layers)
   const flatAsync = (value: string | Uint8Array) => deflateAsync(typeof value === 'string' ? latin.encode(value) : value)
   const compressedTexts: (Uint8Array | undefined)[] = []
   for (let i = 0; i < pages.length; i++) {
     if (!alive()) throw new Cancelled()
-    compressedTexts.push(texts[i] ? await flatAsync(shown + '\n' + texts[i]) : undefined)
+    const hasImgs = !!(layers[i]?.images?.length)
+    compressedTexts.push(texts[i] || hasImgs
+      ? await flatAsync(pageContentText(w, h, meta.height, layers[i], texts[i], shared))
+      : undefined)
   }
   let font: Uint8Array | undefined, cidMap: Uint8Array | undefined, unicode: Uint8Array | undefined
   if (layers.length) {
@@ -236,6 +483,6 @@ export async function buildPdfAsync(pictures: Uint8Array[], meta: PdfMeta, layer
   }
   if (!alive()) throw new Cancelled()
   const fallback = (value: string | Uint8Array) => new Uint8Array(deflateSync(typeof value === 'string' ?
-    latin.encode(value) : value))
+    latin.encode(value) : value, { level: 6 }))
   return assemblePdf(pages, meta, layers, fallback, { texts: compressedTexts, font, cidMap, unicode })
 }

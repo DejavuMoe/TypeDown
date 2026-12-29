@@ -9,7 +9,8 @@ import { codeColors, codeInk } from '../src/highlight'; import { noteContent } f
 import { A4, Cancelled, LETTER, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
   printOf, releaseAssets, type Assets, type Layer } from '../src/pages'
 import { alertKinds, alertTone, highlightPalettes } from '../src/themes'
-import { boxFont, buildPdf, buildPdfAsync, readPng } from '../src/pdf'
+import { boxFont, buildPdf, buildPdfAsync, compactPngAsync, pdfJpegInfo, preparePdfImage, preparePdfImageAsync,
+  readPng } from '../src/pdf'
 import { plainToc } from '../src/toc'
 import { createTab } from '../src/workspace'
 import { inFolder } from './kit'
@@ -677,6 +678,161 @@ test('#136/#142/#143/#141 exports render GFM alerts, Icy highlighter, 4 alignmen
       expect(r2.of('roundRect').some(c => JSON.stringify(c[4]) === '[0,0,6,6]')).toBe(true)
       // Alert title slab has keep: true so it never orphans at page bottom.
       expect(tLaid.slabs[0].keep).toBe(true)
+    } finally {
+      await releaseAssets(carried)
+    }
+  })
+})
+
+function sampleJpeg(width: number, height: number, { colors = 3, sof = 0xc0, exifOrientation, endian = 'II', payloadBytes = 512 }: {
+  colors?: number; sof?: number; exifOrientation?: number; endian?: 'II' | 'MM'; payloadBytes?: number
+} = {}): Uint8Array {
+  const chunks: number[] = [0xff, 0xd8]
+  if (exifOrientation != null) {
+    const le = endian === 'II'
+    const u16e = (v: number) => le ? [v & 0xff, v >> 8 & 0xff] : [v >> 8 & 0xff, v & 0xff]
+    const u32e = (v: number) => le
+      ? [v & 0xff, v >> 8 & 0xff, v >> 16 & 0xff, v >> 24 & 0xff]
+      : [v >> 24 & 0xff, v >> 16 & 0xff, v >> 8 & 0xff, v & 0xff]
+    const tiff = [
+      endian.charCodeAt(0), endian.charCodeAt(1), ...u16e(0x002a), ...u32e(8),
+      ...u16e(1), ...u16e(0x0112), ...u16e(3), ...u32e(1), ...u16e(exifOrientation), 0, 0, ...u32e(0),
+    ]
+    const app1Body = [0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff]
+    const len = app1Body.length + 2
+    chunks.push(0xff, 0xe1, len >> 8 & 0xff, len & 0xff, ...app1Body)
+  }
+  const comps = Array.from({ length: colors }, (_, i) => [i + 1, 0x11, 0]).flat()
+  const sofLen = 8 + comps.length
+  chunks.push(0xff, sof, sofLen >> 8 & 0xff, sofLen & 0xff, 8, height >> 8 & 0xff, height & 0xff,
+    width >> 8 & 0xff, width & 0xff, colors, ...comps)
+  const sosComps = Array.from({ length: colors }, (_, i) => [i + 1, 0]).flat()
+  const sosLen = 6 + sosComps.length
+  chunks.push(0xff, 0xda, sosLen >> 8 & 0xff, sosLen & 0xff, colors, ...sosComps, 0, 63, 0)
+  for (let i = 0; i < payloadBytes; i++) chunks.push((i * 73 + 19) & 0x7f)
+  chunks.push(0xff, 0xd9)
+  return Uint8Array.from(chunks)
+}
+
+function opaqueRgbaPng(width: number, height: number, alphaAt?: (x: number, y: number) => number): Uint8Array {
+  const row = 1 + width * 4
+  const raw = new Uint8Array(row * height)
+  for (let y = 0; y < height; y++) {
+    raw[y * row] = 0 // Filter 0 (None) so raw pixel alpha values are exact.
+    for (let x = 0; x < width; x++) {
+      const o = y * row + 1 + x * 4
+      raw[o] = (x * 13 + y * 7) & 0xff
+      raw[o + 1] = (x * 29 + y * 3) & 0xff
+      raw[o + 2] = (x * 5 + y * 19) & 0xff
+      raw[o + 3] = alphaAt ? alphaAt(x, y) : 255
+    }
+  }
+  let a = 1, b = 0; for (const v of raw) { a = (a + v) % 65521; b = (b + a) % 65521 }
+  const zlib = [0x78, 0x01, 1, raw.length & 0xff, raw.length >> 8, ~raw.length & 0xff, ~raw.length >> 8 & 0xff,
+    ...raw, b >> 8, b & 0xff, a >> 8, a & 0xff]
+  const u32b = (n: number) => [n >>> 24, n >> 16 & 0xff, n >> 8 & 0xff, n & 0xff]
+  const chunk = (type: string, data: number[]) => {
+    const body = Uint8Array.from([...type].map(c => c.charCodeAt(0)).concat(data))
+    return [...u32b(data.length), ...body, ...u32b(crc(body))]
+  }
+  return Uint8Array.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ...chunk('IHDR', [...u32b(width), ...u32b(height), 8, 6, 0, 0, 0]),
+    ...chunk('IDAT', zlib),
+    ...chunk('IEND', []),
+  ])
+}
+
+test('#168 embeds JPEG photos directly as /DCTDecode XObjects (deduplicated across pages), skips rotated/CMYK JPEGs and transparent PNGs, and keeps image-heavy PDFs compact', async () => {
+  // 1. JPEG header & EXIF orientation validation.
+  const rgbJpg = sampleJpeg(1200, 800, { colors: 3, exifOrientation: 1, payloadBytes: 40_000 })
+  const progGrayJpg = sampleJpeg(640, 480, { colors: 1, sof: 0xc2, payloadBytes: 12_000 })
+  expect(pdfJpegInfo(rgbJpg)).toEqual({ width: 1200, height: 800, colors: 3 })
+  expect(pdfJpegInfo(progGrayJpg)).toEqual({ width: 640, height: 480, colors: 1 })
+  expect(pdfJpegInfo(sampleJpeg(800, 600, { exifOrientation: 6, endian: 'II' }))).toBeUndefined()
+  expect(pdfJpegInfo(sampleJpeg(800, 600, { exifOrientation: 3, endian: 'MM' }))).toBeUndefined()
+  expect(pdfJpegInfo(sampleJpeg(800, 600, { colors: 4 }))).toBeUndefined()
+  expect(pdfJpegInfo(sampleJpeg(800, 600, { sof: 0xc3 }))).toBeUndefined()
+
+  // 2. Opaque vs semi-transparent PNG XObject detection & compactPngAsync lossless RGB compaction.
+  const opaqueShot = opaqueRgbaPng(48, 32)
+  const semiTransparent = opaqueRgbaPng(16, 16, (x, y) => x === 8 && y === 8 ? 128 : 255)
+  expect(preparePdfImage('image/png', opaqueShot)).toMatchObject({ kind: 'png', width: 48, height: 32, colors: 3 })
+  expect(await preparePdfImageAsync('image/png', semiTransparent)).toBeUndefined()
+
+  const compacted = await compactPngAsync(opaqueShot)
+  expect(compacted.length).toBeLessThan(opaqueShot.length)
+  const parsedCompact = readPng(compacted), parsedOrig = readPng(opaqueShot)
+  expect([parsedCompact.width, parsedCompact.height, parsedCompact.colors]).toEqual([48, 32, 3])
+  expect(unfilter(inflateSync(parsedCompact.data), 48, 32, 3))
+    .toEqual(unfilter(inflateSync(parsedOrig.data), 48, 32, 4).filter((_, i) => i % 4 < 3))
+
+  // 3. End-to-end PDF layout + assembly with multiple JPEG photos and opaque PNG screenshots stays compact (< 512 KiB).
+  await inFolder(async root => {
+    const photoA = sampleJpeg(1600, 1000, { payloadBytes: 90_000 })
+    const photoB = sampleJpeg(1400, 900, { payloadBytes: 85_000 })
+    const rotated = sampleJpeg(600, 400, { exifOrientation: 6, payloadBytes: 8_000 })
+    await writeFile(join(root, 'a.jpg'), photoA)
+    await writeFile(join(root, 'b.jpg'), photoB)
+    await writeFile(join(root, 'rot.jpg'), rotated)
+    await writeFile(join(root, 'shot.png'), opaqueShot)
+    await writeFile(join(root, 'alpha.png'), semiTransparent)
+
+    const md = [
+      '# 图文报告 Image-Heavy Report',
+      '![A1](a.jpg)',
+      '![B1](b.jpg)',
+      '![A2](a.jpg)', // Repeated JPEG is deduplicated into a single XObject.
+      '![Shot](shot.png)',
+      '![Rotated](rot.jpg)',
+      '![Alpha](alpha.png)',
+    ].join('\n\n')
+    const nodes = snapshotNodes(md, join(root, 'post.md'))
+    const carried = await prepareAssets(nodes, true)
+    try {
+      const pdfMap = new Map<string, NonNullable<Awaited<ReturnType<typeof preparePdfImageAsync>>>>()
+      for (const [src, pic] of carried.images) {
+        const prepared = await preparePdfImageAsync(pic.mime, pic.bytes)
+        if (prepared) pdfMap.set(src, prepared)
+      }
+      // Valid JPEGs and opaque PNG are eligible; EXIF-rotated JPEG and semi-transparent PNG fall back to Canvas.
+      expect(pdfMap.size).toBe(3)
+
+      const print = printOf('editorial', 'pdf', { title: 'Image-Heavy' })
+      const laid = inInks(print.skin, () => layout(nodes, print.sheet, carried))
+      const paged = paginate(laid.slabs, print.sheet)
+      const layers: Layer[] = []
+      const fallbackDraws: string[] = []
+      paged.pages.forEach((placed, idx) => {
+        const rec = recorder(print.sheet.width, print.sheet.height)
+        inInks(print.skin, () => paint(rec.ctx, placed, print.sheet, { text: `${idx + 1}` }, undefined,
+          layers[idx] = { runs: [], areas: [], spots: new Map() }, undefined, { map: pdfMap, scale: 3 }))
+        fallbackDraws.push(...rec.of('drawImage').map(c => basename(String(c[0]))))
+      })
+      // Only rot.jpg and alpha.png drew onto the page canvas; a.jpg (x2), b.jpg, and shot.png became PDF XObjects.
+      expect(fallbackDraws.sort()).toEqual(['alpha.png', 'rot.jpg'])
+      expect(layers.reduce((n, l) => n + (l.images?.length ?? 0), 0)).toBe(4)
+
+      const blankPages = paged.pages.map(() => png(16, 24, 6))
+      const pdfBytes = await buildPdfAsync(blankPages,
+        { title: 'Image-Heavy', width: print.sheet.width, height: print.sheet.height }, layers)
+      const pdfText = latin(pdfBytes)
+      // Verify /DCTDecode XObjects exist and repeated a.jpg was stored only once (2 /DCTDecode objects total: a.jpg + b.jpg).
+      expect(pdfText.match(/\/Filter \/DCTDecode\b/g)?.length).toBe(2)
+      expect(pdfBytes.length).toBeLessThan(250_000)
+      // Cross-reference table remains strictly valid, and inflated page content streams place I0 twice, I1 once, and I2 once.
+      const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(pdfText)?.[1])
+      const offsets = [...pdfText.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map(m => Number(m[1]))
+      offsets.forEach((offset, i) => expect(pdfText.startsWith(`${i + 1} 0 obj\n`, offset)).toBe(true))
+      const pageContents = paged.pages.map((_, i) => {
+        const objStart = offsets[4 + 3 * i] // 1-based id = 5 + 3 * i -> index 4 + 3 * i
+        const streamStart = pdfText.indexOf('stream\n', objStart) + 7
+        const len = Number(/\/Length (\d+) >>/.exec(pdfText.slice(objStart, streamStart))![1])
+        return latin(inflateSync(pdfBytes.subarray(streamStart, streamStart + len)))
+      }).join('\n')
+      expect(pageContents.match(/\/I0 Do\b/g)?.length).toBe(2)
+      expect(pageContents.match(/\/I1 Do\b/g)?.length).toBe(1)
+      expect(pageContents.match(/\/I2 Do\b/g)?.length).toBe(1)
     } finally {
       await releaseAssets(carried)
     }

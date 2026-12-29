@@ -2,7 +2,9 @@ import { setNodeAttribute, setTextSelection, insertText } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { renderHtml, renderText, snapshotNodes } from "../src/export";
 import { htmlNodes, htmlText, isElement, parseHtml, safeHref, safeSrc, type HElement, type HNode } from "../src/html";
+import { TABLE_CELL_FLOOR, tableColumnMins } from "../src/htmlview";
 import { createDocument, sizeOf } from "../src/markdown";
+import { box, launch, source as readSource } from "./kit";
 
 const readme = '<div align="center">\n\n<img src="resources/icon.png" width="120" alt="图标">\n\n# TypeDown\n\n' +
   "</div>\n\n<table>\n<tr>\n<td width=\"50%\"><img src=\"docs/a.png\" alt=\"甲\"><br><sub><b>和纸</b>，暖纸</sub></td>\n" +
@@ -170,3 +172,86 @@ test("the alignment of a container reaches what it holds, from the align attribu
     raw => ({ src: raw }));
   expect(styled.map(n => n.attrs?.textAlign)).toEqual(["center", "center", "right"]);
 });
+
+test("#174 tableColumnMins enforces legible minimum column widths across wide multi-column tables", () => {
+  const rowsOf = (html: string) => {
+    const tbl = find(parseHtml(html), "table")!;
+    const rows: HElement[] = [];
+    const gather = (list: HNode[]) => {
+      for (const x of list) if (isElement(x)) {
+        if (x.tag === "tr") rows.push(x);
+        else if (["thead", "tbody", "tfoot"].includes(x.tag)) gather(x.children);
+      }
+    };
+    gather(tbl.children);
+    return rows;
+  };
+  const headers = ["Method", "Endpoint", "Auth", "Rate Limit", "Request Body", "Response", "Retry", "Timeout", "Idempotent", "说明备注"];
+  const wideHtml = `<table><thead><tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr></thead>` +
+    `<tbody><tr><td>POST</td><td>/api/v1/upload</td><td>Bearer</td><td>60 / min</td>` +
+    `<td>Multipart file payload</td><td>JSON URL path</td><td>3x backoff</td><td>30s</td><td>No</td>` +
+    `<td>超过列宽时横向滚动，不压缩成单字竖列</td></tr></tbody></table>`;
+  const mins = tableColumnMins(rowsOf(wideHtml), headers.length, 17);
+  expect(mins.length).toBe(10);
+  expect(mins.every(w => w >= TABLE_CELL_FLOOR)).toBe(true);
+  // Prose and CJK columns demand enough width for multi-character reading, and total demand exceeds a 668pt column.
+  expect(mins[9]).toBeGreaterThanOrEqual(100);
+  expect(mins.reduce((a, b) => a + b, 0)).toBeGreaterThan(850);
+
+  // Colspan and explicit pixel width attributes distribute cleanly without dropping below floor.
+  const spanRows = rowsOf('<table><tr><th colspan="2" width="240">Merged Header</th><th>#</th></tr>' +
+    '<tr><td>Alpha</td><td>Beta</td><td>1</td></tr></table>');
+  const spanMins = tableColumnMins(spanRows, 3, 17);
+  expect(spanMins[0] + spanMins[1]).toBeGreaterThanOrEqual(240);
+  expect(spanMins[2]).toBeGreaterThanOrEqual(TABLE_CELL_FLOOR);
+});
+
+test("#174 HtmlCard keeps a single HtmlView mounted across spring source drawer open/close and horizontally scrolls wide HTML tables", async () => {
+  for (const reducedMotion of [false, true]) {
+    const app = await launch({ width: 920, height: 700, reducedMotion });
+    const block = "<details>\n<summary>展开详情</summary>\n<p>持久预览内容</p>\n</details>";
+    const cols = Array.from({ length: 12 }, (_, i) => `<th>字段列 ${i + 1}</th>`).join("");
+    const vals = Array.from({ length: 12 }, (_, i) => `<td>示例数据内容 ${i + 1}</td>`).join("");
+    const wideTable = `<table><tr>${cols}</tr><tr>${vals}</tr></table>`;
+
+    await app.paste("id:rich", { text: `前文\n\n${block}\n\n${wideTable}\n\n后文` });
+    await app.waitFor("id:html-summary");
+    await app.waitFor("id:html-table-scroll");
+    expect(app.count("id:html-view")).toBe(2);
+
+    // Wide 12-column table stays bounded inside its card via horizontal Scroll without crushing columns to 24pt.
+    const cardBox = app.layout("id:html-card >> nth=1")!;
+    const scrollBox = box(app, "html-table-scroll");
+    expect(scrollBox.width).toBeLessThanOrEqual(cardBox.width + 2);
+    const firstHeader = app.layout("text:字段列 1")!;
+    expect(firstHeader.width).toBeGreaterThan(40);
+
+    // Toggle <details> open at rest, then open the HTML source drawer: single HtmlView stays mounted so <details> stays open!
+    await app.press("id:html-summary");
+    await app.waitUntil(() => app.texts().includes("持久预览内容"));
+    expect(app.shows("id:html-input")).toBe(false);
+
+    await app.press("id:html-view >> nth=0");
+    await app.waitFor("id:html-input");
+    // No duplicate preview HtmlView is mounted when editing.
+    expect(app.count("id:html-view")).toBe(2);
+    expect(app.texts().includes("持久预览内容")).toBe(true);
+    const inputBox = box(app, "html-input");
+    const viewBox = app.layout("id:html-view >> nth=0")!;
+    expect(inputBox.y + inputBox.height).toBeLessThanOrEqual(viewBox.y + 6);
+
+    // Live edit updates the single persistent preview, and Mod+Enter / Escape collapse the drawer cleanly.
+    await app.type("id:html-input", "\n<p>新增段落</p>");
+    await app.waitUntil(() => app.texts().includes("新增段落"));
+    await app.keyboard.press("mod+enter");
+    await app.waitFor("id:html-input", { state: "gone" });
+    expect(app.texts().includes("新增段落")).toBe(true);
+
+    // Re-open and close via Escape.
+    await app.press("id:html-view >> nth=0");
+    await app.waitFor("id:html-input");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:html-input", { state: "gone" });
+    expect(await readSource(app)).toContain("<p>新增段落</p>");
+  }
+}, 40000);

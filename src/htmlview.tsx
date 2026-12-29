@@ -1,11 +1,13 @@
-import { Image, Text, View, cleanup, computed, signal, type InputRef, type JSX } from 'nsh'
-import { Input, type RichNodeViewProps } from 'nsh/base'
-import { bodyFont, monoFont, prefs, t } from './commands'; import { cardLook, pageHooks, useLiveSource } from './diagram'
+import { Image, Scroll, Text, View, cleanup, computed, effect, signal, untracked, type InputRef, type JSX } from 'nsh'
+import { Collapsible, Input, type RichNodeViewProps } from 'nsh/base'
+import { bodyFont, monoFont, pictureRoom, prefs, t } from './commands'
+import { cardLook, pageHooks, useLiveSource } from './diagram'
 import { htmlText, inlineTags, isElement, parseHtml, type HElement, type HNode } from './html'
-import { alive } from './live'; import { knownSize, rememberSize, type Natural } from './picture'
+import { alive } from './live'; import { SPRING } from './motion'
+import { knownSize, rememberSize, type Natural } from './picture'
 // A block of HTML drawn as a reader of the file on the web would see it, with native views: paragraphs keep their
 // alignment, pictures their sizes, tables their rows, a disclosure opens and closes. Nothing in it runs or loads
-// but its pictures, which follow the same preference as the page's. A press opens its source to edit in place.
+// but its pictures, which follow the same preference as the page's. A press unrolls its source drawer above it.
 type Style = { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; code?: boolean
   small?: boolean; big?: boolean; mark?: boolean; href?: string }
 type Words = { text: string; style: Style }
@@ -127,27 +129,136 @@ function block(n: HElement, outer: string | undefined, c: Context): JSX.Element 
     default: return blocks(n.children, align, c)
   }
 }
+
+export const TABLE_CELL_FLOOR = 56
+const TABLE_CELL_PAD = 20
+const isWideGlyph = (cp: number) => cp >= 0x1100
+function visualWidth(text: string, z: number): number {
+  let w = 0
+  for (const ch of text) w += isWideGlyph(ch.codePointAt(0) ?? 0) ? z : z * 0.58
+  return w
+}
+function cellImageDemand(nodes: HNode[]): number {
+  let demand = 0
+  for (const n of nodes) {
+    if (!isElement(n)) continue
+    if (n.tag === 'img') {
+      const w = n.attrs.width && !n.attrs.width.endsWith('%') ? Number(n.attrs.width) : 0
+      demand = Math.max(demand, w > 0 ? Math.min(180, w) : 72)
+    } else demand = Math.max(demand, cellImageDemand(n.children))
+  }
+  return demand
+}
+function cellContentMin(cell: HElement, z: number): number {
+  const raw = htmlText(cell.children)
+  const lines = raw.split('\n').map(l => collapse(l).trim()).filter(Boolean)
+  const header = cell.tag === 'th'
+  let maxLine = 0, wordFloor = 0
+  for (const line of lines) {
+    maxLine = Math.max(maxLine, visualWidth(line, z))
+    for (const token of line.split(' ').filter(Boolean)) {
+      let cjkRun = 0, latinW = 0
+      for (const ch of token) {
+        if (isWideGlyph(ch.codePointAt(0) ?? 0)) {
+          cjkRun++
+          if (latinW) { wordFloor = Math.max(wordFloor, Math.min(136, latinW)); latinW = 0 }
+        } else {
+          if (cjkRun) { wordFloor = Math.max(wordFloor, Math.min(cjkRun, header ? 6 : 5) * z); cjkRun = 0 }
+          latinW += z * 0.58
+        }
+      }
+      if (latinW) wordFloor = Math.max(wordFloor, Math.min(136, latinW))
+      if (cjkRun) wordFloor = Math.max(wordFloor, Math.min(cjkRun, header ? 6 : 5) * z)
+    }
+  }
+  const imgMin = cellImageDemand(cell.children)
+  const explicitPx = cell.attrs.width && !cell.attrs.width.endsWith('%') ? Number(cell.attrs.width) : 0
+  if (explicitPx > 0) return Math.min(280, Math.max(36, explicitPx - TABLE_CELL_PAD))
+  const proseTarget = header
+    ? Math.min(160, maxLine)
+    : Math.min(148, Math.max(wordFloor, Math.min(maxLine, z * 6)))
+  return Math.max(36, wordFloor, proseTarget, imgMin)
+}
+const cellsOf = (row: HElement) => row.children.filter(x => isElement(x) && (x.tag === 'td' || x.tag === 'th')) as
+  HElement[]
+
+// Computes sensible minimum outer widths (in points) for each table column so wide multi-column HTML tables scroll
+// horizontally instead of crushing cells into single-character vertical stacks.
+export function tableColumnMins(rows: HElement[], columns: number, fontSize: number): number[] {
+  const count = Math.max(1, columns)
+  const mins = Array<number>(count).fill(TABLE_CELL_FLOOR)
+  for (const row of rows) {
+    let col = 0
+    for (const cell of cellsOf(row)) {
+      if (col >= count) break
+      const span = Math.max(1, Math.min(count - col, Number(cell.attrs.colspan) || 1))
+      const needed = Math.ceil((cellContentMin(cell, fontSize) + TABLE_CELL_PAD) / span)
+      for (let k = 0; k < span; k++) mins[col + k] = Math.max(mins[col + k], TABLE_CELL_FLOOR, needed)
+      col += span
+    }
+  }
+  return mins
+}
+
+function tableColumnTargets(rows: HElement[], mins: number[], avail: number): number[] {
+  const totalMin = mins.reduce((a, b) => a + b, 0)
+  const innerAvail = Math.max(0, avail - 2)
+  if (totalMin >= innerAvail) return mins
+  const pct = Array<number>(mins.length).fill(0)
+  for (const row of rows) {
+    let col = 0
+    for (const cell of cellsOf(row)) {
+      if (col >= mins.length) break
+      const span = Math.max(1, Math.min(mins.length - col, Number(cell.attrs.colspan) || 1))
+      if (span === 1 && cell.attrs.width?.endsWith('%')) {
+        const v = Number(cell.attrs.width.slice(0, -1))
+        if (v > 0 && v <= 100) pct[col] = Math.max(pct[col], v)
+      }
+      col += span
+    }
+  }
+  const weights = mins.map((m, i) => pct[i] > 0 ? Math.max(m, innerAvail * pct[i] / 100) : m)
+  const weightExtra = weights.map((w, i) => Math.max(1, w - mins[i] * 0.5))
+  const weightSum = weightExtra.reduce((a, b) => a + b, 0) || mins.length
+  const spare = innerAvail - totalMin
+  return mins.map((m, i) => m + spare * (weightExtra[i] / weightSum))
+}
+
 function table(node: HElement, align: string | undefined, c: Context): JSX.Element {
   const rows: HElement[] = [], gather = (list: HNode[]) => { for (const x of list) if (isElement(x)) {
     if (x.tag === 'tr') rows.push(x); else if (['thead', 'tbody', 'tfoot'].includes(x.tag)) gather(x.children) } }
   gather(node.children)
   const caption = node.children.find(x => isElement(x) && x.tag === 'caption') as HElement | undefined
-  const cellsOf = (row: HElement) => row.children.filter(x => isElement(x) && (x.tag === 'td' || x.tag === 'th')) as
-    HElement[]
   const columns = Math.max(1, ...rows.map(row => cellsOf(row).reduce((sum, x) => sum + (Number(x.attrs.colspan) || 1),
     0)))
-  const inner: Context = { ...c, room: () => Math.max(24, (c.room() - 2) / columns - 20) }
-  return <View testID="html-table" class="gap-1.5">
+  const mins = computed(() => tableColumnMins(rows, columns, c.size()))
+  const targets = computed(() => tableColumnTargets(rows, mins(), c.room()))
+  const totalMin = () => mins().reduce((a, b) => a + b, 0) + 2
+  return <View testID="html-table" class="w-full min-w-0 gap-1.5">
     {caption ? flow(caption.children, 'center', c) : null}
-    <View class="overflow-hidden rounded-md border border-border">
-      {rows.map((row, r) => <View class={`flex-row ${r < rows.length - 1 ? 'border-b border-border' : ''}`}>
-        {cellsOf(row).map((cell, i, all) => <View class={`justify-center px-2.5 py-1.5 ${i < all.length - 1 ?
-          'border-r border-border' : ''} ${cell.tag === 'th' ? 'bg-muted/60' : ''}`}
-          style={{ flexGrow: Number(cell.attrs.colspan) || 1, flexBasis: 0, flexShrink: 1, minWidth: 0 }}>
-          {blocks(cell.tag === 'th' ? [{ tag: 'b', attrs: {}, children: cell.children }] : cell.children,
-            cell.attrs.align ?? align, inner)}</View>)}
-      </View>)}
-    </View>
+    <Scroll testID="html-table-scroll" horizontal bounces={false} class="w-full">
+      <View class="w-full overflow-hidden rounded-md border border-border" style={{ minWidth: totalMin() }}>
+        {rows.map((row, r) => {
+          const rowCells = cellsOf(row)
+          let cursor = 0
+          return <View class={`flex-row ${r < rows.length - 1 ? 'border-b border-border' : ''}`}>
+            {rowCells.map((cell, i) => {
+              const col = Math.min(columns - 1, cursor)
+              const span = Math.max(1, Math.min(columns - col, Number(cell.attrs.colspan) || 1))
+              cursor += span
+              const cellMin = () => mins().slice(col, col + span).reduce((a, b) => a + b, 0)
+              const cellTarget = () => targets().slice(col, col + span).reduce((a, b) => a + b, 0)
+              const inner: Context = { ...c, room: () => Math.max(36, cellTarget() - TABLE_CELL_PAD) }
+              return <View class={`justify-center px-2.5 py-1.5 ${i < rowCells.length - 1 ?
+                'border-r border-border' : ''} ${cell.tag === 'th' ? 'bg-muted/60' : ''}`}
+                style={{ flexGrow: cellTarget(), flexBasis: cellMin(), flexShrink: 0, minWidth: cellMin() }}>
+                {blocks(cell.tag === 'th' ? [{ tag: 'b', attrs: {}, children: cell.children }] : cell.children,
+                  cell.attrs.align ?? align, inner)}</View>
+            })}
+          </View>
+        })}
+      </View>
+    </Scroll>
   </View>
 }
 // A disclosure: its summary pressed opens and closes it, as on the web; it starts as the file says.
@@ -172,39 +283,58 @@ const blank = (tree: HNode[]) => !htmlText(tree).trim() && !hasPicture(tree) &&
 // What a reader sees of a piece of HTML. Nothing to draw (a comment, a script) shows its source quietly instead.
 function HtmlView(p: { source: () => string; place: (src: string) => string; room: () => number
   pressed?: () => void }): JSX.Element {
-  const tree = computed(() => parseHtml(p.source()))
+  const sourceText = computed(p.source)
+  const tree = computed(() => parseHtml(sourceText()))
   const c: Context = { place: p.place, size: () => prefs().fontSize, room: p.room, pressed: p.pressed ?? (() => {}) }
-  return <View>{blank(tree()) ? <Text testID="html-source" class="text-[12px] text-muted-foreground line-clamp-3"
+  return <View class="min-w-0">{blank(tree()) ? <Text testID="html-source"
+    class="text-[12px] text-muted-foreground line-clamp-3"
     style={{ fontFamily: monoFont() }}>{p.source().trim()}</Text> : blocks(tree(), undefined, c)}</View>
 }
-// The card of the page. Pressing it, or reaching it with the arrows, opens its HTML in place with a preview.
+// The card of the page. Pressing it, or reaching it with the arrows, unrolls its HTML source drawer above the
+// persistent rendered HTML view without tearing down or duplicating the preview.
 export function HtmlCard(props: RichNodeViewProps, place: (src: string) => string): JSX.Element {
   const live = useLiveSource(props, { attr: 'source' })
-  const room = signal(0); let input: InputRef | undefined, inner = false, gone = false
+  const room = signal(0), times = signal(0)
+  let input: InputRef | undefined, inner = false, gone = false, blurShut = 0, held = false
   cleanup(() => { gone = true })
+  effect(() => { if (live.open()) untracked(() => times.update(n => n + 1)) })
   // A link or a summary pressed inside the card takes the press; the card hears it too, and lets it go.
   const pressed = () => { inner = true; setTimeout(() => { inner = false }, 60) }
-  const open = () => setTimeout(() => { if (!inner && !gone && alive(props.editor)) live.begin() }, 0)
-  function Editing() { live.bindKeys()
-    return <View class="gap-2.5 p-3">
+  const press = () => setTimeout(() => {
+    if (inner || gone || !alive(props.editor)) return
+    if (live.open()) live.done()
+    else if (!held) live.begin()
+  }, 0)
+  const shownSource = () => live.open() ? live.draft() : live.value()
+  const contentRoom = () => Math.max(24, (room() > 0 ? room() : pictureRoom()) - (live.open() ? 26 : 10))
+  function Field() {
+    effect(() => { if (live.open()) live.bindKeys() })
+    return <View class="px-3 pt-3 pb-2"
+      style={{ pointerEvents: live.open() ? 'auto' : 'none' }} accessibilityElementsHidden={!live.open()}>
       <Input testID="html-input" ref={ref => { input = ref }} multiline scrollbar={false} autoFocus autoCorrect={false}
         autoCapitalize="none" value={live.draft()} accessibilityLabel="HTML"
         onChange={e => live.draft.set(e.value)} onSelectionChange={e => live.caretAt(e.start)}
-        onBlur={() => live.blurred(() => input?.focus())}
-        class="min-h-[88px] rounded-md border border-border/50 bg-muted/50 px-3 py-2 text-[13px] text-foreground"
+        onBlur={() => {
+          const wasOpen = live.open()
+          live.blurred(() => input?.focus())
+          if (wasOpen && !live.open()) blurShut = Date.now()
+        }}
+        class="min-h-[88px] rounded-md border border-foreground/18 bg-muted/55 px-3 py-2 text-[13px] text-foreground focus:border-primary/50"
         style={{ fontFamily: monoFont(), lineHeight: 20 }} />
-      <View testID="html-preview" class="px-1 pt-0.5">
-        <HtmlView source={live.draft} place={place} room={() => room() - 48} />
-      </View>
     </View>
   }
   return <View testID="html-card" onLayout={e => room.set(e.bounds.size.width)}
     class={`my-1.5 rounded-lg border transition duration-150
       motion-reduce:transition-none ${cardLook(live.open(), props.selected)}`}>
-    <If when={live.open()} else={<View testID="html-view" role={pageHooks.reading() ? undefined : 'button'}
-      accessibilityLabel="HTML" accessibilityHint={pageHooks.reading() ? undefined : t('编辑 HTML', 'Edit HTML')}
-      onPress={open} class={'px-1 py-1' + (pageHooks.reading() ? '' : ' cursor-pointer')}>
-      <HtmlView source={live.value} place={place} room={() => room() - 10} pressed={pressed} />
-    </View>}><Editing /></If>
+    <Collapsible open={live.open()} reveal revealSpring={SPRING}
+      content={<Each of={[times()].filter(Boolean)}>{() => <Field />}</Each>} />
+    <View testID="html-view" role={pageHooks.reading() || live.open() ? undefined : 'button'}
+      accessibilityLabel="HTML"
+      accessibilityHint={pageHooks.reading() || live.open() ? undefined : t('编辑 HTML', 'Edit HTML')}
+      onTouchStart={() => { held = live.open() || Date.now() - blurShut < 120 }} onPress={press}
+      class={`transition duration-150 motion-reduce:transition-none ${live.open() ? 'px-3 pt-1 pb-3' : 'px-1 py-1'}${
+        pageHooks.reading() || live.open() ? '' : ' cursor-pointer'}`}>
+      <HtmlView source={shownSource} place={place} room={contentRoom} pressed={pressed} />
+    </View>
   </View>
 }
