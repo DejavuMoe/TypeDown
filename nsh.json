@@ -5,6 +5,12 @@
   "build": 39,
   "icon": "resources/icon.png",
   "singleInstance": true,
+  "dependencies": {
+    "typedown-secrets": {
+      "path": "ext/typedown-secrets",
+      "targets": ["windows", "macos"]
+    }
+  },
   "updater": { "github": "DejavuMoe/TypeDown", "publicKey": "ZuVGFtGG9K4oW5zUwuAy9sv3Pue9LCQDX8MSqYmv904=",
     "channels": { "mirror": "https://typedown.wz.io/download/latest.json" } },
   "fileTypes": [
@@ -42,7 +48,7 @@
     "homeDir": true,
     "openUrl": { "schemes": ["http", "https", "mailto"] },
     "network": { "http": [{ "host": "*", "methods": ["GET", "POST", "PUT"], "schemes": ["http", "https"] }] },
-    "process": { "execute": ["pandoc", "weavon", "/opt/homebrew/bin/pandoc", "/usr/local/bin/pandoc", "/opt/homebrew/bin/weavon", "/usr/local/bin/weavon", "pail", "picgo", "piclist", "/opt/homebrew/bin/pail", "/usr/local/bin/pail", "/opt/homebrew/bin/picgo", "/usr/local/bin/picgo", "/opt/homebrew/bin/piclist", "/usr/local/bin/piclist"] },
+    "process": { "execute": ["pandoc", "weavon", "/opt/homebrew/bin/pandoc", "/usr/local/bin/pandoc", "/opt/homebrew/bin/weavon", "/usr/local/bin/weavon", "pail", "/opt/homebrew/bin/pail", "/usr/local/bin/pail"] },
     "fs": { "read": ["/", "${dataDir}"], "write": ["/", "${dataDir}"] }
   }
 }

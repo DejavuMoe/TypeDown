@@ -129,15 +129,20 @@ function run(...args) {
 // leaves out. The mark beside its record says that this very runner was built by this very cargo.mjs: without it the
 // record goes, and the runner is built again. CI keeps the record, the mark and the runner between its runs.
 const leanStamp = arch => resolve('.nsh/rust/.built', arch ? `lean-${arch}.txt` : 'lean.txt')
+function runnerBinName(platform) {
+  const deps = Object.keys(JSON.parse(readFileSync(resolve('nsh.json'), 'utf8')).dependencies ?? {}).sort()
+  return `nsh-app-${deps.join('-')}-${platform}-app`
+}
 function leanRunners(platform, arch) {
-  if (platform === 'windows') return [[resolve('target/runner/nsh-app--windows-app.exe')]]
+  const bin = runnerBinName(platform)
+  if (platform === 'windows') return [[resolve(`target/runner/${bin}.exe`)]]
   const host = process.arch === 'arm64' ? 'arm64' : 'x86_64'
   const arches = arch === 'universal' ? ['arm64', 'x86_64'] : [arch ?? host]
   return arches.map(a => {
     const norm = a === 'aarch64' ? 'arm64' : a
     const triple = norm === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
-    const paths = [resolve(`target/${triple}/runner/nsh-app--macos-app`)]
-    if (norm === host) paths.unshift(resolve('target/runner/nsh-app--macos-app'))
+    const paths = [resolve(`target/${triple}/runner/${bin}`)]
+    if (norm === host) paths.unshift(resolve(`target/runner/${bin}`))
     return paths
   })
 }
@@ -148,7 +153,8 @@ function leanMark(platform, arch) {
     if (!existing.length) return ''
     found.push(...existing)
   }
-  return [resolve('scripts/cargo.mjs'), ...found].map(file =>
+  return [resolve('scripts/cargo.mjs'), resolve('ext/typedown-secrets/Cargo.toml'),
+    resolve('ext/typedown-secrets/src/lib.rs'), ...found].map(file =>
     createHash('sha256').update(readFileSync(file)).digest('hex')).join('\n')
 }
 function leanRunner(env, platform, arch) {
@@ -168,16 +174,18 @@ function leanRunner(env, platform, arch) {
   const kept = !!mark && existsSync(stampFile) && readFileSync(stampFile, 'utf8') === mark
   if (!kept) {
     const paths = new Set(leanRunners(platform, arch).flat())
-    for (const stamp of globSync(`.nsh/rust/.built/*${platform}-app*`)) {
-      try {
-        const data = JSON.parse(readFileSync(stamp, 'utf8'))
-        if (data.binary && !paths.has(resolve(data.binary))) continue
-      } catch {}
-      rmSync(stamp, { force: true })
+    for (const dir of ['.nsh/rust/.built', '.nsh/rust-describe/.built']) {
+      for (const stamp of globSync(`${dir}/*${platform}-app*`)) {
+        try {
+          const data = JSON.parse(readFileSync(stamp, 'utf8'))
+          if (data.binary && !paths.has(resolve(data.binary))) continue
+        } catch {}
+        rmSync(stamp, { force: true })
+      }
     }
   }
   // Earlier runners NSH moved aside, and the offline runner of 0.1.7, stay out of the Cargo cache.
-  for (const old of globSync(`target/runner/nsh-app--${platform}-app.old*`)) rmSync(old, { force: true })
+  for (const old of globSync(`target/runner/nsh-app-*-${platform}-app.old*`)) rmSync(old, { force: true })
   rmSync(resolve('target/lean'), { recursive: true, force: true })
   return kept
 }
@@ -611,10 +619,7 @@ const MIRROR = 'https://typedown.wz.io/download'
 export const PROCESS_EXECUTE = [
   'pandoc', 'weavon', '/opt/homebrew/bin/pandoc', '/usr/local/bin/pandoc',
   '/opt/homebrew/bin/weavon', '/usr/local/bin/weavon',
-  'pail', 'picgo', 'piclist',
-  '/opt/homebrew/bin/pail', '/usr/local/bin/pail',
-  '/opt/homebrew/bin/picgo', '/usr/local/bin/picgo',
-  '/opt/homebrew/bin/piclist', '/usr/local/bin/piclist',
+  'pail', '/opt/homebrew/bin/pail', '/usr/local/bin/pail',
 ]
 // Check the effective manifest in the finished application, including NSH's
 // defaults. A new capability or a change in defaults needs explicit review.
@@ -803,6 +808,11 @@ async function suite(folder, { prefix = '', jobs = 1, part = '1/1' } = {}, ...fl
     }
   }
   let failed = []; const queue = [...files]
+  // When an nshm crate is configured, warm `.nsh/rust` and the test host once on the smallest file before fanning
+  // out parallel workers so concurrent `nsh test` invocations never contend on `.nsh/` generation or Cargo locks.
+  if (beside > 1 && queue.length > 1 && JSON.parse(readFileSync('nsh.json', 'utf8')).dependencies) {
+    await work([queue.pop()], failed)
+  }
   await Promise.all(Array.from({ length: beside }, () => work(queue, failed)))
   if (failed.length && beside > 1) {
     console.log(`\nFailed beside others, and now each by itself:\n${failed.join('\n')}`)

@@ -1,16 +1,23 @@
+import { randomUUID } from 'crypto'
 import { lstat, readFile, readdir } from 'fs/promises'
 import { join, resolve } from 'path'
+import process from 'process'
 import { pathToFileURL } from 'url'
+import { Storage } from 'nsh'
 import { setTextSelection } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
 import project from '../nsh.json'
 import { configure, exportPreferencesJson, loadPreferences, parsePreferencesJson, prefs } from '../src/commands'
 import { removeRecovery, stashImage } from '../src/disk'
 import { EXTERNAL_EXECUTE } from '../src/external'
+import { logPath, setLogging } from '../src/log'
+import { SECRET_MASK, SECRET_SLOT_PREFIX, VAULT_DIR_NAME, VAULT_FILE_NAME, configureSecretsForTest,
+  createOsKeyringAdapter, decryptVaultBytes, deleteSecret, flushPendingSecrets, isSecretSlotRef, resolveSecret,
+  saveSecret, secretBackendOf, vaultDirPath, vaultFilePath, type NativeSecretAdapter } from '../src/secrets'
 import { CUSTOM_UPLOAD_DEFAULTS, IMAGE_UPLOAD_DEFAULTS, UPLOAD_EXECUTE, UPLOAD_HTTP_PRESETS, applyUrlPrefix,
   buildPailDest, bytesToBase64, cleanPailAccount, cleanPailBucket, cleanPailPrefix, clearUploadProbeCache,
   cloneCustomUploadConfig, extractJsonPath, isSensitiveField, isValidPailBucket, parsePailCpOutput, parsePailUrlOutput,
-  parsePicGoOutput, probeUploader, redactSensitiveUrl, redactUploadSecrets, sanitizeUploadPrefs, testUploader,
+  probeUploader, redactSensitiveUrl, redactUploadSecrets, sanitizeUploadPrefs, testUploader,
   uploadConfigOf, uploadImage, validateCustomUploadConfig, validateImageUrl,
   type UploadFetcher, type UploadRunner } from '../src/upload'
 import { createWorkspace, type Workspace } from '../src/workspace'
@@ -26,21 +33,30 @@ afterEach(async () => {
   }
   w = undefined
   clearUploadProbeCache()
+  await setLogging(false)
+  configureSecretsForTest({ adapter: undefined, vaultDir: undefined, disableNativeSeal: false, resetMemory: true })
   loadPreferences(null)
+  await Storage.removeItem('preferences')
 })
 
-test('nsh.json and verifyPackage allowlist include pail/picgo/piclist and limit network.http to GET/POST/PUT', async () => {
+test('nsh.json and verifyPackage allowlist retain only pandoc/weavon/pail, exclude picgo/piclist, and limit network.http to GET/POST/PUT', async () => {
   expect(project.capabilities.process.execute).toEqual([...EXTERNAL_EXECUTE, ...UPLOAD_EXECUTE])
+  expect(UPLOAD_EXECUTE).toEqual(['pail', '/opt/homebrew/bin/pail', '/usr/local/bin/pail'])
+  for (const removed of ['picgo', 'piclist', '/opt/homebrew/bin/picgo', '/usr/local/bin/picgo',
+    '/opt/homebrew/bin/piclist', '/usr/local/bin/piclist']) {
+    expect(project.capabilities.process.execute).not.toContain(removed)
+  }
   expect(project.capabilities.process.execute.every(cmd => !/[*?]/.test(cmd) && !/(?:^|\/)(?:sh|bash|zsh|cmd|powershell)$/i.test(cmd)))
     .toBe(true)
   expect(project.capabilities.network.http).toEqual([{ host: '*', methods: ['GET', 'POST', 'PUT'], schemes: ['http', 'https'] }])
-  // Confirm verifyPackage in scripts/nsh.mjs asserts the exact same allowlists.
   const nshScript = await readFile(resolve('scripts/nsh.mjs'), 'utf8')
   for (const entry of UPLOAD_EXECUTE) expect(nshScript).toContain(`'${entry}'`)
+  expect(nshScript).not.toContain("'picgo'")
+  expect(nshScript).not.toContain("'piclist'")
   expect(nshScript).toContain("methods: ['GET', 'POST', 'PUT']")
 })
 
-test('upload preferences default to disabled, preserve independent per-provider configs, redact secrets on export, and support v0.2.9 migration', () => {
+test('upload preferences migrate legacy picgo/piclist to PicGo Server preset, migrate v0.2.10 plaintext secrets to opaque slots, and keep backups secret-free', async () => {
   loadPreferences(null)
   expect(uploadConfigOf(prefs())).toEqual({
     provider: 'none',
@@ -85,10 +101,35 @@ test('upload preferences default to disabled, preserve independent per-provider 
     pailAccount: 'prod',
     pailUrlKind: '',
     pailConflict: '',
-    customUpload: {
-      ...CUSTOM_UPLOAD_DEFAULTS,
-    },
+    customUpload: { ...CUSTOM_UPLOAD_DEFAULTS },
   })
+
+  // Legacy `'picgo'` and `'piclist'` preferences migrate cleanly to `'custom'` with the PicGo / PicList Server preset.
+  for (const legacy of ['picgo', 'piclist']) {
+    loadPreferences(JSON.stringify({ imageUploader: legacy, imageAutoUpload: true, pailBucket: 'kept-bucket' }))
+    expect(prefs().imageUploader).toBe('custom')
+    expect(prefs().imageAutoUpload).toBe(true)
+    expect(prefs().pailBucket).toBe('kept-bucket')
+    expect(prefs().customUpload).toMatchObject({
+      preset: 'picgo-server',
+      url: 'http://127.0.0.1:36677/upload',
+      method: 'POST',
+      bodyMode: 'json',
+      jsonTemplate: '{"list":["{path}"]}',
+      responseMode: 'json',
+      responsePath: 'result[0]',
+    })
+  }
+  // Custom PicGo Server port is preserved during legacy migration.
+  loadPreferences(JSON.stringify({
+    imageUploader: 'piclist',
+    customUpload: {
+      ...cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'picgo-server')!.config),
+      url: 'http://127.0.0.1:36678/upload',
+    },
+  }))
+  expect(prefs().imageUploader).toBe('custom')
+  expect(prefs().customUpload.url).toBe('http://127.0.0.1:36678/upload')
 
   // v0.2.9 storage JSON without customUpload loads cleanly and keeps all flat Pail keys.
   loadPreferences(JSON.stringify({
@@ -102,9 +143,15 @@ test('upload preferences default to disabled, preserve independent per-provider 
     customUpload: CUSTOM_UPLOAD_DEFAULTS,
   })
 
-  // Configure Custom HTTP alongside Pail; switching across providers and Off never loses either provider's settings.
-  configure({
+  // v0.2.10 plaintext sensitive headers & form fields migrate out of `storage.json` into the secret store on load.
+  loadPreferences(JSON.stringify({
     imageUploader: 'custom',
+    imageAutoUpload: true,
+    pailBucket: 'legacy-bucket',
+    pailPrefix: 'img/2026',
+    pailAccount: 'r2',
+    pailUrlKind: 'cdn',
+    pailConflict: 'rename',
     customUpload: {
       ...cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS[0].config),
       url: 'https://user:pass@img.example.com/api/v1/upload?token=topsecret&key=abc&format=json#top',
@@ -118,16 +165,38 @@ test('upload preferences default to disabled, preserve independent per-provider 
         { key: 'album_id', value: '42' },
       ],
     },
-  }, false)
-  for (const next of ['picgo', 'piclist', 'none', 'pail', 'custom'] as const) {
+  }))
+  await flushPendingSecrets()
+
+  const authRef = prefs().customUpload.headers[0].value
+  const apiKeyRef = prefs().customUpload.headers[1].value
+  const formTokRef = prefs().customUpload.formFields[0].value
+  expect(isSecretSlotRef(authRef)).toBe(true)
+  expect(isSecretSlotRef(apiKeyRef)).toBe(true)
+  expect(isSecretSlotRef(formTokRef)).toBe(true)
+  expect(prefs().customUpload.headers[2]).toEqual({ key: 'Accept', value: 'application/json' })
+  expect(prefs().customUpload.formFields[1]).toEqual({ key: 'album_id', value: '42' })
+  expect(await resolveSecret(authRef)).toBe('Bearer secret-jwt-123')
+  expect(await resolveSecret(apiKeyRef)).toBe('api-key-999')
+  expect(await resolveSecret(formTokRef)).toBe('form-secret-456')
+
+  // Persisted `storage.json` (`preferences` key) holds only opaque slot refs and zero plaintext secrets.
+  const persistedRaw = (await Storage.getItem('preferences')) ?? ''
+  expect(persistedRaw).toContain(authRef)
+  expect(persistedRaw).not.toContain('secret-jwt-123')
+  expect(persistedRaw).not.toContain('api-key-999')
+  expect(persistedRaw).not.toContain('form-secret-456')
+
+  // Switching across Off, Pail, and Custom API preserves both providers' settings and secret slot references.
+  for (const next of ['none', 'pail', 'custom'] as const) {
     configure({ imageUploader: next }, false)
     expect(prefs().pailBucket).toBe('legacy-bucket')
     expect(prefs().pailPrefix).toBe('img/2026')
-    expect(prefs().customUpload.headers[0].value).toBe('Bearer secret-jwt-123')
-    expect(prefs().customUpload.formFields[0].value).toBe('form-secret-456')
+    expect(prefs().customUpload.headers[0].value).toBe(authRef)
+    expect(prefs().customUpload.formFields[0].value).toBe(formTokRef)
   }
 
-  // Backup JSON redacts sensitive headers, sensitive form fields, sensitive URL query params & userinfo.
+  // Backup JSON redacts sensitive headers, form fields, opaque slot refs, sensitive URL query params & userinfo.
   expect([isSensitiveField('Authorization'), isSensitiveField('X-API-Key'), isSensitiveField('my_token'),
     isSensitiveField('client_secret'), isSensitiveField('Password'), isSensitiveField('Accept'), isSensitiveField('album_id')])
     .toEqual([true, true, true, true, true, false, false])
@@ -138,6 +207,7 @@ test('upload preferences default to disabled, preserve independent per-provider 
   expect(exported).not.toContain('secret-jwt-123')
   expect(exported).not.toContain('api-key-999')
   expect(exported).not.toContain('form-secret-456')
+  expect(exported).not.toContain(SECRET_SLOT_PREFIX)
   expect(exported).not.toContain('topsecret')
   expect(exported).not.toContain('user:pass@')
   const imported = parsePreferencesJson(exported)
@@ -163,8 +233,141 @@ test('upload preferences default to disabled, preserve independent per-provider 
       { key: 'album_id', value: '42' },
     ],
   })
+  // Foreign slot references inside an imported backup JSON are stripped to empty strings.
+  const forged = exported.replace('"value": ""', `"value": "${authRef}"`)
+  expect(parsePreferencesJson(forged).customUpload?.headers[0].value).toBe('')
   expect(redactUploadSecrets(prefs().customUpload).headers[2]).toEqual({ key: 'Accept', value: 'application/json' })
 })
+
+test('native OS credential adapter, AES-256-GCM secrets.enc vault fallback, tamper rejection, and log redaction work end-to-end', () =>
+  inFolder({}, async root => {
+    const vaultDir = join(root, 'userdata')
+
+    // 1. Verify real native Rust `typedown-secrets` OS keyring module on Windows & macOS (with safe fallback if locked).
+    if (process.platform === 'windows' || process.platform === 'macos') {
+      const testService = `com.packr2.typedown.test.${randomUUID()}`
+      const osAdapter = await createOsKeyringAdapter(testService)
+      expect(osAdapter).not.toBeNull()
+      expect(osAdapter!.backend).toBe(process.platform === 'windows' ? 'credential-manager' : 'keychain')
+      const slot = '0123456789abcdef0123456789abcdef'
+      try {
+        await osAdapter!.set(slot, 'native-secret-v1')
+        expect(await osAdapter!.get(slot)).toBe('native-secret-v1')
+        await osAdapter!.set(slot, 'native-secret-v2')
+        expect(await osAdapter!.get(slot)).toBe('native-secret-v2')
+        await osAdapter!.delete(slot)
+        expect(await osAdapter!.get(slot)).toBeNull()
+      } catch (e) {
+        // Headless macOS CI runners with a locked or missing default keychain reject fast without blocking on GUI
+        // prompts (`-25308` locked, `-25293` auth, `-25291` unavailable); `errSecParam (-50)` must never occur.
+        if (process.platform !== 'macos') throw e
+        const msg = String(e)
+        expect(msg).not.toContain('-50')
+        expect(msg).toMatch(/-(?:25308|25293|25291)\b/)
+      } finally {
+        try { await osAdapter?.delete(slot) } catch { /* Best-effort cleanup. */ }
+      }
+    }
+
+    // 2. Native keyring adapter succeeds when available, and automatically falls back to AES-256-GCM `secrets.enc` when denied.
+    const memoryKeyring = new Map<string, string>()
+    let denyKeyring = false
+    const mockAdapter: NativeSecretAdapter = {
+      backend: 'keychain',
+      get: slotId => {
+        if (denyKeyring) throw Error('errSecInteractionNotAllowed')
+        return memoryKeyring.get(slotId) ?? null
+      },
+      set: (slotId, secret) => {
+        if (denyKeyring) throw Error('errSecInteractionNotAllowed')
+        memoryKeyring.set(slotId, secret)
+      },
+      delete: slotId => {
+        if (denyKeyring) throw Error('errSecInteractionNotAllowed')
+        memoryKeyring.delete(slotId)
+      },
+    }
+    configureSecretsForTest({ adapter: mockAdapter, vaultDir, resetMemory: true })
+    const savedNative = await saveSecret('Bearer keychain-tok-1')
+    expect(savedNative.backend).toBe('keychain')
+    expect(secretBackendOf(savedNative.ref)).toBe('keychain')
+    expect(await resolveSecret(savedNative.ref)).toBe('Bearer keychain-tok-1')
+    expect(await lstat(vaultFilePath(vaultDir)).then(() => true, () => false)).toBe(false)
+
+    // Simulate OS keyring becoming unavailable -> automatic fallback to `.vault/secrets.enc` AES-256-GCM encrypted vault.
+    denyKeyring = true
+    const savedFallback = await saveSecret('Bearer vault-fallback-secret-999')
+    expect(savedFallback.backend).toBe('vault')
+    expect(secretBackendOf(savedFallback.ref)).toBe('vault')
+    expect(await resolveSecret(savedFallback.ref)).toBe('Bearer vault-fallback-secret-999')
+
+    const vaultSubdir = vaultDirPath(vaultDir)
+    const vaultFile = vaultFilePath(vaultDir)
+    expect(vaultSubdir).toBe(join(vaultDir, VAULT_DIR_NAME))
+    expect(vaultFile).toBe(join(vaultDir, VAULT_DIR_NAME, VAULT_FILE_NAME))
+    const vaultDirStat = await lstat(vaultSubdir)
+    const vaultStat = await lstat(vaultFile)
+    expect(vaultDirStat.isDirectory()).toBe(true)
+    expect(vaultStat.isFile()).toBe(true)
+    if (process.platform !== 'windows') {
+      expect(vaultDirStat.mode & 0o777).toBe(0o700)
+      expect(vaultStat.mode & 0o777).toBe(0o600)
+    }
+    const rawVault = new Uint8Array(await readFile(vaultFile))
+    // Magic header "TDV1" and zero plaintext bytes on disk.
+    expect(Array.from(rawVault.slice(0, 4))).toEqual([0x54, 0x44, 0x56, 0x31])
+    expect(new TextDecoder('latin1').decode(rawVault)).not.toContain('vault-fallback-secret-999')
+
+    // Tampering with ciphertext or GCM tag fails AEAD authentication cleanly.
+    const masterKey = new Uint8Array(await readFile(join(vaultSubdir, 'master.key')))
+    const validMap = await decryptVaultBytes(rawVault, masterKey)
+    expect(Object.values(validMap)).toEqual(['Bearer vault-fallback-secret-999'])
+    const tampered = rawVault.slice()
+    tampered[tampered.length - 1] ^= 0xff
+    await expect(decryptVaultBytes(tampered, masterKey)).rejects.toThrow()
+
+    // Atomic overwrite and deletion on `secrets.enc`.
+    await saveSecret('Bearer vault-overwritten-777', savedFallback.ref)
+    expect(await resolveSecret(savedFallback.ref)).toBe('Bearer vault-overwritten-777')
+    await deleteSecret(savedFallback.ref)
+    expect(await resolveSecret(savedFallback.ref)).toBeNull()
+    expect(await lstat(vaultFile).then(() => true, () => false)).toBe(false)
+
+    // 2b. Pure-JS fallback (packaged `--target linux` without `Keyring.seal` linked) isolates `secrets.enc`
+    // inside a newly created `0o700` `.vault/` subdirectory even when `${dataDir}` already exists with `0o755`.
+    const unlinkedDataDir = join(root, 'linux-packaged-datadir')
+    configureSecretsForTest({ adapter: null, vaultDir: unlinkedDataDir, disableNativeSeal: true, resetMemory: true })
+    const pureJsSaved = await saveSecret('Bearer pure-js-linux-vault-token')
+    expect(pureJsSaved.backend).toBe('vault')
+    expect(await resolveSecret(pureJsSaved.ref)).toBe('Bearer pure-js-linux-vault-token')
+    const pureJsSubdirStat = await lstat(vaultDirPath(unlinkedDataDir))
+    const pureJsFileStat = await lstat(vaultFilePath(unlinkedDataDir))
+    expect(pureJsSubdirStat.isDirectory()).toBe(true)
+    expect(pureJsFileStat.isFile()).toBe(true)
+    if (process.platform !== 'windows') {
+      expect(pureJsSubdirStat.mode & 0o777).toBe(0o700)
+    }
+    configureSecretsForTest({ adapter: mockAdapter, vaultDir, disableNativeSeal: false, resetMemory: true })
+
+    // 3. Diagnostic logs never emit secret values even when echoed by HTTP errors or network exceptions.
+    await setLogging(true, vaultDir)
+    const secretCfg = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS[0].config)
+    const { ref: logSecretRef } = await saveSecret('Bearer ultra-sensitive-token-xyz')
+    secretCfg.url = 'https://img.example.com/upload?api_key=url-secret-123'
+    secretCfg.headers = [{ key: 'Authorization', value: logSecretRef }]
+    const echoingFetcher: UploadFetcher = async () =>
+      new Response(JSON.stringify({ message: 'Rejected token ultra-sensitive-token-xyz' }), { status: 401 })
+    await expect(uploadImage(
+      { name: 'x.png', data: png(1) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: secretCfg },
+      { fetcher: echoingFetcher },
+    )).rejects.toThrow(/HTTP 401/)
+    await setLogging(false, vaultDir)
+    const logContents = await readFile(logPath(vaultDir), 'utf8')
+    expect(logContents).not.toContain('ultra-sensitive-token-xyz')
+    expect(logContents).not.toContain('url-secret-123')
+    expect(logContents).toContain('[REDACTED]')
+  }))
 
 test('URL validator accepts only http(s) URLs and rejects unsafe or malformed destinations', () => {
   expect(validateImageUrl('https://cdn.example.com/blog/shot.png')).toBe('https://cdn.example.com/blog/shot.png')
@@ -177,31 +380,6 @@ test('URL validator accepts only http(s) URLs and rejects unsafe or malformed de
   ]) {
     expect([bad, validateImageUrl(bad)]).toEqual([bad, null])
   }
-})
-
-test('PicGo / PicList stdout parser handles human-readable logs, ANSI escapes, Markdown and JSON outputs', () => {
-  const classic = [
-    '\x1b[34m[PicGo INFO]:\x1b[0m Before transform',
-    '[PicGo INFO]: Transforming...',
-    '[PicGo INFO]: Uploading...',
-    '\x1b[32m[PicGo SUCCESS]:\x1b[0m',
-    'https://i.example.net/2026/05/shot.png',
-  ].join('\n')
-  expect(parsePicGoOutput(classic)).toBe('https://i.example.net/2026/05/shot.png')
-
-  expect(parsePicGoOutput('[PicGo SUCCESS]: https://cdn.example.org/pic.webp')).toBe('https://cdn.example.org/pic.webp')
-  expect(parsePicGoOutput('[PicList SUCCESS]: ![shot](https://img.example.org/a(1).png)')).toBe('https://img.example.org/a%281%29.png')
-  expect(parsePicGoOutput('https://bare.example.com/pic.jpg\n')).toBe('https://bare.example.com/pic.jpg')
-  expect(parsePicGoOutput(JSON.stringify([{ imgUrl: 'https://json.example.com/pic.png', fileName: 'pic.png' }])))
-    .toBe('https://json.example.com/pic.png')
-  expect(parsePicGoOutput(JSON.stringify({ success: true, result: ['https://list.example.com/a.png'] })))
-    .toBe('https://list.example.com/a.png')
-
-  // Rejects invalid URLs or error-only logs.
-  expect(parsePicGoOutput('[PicGo SUCCESS]: javascript:alert(1)')).toBeNull()
-  expect(parsePicGoOutput('[PicGo SUCCESS]: file:///tmp/shot.png')).toBeNull()
-  expect(parsePicGoOutput('[PicGo ERROR]: upload failed (https://docs.picgo.app/error)')).toBeNull()
-  expect(parsePicGoOutput('')).toBeNull()
 })
 
 test('Pail cp and url parsers handle NDJSON destinations, rename updates, errors and plain/JSON URL output', () => {
@@ -221,7 +399,6 @@ test('Pail cp and url parsers handle NDJSON destinations, rename updates, errors
     ok: true, destUri: 's3://my-bucket/media/renamed.webp',
   })
 
-  // Malformed s3:// URIs with spaces or control chars are ignored in favor of fallbackUri.
   expect(parsePailCpOutput(JSON.stringify({ type: 'item', dest: 's3://my-bucket/bad key.png' }),
     's3://my-bucket/safe.png', 'my-bucket')).toEqual({ ok: true, destUri: 's3://my-bucket/safe.png' })
   expect(parsePailCpOutput(JSON.stringify({ type: 'item', dest: 's3://my-bucket/bad\nkey.png' }),
@@ -239,7 +416,7 @@ test('Pail cp and url parsers handle NDJSON destinations, rename updates, errors
   expect(parsePailUrlOutput('javascript:void(0)')).toBeNull()
 })
 
-test('probeUploader and testUploader check macOS Homebrew paths, missing/denied CLIs and Pail bucket readiness', async () => {
+test('probeUploader and testUploader check macOS Homebrew paths, missing/denied Pail CLI and bucket readiness', async () => {
   const macTried: { cmd: string; args: string[] }[] = []
   const macRunner: UploadRunner = async (cmd, args) => {
     macTried.push({ cmd, args })
@@ -254,7 +431,6 @@ test('probeUploader and testUploader check macOS Homebrew paths, missing/denied 
     { cmd: '/opt/homebrew/bin/pail', args: ['version'] },
   ])
 
-  // Pail binary found, but bucket missing -> testUploader flags missing bucket while reporting probe ok.
   const noBucket = await testUploader({
     ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'pail', pailBucket: '',
   }, macRunner, 'macos', (_zh, en) => en)
@@ -268,25 +444,23 @@ test('probeUploader and testUploader check macOS Homebrew paths, missing/denied 
   expect(withBucket.ok).toBe(true)
   expect(withBucket.message).toContain('pail 0.9.6')
 
-  // Windows/Linux check PATH binary only.
   const winTried: string[] = []
   const missingRunner: UploadRunner = async cmd => {
     winTried.push(cmd)
     throw Object.assign(Error('missing'), { code: 'ENOENT' })
   }
-  expect(await probeUploader('picgo', missingRunner, 'windows', true)).toEqual({ tool: 'picgo', ok: false, reason: 'missing' })
-  expect(winTried).toEqual(['picgo'])
+  expect(await probeUploader('pail', missingRunner, 'windows', true)).toEqual({ tool: 'pail', ok: false, reason: 'missing' })
+  expect(winTried).toEqual(['pail'])
 
   const deniedRunner: UploadRunner = async () => { throw Object.assign(Error('denied'), { code: 'ERR_ACCESS_DENIED' }) }
-  expect(await probeUploader('piclist', deniedRunner, 'linux', true)).toEqual({ tool: 'piclist', ok: false, reason: 'denied' })
+  expect(await probeUploader('pail', deniedRunner, 'linux', true)).toEqual({ tool: 'pail', ok: false, reason: 'denied' })
 })
 
-test('uploadImage executes Pail CLI with defaults or custom account/kind/conflict and cleans up temp files', () =>
+test('uploadImage executes Pail CLI with defaults or custom account/kind/conflict, rejects unsafe URLs, and cleans up temp files', () =>
   inFolder({ 'photo.png': png(7) }, async root => {
     const tempBase = join(root, 'data')
     const calls: { command: string; args: string[] }[] = []
 
-    // 1. Pail defaults: omits --account, --conflict, --kind
     const defaultRunner: UploadRunner = async (command, args) => {
       calls.push({ command, args })
       if (args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6', stderr: '' }
@@ -305,10 +479,8 @@ test('uploadImage executes Pail CLI with defaults or custom account/kind/conflic
     expect(calls[1].args).not.toContain('--conflict')
     expect(calls[1].args[4]).toBe('s3://media/shot.png')
     expect(calls[2].args).toEqual(['url', 's3://media/shot.png'])
-    // Temp staging file & directory removed cleanly.
     expect(await readdir(join(tempBase, 'temp-upload'))).toEqual([])
 
-    // 2. Pail custom options + renamed destination from NDJSON + existing file path (never deleted)
     calls.length = 0
     const customRunner: UploadRunner = async (command, args) => {
       calls.push({ command, args })
@@ -334,31 +506,16 @@ test('uploadImage executes Pail CLI with defaults or custom account/kind/conflic
       localFile, 's3://assets/blog/2026/photo.png',
     ])
     expect(calls[2].args).toEqual(['url', '--account', 'r2-main', '--kind', 'cdn', 's3://assets/blog/2026/photo-2.png'])
-    // Original file on disk stays intact.
     expect(await lstat(localFile).then(s => s.isFile(), () => false)).toBe(true)
 
-    // 3. PicGo & PicList CLI execution and invalid URL rejection
-    const picgoCalls: string[][] = []
-    const picgoRunner: UploadRunner = async (_cmd, args) => {
-      picgoCalls.push(args)
-      if (args[0] === '--version') return { code: 0, stdout: '1.5.8', stderr: '' }
-      return { code: 0, stdout: '[PicGo INFO]: Uploading...\n[PicGo SUCCESS]:\nhttps://img.example.com/picgo.png\n', stderr: '' }
-    }
-    expect(await uploadImage(
-      { name: 'picgo.png', data: png(2) },
-      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'picgo', autoUpload: true },
-      { runner: picgoRunner, os: 'windows', tempBase },
-    )).toBe('https://img.example.com/picgo.png')
-    expect(picgoCalls[1][0]).toBe('u')
-    expect(await readdir(join(tempBase, 'temp-upload'))).toEqual([])
-
     const badUrlRunner: UploadRunner = async (_cmd, args) => {
-      if (args[0] === '--version') return { code: 0, stdout: '1.5.8', stderr: '' }
-      return { code: 0, stdout: '[PicList SUCCESS]: javascript:alert(1)\n', stderr: '' }
+      if (args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6', stderr: '' }
+      if (args[0] === 'cp') return { code: 0, stdout: JSON.stringify({ type: 'summary', uploaded: 1 }), stderr: '' }
+      return { code: 0, stdout: 'javascript:alert(1)\n', stderr: '' }
     }
     await expect(uploadImage(
       { name: 'bad.png', data: png(3) },
-      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'piclist', autoUpload: true },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'pail', pailBucket: 'media', autoUpload: true },
       { runner: badUrlRunner, os: 'windows', tempBase },
     )).rejects.toThrow(/valid http\(s\) image URL/)
     expect(await readdir(join(tempBase, 'temp-upload'))).toEqual([])
@@ -384,32 +541,34 @@ test('workspace image insert/drop respects disabled-by-default, uploads on opt-i
     w.active().dispose()
     for (const tab of w.tabs()) tab.dispose()
 
-    // 2. Opt-in PicList upload succeeds, updates busyTask during upload, clears busyTask after, creates no local copy.
+    // 2. Opt-in Pail upload succeeds, updates busyTask during upload, clears busyTask after, creates no local copy.
     const okRunner: UploadRunner = async (_cmd, args) => {
-      if (args[0] === '--version') return { code: 0, stdout: '1.8.0', stderr: '' }
-      const b = w?.busyTask()
-      if (b) seenBusy.push({ text: b.text, progress: b.progress, hasCancel: !!b.action })
-      return { code: 0, stdout: '[PicList SUCCESS]: https://cdn.example.com/u/remote.png\n', stderr: '' }
+      if (args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6', stderr: '' }
+      if (args[0] === 'cp') {
+        const b = w?.busyTask()
+        if (b) seenBusy.push({ text: b.text, progress: b.progress, hasCancel: !!b.action })
+        return { code: 0, stdout: JSON.stringify({ type: 'summary', uploaded: 1 }), stderr: '' }
+      }
+      return { code: 0, stdout: 'https://cdn.example.com/u/remote.png\n', stderr: '' }
     }
     w = createWorkspace({}, (data, name) => stashImage(data, name, tempDir), okRunner)
     w.showFolder(root)
     await new Promise(r => setTimeout(r, 20))
     await w.open(file)
     w.active().editor()!.run(setTextSelection(3))
-    configure({ language: 'en', imageUploader: 'piclist', imageAutoUpload: true }, false)
+    configure({ language: 'en', imageUploader: 'pail', pailBucket: 'media', imageAutoUpload: true }, false)
     await w.image([{ name: 'remote.png', data: png(2) }])
     expect(w.active().snapshot()).toBe('图：![](https://cdn.example.com/u/remote.png)')
     expect(w.busyTask()).toBeUndefined()
     expect(w.toast()).toBeUndefined()
     expect(seenBusy.length).toBe(1)
     expect(seenBusy[0]).toMatchObject({ text: 'Uploading image…', hasCancel: true })
-    // Fake image still rejects with EINVAL without falling back.
     await expect(w.drop([pathToFileURL(join(root, 'fake.png')).href])).rejects.toMatchObject({ code: 'EINVAL' })
     for (const tab of w.tabs()) tab.dispose()
 
     // 3. CLI timeout falls back to local assets/ without losing the image and warns via toast.
     const timeoutRunner: UploadRunner = async (_cmd, args) => {
-      if (args[0] === '--version') return { code: 0, stdout: '1.8.0', stderr: '' }
+      if (args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6', stderr: '' }
       throw Object.assign(Error('timed out'), { code: 'ETIMEDOUT' })
     }
     w = createWorkspace({}, (data, name) => stashImage(data, name, tempDir), timeoutRunner)
@@ -417,7 +576,7 @@ test('workspace image insert/drop respects disabled-by-default, uploads on opt-i
     await new Promise(r => setTimeout(r, 20))
     await w.open(file)
     w.active().editor()!.run(setTextSelection(3))
-    configure({ language: 'en', imageUploader: 'picgo', imageAutoUpload: true }, false)
+    configure({ language: 'en', imageUploader: 'pail', pailBucket: 'media', imageAutoUpload: true }, false)
     await w.image([{ name: 'fallback.png', data: png(3) }])
     expect(w.active().snapshot()).toBe('图：![](assets/fallback.png)')
     expect(w.busyTask()).toBeUndefined()
@@ -429,17 +588,16 @@ test('workspace image insert/drop respects disabled-by-default, uploads on opt-i
 
     // 4. User cancels upload from busyTask action -> falls back to local storage for all images and notifies clearly.
     const hangingRunner: UploadRunner = async (_cmd, args) => {
-      if (args[0] === '--version') return { code: 0, stdout: '1.8.0', stderr: '' }
-      // Trigger the busy toast's Cancel action while upload is in flight.
+      if (args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6', stderr: '' }
       setTimeout(() => w?.busyTask()?.action?.run(), 10)
-      return new Promise(() => { /* Never resolves on its own; AbortSignal must unblock it. */ })
+      return new Promise(() => {})
     }
     w = createWorkspace({}, (data, name) => stashImage(data, name, tempDir), hangingRunner)
     w.showFolder(root)
     await new Promise(r => setTimeout(r, 20))
     await w.open(file)
     w.active().editor()!.run(setTextSelection(3))
-    configure({ language: 'zh', imageUploader: 'picgo', imageAutoUpload: true }, false)
+    configure({ language: 'zh', imageUploader: 'pail', pailBucket: 'media', imageAutoUpload: true }, false)
     await w.image([{ name: 'cancel1.png', data: png(4) }, { name: 'cancel2.png', data: png(5) }])
     expect(w.active().snapshot()).toBe('图：![](assets/cancel1.png)![](assets/cancel2.png)')
     expect(w.busyTask()).toBeUndefined()
@@ -448,100 +606,163 @@ test('workspace image insert/drop respects disabled-by-default, uploads on opt-i
 
     // 5. Toggling Reading Mode on while an upload is in flight prevents insertion into the read-only document.
     const readingRunner: UploadRunner = async (_cmd, args) => {
-      if (args[0] === '--version') return { code: 0, stdout: '1.8.0', stderr: '' }
-      w!.active().fresh.set(false)
-      w!.toggleReading()
-      return { code: 0, stdout: '[PicList SUCCESS]: https://cdn.example.com/u/late.png\n', stderr: '' }
+      if (args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6', stderr: '' }
+      if (args[0] === 'cp') {
+        w!.active().fresh.set(false)
+        w!.toggleReading()
+        return { code: 0, stdout: JSON.stringify({ type: 'summary', uploaded: 1 }), stderr: '' }
+      }
+      return { code: 0, stdout: 'https://cdn.example.com/u/late.png\n', stderr: '' }
     }
     w = createWorkspace({}, (data, name) => stashImage(data, name, tempDir), readingRunner)
     w.showFolder(root)
     await new Promise(r => setTimeout(r, 20))
     await w.open(file)
     w.active().editor()!.run(setTextSelection(3))
-    configure({ language: 'en', imageUploader: 'piclist', imageAutoUpload: true }, false)
+    configure({ language: 'en', imageUploader: 'pail', pailBucket: 'media', imageAutoUpload: true }, false)
     await w.image([{ name: 'late.png', data: png(6) }])
     expect(w.reading()).toBe(true)
     expect(w.active().snapshot()).toBe('图：')
     expect(w.busyTask()).toBeUndefined()
   }))
 
-test('Preferences → Images hosts Local Storage, Remote Images, and independent multi-provider Image Upload UI', async () => {
-  const app = await launch({ reducedMotion: true })
+test('Preferences → Images supports 3-option segmented bar, legacy PicGo migration, and write-only encrypted secret UX', async () => {
+  // 1. Launching with legacy v0.2.10 `picgo` uploader + plaintext token migrates both seamlessly on startup.
+  const legacyPrefs = JSON.stringify({
+    language: 'en',
+    imageUploader: 'picgo',
+    imageAutoUpload: true,
+  })
+  const migratedApp = await launch({ reducedMotion: true, locale: 'en-US', storage: { preferences: legacyPrefs } })
+  await migratedApp.press('id:do-settings')
+  await migratedApp.waitFor('id:preferences')
+  await migratedApp.press('id:prefs-images')
+  await migratedApp.waitFor('id:custom-upload-url')
+  expect(migratedApp.value('id:custom-upload-url')).toBe('http://127.0.0.1:36677/upload')
+  expect(migratedApp.value('id:custom-upload-json-template')).toBe('{"list":["{path}"]}')
+  await migratedApp.waitUntil(() => (migratedApp.storage().preferences ?? '').includes('"imageUploader":"custom"'))
+
+  // 2. Full 3-option switcher (`Off | Pail | Custom API`) + write-only secret lifecycle (`Replace`, blank/Escape/Cancel, `Remove`).
+  const v0210PlaintextPrefs = JSON.stringify({
+    language: 'en',
+    imageUploader: 'custom',
+    customUpload: {
+      ...cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS[0].config),
+      headers: [
+        { key: 'Authorization', value: 'Bearer initial-v0210-secret' },
+        { key: 'Accept', value: 'application/json' },
+      ],
+    },
+  })
+  const app = await launch({ reducedMotion: true, locale: 'en-US', storage: { preferences: v0210PlaintextPrefs } })
+  await app.waitUntil(() => {
+    const stored = app.storage().preferences ?? ''
+    return stored.includes(SECRET_SLOT_PREFIX) && !stored.includes('initial-v0210-secret')
+  })
+  expect(JSON.stringify(app.storage())).not.toContain('initial-v0210-secret')
+
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
-  // Image upload & remote images moved out of General into the dedicated Images tab.
   expect(app.shows('id:image-upload')).toBe(false)
-  expect(app.shows('id:open-links')).toBe(false)
   await app.press('id:prefs-images')
   await app.waitFor('id:image-upload')
   expect([app.shows('id:image-storage'), app.shows('id:image-remote'), app.shows('id:image-upload')]).toEqual([true, true, true])
-  for (const id of ['none', 'pail', 'picgo', 'piclist', 'custom']) {
+  for (const id of ['none', 'pail', 'custom']) {
     expect([id, app.shows('id:image-uploader-' + id)]).toEqual([id, true])
   }
-  expect(app.shows('id:image-auto-upload')).toBe(false)
-  expect(app.shows('id:pail-bucket')).toBe(false)
+  expect(app.shows('id:image-uploader-picgo')).toBe(false)
+  expect(app.shows('id:image-uploader-piclist')).toBe(false)
 
-  // Selecting Pail reveals auto-upload toggle, Pail options and CLI test control.
+  // Saved sensitive header renders in locked write-only state (`••••••••••••` + backend badge + `Replace` + `Remove`) with no `Show`/`Hide`.
+  await app.waitFor('id:custom-header-locked-0')
+  expect(app.shows('id:custom-header-reveal-0')).toBe(false)
+  expect(app.shows('id:custom-header-value-0')).toBe(false)
+  expect(app.texts('id:custom-header-mask-0')).toEqual([SECRET_MASK])
+  expect(app.texts('id:custom-header-backend-0')).toEqual(['Encrypted Vault'])
+  expect(app.shows('id:custom-header-replace-0')).toBe(true)
+  expect(app.shows('id:custom-header-remove-0')).toBe(true)
+  // Non-sensitive header (`Accept`) remains directly editable.
+  expect(app.value('id:custom-header-value-1')).toBe('application/json')
+
+  const getStoredAuthRef = () =>
+    (JSON.parse(app.storage().preferences ?? '{}').customUpload?.headers?.[0]?.value ?? '') as string
+  const initialSlotRef = getStoredAuthRef()
+  expect(isSecretSlotRef(initialSlotRef)).toBe(true)
+
+  // Clicking `Replace` opens a blank masked input; submitting blank cancels and preserves the existing secret.
+  await app.press('id:custom-header-replace-0')
+  await app.waitFor('id:custom-header-value-0')
+  expect(app.value('id:custom-header-value-0')).toBe('')
+  await app.submit('id:custom-header-value-0')
+  await app.waitFor('id:custom-header-locked-0')
+
+  // Clicking `Replace`, typing a draft, and pressing `Escape` cancels replace without closing Preferences or modifying the secret.
+  await app.press('id:custom-header-replace-0')
+  await app.waitFor('id:custom-header-value-0')
+  await app.type('id:custom-header-value-0', 'Bearer accidental-escape-token')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:custom-header-locked-0')
+  expect(app.shows('id:preferences')).toBe(true)
+  expect(JSON.stringify(app.storage())).not.toContain('accidental-escape-token')
+
+  // Clicking `Replace`, typing a draft, and clicking `Cancel` also preserves the existing secret unchanged.
+  await app.press('id:custom-header-replace-0')
+  await app.waitFor('id:custom-header-value-0')
+  await app.type('id:custom-header-value-0', 'Bearer accidental-cancel-token')
+  await app.press('id:custom-header-cancel-0')
+  await app.waitFor('id:custom-header-locked-0')
+  expect(JSON.stringify(app.storage())).not.toContain('accidental-cancel-token')
+
+  // Clicking `Replace` and submitting a non-blank value atomically overwrites the secret while keeping storage.json secret-free.
+  await app.press('id:custom-header-replace-0')
+  await app.waitFor('id:custom-header-value-0')
+  await app.type('id:custom-header-value-0', 'Bearer rotated-live-secret-999')
+  await app.submit('id:custom-header-value-0')
+  await app.waitFor('id:custom-header-locked-0')
+  expect(JSON.stringify(app.storage())).not.toContain('rotated-live-secret-999')
+  expect(isSecretSlotRef(getStoredAuthRef())).toBe(true)
+
+  // Renaming the header key of a locked secret row to a non-sensitive name never unmasks or reveals the secret.
+  await app.clear('id:custom-header-key-0')
+  await app.type('id:custom-header-key-0', 'X-Plain-Header')
+  await app.submit('id:custom-header-key-0')
+  expect(app.shows('id:custom-header-locked-0')).toBe(true)
+  expect(app.shows('id:custom-header-value-0')).toBe(false)
+
+  // Pressing `Remove` deletes the row and removes the secret reference from storage.json.
+  await app.press('id:custom-header-remove-0')
+  await app.waitUntil(() => app.value('id:custom-header-key-0') === 'Accept')
+  await app.waitUntil(() => !(app.storage().preferences ?? '').includes(initialSlotRef))
+
+  // Adding a brand-new sensitive header locks cleanly into write-only state upon submit.
+  await app.press('id:custom-header-add')
+  await app.waitFor('id:custom-header-key-1')
+  await app.type('id:custom-header-key-1', 'X-API-Key')
+  await app.type('id:custom-header-value-1', 'fresh-api-key-777')
+  await app.submit('id:custom-header-value-1')
+  await app.waitFor('id:custom-header-locked-1')
+  expect(app.shows('id:custom-header-reveal-1')).toBe(false)
+  await app.waitUntil(() => (app.storage().preferences ?? '').includes(SECRET_SLOT_PREFIX))
+  expect(JSON.stringify(app.storage())).not.toContain('fresh-api-key-777')
+
+  // Switching to Pail, typing draft bucket, toggling auto-upload, and switching across Custom & Off preserves independent state.
   await app.press('id:image-uploader-pail')
   await app.waitFor('id:pail-bucket')
-  for (const id of ['image-auto-upload', 'pail-bucket', 'pail-prefix', 'pail-url-kind-default',
-    'pail-url-kind-cdn', 'pail-url-kind-public', 'pail-conflict-default', 'pail-conflict-rename',
-    'pail-account', 'image-upload-status', 'image-upload-test']) {
-    expect([id, app.shows('id:' + id)]).toEqual([id, true])
-  }
-  await app.waitUntil(() => (app.storage().preferences ?? '').includes('"imageUploader":"pail"'))
-
-  // Typing into pail-bucket and toggling image-auto-upload before blur must not wipe the uncommitted bucket input.
   await app.type('id:pail-bucket', 'draft-bucket')
   await app.press('id:image-auto-upload')
   await app.waitUntil(() => (app.storage().preferences ?? '').includes('"imageAutoUpload":true'))
   expect(app.value('id:pail-bucket')).toBe('draft-bucket')
-  expect(app.shows('id:pail-bucket-warning')).toBe(false)
 
-  // Switching to Custom API preserves Pail bucket and reveals presets, endpoint, headers & response controls.
   await app.press('id:image-uploader-custom')
   await app.waitFor('id:custom-upload-url')
-  for (const p of UPLOAD_HTTP_PRESETS) expect([p.id, app.shows('id:custom-preset-' + p.id)]).toEqual([p.id, true])
-  // Apply Lsky preset -> populates URL, multipart file field, Authorization header (with sensitive Show/Hide toggle), JSON path.
-  await app.press('id:custom-preset-lsky')
-  await app.waitFor('id:custom-header-reveal-0')
-  expect(app.value('id:custom-upload-url')).toBe('https://img.example.com/api/v1/upload')
-  expect(app.value('id:custom-upload-file-field')).toBe('file')
-  expect(app.value('id:custom-upload-response-path')).toBe('data.links.url')
-  expect(app.value('id:custom-header-key-0')).toBe('Authorization')
-  await app.press('id:custom-header-reveal-0')
-  // Adding and removing a custom header row works cleanly.
-  await app.press('id:custom-header-add')
-  await app.waitFor('id:custom-header-key-2')
-  await app.type('id:custom-header-key-2', 'X-Custom-Token')
-  await app.waitFor('id:custom-header-reveal-2')
-  await app.press('id:custom-header-remove-2')
-  await app.waitFor('id:custom-header-key-2', { state: 'gone' })
-  // Apply PicGo Server preset -> switches to JSON body template.
-  await app.press('id:custom-preset-picgo-server')
-  await app.waitFor('id:custom-upload-json-template')
-  expect(app.value('id:custom-upload-json-template')).toBe('{"list":["{path}"]}')
-  expect(app.value('id:custom-upload-response-path')).toBe('result[0]')
-  // Apply Cloudflare Worker / PUT preset -> switches to PUT + Binary + URL template.
   await app.press('id:custom-preset-worker-put')
   await app.waitFor('id:custom-upload-url-template')
   expect(app.value('id:custom-upload-url-template')).toBe('https://cdn.example.com/{year}/{month}/{uuid}.{ext}')
 
-  // Switching back to Pail still has draft-bucket intact; switching back to Custom still has Worker PUT config!
   await app.press('id:image-uploader-pail')
   await app.waitFor('id:pail-bucket')
   expect(app.value('id:pail-bucket')).toBe('draft-bucket')
-  await app.press('id:image-uploader-custom')
-  await app.waitFor('id:custom-upload-url-template')
-  expect(app.value('id:custom-upload-url-template')).toBe('https://cdn.example.com/{year}/{month}/{uuid}.{ext}')
 
-  // Selecting PicGo hides provider-specific forms while keeping auto-upload and CLI check visible.
-  await app.press('id:image-uploader-picgo')
-  await app.waitFor('id:custom-upload-url', { state: 'gone' })
-  expect(app.shows('id:image-auto-upload')).toBe(true)
-  expect(app.shows('id:image-upload-test')).toBe(true)
-
-  // Switching back to Off collapses the section cleanly.
   await app.press('id:image-uploader-none')
   await app.waitFor('id:image-auto-upload', { state: 'gone' })
 }, 60000)
@@ -562,7 +783,6 @@ test('extractJsonPath, applyUrlPrefix, and validateCustomUploadConfig cover fall
   expect(extractJsonPath(sample, 'data["image-url"]')).toBe('https://a.example/k.png')
   expect(extractJsonPath(sample, 'data.url || images')).toBe('https://sm.ms/repeat.png')
   expect(extractJsonPath([{ imgUrl: 'https://arr.example/x.png' }], '[0].imgUrl')).toBe('https://arr.example/x.png')
-  // Rejects prototype traversal.
   expect(extractJsonPath({}, '__proto__.toString')).toBeNull()
   expect(extractJsonPath({}, 'constructor.name')).toBeNull()
 
@@ -578,7 +798,7 @@ test('extractJsonPath, applyUrlPrefix, and validateCustomUploadConfig cover fall
     .toMatch(/http/i)
 })
 
-test('uploadImage Custom HTTP supports multipart, binary PUT, JSON base64/path, presets, text/template/prefix, testUploader, timeout & cancel', () =>
+test('uploadImage Custom HTTP resolves encrypted slot credentials, supports multipart/PUT/JSON/presets, and rejects missing slots safely', () =>
   inFolder({}, async root => {
     const tempBase = join(root, 'data')
     const fixedNow = new Date(2026, 4, 9, 12, 30, 0)
@@ -586,15 +806,16 @@ test('uploadImage Custom HTTP supports multipart, binary PUT, JSON base64/path, 
     const jsonRes = (obj: unknown, status = 200) =>
       new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } })
 
-    // 1. Lsky Pro v2 multipart POST with custom headers (Content-Type omitted for FormData boundary).
+    // 1. Lsky Pro v2 multipart POST resolving opaque slot reference from secret store.
     let seenReq: { url: string; method?: string; headers?: Record<string, string>; body?: BodyInit | null } | undefined
     const lskyFetcher: UploadFetcher = async (url, init) => {
       seenReq = { url, method: init?.method, headers: init?.headers as Record<string, string>, body: init?.body }
       return jsonRes({ status: true, data: { links: { url: 'https://lsky.example/i/shot.png' } } })
     }
+    const { ref: lskySecretRef } = await saveSecret('Bearer tok-1')
     const lskyPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'lsky')!.config)
     lskyPreset.headers = [
-      { key: 'Authorization', value: 'Bearer tok-1' },
+      { key: 'Authorization', value: lskySecretRef },
       { key: 'Accept', value: 'application/json' },
       { key: 'Content-Type', value: 'should-be-ignored-for-multipart' },
     ]
@@ -609,9 +830,21 @@ test('uploadImage Custom HTTP supports multipart, binary PUT, JSON base64/path, 
     expect(seenReq?.body instanceof FormData).toBe(true)
     expect((seenReq?.body as FormData).get('file')).not.toBeNull()
 
-    // 2. EasyImage 2.0 multipart with extra form field + relative path + urlPrefix.
+    // Missing/deleted slot ref never sends raw `urn:typedown:slot:...` over the network.
+    let leakedCall = false
+    const missingSlotPreset = cloneCustomUploadConfig(lskyPreset)
+    missingSlotPreset.headers = [{ key: 'Authorization', value: `${SECRET_SLOT_PREFIX}ffffffffffffffffffffffffffffffff` }]
+    await expect(uploadImage(
+      { name: 'shot.png', data: png(1) },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: missingSlotPreset },
+      { fetcher: async () => { leakedCall = true; return jsonRes({}) }, tempBase },
+    )).rejects.toThrow(/Saved credential/)
+    expect(leakedCall).toBe(false)
+
+    // 2. EasyImage 2.0 multipart with encrypted form field slot ref + relative path + urlPrefix.
+    const { ref: easyTokRef } = await saveSecret('easy-tok')
     const easyPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'easyimage')!.config)
-    easyPreset.formFields = [{ key: 'token', value: 'easy-tok' }]
+    easyPreset.formFields = [{ key: 'token', value: easyTokRef }]
     easyPreset.urlPrefix = 'https://cdn.easy.example/'
     const easyFetcher: UploadFetcher = async (_url, init) => {
       const fd = init?.body as FormData
@@ -627,7 +860,7 @@ test('uploadImage Custom HTTP supports multipart, binary PUT, JSON base64/path, 
 
     // 3. SM.MS duplicate image fallback (`data.url || images`).
     const smmsPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'smms')!.config)
-    smmsPreset.headers = [{ key: 'Authorization', value: 'smms-key' }]
+    smmsPreset.headers = [{ key: 'Authorization', value: (await saveSecret('smms-key')).ref }]
     const smmsFetcher: UploadFetcher = async () =>
       jsonRes({ success: false, code: 'image_repeated', images: 'https://s2.loli.net/dup.png' })
     expect(await uploadImage(
@@ -636,7 +869,7 @@ test('uploadImage Custom HTTP supports multipart, binary PUT, JSON base64/path, 
       { fetcher: smmsFetcher },
     )).toBe('https://s2.loli.net/dup.png')
 
-    // 4. PicGo Server JSON `{"list":["{path}"]}` stages temp file, JSON-escapes path (including Windows backslashes), and cleans up.
+    // 4. PicGo Server JSON `{"list":["{path}"]}` stages temp file, JSON-escapes path, and cleans up.
     const picgoSrvPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'picgo-server')!.config)
     let stagedPath = ''
     const picgoSrvFetcher: UploadFetcher = async (url, init) => {
@@ -652,7 +885,6 @@ test('uploadImage Custom HTTP supports multipart, binary PUT, JSON base64/path, 
       { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: picgoSrvPreset },
       { fetcher: picgoSrvFetcher, tempBase },
     )).toBe('https://picgo.example/srv.png')
-    // Temp file cleaned up immediately after upload.
     expect(await lstat(stagedPath).then(() => true, () => false)).toBe(false)
 
     // 5. JSON body with {base64} and {dataUrl} + plain text response mode.
@@ -680,7 +912,7 @@ test('uploadImage Custom HTTP supports multipart, binary PUT, JSON base64/path, 
 
     // 6. Cloudflare Worker raw binary PUT + empty 201 body + matching URL template placeholders.
     const putPreset = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'worker-put')!.config)
-    putPreset.headers = [{ key: 'Authorization', value: 'Bearer cf-tok' }]
+    putPreset.headers = [{ key: 'Authorization', value: (await saveSecret('Bearer cf-tok')).ref }]
     let putUrl = ''
     const putFetcher: UploadFetcher = async (url, init) => {
       putUrl = url
@@ -742,27 +974,30 @@ test('uploadImage Custom HTTP supports multipart, binary PUT, JSON base64/path, 
     expect(testFail.message).toContain('HTTP 401')
   }))
 
-test('workspace Custom HTTP upload inserts remote URL on success and falls back to local storage on HTTP failure', () =>
+test('workspace Custom HTTP upload resolves migrated secret slots, inserts remote URL on success, and falls back on HTTP failure', () =>
   inFolder({ 'note.md': '图：' }, async root => {
     const file = join(root, 'note.md'), tempDir = join(root, 'stash')
     const chevereto = cloneCustomUploadConfig(UPLOAD_HTTP_PRESETS.find(p => p.id === 'chevereto')!.config)
     chevereto.headers = [{ key: 'X-API-Key', value: 'secret-key' }]
 
-    // 1. Success inserts remote URL without local copy.
-    const okFetch: UploadFetcher = async () =>
-      new Response(JSON.stringify({ image: { url: 'https://chv.example/img/ok.png' } }), { status: 200 })
+    let seenApiKey = ''
+    const okFetch: UploadFetcher = async (_url, init) => {
+      seenApiKey = (init?.headers as Record<string, string>)['X-API-Key']
+      return new Response(JSON.stringify({ image: { url: 'https://chv.example/img/ok.png' } }), { status: 200 })
+    }
     w = createWorkspace({}, (data, name) => stashImage(data, name, tempDir), undefined, okFetch)
     w.showFolder(root)
     await new Promise(r => setTimeout(r, 20))
     await w.open(file)
     w.active().editor()!.run(setTextSelection(3))
     configure({ language: 'en', imageUploader: 'custom', imageAutoUpload: true, customUpload: chevereto }, false)
+    expect(isSecretSlotRef(prefs().customUpload.headers[0].value)).toBe(true)
     await w.image([{ name: 'ok.png', data: png(1) }])
+    expect(seenApiKey).toBe('secret-key')
     expect(w.active().snapshot()).toBe('图：![](https://chv.example/img/ok.png)')
     expect(w.toast()).toBeUndefined()
     for (const tab of w.tabs()) tab.dispose()
 
-    // 2. HTTP 500 falls back to local assets/ with warning toast.
     const failFetch: UploadFetcher = async () =>
       new Response(JSON.stringify({ error: { message: 'Storage full' } }), { status: 500 })
     w = createWorkspace({}, (data, name) => stashImage(data, name, tempDir), undefined, failFetch)

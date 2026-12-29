@@ -52,7 +52,7 @@ test('Linux AppImage AppRun desktop entry registers Markdown only (no inode/dire
   assert.ok(!appRun.includes('inode/directory'))
 })
 
-test('verifyPackage PROCESS_EXECUTE matches nsh.json allowlist and network.http allows only GET/POST/PUT', () => {
+test('verifyPackage PROCESS_EXECUTE matches nsh.json allowlist, excludes picgo/piclist, and network.http allows only GET/POST/PUT', () => {
   const nshJson = JSON.parse(readFileSync(resolve('nsh.json'), 'utf8'))
   assert.deepEqual(nshJson.capabilities.process.execute, PROCESS_EXECUTE)
   assert.deepEqual(nshJson.capabilities.network.http, [{ host: '*', methods: ['GET', 'POST', 'PUT'], schemes: ['http', 'https'] }])
@@ -61,12 +61,14 @@ test('verifyPackage PROCESS_EXECUTE matches nsh.json allowlist and network.http 
   assert.ok(PROCESS_EXECUTE.includes('pail'))
   assert.ok(PROCESS_EXECUTE.includes('/opt/homebrew/bin/pail'))
   assert.ok(PROCESS_EXECUTE.includes('/usr/local/bin/pail'))
-  assert.ok(PROCESS_EXECUTE.includes('picgo'))
-  assert.ok(PROCESS_EXECUTE.includes('/opt/homebrew/bin/picgo'))
-  assert.ok(PROCESS_EXECUTE.includes('/usr/local/bin/picgo'))
-  assert.ok(PROCESS_EXECUTE.includes('piclist'))
-  assert.ok(PROCESS_EXECUTE.includes('/opt/homebrew/bin/piclist'))
-  assert.ok(PROCESS_EXECUTE.includes('/usr/local/bin/piclist'))
+  for (const removed of ['picgo', '/opt/homebrew/bin/picgo', '/usr/local/bin/picgo',
+    'piclist', '/opt/homebrew/bin/piclist', '/usr/local/bin/piclist']) {
+    assert.ok(!PROCESS_EXECUTE.includes(removed), `${removed} must not remain in PROCESS_EXECUTE`)
+  }
+  assert.deepEqual(nshJson.dependencies?.['typedown-secrets'], {
+    path: 'ext/typedown-secrets',
+    targets: ['windows', 'macos'],
+  })
 })
 
 test('stripPortableAppJson removes fileTypes while preserving app identity and singleInstance', () => {
