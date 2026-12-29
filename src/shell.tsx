@@ -10,6 +10,7 @@ import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
 import { moveColumns, shifts, there } from './columns'; import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, mac, measured, mono, monoFont, prefs, resting,
   rowOf, run, slashMatches, t } from './commands'
+import { PICTURE_LIMIT } from './disk'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
 import { Action, CONTROLS, ChromeBar, bar, Do, FindBar, LinkCard, LinkPeek, Outline, Panels, ProgressBar, ResizeEdges, Rise,
@@ -797,6 +798,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
         styles={{ content: { ...insets(p.pane().width), paddingTop: 22, paddingBottom: 72 },
           ...(w.reading() ? { caret: { width: 0 } } : {}) }}
         scrollBeyondLastLine={false} search={f.visible() ? f.search() : undefined}
+        onPaste={e => { if (!plain && !e.text) w.invoke(() => w.pasteSource(e)) }}
         onFocus={() => { w.editing.set(true); keyed.set(true) }} onBlur={() => { w.editing.set(false); keyed.set(false) }}
         onSearchChange={e => f.report(e.result)} class="flex-1" onScroll={e => {
           if (scrolled(e.offset.y, e.contentSize.height, e.size.height)) scrollPending = true
@@ -981,8 +983,11 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     <RichEditor testID="rich" ref={ref => { view.ref = ref }} editor={editor} autoCorrect={false}
       accessibilityLabel={t('Markdown 文档', 'Markdown document')}
       class="flex-1" styles={pageStyles(p.pane())} classes={boxes} focusMode={w.focus() && !w.reading() ? 'shallowest' : undefined}
-      pasteMaxSize={8 << 20} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
-      onPasteFiles={({ paste }) => w.invoke(() => w.drop(paste.uris, paste.files))}
+      pasteMaxSize={PICTURE_LIMIT} scrollMargin={{ top: !f.visible() ? 22 : f.replacing() ? 98 : 64, bottom: 56 }}
+      onPasteFiles={({ paste }) => w.invoke(async () => {
+        if (paste.uris.length || paste.files.length) await w.drop(paste.uris, paste.files)
+        if (paste.tooLarge?.length) w.pasteTooLarge()
+      })}
       contentLayer={layer} onContentSizeChange={e => { remeasure()
         // Laying out more of the page changes its height with no scroll to tell of it. This is without the margins.
         const { paddingTop, paddingBottom } = ends(p.pane()), content = e.contentSize.height

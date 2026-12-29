@@ -5,7 +5,8 @@ import type { RichNodeJSON as Node } from 'nsh/base'
 import { activeLocale, bodyFont, headingFont, monoFont, t, type ExportPageSize } from './commands'
 import { canvasFontList, cjkSerifCandidatesFor, monoStackFor, sansStackFor, serifStackFor } from './fonts'
 import type { Locale } from './i18n'
-import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
+import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'
+import { PICTURE_LIMIT, local, pictureKind, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { drawMath, layoutMath, type MathBox } from './math'; import { canvasRuler, guessTextWidth, measureRaw } from './measure'
 import { plainNotes } from './notes'; import { isInlineWithText } from './picture'
@@ -28,7 +29,7 @@ export const LONG: Sheet = { width: 780, height: 8192, top: 54, right: 58, botto
   paper: '#FAF9F5' }
 // 3:4 social card logical dimensions (rendered at 2x = 1242 x 1660 px).
 export const SOCIAL_CARD_WIDTH = 621, SOCIAL_CARD_HEIGHT = 830, SOCIAL_CARD_SCALE = 2
-export const PAGE_LIMIT = 60, CARD_LIMIT = 40, IMAGE_LIMIT = 16 << 20, IMAGES_LIMIT = 64 << 20
+export const PAGE_LIMIT = 60, CARD_LIMIT = 40, IMAGE_LIMIT = PICTURE_LIMIT, IMAGES_LIMIT = 64 << 20
 export const IMAGES_PER_DOCUMENT = 32, CANVAS_EDGE = 16384
 export const yieldTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0))
 // Curated local OS + locale font stacks for Template Recommended mode (strictly zero bundled fonts, zero bitmap Song,
@@ -250,6 +251,53 @@ export function picturePath(src: string) {
 const tag = (b: Uint8Array, at: number, text: string) => [...text].every((c, i) => b[at + i] === c.charCodeAt(0))
 const le = (b: Uint8Array, at: number, n: number) => {
   let v = 0; for (let i = n - 1; i >= 0; i--) v = v * 256 + b[at + i]; return v }
+const be = (b: Uint8Array, at: number, n: number) => {
+  let v = 0; for (let i = 0; i < n; i++) v = v * 256 + b[at + i]; return v }
+const i32 = (b: Uint8Array, at: number) => b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)
+const svgUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+function svgLength(raw: string | undefined): number | undefined {
+  if (!raw) return
+  const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*(px|pt|pc|in|cm|mm|em|rem)?\s*$/i.exec(raw)
+  if (!m) return
+  const n = Number(m[1]), unit = (m[2] ?? 'px').toLowerCase()
+  if (!(n > 0 && Number.isFinite(n))) return
+  const scale: Record<string, number> = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, em: 16, rem: 16 }
+  return n * (scale[unit] ?? 1)
+}
+function svgSize(b: Uint8Array) {
+  let text: string
+  try { text = svgUtf8.decode(b) } catch { return }
+  const open = /<svg(?=[\s>/])((?:[^>"']|"[^"]*"|'[^']*')*)>/.exec(text)
+  if (!open) return
+  const attrs: Record<string, string> = {}
+  for (const m of open[1].matchAll(/([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    const k = m[1].toLowerCase()
+    if (!(k in attrs)) attrs[k] = m[2] ?? m[3] ?? ''
+  }
+  const w = svgLength(attrs.width), h = svgLength(attrs.height)
+  const vbParts = (attrs.viewbox ?? '').trim().split(/[\s,]+/).filter(Boolean).map(Number)
+  const vbW = vbParts.length === 4 && vbParts[2] > 0 && Number.isFinite(vbParts[2]) ? vbParts[2] : undefined
+  const vbH = vbParts.length === 4 && vbParts[3] > 0 && Number.isFinite(vbParts[3]) ? vbParts[3] : undefined
+  const width = w && h ? w : w && vbW && vbH ? w : h && vbW && vbH ? h * (vbW / vbH) : vbW ?? w ?? 300
+  const height = w && h ? h : h && vbW && vbH ? h : w && vbW && vbH ? w * (vbH / vbW) : vbH ?? h ?? 150
+  return width > 0 && height > 0 ? { mime: 'image/svg+xml', width, height } : undefined
+}
+function tiffSize(b: Uint8Array) {
+  const little = b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a && b[3] === 0x00
+  const u16 = (at: number) => little ? le(b, at, 2) : be(b, at, 2)
+  const u32 = (at: number) => little ? le(b, at, 4) : be(b, at, 4)
+  const ifd = u32(4)
+  if (ifd < 8 || ifd + 2 > b.length) return
+  const count = Math.min(u16(ifd), 256)
+  let width = 0, height = 0
+  for (let i = 0; i < count && ifd + 2 + (i + 1) * 12 <= b.length; i++) {
+    const o = ifd + 2 + i * 12, id = u16(o), type = u16(o + 2), n = u32(o + 4)
+    if (n !== 1 || id !== 256 && id !== 257) continue
+    const val = type === 3 ? u16(o + 8) : type === 4 ? u32(o + 8) : type === 1 ? b[o + 8] : 0
+    if (id === 256) width = val; else height = val
+  }
+  return width > 0 && height > 0 ? { mime: 'image/tiff', width, height } : undefined
+}
 export function pictureSize(b: Uint8Array) {
   if (b[0] === 0x89 && b[1] === 0x50 && b.length > 24) return { mime: 'image/png',
     width: (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0,
@@ -263,6 +311,15 @@ export function pictureSize(b: Uint8Array) {
     if (tag(b, 12, 'VP8X')) return { mime: 'image/webp', width: le(b, 24, 3) + 1, height: le(b, 27, 3) + 1 }
     return
   }
+  const kind = b[0] === 0xff && b[1] === 0xd8 ? '.jpg' : pictureKind(b)
+  if (kind === '.bmp') {
+    const dib = le(b, 14, 4)
+    const width = dib === 12 ? le(b, 18, 2) : i32(b, 18)
+    const height = dib === 12 ? le(b, 20, 2) : Math.abs(i32(b, 22))
+    return width > 0 && height > 0 ? { mime: 'image/bmp', width, height } : undefined
+  }
+  if (kind === '.tif') return tiffSize(b)
+  if (kind === '.svg') return svgSize(b)
   if (b[0] !== 0xff || b[1] !== 0xd8) return
   for (let at = 2; at + 9 < b.length;) { if (b[at] !== 0xff) { at++; continue }; const m = b[at + 1]
     if (m === 0xff) { at++; continue }; if (m === 0xda || m === 0xd9) return
@@ -276,7 +333,7 @@ function walk(nodes: Node[] | undefined, visit: (n: Node) => void) { for (const 
   visit(n); walk(n.content, visit) } }
 export function localPictures(nodes: Node[]) { const found = new Set<string>()
   walk(nodes, n => { const src = String(n.attrs?.src ?? ''); if (n.type === 'image' &&
-    (picturePath(src) || /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(src))) found.add(src) }); return found
+    (picturePath(src) || /^data:image\/(?:png|jpe?g|gif|webp|bmp|svg\+xml|tiff);base64,/i.test(src))) found.add(src) }); return found
 }
 export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
   dim: boolean | Look = false, svgScale = 1, alive = () => true): Promise<Assets> {
@@ -307,7 +364,10 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
       if (size > IMAGE_LIMIT || size > budget) { assets.skipped++; continue }
       const bytes = path ? new Uint8Array(await readFile(path)) : new Uint8Array(Buffer.from(data, 'base64'))
       const found = pictureSize(bytes); if (!found || !found.width || !found.height) { assets.skipped++; continue }
-      budget -= bytes.length; const file = path ?? await keep(bytes, found.mime.slice(6).replace('jpeg', 'jpg'))
+      budget -= bytes.length
+      const ext = found.mime === 'image/svg+xml' ? 'svg' : found.mime === 'image/tiff' ? 'tif' :
+        found.mime.slice(6).replace('jpeg', 'jpg')
+      const file = path ?? await keep(bytes, ext)
       assets.images.set(src, { ...found, path: file, bytes })
     } catch { assets.skipped++ } }
   return assets

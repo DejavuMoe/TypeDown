@@ -419,6 +419,46 @@ test('GIF and WebP pictures are carried with the kind and size their headers giv
   })
 })
 
+test('#177 BMP, local SVG, and TIFF pictures export with exact intrinsic sizes and base64 <img> data URIs (never raw inline <svg> DOM injection)', async () => {
+  await inFolder(async root => {
+    const makeBmp = (w: number, h: number) => {
+      const row = Math.ceil((w * 3) / 4) * 4, pix = row * Math.abs(h)
+      const buf = new Uint8Array(54 + pix), dv = new DataView(buf.buffer)
+      buf[0] = 0x42; buf[1] = 0x4d
+      dv.setUint32(2, buf.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
+      dv.setInt32(18, w, true); dv.setInt32(22, h, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
+      return buf
+    }
+    const svgRaw = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"><script>evilSvg()</script><rect width="120" height="60" fill="#10b981"/></svg>'
+    const svgSized = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24" viewBox="0 0 24 12"><circle cx="6" cy="6" r="5"/></svg>'
+    await writeFile(join(root, 'up.bmp'), makeBmp(16, 9))
+    await writeFile(join(root, 'down.bmp'), makeBmp(20, -10))
+    await writeFile(join(root, 'chart.svg'), svgRaw)
+    await writeFile(join(root, 'icon.svg'), svgSized)
+
+    const nodes = snapshotNodes('![U](up.bmp) ![D](down.bmp) ![C](chart.svg) and inline ![I](icon.svg) text', join(root, 'doc.md'))
+    expect([...localPictures(nodes)].map(p => basename(p))).toEqual(['up.bmp', 'down.bmp', 'chart.svg', 'icon.svg'])
+    const carried = await prepareAssets(nodes, true)
+    try {
+      expect([...carried.images.values()].map(p => [p.mime, p.width, p.height])).toEqual([
+        ['image/bmp', 16, 9],
+        ['image/bmp', 20, 10],
+        ['image/svg+xml', 120, 60],
+        ['image/svg+xml', 48, 24],
+      ])
+      const page = renderHtml(nodes, 'T', carried.images)
+      expect(page).toContain(`src="data:image/svg+xml;base64,${Buffer.from(svgRaw).toString('base64')}"`)
+      expect(page).toContain(`class="inline-img" alt="I" src="data:image/svg+xml;base64,${Buffer.from(svgSized).toString('base64')}"`)
+      expect(page).toContain('src="data:image/bmp;base64,Qk')
+      // User SVG markup/scripts must NEVER be injected inline into the HTML DOM, and original file on disk is untouched.
+      expect(page).not.toContain('evilSvg()')
+      expect(page).not.toContain('<script')
+    } finally {
+      await releaseAssets(carried)
+    }
+  })
+})
+
 test('a context bundle names each file over its Markdown, in a fence that its own backticks cannot close', () => {
   expect(contextBundle([{ name: '周报.md', text: '# 周报\n\n本周完成。\n' }])).toBe(
     '# Context Bundle\n\n## File: 周报.md\n```markdown\n# 周报\n\n本周完成。\n```\n')

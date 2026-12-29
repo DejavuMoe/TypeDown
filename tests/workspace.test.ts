@@ -8,7 +8,7 @@ import { insertContentAt, redo, setTextSelection, undo } from 'nsh/base'
 import { sourceOffset } from '../src/analysis'
 import { configure, loadPreferences, prefs, resting, rowOf } from '../src/commands'
 import { editorKey, pageHooks } from '../src/diagram'
-import { basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
+import { PICTURE_BOUNDS, PICTURE_LIMIT, PICTURE_WRITE_LIMIT, basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
 import { footprint } from '../src/weight'
 import { AWAKE, SETTLES, createTab, createWorkspace, type Workspace } from '../src/workspace'
 import { box, launch, makeFolder, menu, remove, removeFolder } from './kit'
@@ -2392,4 +2392,156 @@ test('#145 tab.select() and tab.follow() stay accurate while index is stale in R
   expect(tab.outlineRow()).toBe(1)
   tab.refresh()
   expect(tab.outlineRow()).toBe(1)
+})
+
+test('#177 Source Mode pastes clipboard screenshots & SVG/BMP files without format conversion and warns when paste exceeds 48 MiB', async () => {
+  const makeBmp = (w: number, h: number) => {
+    const row = Math.ceil((w * 3) / 4) * 4, pix = row * h
+    const buf = new Uint8Array(54 + pix), dv = new DataView(buf.buffer)
+    buf[0] = 0x42; buf[1] = 0x4d
+    dv.setUint32(2, buf.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
+    dv.setInt32(18, w, true); dv.setInt32(22, h, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
+    dv.setUint32(34, pix, true)
+    buf.fill(0x7e, 54)
+    return buf
+  }
+  const bmp = makeBmp(3, 2)
+  const svgText = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>'
+  const svg = new TextEncoder().encode(svgText)
+  await writeFile(file, '前文 placeholder 后文')
+  await writeFile(join(root, 'badge.svg'), svg)
+  await writeFile(join(root, 'shot.bmp'), bmp)
+
+  let clipText = ''
+  let clipImage: { url: string; bytes: Uint8Array } | null = { url: 'blob:nsh/shot-bmp', bytes: bmp }
+  let clipQuotaExceeded = false
+  for (const tab of w.tabs()) tab.dispose()
+  const tempDir = join(root, 'stash')
+  w = make({
+    hasClipboardText: async () => clipText.length > 0,
+    readClipboard: async () => clipText,
+    readClipboardFiles: async () => [],
+    readClipboardImage: async () => {
+      if (clipQuotaExceeded) throw Object.assign(Error('Image exceeds 48 MB'), { code: 'ERR_NSH_QUOTA_EXCEEDED' })
+      return clipImage ? { url: clipImage.url, size: { width: 3, height: 2 } } : null
+    },
+    readImageBytes: async url => {
+      if (!clipImage || clipImage.url !== url) throw Error('missing blob')
+      return clipImage.bytes
+    },
+  }, (data, name) => stashImage(data, name, tempDir))
+
+  await w.browse(root, true)
+  await w.open(file)
+  configure({ language: 'zh', imageStore: 'assets', imageUploader: 'none', imageAutoUpload: false }, false)
+
+  // Switch to Source Code Mode, select "placeholder", and trigger menu/clipboard Paste (`w.perform('paste')`).
+  w.toggleSource()
+  const tab = w.active(), v = tab.view()
+  if (v.kind !== 'source') throw Error('Expected source view')
+  v.selections = [{ anchor: { line: 0, column: 3 }, head: { line: 0, column: 14 } }]
+  w.perform('paste')
+  await until(() => tab.snapshot().includes('.bmp)'))
+  expect(tab.snapshot()).toBe('前文 ![](assets/image.bmp) 后文')
+  // Saved BMP bytes match original clipboard bytes byte-for-byte (zero transcoding).
+  expect(await readFile(join(root, 'assets', 'image.bmp'))).toEqual(Buffer.from(bmp))
+
+  // When clipboard holds text, Source Mode pastes the text instead of the image.
+  clipText = '纯文本'
+  w.perform('paste')
+  await until(() => tab.snapshot().includes('纯文本'))
+  expect(tab.snapshot()).toBe('前文 ![](assets/image.bmp)纯文本 后文')
+  clipText = ''
+
+  // `<Editor onPaste>` (`w.pasteSource`) with local `.svg` URI inserts `.svg` as an image link (not opening as XML tab) and preserves SVG bytes.
+  await w.pasteSource({ text: '', files: [], tooLarge: [], uris: [pathToFileURL(join(root, 'badge.svg')).href] })
+  expect(w.tabs().length).toBe(1)
+  expect(tab.snapshot()).toBe('前文 ![](assets/image.bmp)纯文本![](assets/badge.svg) 后文')
+  expect(await readFile(join(root, 'assets', 'badge.svg'), 'utf8')).toBe(svgText)
+
+  // Rich Mode drop of `.svg` and `.bmp` files also inserts both as images without format conversion.
+  w.toggleSource()
+  await w.drop([pathToFileURL(join(root, 'shot.bmp')).href])
+  expect(tab.snapshot()).toContain('![](assets/shot.bmp)')
+  expect(await readFile(join(root, 'assets', 'shot.bmp'))).toEqual(Buffer.from(bmp))
+
+  // Exceeding 48 MiB (`paste.tooLarge` or `Clipboard.readImage` ERR_NSH_QUOTA_EXCEEDED) notifies localized warning toast instead of failing silently.
+  w.toggleSource()
+  configure({ language: 'zh' }, false)
+  await w.pasteSource({
+    text: '',
+    files: [],
+    tooLarge: [{ name: '4k.bmp', type: 'image/bmp', size: 50 << 20 }],
+    uris: [],
+  })
+  expect(w.toast()).toEqual({ text: '图片超过 48 MiB，无法粘贴', warning: true })
+
+  configure({ language: 'en' }, false)
+  w.toast.set(undefined)
+  clipQuotaExceeded = true
+  w.perform('paste')
+  await until(() => !!w.toast())
+  expect(w.toast()).toEqual({ text: 'Picture exceeds 48 MiB and cannot be pasted', warning: true })
+
+  // 8..48 MiB (~10 MiB) in-memory clipboard BMP local paste produces a clear localized toast instead of raw English fs.writeFile error.
+  clipQuotaExceeded = false
+  const bmp10M = (() => {
+    const row = 12, pix = row * 2, extra = 10 << 20
+    const buf = new Uint8Array(54 + pix + extra), dv = new DataView(buf.buffer)
+    buf[0] = 0x42; buf[1] = 0x4d
+    dv.setUint32(2, buf.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
+    dv.setInt32(18, 3, true); dv.setInt32(22, 2, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
+    dv.setUint32(34, pix, true)
+    return buf
+  })()
+  clipImage = { url: 'blob:nsh/shot-10m', bytes: bmp10M }
+  configure({ language: 'zh' }, false)
+  w.toast.set(undefined)
+  w.perform('paste')
+  await until(() => !!w.toast())
+  expect(w.toast()).toEqual({
+    text: '剪贴板图片超过 8 MiB 本地写入上限，请先保存为文件再插入或启用自定义 HTTP 上传',
+    warning: true,
+  })
+  configure({ language: 'en' }, false)
+  w.toast.set(undefined)
+  w.perform('paste')
+  await until(() => !!w.toast())
+  expect(w.toast()).toEqual({
+    text: 'Clipboard picture exceeds the 8 MiB local write limit; save it as a file first or use Custom HTTP upload',
+    warning: true,
+  })
+
+  // 8..48 MiB local .bmp file on disk dropped or picked via FileDialog (`system.pickFiles`) into a folder note (`assets` mode) links directly without writeFile crash, and >48 MiB picked file warns cleanly.
+  const pickedQueue: string[][] = []
+  for (const t2 of w.tabs()) t2.dispose()
+  w = make({
+    pickFiles: async () => pickedQueue.shift() ?? [],
+  }, (data, name) => stashImage(data, name, tempDir))
+  await w.browse(root, true)
+  const note2 = join(root, 'large-local.md'), diskBmp = join(root, 'uhd-screen.bmp')
+  const bigOnDisk = new Uint8Array(54 + 24 + (64 << 10))
+  bigOnDisk.set(bmp)
+  new DataView(bigOnDisk.buffer).setUint32(2, bigOnDisk.length, true)
+  await writeFile(note2, '')
+  await writeFile(diskBmp, bigOnDisk)
+  await w.open(note2)
+  configure({ language: 'zh', imageStore: 'assets', imageUploader: 'none', imageAutoUpload: false }, false)
+  PICTURE_BOUNDS.write = 16 << 10
+  try {
+    await w.drop([pathToFileURL(diskBmp).href])
+    expect(w.active().snapshot()).toBe('![](uhd-screen.bmp)')
+    pickedQueue.push([diskBmp])
+    await w.image()
+    expect(w.active().snapshot()).toBe('![](uhd-screen.bmp)![](uhd-screen.bmp)')
+    expect(await lstat(join(root, 'assets', 'uhd-screen.bmp')).then(() => true, () => false)).toBe(false)
+    PICTURE_BOUNDS.read = 32 << 10
+    w.toast.set(undefined)
+    pickedQueue.push([diskBmp])
+    await w.image()
+    expect(w.toast()).toEqual({ text: '图片超过 48 MiB，无法导入', warning: true })
+  } finally {
+    PICTURE_BOUNDS.write = PICTURE_WRITE_LIMIT
+    PICTURE_BOUNDS.read = PICTURE_LIMIT
+  }
 })

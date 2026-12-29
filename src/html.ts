@@ -51,7 +51,7 @@ export function safeSrc(value: string) {
   const url = value.replace(/[\u0000-\u001f\u007f\s]+/g, ''), kind = scheme.exec(url)?.[1]?.toLowerCase()
   if (!kind) return url.startsWith('//') ? undefined : value.trim()
   if (kind === 'http' || kind === 'https') return value.trim()
-  return /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(url) ? url : undefined
+  return /^data:image\/(?:png|jpe?g|gif|webp|bmp|svg\+xml|tiff);base64,[a-z0-9+/=]+$/i.test(url) ? url : undefined
 }
 function cleanAttrs(tag: string, found: Record<string, string>) { const out: Record<string, string> = {}
   for (const [name, value] of Object.entries(found)) { if (!attributes.has(name)) continue

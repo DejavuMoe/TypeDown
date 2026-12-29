@@ -95,15 +95,27 @@ test('find in folder lists the matching lines, and a chosen line opens its file 
 }, 30000)
 
 test('a picture is picked, pasted or dropped into assets beside a note of the open folder and linked from there', async () => {
-  await inFolder({ 'doc.md': '图：', 'drop me.png': png(3), 'clip.jpg': Uint8Array.from([0xff, 0xd8, 0xff, 9]) }, async root => {
-    const app = await launched(root, 'doc.md')
+  await inFolder({
+    'doc.md': '图：',
+    'one/Pick 1.png': png(1),
+    'two/Pick 1.png': png(2),
+    'again.png': png(1),
+    'drop me.png': png(3),
+    'clip.jpg': Uint8Array.from([0xff, 0xd8, 0xff, 9]),
+  }, async root => {
+    const picks: unknown[] = []
+    const queue = [
+      [join(root, 'one', 'Pick 1.png'), join(root, 'one', 'Pick 1.png'), join(root, 'two', 'Pick 1.png')],
+      [join(root, 'again.png')],
+    ]
+    const app = await launched(root, 'doc.md', {
+      'FileDialog.openFiles': (opts: unknown) => { picks.push(opts); return queue.shift() ?? null },
+    })
     await app.waitFor('text:图：')
     await openPath(app, root)
     await app.waitFor('id:tree')
-    app.onPick(() => [{ name: 'Pick 1.png', data: png(1) }, { name: 'Pick 1.png', data: png(1) }, { name: 'Pick 1.png', data: png(2) }])
     await app.keyboard.press('mod+shift+i')
-    await app.waitUntil(() => app.picks().length === 1)
-    expect(app.picks()[0]).toMatchObject({ multiple: true })
+    await app.waitUntil(() => picks.length === 1)
     // A file on its way there has a name that starts with a dot.
     const stored = async () => (await readdir(join(root, 'assets')).catch(() => [])).filter(name => name[0] !== '.').sort()
     for (let i = 0; i < 100 && (await stored()).length < 2; i++) await app.wait(20)
@@ -120,7 +132,6 @@ test('a picture is picked, pasted or dropped into assets beside a note of the op
     expect(text.startsWith('![](assets/Pick-1.png)![](assets/Pick-1.png)![](assets/Pick-1-2.png)')).toBe(true)
     expect(text.includes('![](assets/clip.jpg)') && text.includes('![](assets/drop-me.png)')).toBe(true)
     // In source mode the picture goes in as its Markdown.
-    app.onPick(() => [{ name: 'again.png', data: png(1) }])
     await menu(app, 'format', 'image')
     await app.waitUntil(() => app.value('id:source')?.includes('![](assets/again.png)') === true)
     // The file on disk is the user's to save: importing pictures has not written it.
@@ -129,17 +140,18 @@ test('a picture is picked, pasted or dropped into assets beside a note of the op
 }, 30000)
 
 test('a draft takes a picture without being saved first, and nothing is made beside it', async () => {
-  await inFolder({}, async root => {
+  await inFolder({ 'first.png': png(1) }, async root => {
     let asked = 0
-    const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': { 'FileDialog.saveFile': () => { asked++; return null } } } })
+    const first = join(root, 'first.png')
+    const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': {
+      'FileDialog.saveFile': () => { asked++; return null },
+    } } })
     await app.type('id:rich', '新文稿')
-    app.onPick(() => [{ name: 'first.png', data: png(1) }])
-    await app.keyboard.press('mod+shift+i')
-    await app.waitUntil(() => app.picks().length === 1)
+    await app.paste('id:rich', { files: [first] })
     // The simulated desktop has no data folder of its own to keep a screenshot in: the draft says so and stays as it
     // was. It never asks to be saved, and it makes no `assets` anywhere.
     await app.waitFor('text:没有可存放临时图片的位置')
-    expect([asked, await readdir(root), await source(app)]).toEqual([0, [], '新文稿'])
+    expect([asked, await readdir(root), await source(app)]).toEqual([0, ['first.png'], '新文稿'])
     expect(app.texts().includes('请先保存文稿，图片将存入它旁边的 assets 文件夹')).toBe(false)
   })
 }, 30000)

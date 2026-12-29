@@ -61,6 +61,11 @@ test("nothing that runs, loads a frame, styles the page or leaves by a script ad
   expect(safeHref("file:///etc/passwd")).toBe(undefined);
   expect(safeSrc("//evil.example/x.png")).toBe(undefined);
   expect(safeSrc("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
+  expect(safeSrc("data:image/bmp;base64,Qk0=")).toBe("data:image/bmp;base64,Qk0=");
+  expect(safeSrc("data:image/svg+xml;base64,PHN2Zz4=")).toBe("data:image/svg+xml;base64,PHN2Zz4=");
+  expect(safeSrc("data:image/tiff;base64,SUkqAA==")).toBe("data:image/tiff;base64,SUkqAA==");
+  expect(safeSrc("data:image/svg+xml,<svg onload=alert(1)>")).toBe(undefined);
+  expect(safeSrc("diagram.svg")).toBe("diagram.svg");
   expect(safeSrc("https://example.com/a.webp")).toBe("https://example.com/a.webp");
 });
 
