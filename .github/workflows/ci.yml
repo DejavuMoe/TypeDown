@@ -51,11 +51,13 @@ jobs:
       # of Rust has caches of its own: under the old key the runner would be built again in every run, and never kept.
       # What cargo needs to build it, over a gigabyte, is fetched only without it, and is kept once for each release of
       # NSH and of Rust. Linux links a runner without Rust.
+      # Windows and macOS link `ext/typedown-secrets` (OS credential stores), and headless `check` / `bench` tests
+      # build NSH's Rust test runner; Linux `native` and `package` keep `CARGO=false` and link from NSH's glibc 2.35 kit.
       - uses: dtolnay/rust-toolchain@stable
         id: rust
-        if: matrix.lane == 'package' && runner.os != 'Linux'
+        if: runner.os != 'Linux' || matrix.lane == 'check' || matrix.lane == 'bench'
         with:
-          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin' || '' }}
+          targets: ${{ runner.os == 'macOS' && matrix.lane == 'package' && 'x86_64-apple-darwin' || '' }}
       - name: Cache the runner
         id: runner
         if: matrix.lane == 'package' && runner.os != 'Linux'
@@ -63,19 +65,26 @@ jobs:
         with:
           path: |
             .nsh/rust/.built
-            target/runner/nsh-app--*
-            target/*/runner/nsh-app--*
-          key: runner-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json', 'scripts/nsh.mjs', 'scripts/cargo.mjs') }}
+            .nsh/rust-describe/.built
+            .nsh/rust-describe/description.json
+            target/describe/nsh-app-*-describe*
+            target/runner/nsh-app-*
+            target/*/runner/nsh-app-*
+          key: runner-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('nsh.json', 'scripts/nsh-release.json', 'scripts/nsh.mjs', 'scripts/cargo.mjs', 'ext/**') }}
       - name: Cache Cargo dependencies and targets
-        if: matrix.lane == 'package' && runner.os != 'Linux' && steps.runner.outputs.cache-hit != 'true'
+        if: (runner.os != 'Linux' || matrix.lane == 'check' || matrix.lane == 'bench') && (matrix.lane != 'package' || steps.runner.outputs.cache-hit != 'true')
         uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('scripts/nsh-release.json') }}
-          restore-keys: cargo-${{ runner.os }}-
+            ext/*/target
+          key: cargo-${{ runner.os }}-${{ matrix.lane == 'package' && 'package' || startsWith(matrix.lane, 'native') && 'native' || matrix.lane }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('scripts/nsh-release.json', 'ext/**') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ matrix.lane == 'package' && 'package' || startsWith(matrix.lane, 'native') && 'native' || matrix.lane }}-${{ steps.rust.outputs.cachekey }}-
+            cargo-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+            cargo-${{ runner.os }}-
       - name: Cache NSH releases
         uses: actions/cache@v6
         with:

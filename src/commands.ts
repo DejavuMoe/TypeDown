@@ -7,7 +7,8 @@ import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, comm
   type CommandItem, type RichCommand } from 'nsh/base'; import { Menu, type MenuItem } from 'nsh/desktop'
 import { openNext } from './diagram'; import { nameOf, parentPath, type ImageStore } from './disk'
 import { cleanExporters, exporterLabel, type ExternalExporter } from './external'
-import { IMAGE_UPLOAD_DEFAULTS, redactUploadSecrets, sanitizeUploadPrefs } from './upload'
+import { IMAGE_UPLOAD_DEFAULTS, hasLegacyUploadMigration, redactUploadSecrets, sanitizeUploadPrefs } from './upload'
+import { flushPendingSecrets } from './secrets'
 import type { IconName } from './icons'
 import { alertNode, blockPlace, isAlertKind, resolve } from './markdown'; import { textWidth } from './picture'
 import { isSocialPalette, isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type EditorialGround,
@@ -123,7 +124,7 @@ export function persistPreferences() {
   if (!['quit', 'tray'].includes(p.whenClosed)) p.whenClosed = 'quit'
   if (!['start', 'day', 'week', 'month'].includes(p.updateEvery)) p.updateEvery = 'week'
   if (!['mirror', 'github'].includes(p.updateSource)) p.updateSource = 'mirror'
-  sanitizeUploadPrefs(p)
+  sanitizeUploadPrefs(p, { migrateSecrets: !normalizeLists })
   if (normalizeLists) {
     p.keymap = ownKeys(p.keymap)
     p.exporters = cleanExporters(p.exporters)
@@ -143,7 +144,9 @@ export function configure(patch: Partial<Preferences>, persist = true) { const p
   sanitize(p, false)
   dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance)); setLogging(p.log)
   clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
-}; export function loadPreferences(raw: string | null) {
+}; let loadSeq = 0
+export function loadPreferences(raw: string | null) {
+  const seq = ++loadSeq
   const p: Record<string, unknown> = { ...defaults }; let saved: Record<string, unknown> = {}
   try { saved = JSON.parse(raw || '{}') ?? {} } catch { /* Damaged settings fall back to the defaults. */ }
   // Before 0.1.8 one sidebar held both the files and the outline.
@@ -151,8 +154,12 @@ export function configure(patch: Partial<Preferences>, persist = true) { const p
   // Before 0.1.27 the text had one width whatever the window's, and 668 was the one nobody had chosen.
   if (typeof saved.followWindow !== 'boolean' && typeof saved.width === 'number')
     saved.followWindow = saved.width === defaults.width
+  const migratedUpload = raw != null && hasLegacyUploadMigration(saved)
   for (const key in p) if (typeof saved[key] === typeof p[key]) p[key] = saved[key]
   configure(p as typeof defaults, false)
+  if (migratedUpload) {
+    void flushPendingSecrets().then(() => { if (seq === loadSeq) return persistPreferences() }).catch(console.error)
+  }
 }
 // Portable preferences serialized as a versioned JSON snapshot (excluding machine-local runtime state and upload secrets).
 export function exportPreferencesJson(current: Preferences = prefs()) {
@@ -452,8 +459,9 @@ function assign(next: Record<string, string>, id: string, list: string[]) { cons
 // One command gets its own keys back, taking them from whoever had them since. Without one, every command does.
 export const resetShortcut = (id?: string) => id ? assign({ ...prefs().keymap }, id, defaultKeys(rowOf(id))) :
   configure({ keymap: {} })
-// The keystroke being recorded in Preferences, if any: meanwhile no command takes a key.
+// The keystroke being recorded or secret replacement active in Preferences, if any: Escape cancels it before closing.
 export const recording = signal('')
+export const replacingSecret = signal<(() => void) | null>(null)
 export const externalCommandId = (id: string) => 'ext-' + id
 export function run(w: Workspace, id: string) {
   if (id.startsWith('ext-')) {
@@ -663,7 +671,8 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
     // A Ctrl+W nobody takes closes the whole window on GTK, and the application with it. It closes a document, and
     // where there is none to close, or something lies over it, nothing.
     return keymap.bind({ 'mod+w': () => {}, ...bindings }, options)
-  }); effect(() => { const back = layered() || recording() ? undefined : w.renaming() ?
+  }); effect(() => { const back = layered() || recording() ? undefined : replacingSecret() ?
+      () => replacingSecret()!() : w.renaming() ?
       () => w.renaming.set(false) : w.naming() ? () => w.cancelNaming() : w.linkPeek() ?
       () => w.linkPeek.set(undefined) : w.panel() === 'link' ?
       () => w.showPanel(null) : w.panel() ? undefined : w.settings() ? () => w.showSettings(null) :

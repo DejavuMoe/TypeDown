@@ -2,11 +2,13 @@ import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, un
 import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
 import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
-  reserved, resetShortcut, run, setShortcut, t, type ExportDpi, type ExportLongScale, type ExportPageSize,
-  type Preferences as Prefs } from './commands'
+  replacingSecret, reserved, resetShortcut, run, setShortcut, t, type ExportDpi, type ExportLongScale,
+  type ExportPageSize, type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
 import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probeTool, validateExporter,
   type ExporterError, type ExternalExporter, type ExternalPreset, type ExternalTool, type ToolProbe } from './external'
+import { SECRET_MASK, deleteSecret, isSecretSlotRef, isUnsetSensitiveValue, secretBackendLabel, secretBackendOf,
+  stageSecret } from './secrets'
 import { UPLOAD_HTTP_PRESETS, UPLOAD_TOOLS, cleanCustomUploadConfig, cleanPailAccount, cleanPailBucket,
   cleanPailPrefix, cloneCustomUploadConfig, isSensitiveField, isUploadCli, isValidPailBucket, probeUploader,
   testUploader, uploadConfigOf, validateCustomUploadConfig, type CustomUploadBodyMode, type CustomUploadConfig,
@@ -95,9 +97,15 @@ function Stepper(p: { id: string; label: string; value: number; min: number; max
     {button('plus', '+', p.by, p.value >= p.max)}
   </View>
 }
-// Optional image uploader configuration (local Pail, PicGo, PicList CLIs + Custom HTTP API) with independent
-// per-provider saved settings; isolated for clean maintenance.
-type PairRow = { id: number; key: Signal<string>; value: Signal<string> }
+// Optional image uploader configuration (local Pail CLI + Custom HTTP API) with independent per-provider
+// saved settings and write-only encrypted secret storage; isolated for clean maintenance.
+type PairRow = {
+  id: number
+  key: Signal<string>
+  value: Signal<string>
+  secretDraft: Signal<string>
+  replacing: Signal<boolean>
+}
 function ImageUploadSection() {
   const probes = signal<Partial<Record<UploadCli, UploadProbe>>>({})
   const checking = signal(false), feedback = signal<{ ok: boolean; text: string } | null>(null)
@@ -106,10 +114,53 @@ function ImageUploadSection() {
   let seenBucket = initial.pailBucket, seenPrefix = initial.pailPrefix, seenAccount = initial.pailAccount
 
   let nextRowId = 1
+  let cancellingRowId = 0
   const toRows = (pairs: CustomUploadPair[]): PairRow[] =>
-    pairs.map(item => ({ id: nextRowId++, key: signal(item.key), value: signal(item.value) }))
-  const fromRows = (rows: PairRow[]): CustomUploadPair[] =>
-    rows.map(row => ({ key: row.key(), value: row.value() }))
+    pairs.map(item => {
+      const sensitive = isSensitiveField(item.key)
+      let stored = item.value
+      if (sensitive && !isSecretSlotRef(stored)) {
+        stored = isUnsetSensitiveValue(item.key, stored) ? '' : stageSecret(stored)
+      }
+      return {
+        id: nextRowId++,
+        key: signal(item.key),
+        value: signal(stored),
+        secretDraft: signal(''),
+        replacing: signal(false),
+      }
+    })
+  const materializeRows = (rows: PairRow[], commitSecrets: boolean, includeReplacing: boolean): CustomUploadPair[] =>
+    rows.map(row => {
+      const key = row.key()
+      let val = row.value()
+      const hasSlot = isSecretSlotRef(val)
+      const sensitive = hasSlot || isSensitiveField(key)
+      if (!sensitive) return { key, value: val }
+      if (row.replacing()) {
+        if (commitSecrets && includeReplacing) {
+          const draft = row.secretDraft()
+          if (!isUnsetSensitiveValue(key, draft)) {
+            val = stageSecret(draft, hasSlot ? val : undefined)
+            row.value.set(val)
+          }
+          row.secretDraft.set('')
+          row.replacing.set(false)
+        }
+        return { key, value: val }
+      }
+      if (!hasSlot) {
+        const draft = row.secretDraft() || val
+        if (commitSecrets && !isUnsetSensitiveValue(key, draft)) {
+          val = stageSecret(draft)
+          row.value.set(val)
+          row.secretDraft.set('')
+        } else {
+          val = ''
+        }
+      }
+      return { key, value: val }
+    })
 
   const customUrl = signal(initial.customUpload.url)
   const customFileField = signal(initial.customUpload.fileField)
@@ -119,10 +170,57 @@ function ImageUploadSection() {
   const customUrlPrefix = signal(initial.customUpload.urlPrefix)
   const customHeaders = signal<PairRow[]>(toRows(initial.customUpload.headers))
   const customFormFields = signal<PairRow[]>(toRows(initial.customUpload.formFields))
-  const revealed = signal<Record<string, boolean>>({})
   let seenCustomJson = JSON.stringify(initial.customUpload)
-  let lastProvider: ImageUploader | undefined, checkSeq = 0
-  let alive = true; cleanup(() => { alive = false; untracked(commitAll) })
+  let lastProvider: ImageUploader = initial.imageUploader, checkSeq = 0
+  let alive = true
+  cleanup(() => {
+    alive = false
+    replacingSecret.set(null)
+    untracked(() => commitAll(false))
+  })
+
+  function syncEscapeCancel() {
+    const active = [...untracked(customHeaders), ...untracked(customFormFields)].find(r => untracked(r.replacing))
+    replacingSecret.set(active ? () => cancelReplace(active) : null)
+  }
+
+  function cancelReplace(row: PairRow) {
+    cancellingRowId = row.id
+    row.secretDraft.set('')
+    row.replacing.set(false)
+    syncEscapeCancel()
+    queueMicrotask(() => { if (cancellingRowId === row.id) cancellingRowId = 0 })
+  }
+
+  function beginReplace(row: PairRow) {
+    cancellingRowId = 0
+    row.secretDraft.set('')
+    row.replacing.set(true)
+    feedback.set(null)
+    syncEscapeCancel()
+  }
+
+  function finishReplace(row: PairRow, fromBlur = false) {
+    if (cancellingRowId === row.id || !untracked(row.replacing)) return
+    const runFinish = () => {
+      if (!alive || cancellingRowId === row.id || !untracked(row.replacing)) return
+      const key = untracked(row.key)
+      const draft = untracked(row.secretDraft)
+      if (isUnsetSensitiveValue(key, draft)) {
+        cancelReplace(row)
+        return
+      }
+      const prevRef = untracked(row.value)
+      const nextRef = stageSecret(draft, isSecretSlotRef(prevRef) ? prevRef : undefined)
+      row.value.set(nextRef)
+      row.secretDraft.set('')
+      row.replacing.set(false)
+      syncEscapeCancel()
+      commitCustom({}, true, false)
+    }
+    if (fromBlur) queueMicrotask(runFinish)
+    else runFinish()
+  }
 
   function syncCustomDraft(next: CustomUploadConfig) {
     seenCustomJson = JSON.stringify(next)
@@ -134,7 +232,7 @@ function ImageUploadSection() {
     customUrlPrefix.set(next.urlPrefix)
     customHeaders.set(toRows(next.headers))
     customFormFields.set(toRows(next.formFields))
-    revealed.set({})
+    replacingSecret.set(null)
   }
   effect(() => {
     const p = prefs()
@@ -167,7 +265,11 @@ function ImageUploadSection() {
     account.set(next); seenAccount = next
     if (next !== prefs().pailAccount) configure({ pailAccount: next })
   }
-  const readCustomDraft = (patch: Partial<CustomUploadConfig> = {}): CustomUploadConfig => cleanCustomUploadConfig({
+  const readCustomDraft = (
+    patch: Partial<CustomUploadConfig> = {},
+    commitSecrets = false,
+    includeReplacing = false,
+  ): CustomUploadConfig => cleanCustomUploadConfig({
     ...prefs().customUpload,
     url: customUrl(),
     fileField: customFileField(),
@@ -175,12 +277,17 @@ function ImageUploadSection() {
     responsePath: customResponsePath(),
     urlTemplate: customUrlTemplate(),
     urlPrefix: customUrlPrefix(),
-    headers: fromRows(customHeaders()),
-    formFields: fromRows(customFormFields()),
+    headers: materializeRows(customHeaders(), commitSecrets, includeReplacing),
+    formFields: materializeRows(customFormFields(), commitSecrets, includeReplacing),
     ...patch,
   })
-  const commitCustom = (patch: Partial<CustomUploadConfig> = {}) => {
-    const next = readCustomDraft(patch)
+  const commitCustom = (
+    patch: Partial<CustomUploadConfig> = {},
+    commitSecrets = true,
+    includeReplacing = false,
+  ) => {
+    const next = readCustomDraft(patch, commitSecrets, includeReplacing)
+    syncEscapeCancel()
     const serialized = JSON.stringify(next)
     if (serialized === seenCustomJson) return
     seenCustomJson = serialized
@@ -188,7 +295,7 @@ function ImageUploadSection() {
   }
   const updateCustom = (patch: Partial<CustomUploadConfig>) => {
     feedback.set(null)
-    commitCustom(patch)
+    commitCustom(patch, true, false)
   }
   const applyPreset = (preset: UploadHttpPreset) => {
     const next = cloneCustomUploadConfig(preset.config)
@@ -196,17 +303,17 @@ function ImageUploadSection() {
     syncCustomDraft(next)
     configure({ customUpload: next })
   }
-  const commitAll = () => {
-    commitBucket(); commitPrefix(); commitAccount(); commitCustom()
+  const commitAll = (includeReplacing = true) => {
+    commitBucket(); commitPrefix(); commitAccount(); commitCustom({}, true, includeReplacing)
   }
   const switchProvider = (next: ImageUploader) => {
-    commitAll()
+    commitAll(false)
     configure({ imageUploader: next })
   }
   async function runTest() {
     const provider = prefs().imageUploader
     if (provider === 'none') return
-    commitAll()
+    commitAll(true)
     const seq = ++checkSeq
     checking.set(true); feedback.set(null)
     const res = await testUploader(uploadConfigOf(prefs()), undefined, undefined, t)
@@ -215,11 +322,14 @@ function ImageUploadSection() {
     feedback.set({ ok: res.ok, text: res.message })
     checking.set(false)
   }
+  if (isUploadCli(initial.imageUploader)) void checkCli(initial.imageUploader, false)
   effect(() => {
     const provider = prefs().imageUploader
     if (provider === lastProvider) return
     lastProvider = provider
-    checkSeq++; checking.set(false); feedback.set(null)
+    checkSeq++
+    if (untracked(checking)) checking.set(false)
+    if (untracked(feedback)) feedback.set(null)
     if (isUploadCli(provider) && !untracked(() => probes()[provider])) void checkCli(provider, false)
   })
   const activeTool = (): UploadCli | null => { const p = prefs().imageUploader; return isUploadCli(p) ? p : null }
@@ -236,7 +346,7 @@ function ImageUploadSection() {
     return t(`未在系统 PATH 中找到 ${UPLOAD_TOOLS[tool].label}`, `${UPLOAD_TOOLS[tool].label} not found in PATH`)
   }
   const customDraftError = () => prefs().imageUploader === 'custom'
-    ? validateCustomUploadConfig(readCustomDraft(), t) : ''
+    ? validateCustomUploadConfig(readCustomDraft({}, false, false), t) : ''
   const customTestNote = () => {
     const fb = feedback()
     if (fb) return fb.text
@@ -253,21 +363,25 @@ function ImageUploadSection() {
     const c = prefs().pailConflict
     return c === 'rename' || c === 'overwrite' || c === 'skip' ? c : c === '' ? 'default' : ''
   }
-  const toggleReveal = (tokenKey: string) =>
-    revealed.update(prev => ({ ...prev, [tokenKey]: !prev[tokenKey] }))
+  const overwriteHint = () => t('输入新值以覆盖（留空取消）', 'Enter new value to overwrite (blank cancels)')
 
   function PairEditor(p: {
     id: string; prefix: string; title: string; note: string; addLabel: string
     keyPlaceholder: string; valuePlaceholder: string; rows: Signal<PairRow[]>
   }) {
     const addRow = () => {
-      p.rows.update(list => list.length >= 32 ? list : [...list, { id: nextRowId++, key: signal(''), value: signal('') }])
+      p.rows.update(list => list.length >= 32 ? list : [...list, {
+        id: nextRowId++, key: signal(''), value: signal(''), secretDraft: signal(''), replacing: signal(false),
+      }])
       feedback.set(null)
     }
-    const removeRow = (id: number) => {
-      p.rows.update(list => list.filter(row => row.id !== id))
+    const removeRow = (row: PairRow) => {
+      const stored = untracked(row.value)
+      if (isSecretSlotRef(stored)) void deleteSecret(stored)
+      if (untracked(row.replacing)) cancelReplace(row)
+      p.rows.update(list => list.filter(item => item.id !== row.id))
       feedback.set(null)
-      commitCustom()
+      commitCustom({}, true, false)
     }
     return <View testID={p.id} class="gap-2 border-t border-border/70 py-3">
       <View class="flex-row items-center justify-between gap-3">
@@ -280,30 +394,64 @@ function ImageUploadSection() {
       <If when={p.rows().length > 0}>
         <View class="gap-1.5">
           <Each of={p.rows()}>{(row, i) => {
-            const tokenKey = () => `${p.prefix}-${row().id}`
-            const sensitive = () => isSensitiveField(row().key())
-            const shown = () => !!revealed()[tokenKey()]
+            const lockedRef = () => isSecretSlotRef(row().value()) ? row().value() : ''
+            const hasSaved = () => !!lockedRef()
+            const sensitive = () => hasSaved() || isSensitiveField(row().key())
+            const isReplacing = () => hasSaved() && row().replacing()
             return <View class="flex-row items-center gap-1.5">
               <Input testID={`${p.prefix}-key-${i()}`} value={row().key()} autoCorrect={false} autoCapitalize="none"
                 accessibilityLabel={p.keyPlaceholder} placeholder={p.keyPlaceholder}
                 onChange={e => { row().key.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
                 onBlur={() => commitCustom()}
-                class="h-[30px] w-[152px] rounded-[7px] border border-border bg-background px-2 text-[12.5px] text-foreground"
+                class="h-[30px] w-[148px] rounded-[7px] border border-border bg-background px-2 text-[12.5px] text-foreground"
                 style={{ fontFamily: mono }} />
-              <Input testID={`${p.prefix}-value-${i()}`} value={row().value()} masked={sensitive() && !shown()}
-                autoCorrect={false} autoCapitalize="none"
-                accessibilityLabel={p.valuePlaceholder} placeholder={p.valuePlaceholder}
-                onChange={e => { row().value.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
-                onBlur={() => commitCustom()}
-                class="h-[30px] flex-1 rounded-[7px] border border-border bg-background px-2 text-[12.5px] text-foreground"
-                style={{ fontFamily: mono }} />
-              <If when={sensitive()}>
-                <Action compact id={`${p.prefix}-reveal-${i()}`}
-                  label={shown() ? t('隐藏', 'Hide') : t('显示', 'Show')}
-                  onPress={() => toggleReveal(tokenKey())} />
+              <If when={hasSaved() && !isReplacing()} else={
+                <If when={isReplacing()} else={<>
+                  <Input testID={`${p.prefix}-value-${i()}`}
+                    value={sensitive() ? (row().secretDraft() || row().value()) : row().value()}
+                    masked={sensitive()} autoCorrect={false} autoCapitalize="none"
+                    accessibilityLabel={p.valuePlaceholder} placeholder={p.valuePlaceholder}
+                    onChange={e => {
+                      if (sensitive()) { row().secretDraft.set(e.value); if (row().value()) row().value.set('') }
+                      else row().value.set(e.value)
+                      feedback.set(null)
+                    }}
+                    onSubmit={() => commitCustom()} onBlur={() => commitCustom()}
+                    class="h-[30px] flex-1 rounded-[7px] border border-border bg-background px-2 text-[12.5px] text-foreground"
+                    style={{ fontFamily: mono }} />
+                  <Tool small icon="trash" id={`${p.prefix}-remove-${i()}`} label={t('删除', 'Remove')}
+                    onPress={() => removeRow(row())} />
+                </>}>
+                  <Input testID={`${p.prefix}-value-${i()}`} value={row().secretDraft()} masked
+                    autoFocus autoCorrect={false} autoCapitalize="none"
+                    accessibilityLabel={overwriteHint()} placeholder={overwriteHint()}
+                    onChange={e => { row().secretDraft.set(e.value); feedback.set(null) }}
+                    onKeyDown={e => { if (e.key === 'Escape') cancelReplace(row()) }}
+                    onSubmit={() => finishReplace(row(), false)}
+                    onBlur={() => finishReplace(row(), true)}
+                    class="h-[30px] flex-1 rounded-[7px] border border-primary/60 bg-background px-2 text-[12.5px] text-foreground"
+                    style={{ fontFamily: mono }} />
+                  <View onTouchStart={() => cancelReplace(row())} onPressDown={() => cancelReplace(row())}>
+                    <Action compact id={`${p.prefix}-cancel-${i()}`} label={t('取消', 'Cancel')}
+                      onPress={() => cancelReplace(row())} />
+                  </View>
+                </If>
+              }>
+                <View testID={`${p.prefix}-locked-${i()}`}
+                  class="h-[30px] flex-1 flex-row items-center justify-between gap-2 rounded-[7px] border border-border bg-muted/45 px-2.5">
+                  <Text testID={`${p.prefix}-mask-${i()}`} class="text-[12.5px] text-muted-foreground"
+                    style={{ fontFamily: mono }}>{SECRET_MASK}</Text>
+                  <View testID={`${p.prefix}-backend-${i()}`}
+                    class="shrink-0 rounded-[5px] border border-border/80 bg-background px-1.5 py-0.5">
+                    <Text class="text-[10.5px] font-medium leading-[13px] text-muted-foreground">
+                      {secretBackendLabel(secretBackendOf(lockedRef()), t)}</Text>
+                  </View>
+                </View>
+                <Action compact id={`${p.prefix}-replace-${i()}`} label={t('替换', 'Replace')}
+                  onPress={() => beginReplace(row())} />
+                <Action compact id={`${p.prefix}-remove-${i()}`} label={t('删除', 'Remove')}
+                  onPress={() => removeRow(row())} />
               </If>
-              <Tool small icon="trash" id={`${p.prefix}-remove-${i()}`} label={t('删除', 'Remove')}
-                onPress={() => removeRow(row().id)} />
             </View>
           }}</Each>
         </View>
@@ -314,18 +462,17 @@ function ImageUploadSection() {
   return <Group id="image-upload" title={t('图片上传', 'Image Upload')}
     footer={prefs().imageUploader !== 'none' ? <Text testID="image-upload-boundary-hint" class={hint + ' px-0.5'}>{
       prefs().imageUploader === 'custom'
-        ? t('仅在你启用自动上传或点击测试后向配置接口发送单张图片；敏感请求头与令牌在界面掩码显示，导出配置备份时自动脱敏。',
-          'Sends a single image to your configured endpoint only when enabled or tested; sensitive headers and tokens are masked in UI and redacted on backup export.')
-        : t('仅调用本机已安装的命令行工具传入单张图片，凭据由工具自行保管；各方式配置独立保存。',
-          'Runs locally installed CLI tools on a single image path; credentials stay with the tool. Each provider’s config is saved independently.')
+        ? t('仅在你启用自动上传或点击测试后向配置接口发送单张图片；敏感凭据加密保存在系统钥匙串或独立保险库中，导出配置备份时自动脱敏。',
+          'Sends a single image to your configured endpoint only when enabled or tested; sensitive credentials are stored in your OS credential store or encrypted vault and omitted from backup exports.')
+        : t('仅调用本机已安装的 Pail 传入单张图片，凭据由工具自行保管；各方式配置独立保存。',
+          'Runs locally installed Pail on a single image path; credentials stay with Pail. Each provider’s config is saved independently.')
     }</Text> : undefined}>
     <Line first label={t('上传方式', 'Uploader')} note={prefs().imageUploader === 'none' ? t(
-      '默认仅保存在本地；可选用本机 Pail、PicGo、PicList 或自定义 HTTP 接口，各配置独立保存。',
-      'Saved locally by default; optionally upload via Pail, PicGo, PicList, or a Custom HTTP API. Each provider’s config is saved independently.') : undefined}>
-      <View class="w-[368px]"><Segments id="image-uploader" value={prefs().imageUploader}
+      '默认仅保存在本地；可选用本机 Pail 或自定义 HTTP 接口，各配置独立保存。',
+      'Saved locally by default; optionally upload via Pail or a Custom HTTP API. Each provider’s config is saved independently.') : undefined}>
+      <View class="w-[264px]"><Segments id="image-uploader" value={prefs().imageUploader}
         change={v => switchProvider(v as ImageUploader)}
-        options={[['none', t('关闭', 'Off')], ['pail', 'Pail'], ['picgo', 'PicGo'], ['piclist', 'PicList'],
-          ['custom', t('自定义 API', 'Custom API')]]} /></View>
+        options={[['none', t('关闭', 'Off')], ['pail', 'Pail'], ['custom', t('自定义 API', 'Custom API')]]} /></View>
     </Line>
     <If when={prefs().imageUploader !== 'none'}>
       <Line label={t('插入或粘贴时自动上传', 'Auto-Upload on Insert & Paste')} note={t(
@@ -422,8 +569,8 @@ function ImageUploadSection() {
             onBlur={() => commitCustom()} class={box} style={{ fontFamily: mono }} />
         </Line>
         <PairEditor id="custom-upload-form-fields" prefix="custom-form" title={t('附加表单字段', 'Extra Form Fields')}
-          note={t('可选，随 Multipart 请求附带的额外文本字段（含 token/key/secret 自动掩码）。',
-            'Optional extra form fields sent with multipart requests (token/key/secret masked automatically).')}
+          note={t('可选，随 Multipart 请求附带的额外文本字段（含 token/key/secret 自动加密保存，只写覆盖）。',
+            'Optional extra form fields sent with multipart requests (token/key/secret stored encrypted, write-only).')}
           addLabel={t('+ 添加字段', '+ Add Field')} keyPlaceholder="token" valuePlaceholder={t('字段值', 'Value')}
           rows={customFormFields} />
       </If>
@@ -439,8 +586,8 @@ function ImageUploadSection() {
         </View>
       </If>
       <PairEditor id="custom-upload-headers" prefix="custom-header" title={t('请求头', 'Headers')}
-        note={t('例如 Authorization、X-API-Key、Accept（敏感请求头自动掩码）。',
-          'e.g. Authorization, X-API-Key, Accept (sensitive headers are masked automatically).')}
+        note={t('例如 Authorization、X-API-Key、Accept（敏感请求头加密保存，支持只写替换）。',
+          'e.g. Authorization, X-API-Key, Accept (sensitive headers stored encrypted with write-only replace).')}
         addLabel={t('+ 添加请求头', '+ Add Header')} keyPlaceholder="Authorization" valuePlaceholder="Bearer ..."
         rows={customHeaders} />
       <Line label={t('响应解析', 'Response Mode')}>

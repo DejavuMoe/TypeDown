@@ -4,11 +4,12 @@ import { join } from 'path'
 import process from 'process'
 import { basename, local, pictureKind, uniqueId } from './disk'
 import { log } from './log'
+import { isSecretSlotRef, isUnsetSensitiveValue, resolveSecret, stageSecret } from './secrets'
 
-// Local CLI image uploaders allowed by `nsh.json` (`capabilities.process.execute`) plus optional user-configured
+// Local CLI image uploader allowed by `nsh.json` (`capabilities.process.execute`) plus optional user-configured
 // Custom HTTP API uploads (`POST`/`PUT` over `http(s)://`, allowed by `capabilities.network.http`).
-export type ImageUploader = 'none' | 'pail' | 'picgo' | 'piclist' | 'custom'
-export type UploadCli = 'pail' | 'picgo' | 'piclist'
+export type ImageUploader = 'none' | 'pail' | 'custom'
+export type UploadCli = 'pail'
 export type PailUrlKind = '' | 'cdn' | 'public'
 export type PailConflict = '' | 'skip' | 'overwrite' | 'rename' | 'newer' | 'different_size'
 export type CustomUploadMethod = 'POST' | 'PUT'
@@ -87,16 +88,12 @@ export type UploadImageOptions = {
 }
 
 export const UPLOAD_EXECUTE = [
-  'pail', 'picgo', 'piclist',
+  'pail',
   '/opt/homebrew/bin/pail', '/usr/local/bin/pail',
-  '/opt/homebrew/bin/picgo', '/usr/local/bin/picgo',
-  '/opt/homebrew/bin/piclist', '/usr/local/bin/piclist',
 ] as const
 
 export const UPLOAD_TOOLS: Record<UploadCli, { label: string }> = {
   pail: { label: 'Pail' },
-  picgo: { label: 'PicGo' },
-  piclist: { label: 'PicList' },
 }
 
 export const CUSTOM_UPLOAD_DEFAULTS: CustomUploadConfig = {
@@ -128,7 +125,7 @@ export const UPLOAD_HTTP_PRESETS: readonly UploadHttpPreset[] = [
       bodyMode: 'multipart',
       fileField: 'file',
       headers: [
-        { key: 'Authorization', value: 'Bearer ' },
+        { key: 'Authorization', value: '' },
         { key: 'Accept', value: 'application/json' },
       ],
       formFields: [],
@@ -235,7 +232,7 @@ export const UPLOAD_HTTP_PRESETS: readonly UploadHttpPreset[] = [
       method: 'PUT',
       bodyMode: 'binary',
       fileField: 'file',
-      headers: [{ key: 'Authorization', value: 'Bearer ' }],
+      headers: [{ key: 'Authorization', value: '' }],
       formFields: [],
       jsonTemplate: '',
       responseMode: 'template',
@@ -308,10 +305,12 @@ const MIME_BY_EXT: Record<string, string> = {
   '.webp': 'image/webp',
 }
 
+export const isLegacyPicGoUploader = (v: unknown): v is 'picgo' | 'piclist' =>
+  v === 'picgo' || v === 'piclist'
 export const isImageUploader = (v: unknown): v is ImageUploader =>
-  v === 'none' || v === 'pail' || v === 'picgo' || v === 'piclist' || v === 'custom'
+  v === 'none' || v === 'pail' || v === 'custom'
 export const isUploadCli = (v: unknown): v is UploadCli =>
-  v === 'pail' || v === 'picgo' || v === 'piclist'
+  v === 'pail'
 export const isPailUrlKind = (v: unknown): v is PailUrlKind =>
   v === '' || v === 'cdn' || v === 'public'
 export const isPailConflict = (v: unknown): v is PailConflict =>
@@ -416,27 +415,73 @@ export function redactSensitiveUrl(raw: string): string {
   return `${base}?${parts.join('&')}${hash}`
 }
 
-// Redacts sensitive Custom HTTP credentials (sensitive headers, form fields, URL query params & userinfo)
+function sanitizeSecretPairs(pairs: CustomUploadPair[], migrateSecrets: boolean): CustomUploadPair[] {
+  return pairs.map(pair => {
+    if (isSecretSlotRef(pair.value)) {
+      return migrateSecrets ? { key: pair.key, value: pair.value } : { key: pair.key, value: '' }
+    }
+    if (!isSensitiveField(pair.key)) return { key: pair.key, value: pair.value }
+    if (isUnsetSensitiveValue(pair.key, pair.value)) return { key: pair.key, value: '' }
+    return migrateSecrets ? { key: pair.key, value: stageSecret(pair.value) } : { key: pair.key, value: pair.value }
+  })
+}
+
+export function hasLegacyUploadMigration(saved: Record<string, unknown>): boolean {
+  if (isLegacyPicGoUploader(saved.imageUploader)) return true
+  const custom = saved.customUpload
+  if (!custom || typeof custom !== 'object' || Array.isArray(custom)) return false
+  const rec = custom as Record<string, unknown>
+  for (const list of [rec.headers, rec.formFields]) {
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const pair = item as Record<string, unknown>
+      const key = typeof pair.key === 'string' ? pair.key.trim() : ''
+      const val = typeof pair.value === 'string' ? pair.value : ''
+      if (key && isSensitiveField(key) && val && !isSecretSlotRef(val)) return true
+    }
+  }
+  return false
+}
+
+// Redacts sensitive Custom HTTP credentials (sensitive headers, form fields, opaque slot refs, URL query params & userinfo)
 // before writing portable preferences backups.
 export function redactUploadSecrets(config: CustomUploadConfig): CustomUploadConfig {
   const clean = cleanCustomUploadConfig(config)
+  const scrub = (p: CustomUploadPair): CustomUploadPair =>
+    isSensitiveField(p.key) || isSecretSlotRef(p.value) ? { key: p.key, value: '' } : { ...p }
   return {
     ...clean,
     url: redactSensitiveUrl(clean.url),
-    headers: clean.headers.map(h => isSensitiveField(h.key) ? { key: h.key, value: '' } : { ...h }),
-    formFields: clean.formFields.map(f => isSensitiveField(f.key) ? { key: f.key, value: '' } : { ...f }),
+    headers: clean.headers.map(scrub),
+    formFields: clean.formFields.map(scrub),
   }
 }
 
-export function sanitizeUploadPrefs<T extends ImageUploadPrefs>(p: T): T {
-  p.imageUploader = isImageUploader(p.imageUploader) ? p.imageUploader : 'none'
+export function sanitizeUploadPrefs<T extends ImageUploadPrefs>(
+  p: T,
+  options: { migrateSecrets?: boolean } = {},
+): T {
+  const migrateSecrets = options.migrateSecrets ?? true
+  const rawUploader = (p as { imageUploader: unknown }).imageUploader
+  const migratedFromPicGo = isLegacyPicGoUploader(rawUploader)
+  p.imageUploader = migratedFromPicGo ? 'custom' : isImageUploader(rawUploader) ? rawUploader : 'none'
   p.imageAutoUpload = typeof p.imageAutoUpload === 'boolean' ? p.imageAutoUpload : false
   p.pailBucket = cleanPailBucket(p.pailBucket)
   p.pailPrefix = cleanPailPrefix(p.pailPrefix)
   p.pailAccount = cleanPailAccount(p.pailAccount)
   p.pailUrlKind = isPailUrlKind(p.pailUrlKind) ? p.pailUrlKind : ''
   p.pailConflict = isPailConflict(p.pailConflict) ? p.pailConflict : ''
-  p.customUpload = cleanCustomUploadConfig(p.customUpload)
+  let custom = cleanCustomUploadConfig(p.customUpload)
+  if (migratedFromPicGo && !(custom.preset === 'picgo-server' && custom.url)) {
+    const picgoPreset = UPLOAD_HTTP_PRESETS.find(item => item.id === 'picgo-server')!
+    custom = cloneCustomUploadConfig(picgoPreset.config)
+  }
+  p.customUpload = {
+    ...custom,
+    headers: sanitizeSecretPairs(custom.headers, migrateSecrets),
+    formFields: sanitizeSecretPairs(custom.formFields, migrateSecrets),
+  }
   return p
 }
 
@@ -650,8 +695,7 @@ export function clearUploadProbeCache(tool?: UploadCli) {
   if (tool) probeCache.delete(tool); else probeCache.clear()
 }
 
-export const probeArgsForUploader = (tool: UploadCli): string[] =>
-  tool === 'pail' ? ['version'] : ['--version']
+export const probeArgsForUploader = (_tool: UploadCli): string[] => ['version']
 
 export async function probeUploader(
   tool: UploadCli,
@@ -985,72 +1029,6 @@ export function parsePailUrlOutput(stdout: string): string | null {
   return null
 }
 
-function extractUrlFromLine(line: string): string | null {
-  const trimmed = line.trim()
-  if (!trimmed) return null
-  const direct = validateImageUrl(trimmed)
-  if (direct) return direct
-  // Support Markdown image syntax returned by some PicGo/PicList templates: `![alt](https://...)`
-  const md = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(trimmed)
-  if (md) return validateImageUrl(md[1])
-  // Support inline URL after a prefix such as `[PicGo SUCCESS]: https://...`
-  const httpAt = trimmed.search(/https?:\/\//i)
-  if (httpAt >= 0) {
-    const token = trimmed.slice(httpAt).split(/\s+/)[0].replace(/[),.;'"]+$/, '')
-    return validateImageUrl(token)
-  }
-  return null
-}
-
-export function parsePicGoOutput(stdout: string): string | null {
-  const clean = stripAnsi(stdout).trim()
-  if (!clean) return null
-  // 1. JSON formats (`[{"imgUrl":"https://..."}]`, `{"result":["https://..."]}`, etc.)
-  const records = readJsonRecords(clean)
-  for (let i = records.length - 1; i >= 0; i--) {
-    const rec = records[i]
-    for (const field of ['imgUrl', 'url', 'href']) {
-      const val = rec[field]
-      if (typeof val === 'string') {
-        const valid = validateImageUrl(val)
-        if (valid) return valid
-      }
-    }
-    if (Array.isArray(rec.result)) {
-      for (const entry of rec.result) {
-        if (typeof entry === 'string') {
-          const valid = validateImageUrl(entry)
-          if (valid) return valid
-        }
-      }
-    }
-  }
-  // 2. Human-readable PicGo / PicList stdout: prefer URL on or after the last `SUCCESS` marker.
-  const lines = clean.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-  let successIdx = -1
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (/^\[(?:picgo|piclist)\s+success\]\s*:?/i.test(lines[i])) { successIdx = i; break }
-  }
-  if (successIdx >= 0) {
-    const afterMarker = lines[successIdx].replace(/^\[(?:picgo|piclist)\s+success\]\s*:?\s*/i, '').trim()
-    const inline = extractUrlFromLine(afterMarker)
-    if (inline) return inline
-    for (let i = successIdx + 1; i < lines.length; i++) {
-      if (/^\[(?:picgo|piclist)\s+(?:error|warn|info)\]/i.test(lines[i])) break
-      const found = extractUrlFromLine(lines[i])
-      if (found) return found
-    }
-    return null
-  }
-  // 3. Bare URL or Markdown image line (skipping explicit error/warn/info log lines).
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (/^(?:\[(?:picgo|piclist)\s+(?:error|warn|info)\]|error\s*:)/i.test(lines[i])) continue
-    const found = extractUrlFromLine(lines[i])
-    if (found) return found
-  }
-  return null
-}
-
 const stampOf = (when = new Date()) =>
   `${when.getFullYear()}${String(when.getMonth() + 1).padStart(2, '0')}${String(when.getDate()).padStart(2, '0')}-` +
   `${String(when.getHours()).padStart(2, '0')}${String(when.getMinutes()).padStart(2, '0')}${String(when.getSeconds()).padStart(2, '0')}`
@@ -1156,6 +1134,20 @@ function parseHttpError(status: number, statusText: string, bodyText: string): s
   return line ? `HTTP ${status}: ${line}` : `HTTP ${status}${statusText ? ' ' + statusText : ''}`
 }
 
+function redactUploadLogText(raw: string, secrets: readonly string[]): string {
+  let out = raw.replace(/https?:\/\/[^\s"'<>)]+/gi, url => redactSensitiveUrl(url))
+  for (const secret of secrets) {
+    const clean = secret.trim()
+    if (!clean) continue
+    out = out.split(clean).join('[REDACTED]')
+    const bearerStripped = clean.replace(/^bearer\s+/i, '').trim()
+    if (bearerStripped && bearerStripped !== clean) {
+      out = out.split(bearerStripped).join('[REDACTED]')
+    }
+  }
+  return out
+}
+
 async function uploadCustomHttp(
   prepared: PreparedImage,
   rawConfig: CustomUploadConfig | undefined,
@@ -1186,6 +1178,7 @@ async function uploadCustomHttp(
     throw Error(say('接口地址必须是有效的 http:// 或 https:// URL', 'Endpoint URL must be a valid http:// or https:// URL'))
   }
 
+  const activeSecrets: string[] = []
   const headers: Record<string, string> = {}
   let hasContentType = false
   for (const h of custom.headers) {
@@ -1196,7 +1189,19 @@ async function uploadCustomHttp(
       if (custom.bodyMode === 'multipart') continue
       hasContentType = true
     }
-    headers[h.key] = h.value
+    let resolved = h.value
+    if (isSecretSlotRef(h.value)) {
+      const secret = await resolveSecret(h.value)
+      if (secret === null) {
+        throw Error(say(`未找到请求头「${h.key}」的已保存凭据，请在偏好设置中重新填写`,
+          `Saved credential for header “${h.key}” was not found; replace it in Preferences → Images`))
+      }
+      resolved = secret
+      activeSecrets.push(secret)
+    } else if (isSensitiveField(h.key) && h.value) {
+      activeSecrets.push(h.value)
+    }
+    headers[h.key] = resolved
   }
 
   let body: BodyInit
@@ -1205,7 +1210,19 @@ async function uploadCustomHttp(
     const form = new FormData()
     for (const field of custom.formFields) {
       if (!field.key) continue
-      form.append(field.key, renderPlainTemplate(field.value, vars))
+      let resolved = field.value
+      if (isSecretSlotRef(field.value)) {
+        const secret = await resolveSecret(field.value)
+        if (secret === null) {
+          throw Error(say(`未找到表单字段「${field.key}」的已保存凭据，请在偏好设置中重新填写`,
+            `Saved credential for field “${field.key}” was not found; replace it in Preferences → Images`))
+        }
+        resolved = secret
+        activeSecrets.push(secret)
+      } else if (isSensitiveField(field.key) && field.value) {
+        activeSecrets.push(field.value)
+      }
+      form.append(field.key, renderPlainTemplate(resolved, vars))
     }
     form.append(custom.fileField || 'file', new Blob([rawBuffer], { type: prepared.mime }), prepared.remoteName)
     body = form
@@ -1249,8 +1266,10 @@ async function uploadCustomHttp(
     if (timedOut || (e as { code?: string } | null)?.code === 'ETIMEDOUT') {
       throw Object.assign(Error('Custom image upload timed out.'), { code: 'ETIMEDOUT' })
     }
-    log('custom http upload network error', e)
-    const detail = firstLine(String((e as { message?: unknown } | null)?.message ?? e ?? ''), 140)
+    const rawDetail = String((e as { message?: unknown } | null)?.message ?? e ?? '')
+    const scrubbedDetail = redactUploadLogText(rawDetail, activeSecrets)
+    log('custom http upload network error', scrubbedDetail)
+    const detail = firstLine(scrubbedDetail, 140)
     throw Error(say(`上传请求失败：${detail || '网络错误'}`, `Upload request failed: ${detail || 'network error'}`))
   } finally {
     clearTimeout(timer)
@@ -1269,8 +1288,9 @@ async function uploadCustomHttp(
   }
 
   if (!res.ok) {
-    const detail = parseHttpError(res.status, res.statusText, bodyText)
-    log('custom http upload non-2xx', res.status, bodyText.slice(0, 240))
+    const scrubbedBody = redactUploadLogText(bodyText, activeSecrets)
+    const detail = parseHttpError(res.status, res.statusText, scrubbedBody)
+    log('custom http upload non-2xx', res.status, scrubbedBody.slice(0, 240))
     throw Error(say(`上传失败（${detail}）`, `Upload failed (${detail})`))
   }
 
@@ -1315,62 +1335,45 @@ export async function uploadImage(
     }
 
     const runOpts: UploadRunOptions = { timeoutMs, signal, ...options.docDir ? { cwd: options.docDir } : {} }
+    const bucket = cleanPailBucket(config.pailBucket)
+    const prefix = cleanPailPrefix(config.pailPrefix)
+    const account = cleanPailAccount(config.pailAccount)
+    const urlKind = isPailUrlKind(config.pailUrlKind) ? config.pailUrlKind : ''
+    const conflict = isPailConflict(config.pailConflict) ? config.pailConflict : ''
+    const destUri = buildPailDest(bucket, prefix, prepared.remoteName)
 
-    if (tool === 'pail') {
-      const bucket = cleanPailBucket(config.pailBucket)
-      const prefix = cleanPailPrefix(config.pailPrefix)
-      const account = cleanPailAccount(config.pailAccount)
-      const urlKind = isPailUrlKind(config.pailUrlKind) ? config.pailUrlKind : ''
-      const conflict = isPailConflict(config.pailConflict) ? config.pailConflict : ''
-      const destUri = buildPailDest(bucket, prefix, prepared.remoteName)
+    const cpArgs: string[] = ['cp', '--json', '--quiet']
+    if (account) cpArgs.push('--account', account)
+    if (conflict) cpArgs.push('--conflict', conflict)
+    cpArgs.push(prepared.filePath, destUri)
 
-      const cpArgs: string[] = ['cp', '--json', '--quiet']
-      if (account) cpArgs.push('--account', account)
-      if (conflict) cpArgs.push('--conflict', conflict)
-      cpArgs.push(prepared.filePath, destUri)
-
-      const cpRes = await runWithAbort(runner, found.command, cpArgs, runOpts)
-      if (cpRes.code !== 0) {
-        log('pail cp failed', cpRes.code, cpRes.signal, cpRes.stderr || cpRes.stdout)
-        const detail = parseCliError(cpRes.stderr, cpRes.stdout, `exit ${cpRes.code ?? ''}`)
-        throw Error(say(`Pail 上传失败：${detail}`, `Pail upload failed: ${detail}`))
-      }
-      const parsedCp = parsePailCpOutput(cpRes.stdout, destUri, bucket)
-      if (!parsedCp.ok) {
-        log('pail cp error payload', parsedCp.message)
-        throw Error(say(`Pail 上传失败：${parsedCp.message}`, `Pail upload failed: ${parsedCp.message}`))
-      }
-
-      const urlArgs: string[] = ['url']
-      if (account) urlArgs.push('--account', account)
-      if (urlKind) urlArgs.push('--kind', urlKind)
-      urlArgs.push(parsedCp.destUri)
-
-      const urlRes = await runWithAbort(runner, found.command, urlArgs, runOpts)
-      if (urlRes.code !== 0) {
-        log('pail url failed', urlRes.code, urlRes.signal, urlRes.stderr || urlRes.stdout)
-        const detail = parseCliError(urlRes.stderr, urlRes.stdout, `exit ${urlRes.code ?? ''}`)
-        throw Error(say(`Pail 获取图片链接失败：${detail}`, `Pail URL lookup failed: ${detail}`))
-      }
-      const url = parsePailUrlOutput(urlRes.stdout)
-      if (!url) {
-        log('pail url invalid output', urlRes.stdout)
-        throw Error(say('Pail 未返回有效的 http(s) 图片链接', 'Pail did not return a valid http(s) image URL'))
-      }
-      return url
+    const cpRes = await runWithAbort(runner, found.command, cpArgs, runOpts)
+    if (cpRes.code !== 0) {
+      log('pail cp failed', cpRes.code, cpRes.signal, cpRes.stderr || cpRes.stdout)
+      const detail = parseCliError(cpRes.stderr, cpRes.stdout, `exit ${cpRes.code ?? ''}`)
+      throw Error(say(`Pail 上传失败：${detail}`, `Pail upload failed: ${detail}`))
+    }
+    const parsedCp = parsePailCpOutput(cpRes.stdout, destUri, bucket)
+    if (!parsedCp.ok) {
+      log('pail cp error payload', parsedCp.message)
+      throw Error(say(`Pail 上传失败：${parsedCp.message}`, `Pail upload failed: ${parsedCp.message}`))
     }
 
-    // PicGo / PicList CLI: `picgo u <file>` / `piclist u <file>`
-    const res = await runWithAbort(runner, found.command, ['u', prepared.filePath], runOpts)
-    if (res.code !== 0) {
-      log(`${tool} upload failed`, res.code, res.signal, res.stderr || res.stdout)
-      const detail = parseCliError(res.stderr, res.stdout, `exit ${res.code ?? ''}`)
-      throw Error(say(`${label} 上传失败：${detail}`, `${label} upload failed: ${detail}`))
+    const urlArgs: string[] = ['url']
+    if (account) urlArgs.push('--account', account)
+    if (urlKind) urlArgs.push('--kind', urlKind)
+    urlArgs.push(parsedCp.destUri)
+
+    const urlRes = await runWithAbort(runner, found.command, urlArgs, runOpts)
+    if (urlRes.code !== 0) {
+      log('pail url failed', urlRes.code, urlRes.signal, urlRes.stderr || urlRes.stdout)
+      const detail = parseCliError(urlRes.stderr, urlRes.stdout, `exit ${urlRes.code ?? ''}`)
+      throw Error(say(`Pail 获取图片链接失败：${detail}`, `Pail URL lookup failed: ${detail}`))
     }
-    const url = parsePicGoOutput(res.stdout)
+    const url = parsePailUrlOutput(urlRes.stdout)
     if (!url) {
-      log(`${tool} invalid output`, res.stdout)
-      throw Error(say(`${label} 未返回有效的 http(s) 图片链接`, `${label} did not return a valid http(s) image URL`))
+      log('pail url invalid output', urlRes.stdout)
+      throw Error(say('Pail 未返回有效的 http(s) 图片链接', 'Pail did not return a valid http(s) image URL'))
     }
     return url
   } catch (e) {

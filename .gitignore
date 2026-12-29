@@ -2,6 +2,7 @@
 /.tools/
 /.nsh/
 /target/
+/ext/*/target/
 /dist/
 /result
 /result-*
