@@ -1,5 +1,6 @@
 import { Path2D, platform, type CanvasRenderingContext2D as Context } from 'nsh'
-import { t } from './commands'
+import { activeLocale, t } from './commands'
+import { cjkSansFor } from './fonts'
 import { measureRaw } from './measure'
 // TeX set in TypeScript: a formula is parsed into atoms, laid out in boxes as TeX lays them out (styles, classes and
 // their spacing, scripts, fractions, radicals, delimiters, arrays), and drawn either as an SVG with nothing but
@@ -58,9 +59,15 @@ export const cjkFaces = families.cjk.filter(name => name !== 'sans-serif')
 const italic = (f: Face) => f === 'it' || f === 'bi', bold = (f: Face) => f === 'bf' || f === 'bi'
 const faceFamilies = Object.fromEntries((Object.keys(families) as Face[]).map(face =>
   [face, families[face].map(n => n.includes(' ') ? `"${n}"` : n).join(', ')])) as Record<Face, string>
+const familiesFor = (face: Face) => {
+  if (face !== 'cjk') return families[face]
+  return [...new Set([...cjkSansFor(os, activeLocale()), ...families.cjk])]
+}
+const faceFamilyCss = (face: Face) =>
+  face === 'cjk' ? familiesFor('cjk').map(n => n.includes(' ') ? `"${n}"` : n).join(', ') : faceFamilies[face]
 // What a canvas is told to draw a face in: `italic 700 17px Cambria, "Times New Roman", serif`.
 export const canvasFont = (face: Face, z: number) => `${italic(face) ? 'italic ' : ''}${bold(face) ? '700 ' : ''}` +
-  `${+z.toFixed(2)}px ${faceFamilies[face]}`
+  `${+z.toFixed(2)}px ${faceFamilyCss(face)}`
 function guessMathWidth(s: string, z: number) {
   let w = 0
   for (const ch of s) w += z * (/[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(ch) ? 1 :
@@ -71,7 +78,7 @@ function guessMathWidth(s: string, z: number) {
 // Advances come from the platform's text engine where there is one, so the layout matches what is drawn. Without
 // one (a headless test) they are estimated from the shapes of the characters.
 function measure(s: string, face: Face, z: number) {
-  return measureRaw(s, z, faceFamilies[face], {
+  return measureRaw(s, z, faceFamilyCss(face), {
     italic: italic(face),
     weight: bold(face) ? 700 : undefined,
     fallback: () => guessMathWidth(s, z),
@@ -572,7 +579,7 @@ export function renderMathSvg(tex: string, display: boolean, palette: MathPalett
   const frame = frameMath(tex, display, size); if (!frame.ok) return frame
   const { box, px, width, height, baseline } = frame
   const parts = box.items.map(it => it.k === 'g' ? `<text x="${f(it.x)}" y="${f(it.y)}" font-family="` +
-    `${families[it.face].map(quote).join(', ')}" font-size="${f(it.z)}"${italic(it.face) ? ' font-style="italic"' :
+    `${familiesFor(it.face).map(quote).join(', ')}" font-size="${f(it.z)}"${italic(it.face) ? ' font-style="italic"' :
     ''}${bold(it.face) ? ' font-weight="bold"' : ''}>${escape(it.s)}</text>` : it.k === 'r' ?
     `<rect x="${f(it.x)}" y="${f(it.y)}" width="${f(it.w)}" height="${f(it.h)}"/>` :
     `<path${it.x || it.y ? ` transform="translate(${f(it.x)} ${f(it.y)})"` : ''} d="${it.d}" ${it.fill ?

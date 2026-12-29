@@ -1,0 +1,138 @@
+{
+  "title": "TypeDown - 조용히 글 쓰는 Markdown 편집기 (Windows, macOS, Linux)",
+  "description": "TypeDown은 무료 오픈 소스 네이티브 Markdown 편집기입니다. 수식, 표, Mermaid 다이어그램이 입력하는 자리에서 바로 조판되며 PDF, 이미지, HTML로 내보낼 수 있습니다. 계정이 필요 없고 문서는 내 컴퓨터에만 남습니다.",
+  "languages": "언어",
+  "headline": "Markdown을 조용히 쓰는 곳",
+  "lead": "Windows, macOS, Linux용 네이티브 편집기. 입력하는 순간 페이지가 완성됩니다. 무료 오픈 소스이며 계정이 필요 없습니다.",
+  "others": "다른 운영체제",
+  "window": "TypeDown 창입니다. 바로 글을 쓸 수 있습니다",
+  "file": "비 갠 뒤의 호수.md",
+  "fileMore": [
+    "호수와 종이.md",
+    "남쪽 만 기록.md",
+    "봄날의 산책.md"
+  ],
+  "openFiles": "열린 문서",
+  "words": "자 · {n}분",
+  "toolFiles": "파일 사이드바",
+  "toolOutline": "개요",
+  "toolRead": "읽기 모드",
+  "toolSource": "소스 코드 모드",
+  "toolFocus": "집중 모드",
+  "toolRoll": "타자기 모드",
+  "toolPaper": "종이",
+  "paper1": "따뜻한 종이",
+  "paper2": "한지",
+  "paper3": "차콜 잉크",
+  "doc": [
+    "# 비 갠 뒤의 호수",
+    "비는 저녁에야 그쳤다. 호수는 **아주 고요하고**, 건너편 등불이 하나씩 켜진다. *누군가 물 위에 천천히 글씨를 쓰는 것 같다*. 수위는 `3.2 m`로 기록했고, ==어제보다 조금 높다==.",
+    "- [x] 동쪽 호숫가 수위 기록하기",
+    "- [ ] 내일 아침 일찍 남쪽 만으로",
+    "여기서부터 이어서 쓸 수 있습니다."
+  ],
+  "steps": [
+    ["기호는 커서가 머무는 곳에만", "제목이나 굵은 글씨, 코드 안으로 들어가면 기호가 나타나 바로 고칠 수 있습니다. 벗어나면 조용히 접힙니다."],
+    ["수식과 다이어그램도 한 페이지에", "쓴 자리에서 바로 조판되고, 클릭하면 소스를 고칠 수 있습니다. 두 개의 창을 번갈아 볼 필요가 없습니다."],
+    ["바탕은 언제나 순수한 .md", "언제든 소스 코드로 전환할 수 있습니다. 손대지 않은 곳은 줄바꿈과 공백까지 그대로 유지됩니다."],
+    ["파일과 개요는 필요할 때만", "평소에는 한 장의 종이만 놓입니다. 무언가 찾을 때만 양옆에서 열립니다."],
+    ["집중 모드에서는 이 단락만 또렷하게", "F8을 누르면 도구는 물러나고 나머지 문장은 은은하게 어두워집니다."],
+    ["다 썼다면, 그저 읽기만", "F7을 누르면 커서와 기호, 도구 모음이 사라지고 어디를 눌러도 글자 하나 바뀌지 않습니다."],
+    ["밤에는 차콜 잉크", "어두워지는 것은 종이뿐, 글자는 선명하게 남습니다."],
+    ["천천히 쓰고 싶은 날엔 한지", "따뜻한 종이 빛과 먹빛 가는 선. 코드와 다이어그램도 종이에 맞춰 함께 바뀝니다."]
+  ],
+  "factsTitle": "글쓰기를 방해하지 않는 것들",
+  "downloadTitle": "TypeDown 다운로드",
+  "get": "다운로드",
+  "getWindows": "Windows용 다운로드",
+  "getMacos": "macOS용 다운로드",
+  "getLinux": "Linux용 다운로드",
+  "source": "GitHub",
+  "docTitle": "수역 면적 구하기",
+  "docText": "호숫가를 세 구간으로 나누고 관측 지점마다 수위를 기록한다.",
+  "docPlace": "지점",
+  "docWarm": "수온",
+  "docDeep": "수심",
+  "docEast": "동쪽 호숫가",
+  "docSouth": "남쪽 만",
+  "docSample": "채수",
+  "docValid": "유효한가?",
+  "docYes": "예",
+  "docNo": "아니오",
+  "docRecord": "기록",
+  "docAgain": "다시 측정",
+  "image": "en",
+  "facts": [
+    ["내장 브라우저가 없습니다", "운영체제 고유의 네이티브 컨트롤로 화면을 그리며 WebView를 포함하지 않습니다. Windows 프로그램 크기는 31.6 MB입니다."],
+    ["10만 단어에서도 지연 없이", "10만 단어 문서에서 키 입력의 절반은 0.176 ms 이내, 95%는 0.358 ms 이내에 처리됩니다. Windows 11 워크스테이션에서 0.2.0을 아홉 번 측정한 중앙값입니다."],
+    ["손대지 않은 글자는 1바이트도 바꾸지 않습니다", "줄바꿈 문자와 줄 끝 공백까지 그대로 보존합니다. 다른 프로그램이 파일을 바꾸면 페이지도 따라 갱신되며, 저장하지 않은 편집이 있을 때는 덮어쓰기 전에 먼저 묻습니다."],
+    ["당신의 글은 당신의 컴퓨터에만", "계정도, 원격 측정도, 클라우드 동기화도 없습니다. 원격 이미지와 업데이트 확인은 꺼 둘 수 있으며, 이미지 업로드는 직접 켰을 때만 동작합니다."],
+    ["다 쓴 글은 어디로든", "다섯 가지 레이아웃으로 PDF, 긴 이미지, 3:4 카드, HTML, 일반 텍스트로 내보내거나 로컬에 설치된 Pandoc·Weavon에 스냅샷을 전달할 수 있습니다. PDF의 텍스트는 선택과 검색이 가능하며 링크와 목차도 작동합니다."],
+    ["실수로 닫아도 그대로 남아 있습니다", "저장하지 않은 글도 다음에 열면 이어서 쓸 수 있고, 모든 문서는 떠나던 위치에서 다시 열립니다. 저장한 문서에는 로컬 버전 기록이 남습니다."]
+  ],
+  "imagesTitle": "이미지: 로컬 우선, 필요할 때만 업로드",
+  "imagesLead": "환경설정 → 이미지",
+  "imageModes": [
+    ["기본은 로컬 저장", "붙여넣은 스크린샷은 `assets/`, `문서이름.assets`, 또는 원본 경로에 보관되며 저장 전 초안은 임시 폴더를 사용합니다. 업로드가 실패하거나 취소되어도 자동으로 로컬 저장으로 돌아갑니다."],
+    ["Pail · PicGo · PicList CLI", "로컬에 설치된 `pail`, `picgo`, `piclist`를 셸 없이 직접 호출합니다. 자격 증명은 OS 키체인이나 도구 설정에 머물며, 방식을 바꾸어도 각 설정은 개별적으로 유지됩니다."],
+    ["사용자 지정 HTTP API", "`POST` 또는 `PUT`으로 `Multipart`, `바이너리`, `JSON` 본문을 전송하며 URL·JSON 자리 표시자, 사용자 지정 헤더, `JSON 경로`(`||` 폴백 지원)·`일반 텍스트`·`URL 템플릿` 파싱을 지원합니다."],
+    ["선택적 실행 및 민감 정보 보호", "기본값은 꺼짐이며 삽입하거나 붙여넣는 단일 이미지에만 실행됩니다. 민감한 헤더와 폼 필드는 화면에서 마스킹되고 설정 백업을 내보낼 때 자동으로 제거됩니다."]
+  ],
+  "imageExamples": [
+    [
+      "Pail · PicGo · PicList CLI",
+      "먼저 터미널에서 도구가 정상 동작하는지 확인한 뒤 **환경설정 → 이미지**에서 선택하고 **테스트**를 누르세요.",
+      [
+        "**Pail (S3 / R2 / MinIO)**: **버킷**, 선택적 **경로 접두사**, **URL 유형**(`기본` / `CDN` / `공개`), **이름 충돌 시**(`이름 바꾸기` / `덮어쓰기` / `건너뛰기`), **계정**을 입력합니다.",
+        "**PicGo / PicList CLI**: `picgo set uploader` 또는 `piclist set uploader`로 업로더를 설정해 두면 TypeDown이 `picgo u <file>` 또는 `piclist u <file>`을 실행합니다."
+      ],
+      "pail cp ./test.png s3://my-bucket/notes/test.png && pail url --kind cdn s3://my-bucket/notes/test.png"
+    ],
+    [
+      "Lsky Pro v2 · EasyImage 2.0 · Chevereto · SM.MS",
+      "**사용자 지정 API → 프리셋**에서 템플릿을 선택한 뒤 도메인과 토큰만 채워 넣으세요:",
+      [
+        "**Lsky Pro v2**: `POST /api/v1/upload`, `Multipart` 필드 `file`, 헤더 `Authorization: Bearer <token>` + `Accept: application/json`, JSON 경로 `data.links.url`.",
+        "**EasyImage 2.0**: `POST /api/index.php`, `Multipart` 필드 `image`, 폼 필드 `token`, JSON 경로 `url`.",
+        "**Chevereto**: `POST /api/1/upload`, `Multipart` 필드 `source`, 헤더 `X-API-Key`, JSON 경로 `image.url`.",
+        "**SM.MS**: `POST https://sm.ms/api/v2/upload`, `Multipart` 필드 `smfile`, 헤더 `Authorization`, JSON 경로 `data.url || images`."
+      ],
+      ""
+    ],
+    [
+      "PicGo / PicList 로컬 서버 (127.0.0.1:36677)",
+      "별도 CLI 설치 없이 실행 중인 PicGo 또는 PicList 데스크톱 앱의 내장 서버를 그대로 활용합니다:",
+      [
+        "**엔드포인트**: `POST http://127.0.0.1:36677/upload`, **요청 본문**: `JSON`, **JSON 경로**: `result[0]`."
+      ],
+      "{\"list\":[\"{path}\"]}"
+    ],
+    [
+      "Cloudflare Worker / WebDAV 원본 PUT",
+      "`PUT`으로 이미지 원본 바이트를 직접 올리고 자리 표시자로 최종 CDN 링크를 조합합니다:",
+      [
+        "**요청**: `PUT`, **요청 본문**: `바이너리`, 헤더 `Authorization: Bearer <token>`.",
+        "**응답 파싱**: `URL 템플릿` → `https://cdn.example.com/{year}/{month}/{uuid}.{ext}`."
+      ],
+      "https://upload.example.com/{year}/{month}/{uuid}.{ext}"
+    ]
+  ],
+  "imagesNote": "모든 자리 표시자와 프리셋, 보안 규칙은 [이미지 업로드 가이드](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md)에서 확인할 수 있습니다.",
+  "version": "버전",
+  "windows": "Windows 설치 프로그램",
+  "portable": "Windows 포터블",
+  "macos": "macOS (Apple Silicon)",
+  "intel": "macOS (Intel)",
+  "linux": "Linux x64 (GTK 4)",
+  "appimage": "Linux x64 (AppImage)",
+  "deb": "Linux x64 (deb)",
+  "macNote": "Mac 앱은 Apple 공증을 받지 않았습니다. 포터블 버전과 Linux 압축 파일은 압축을 푼 폴더 전체를 함께 두고 사용하세요. AppImage는 단일 파일로 실행 권한만 부여하면 바로 열리며 자체 GTK 4를 포함합니다. Linux 압축 파일과 deb 패키지는 시스템의 GTK 4.14 이상(Debian 13, Ubuntu 24.04 이상)을 사용합니다.",
+  "macRun": "TypeDown을 ‘응용 프로그램’으로 옮긴 뒤, 처음 열기 전에 터미널에서 다음 명령을 실행하세요:",
+  "copy": "명령 복사",
+  "copied": "복사됨",
+  "sumsNote": "다운로드한 파일은 [SHA256SUMS.txt](/download/SHA256SUMS.txt)로 검증할 수 있습니다.",
+  "changes": "변경 내역",
+  "license": "MIT 라이선스",
+  "issues": "문제 신고",
+  "older": "이전 버전"
+}

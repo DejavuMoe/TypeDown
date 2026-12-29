@@ -1,6 +1,6 @@
 import { computed, effect, signal } from 'nsh'
 import { checkForUpdate, downloadUpdate, installAndRestart, installOnQuit, type AppUpdate } from 'nsh/updater'
-import { configure, prefs, t } from './commands'; import { log } from './log'
+import { activeLocale, configure, prefs, t } from './commands'; import { log } from './log'
 import { w } from './workspace'
 // A newer TypeDown comes from the project's own releases, or from the mirror of the latest one on its site: the
 // two places `nsh.json` names, and the code can name no other. NSH reads the manifest there, takes it only with the
@@ -85,7 +85,7 @@ const native: UpdaterApi = { check: checkForUpdate, download: downloadUpdate, st
 export function createUpdates(api: UpdaterApi = native) {
   const phase = signal<UpdatePhase>('idle'), found = signal<AppUpdate | null>(null), share = signal(0), problem = signal('')
   let stop: AbortController | undefined, spare: Source | undefined, confirming = false
-  const ask = (source: Source) => api.check({ locale: t('zh', 'en'), ...source === 'mirror' ? { channel: source } : {} })
+  const ask = (source: Source) => api.check({ locale: activeLocale(), ...source === 'mirror' ? { channel: source } : {} })
   // Structured items for the Updates view, and a clean plain-text form with no raw Markdown markers.
   const noteItems = computed(() => parseReleaseNotes(found()?.notes ?? ''))
   const notes = computed(() => noteItems().map(item =>

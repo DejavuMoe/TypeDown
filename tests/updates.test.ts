@@ -54,7 +54,7 @@ test('a check asked for says when the app is up to date, and a failed one keeps 
   expect(updates.phase()).toBe('checking')
   // A second press while one check runs asks nothing more.
   await updates.check(); await first
-  expect([updates.phase(), updates.found(), calls.check]).toEqual(['current', null, [{ locale: 'zh', channel: 'mirror' }]])
+  expect([updates.phase(), updates.found(), calls.check]).toEqual(['current', null, [{ locale: 'zh-Hans', channel: 'mirror' }]])
   state.found = newer
   await updates.check()
   // The notes lose their heading marks, list marks, bold markers and backticks, and expose structured items.
@@ -81,6 +81,11 @@ test('a check asked for says when the app is up to date, and a failed one keeps 
   state.offline = false
   await updates.check()
   expect([calls.check.at(-1), updates.problem()]).toEqual([{ locale: 'en', channel: 'mirror' }, ''])
+  for (const tag of ['zh-Hant', 'ja', 'ko'] as const) {
+    configure({ language: tag }, false)
+    await updates.check()
+    expect(calls.check.at(-1)).toEqual({ locale: tag, channel: 'mirror' })
+  }
   configure({ language: 'system' }, false)
 })
 
@@ -127,7 +132,7 @@ test('a download shows how far it is, stops when asked, and is staged only once 
   // One that breaks is tried from the other place, and one that breaks there too says so and leaves the update to be
   // taken again.
   const second = updates.install(false); fail(Error('reset')); await turn()
-  expect([updates.phase(), calls.download, calls.check.at(-1)]).toEqual(['loading', 3, { locale: 'zh' }])
+  expect([updates.phase(), calls.download, calls.check.at(-1)]).toEqual(['loading', 3, { locale: 'zh-Hans' }])
   fail(Error('reset')); await second
   expect([updates.phase(), updates.problem(), calls.stage]).toEqual(['found', '更新没有完成，请再试一次', 0])
   const third = updates.install(false)
@@ -256,8 +261,8 @@ test('nothing is asked of the network until Check for Updates is pressed, and an
   expect(app.accessibility('id:update-check')?.label).toBe('检查更新')
   await app.press('id:update-check')
   await app.waitFor('id:update-current')
-  // The notes are asked for in the language of the interface.
-  expect(calls.check).toEqual([{ locale: 'zh', channel: 'mirror' }])
+  // The notes are asked for in the resolved BCP 47 language tag of the interface.
+  expect(calls.check).toEqual([{ locale: 'zh-Hans', channel: 'mirror' }])
   expect([app.texts().includes('已是最新版本'), app.shows('id:update-version'), app.shows('id:prefs-updates-mark'),
     app.shows('id:update-release-notes')]).toEqual([true, false, false, true])
   // Up-to-date status includes a quiet pure-text Release Notes link opening the current tag (#126).

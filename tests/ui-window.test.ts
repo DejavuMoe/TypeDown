@@ -4,7 +4,7 @@ import { readFile } from 'fs/promises'
 import { join, resolve } from 'path'
 import { expect, test } from 'nsh/test'
 import project from '../nsh.json'
-import { SERIF } from '../src/fonts'
+import { fontSubtitle } from '../src/fonts'
 import { formatToolVersion } from '../src/preferences'
 import { palettes, socialPalettes } from '../src/themes'
 import { box, inFolder, launch, menu, openPath, source, taken, undo } from './kit'
@@ -36,7 +36,7 @@ test('source edits, focus mode, Preferences and quick open use native controls',
   expect([app.shows('id:side'), app.shows('id:outline-rail')]).toEqual([true, true])
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
-  for (const id of ['autosave', 'lang-system', 'prefs-versions', 'prefs-images']) {
+  for (const id of ['autosave', 'lang', 'prefs-versions', 'prefs-images']) {
     expect(app.shows('id:' + id)).toBe(true)
   }
   // Image settings moved to Preferences → Images and open-links / Network & Privacy are removed from General.
@@ -57,6 +57,8 @@ test('source edits, focus mode, Preferences and quick open use native controls',
   expect(app.accessibility('id:theme-dark')?.checked).toBe('true')
   await app.press('id:line-loose')
   await app.press('id:prefs-general')
+  await app.press('id:lang')
+  await app.waitFor('id:lang-en')
   await app.press('id:lang-en')
   await app.waitFor('text:Back to Writing')
   await app.press('id:prefs-about')
@@ -136,20 +138,22 @@ test('a font list typed in comes back with Custom after a preset, as it was left
   // What is in the field when a preset is pressed counts as typed, without Return.
   await app.type('id:font-body-input', ', Charter')
   await app.press('id:font-body-system')
-  await app.waitUntil(() => saved().bodyFont === 'system-ui, sans-serif')
+  await app.waitUntil(() => saved().bodyFont === 'system')
   await app.press('id:font-body-custom')
   await app.waitUntil(() => saved().bodyFont === 'Lora, serif, Charter')
   expect(app.value('id:font-body-input')).toBe('Lora, serif, Charter')
-  // Font presets display clear local fallback notes without redundant preview boxes (#97, #124).
+  // Font presets display only the active OS + locale's resolved font names without redundant preview boxes (#97, #124, #165).
   expect(['ui', 'body', 'mono'].map(k => app.shows('id:font-' + k + '-sample'))).toEqual([false, false, false])
   expect(app.texts().some(text => text.includes('1lI') || text.includes('文字落在纸面上'))).toBe(false)
   expect(app.texts()).toContain('按顺序匹配本机已安装字体，用逗号分隔')
-  expect(app.texts()).toContain('本机等宽：JetBrains Mono · Cascadia · SF Mono · Consolas')
+  const monoNotes = (['macos', 'windows', 'linux'] as const).map(os => fontSubtitle('mono', 'default', os, 'zh-Hans'))
+  expect(monoNotes.filter(note => app.texts().includes(note)).length).toBe(1)
   await app.press('id:font-mono-system')
-  await app.waitUntil(() => app.texts().includes('系统默认等宽字体（ui-monospace）'))
+  const sysMonoNotes = (['macos', 'windows', 'linux'] as const).map(os => fontSubtitle('mono', 'system', os, 'zh-Hans'))
+  await app.waitUntil(() => sysMonoNotes.some(note => app.texts().includes(note)))
 })
 
-test('#111 interface font has Sans, Serif, System and Custom options above Body font and persists independently', async () => {
+test('#111/#165 interface font has Sans, Serif, System and Custom options above Body font and persists semantic IDs', async () => {
   const app = await launch({ reducedMotion: true, storage: { preferences: JSON.stringify({ bodyFont: 'Lora, serif' }) } })
   const saved = () => JSON.parse(app.storage().preferences ?? '{}')
   await app.press('id:do-settings')
@@ -162,10 +166,10 @@ test('#111 interface font has Sans, Serif, System and Custom options above Body 
   expect(app.accessibility('id:font-ui-default')?.selected).toBe(true)
   expect(app.accessibility('id:font-body-custom')?.selected).toBe(true)
   await app.press('id:font-ui-serif')
-  await app.waitUntil(() => String(saved().uiFont ?? '') === SERIF && String(saved().uiFont ?? '').includes('Source Han Serif SC'))
+  await app.waitUntil(() => saved().uiFont === 'serif')
   expect(saved().bodyFont).toBe('Lora, serif')
   await app.press('id:font-ui-system')
-  await app.waitUntil(() => saved().uiFont === 'system-ui, sans-serif')
+  await app.waitUntil(() => saved().uiFont === 'system')
   await app.press('id:font-ui-custom')
   await app.waitFor('id:font-ui-input')
   await app.clear('id:font-ui-input')
@@ -199,8 +203,10 @@ test('Preferences keep every control of the right column on one grid, and the sh
   expect(box(app, 'prefs-general').height).toBe(34)
   expect(box(app, 'prefs-images').y).toBeGreaterThan(box(app, 'prefs-appearance').y)
   expect(box(app, 'prefs-images').y).toBeLessThan(box(app, 'prefs-export').y)
-  // General: the segmented control (inside its 3 point rail), the action and the switches end on one line.
-  const edge = right('lang-en') + 3
+  // General: the compact paper Select, the action and the switches end on one line.
+  const langBox = box(app, 'lang')
+  expect([langBox.height, langBox.width < 196]).toEqual([30, true])
+  const edge = right('lang')
   expect([right('prefs-versions'), right('autosave'), right('log')]).toEqual([edge, edge, edge])
   expect([box(app, 'prefs-versions').height, app.viewStyle('id:prefs-versions')?.cornerRadii?.[0]]).toEqual([30, 7])
   expect(app.texts().filter(text => /^(?:本地版本|语言|文稿|诊断)$/.test(text)).length).toBe(4)
@@ -1370,9 +1376,82 @@ test('#136 RichEditor renders colored GFM Alert icons, default localized titles,
   expect(h1.y + h1.height).toBeLessThanOrEqual(body1.y + 2)
   // Switching language updates default alert title while preserving custom title.
   await app.press('id:do-settings')
+  await app.waitFor('id:lang')
+  await app.press('id:lang')
   await app.waitFor('id:lang-en')
   await app.press('id:lang-en')
   await app.keyboard.press('escape')
   await app.waitFor('id:alert-header-0')
   await app.waitUntil(() => app.texts().includes('Note') && app.texts().includes('先备份'))
 }, 25000)
+
+test('#164/#165 compact paper Select switches all 5 locales live with clean autonyms, keyboard nav, and OS+locale font subtitles', async () => {
+  // System preferred languages resolve via localeSettings().languages ('fr-FR' -> 'ko-KR' -> Korean) and legacy 'zh' migrates.
+  const app = await launch({
+    reducedMotion: true,
+    locale: 'en-US',
+    localeSettings: { languages: ['fr-FR', 'ko-KR', 'en-US'] },
+  })
+  const saved = () => JSON.parse(app.storage().preferences ?? '{}')
+  // Status bar, sidebar and empty outline reflect Korean out of the box from localeSettings.languages fallback chain.
+  await app.type('id:rich', 'Hello world')
+  await app.waitUntil(() => app.texts().includes('열린 문서') && app.texts().includes('2자 · 1분'))
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  expect(app.texts()).toContain('글쓰기로 돌아가기')
+  expect(app.texts()).toContain('인터페이스 언어')
+  const a11y = app.accessibility('id:lang')
+  expect([a11y?.role, a11y?.label, a11y?.expanded]).toEqual(['combobox', '인터페이스 언어', false])
+  expect(app.texts()).toContain('시스템 따르기')
+
+  // Open the compact paper Select: Auto + subtle divider + 5 clean autonyms only (zero trailing English subtitles).
+  await app.press('id:lang')
+  await app.waitFor('id:lang-divider')
+  for (const id of ['system', 'zh-Hans', 'zh-Hant', 'en', 'ja', 'ko']) {
+    expect(app.shows('id:lang-' + id)).toBe(true)
+  }
+  expect(box(app, 'lang-system').y).toBeLessThan(box(app, 'lang-divider').y)
+  expect(box(app, 'lang-divider').y).toBeLessThan(box(app, 'lang-zh-Hans').y)
+  for (const autonym of ['简体中文', '繁體中文', 'English', '日本語', '한국어']) {
+    expect(app.texts()).toContain(autonym)
+  }
+  for (const forbidden of ['Simplified Chinese', 'Traditional Chinese', 'Japanese', 'Korean']) {
+    expect(app.texts().some(t => t.includes(forbidden))).toBe(false)
+  }
+
+  // Switch live to Traditional Chinese -> Japanese -> Korean -> Simplified Chinese, checking UI & Appearance → Fonts subtitles.
+  await app.press('id:lang-zh-Hant')
+  await app.waitUntil(() => app.texts().includes('返回寫作') && saved().language === 'zh-Hant')
+  await app.press('id:prefs-appearance')
+  await app.waitFor('id:font-ui-default')
+  const hantSubtitles = (['macos', 'windows', 'linux'] as const).map(os => fontSubtitle('ui', 'default', os, 'zh-Hant'))
+  expect(hantSubtitles.filter(s => app.texts().includes(s)).length).toBe(1)
+  expect(app.texts().some(t => /PingFang SC|YaHei|CJK SC/.test(t))).toBe(false)
+
+  // Switch to Japanese on the Select popup and verify keyboard dismissal with Escape.
+  await app.press('id:prefs-general')
+  await app.waitFor('id:lang')
+  await app.press('id:lang')
+  await app.waitFor('id:lang-ja')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:lang-ja', { state: 'gone' })
+  await app.press('id:lang')
+  await app.waitFor('id:lang-ja')
+  await app.press('id:lang-ja')
+  await app.waitUntil(() => app.texts().includes('執筆に戻る') && saved().language === 'ja')
+  await app.press('id:prefs-appearance')
+  await app.waitFor('id:font-ui-default')
+  const jaSubtitles = (['macos', 'windows', 'linux'] as const).map(os => fontSubtitle('ui', 'default', os, 'ja'))
+  expect(jaSubtitles.filter(s => app.texts().includes(s)).length).toBe(1)
+
+  // Paper menu and status bar also update live in Japanese.
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  await app.waitUntil(() => app.texts().includes('2 字 · 1 分'))
+  await app.press('id:menu')
+  await app.waitFor('id:paper-menu')
+  expect(app.texts()).toContain('ファイル')
+  expect(app.texts()).toContain('編集')
+  await app.keyboard.press('escape')
+  await app.waitFor('id:paper-menu', { state: 'gone' })
+}, 30000)

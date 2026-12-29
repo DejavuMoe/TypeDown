@@ -2,8 +2,9 @@ import { Buffer } from 'buffer'; import { mkdir, readFile, stat, unlink, writeFi
 import { isAbsolute, join } from 'path'; import process from 'process'; import { fileURLToPath } from 'url'
 import { OffscreenCanvas, platform, type CanvasRenderingContext2D as Context } from 'nsh'
 import type { RichNodeJSON as Node } from 'nsh/base'
-import { bodyFont, headingFont, monoFont, t, type ExportPageSize } from './commands'
-import { canvasFontList } from './fonts'
+import { activeLocale, bodyFont, headingFont, monoFont, t, type ExportPageSize } from './commands'
+import { canvasFontList, cjkSerifCandidatesFor, monoStackFor, sansStackFor, serifStackFor } from './fonts'
+import type { Locale } from './i18n'
 import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'; import { local, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { drawMath, layoutMath, type MathBox } from './math'; import { canvasRuler, guessTextWidth, measureRaw } from './measure'
@@ -29,17 +30,17 @@ export const SOCIAL_CARD_WIDTH = 621, SOCIAL_CARD_HEIGHT = 830, SOCIAL_CARD_SCAL
 export const PAGE_LIMIT = 60, CARD_LIMIT = 40, IMAGE_LIMIT = 16 << 20, IMAGES_LIMIT = 64 << 20
 export const IMAGES_PER_DOCUMENT = 32, CANVAS_EDGE = 16384
 export const yieldTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0))
-// Curated local OS font stacks for Template Recommended mode (strictly zero bundled fonts, zero bitmap Song,
+// Curated local OS + locale font stacks for Template Recommended mode (strictly zero bundled fonts, zero bitmap Song,
 // and lining-figure CJK/Latin serifs first — never Georgia oldstyle descending figures).
-export const TEMPLATE_SERIF = '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", ' +
-  'Cambria, "Iowan Old Style", "Palatino Linotype", "PingFang SC", "Microsoft YaHei UI", serif'
-export const TEMPLATE_SANS = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", ' +
-  '"Hiragino Sans GB", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif'
-export const TEMPLATE_MONO = '"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, ' +
-  '"PingFang SC", "Microsoft YaHei UI", monospace'
-// Local CJK serif families carried at the head of TEMPLATE_SERIF; probed via OffscreenCanvas.measureText so systems
-// without a quality CJK serif cleanly fall back the whole template to TEMPLATE_SANS (avoiding serif Latin + sans CJK).
-export const CJK_SERIF_CANDIDATES = ['Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC'] as const
+export const templateSerif = (hostOs: string = platform.os, loc: Locale = activeLocale()) => serifStackFor(hostOs, loc)
+export const templateSans = (hostOs: string = platform.os, loc: Locale = activeLocale()) => sansStackFor(hostOs, loc)
+export const templateMono = (hostOs: string = platform.os, loc: Locale = activeLocale()) => monoStackFor(hostOs, loc)
+export const TEMPLATE_SERIF = serifStackFor(platform.os, 'zh-Hans')
+export const TEMPLATE_SANS = sansStackFor(platform.os, 'zh-Hans')
+export const TEMPLATE_MONO = monoStackFor(platform.os, 'zh-Hans')
+// Local CJK serif families carried in templateSerif; probed via OffscreenCanvas.measureText so systems
+// without a quality CJK serif cleanly fall back the whole template to templateSans (avoiding serif Latin + sans CJK).
+export const CJK_SERIF_CANDIDATES = cjkSerifCandidatesFor(platform.os, 'zh-Hans')
 const CJK_SERIF_PROBE = '永国酬墨排版测试123WMilj'
 const CJK_SERIF_ABSENT = '__TypeDown_Absent_Font_Probe__'
 // Parsed YAML/TOML front matter metadata rendered as an editorial masthead or a Report cover page.
@@ -137,23 +138,23 @@ export function inInks<T>(dim: boolean | Skin, work: () => T) {
 const os = platform.os
 const ended = new Map<string, string>()
 const ending = (list: string, mono = false) => {
-  const key = (mono ? 'm:' : 's:') + list, hit = ended.get(key)
+  const loc = activeLocale(), key = (mono ? 'm:' : 's:') + loc + ':' + list, hit = ended.get(key)
   if (hit) return hit
   if (ended.size > 32) ended.clear()
-  const full = canvasFontList(list, os, mono, true)
+  const full = canvasFontList(list, os, mono, true, loc)
   ended.set(key, full); return full
 }
 const activeBody = () => skin.fontMode === 'editor' ? ending(bodyFont(), false) :
-  ending(skin.bodySerif ? resolvedTemplateSerif() : TEMPLATE_SANS, false)
-const activeMono = () => skin.fontMode === 'editor' ? ending(monoFont(), true) : ending(TEMPLATE_MONO, true)
+  ending(skin.bodySerif ? resolvedTemplateSerif() : templateSans(), false)
+const activeMono = () => skin.fontMode === 'editor' ? ending(monoFont(), true) : ending(templateMono(), true)
 const activeHead = () => skin.fontMode === 'editor' ? ending(headingFont(), false) :
-  ending(skin.serif ? resolvedTemplateSerif() : TEMPLATE_SANS, false)
+  ending(skin.serif ? resolvedTemplateSerif() : templateSans(), false)
 type Face = { size: number; weight?: number; italic?: boolean; mono?: boolean; serif?: boolean }
 const familyOf = (f: Face) => f.mono ? activeMono() : f.serif ? activeHead() : activeBody()
 const fontOf = (f: Face) => `${f.italic ? 'italic ' : ''}${f.weight ? f.weight + ' ' : ''}${+f.size.toFixed(2)}px ` + familyOf(f)
 const isHan = (c: number) => c >= 0x2e80 && c <= 0x2eff || c >= 0x3040 && c <= 0x30ff || c >= 0x3400 && c <= 0x9fff ||
   c >= 0xac00 && c <= 0xd7af || c >= 0xf900 && c <= 0xfaff || c >= 0x20000 && c <= 0x3fffd
-let cjkSerifCache: boolean | undefined, cjkSerifOverride: boolean | undefined
+const cjkSerifCache = new Map<string, boolean>(); let cjkSerifOverride: boolean | undefined
 const probeMetrics = (ctx: Context, font: string) => {
   ctx.font = font; const m = ctx.measureText(CJK_SERIF_PROBE)
   return [m.width, Number.isFinite(m.fontBoundingBoxAscent) ? m.fontBoundingBoxAscent : 0,
@@ -161,7 +162,7 @@ const probeMetrics = (ctx: Context, font: string) => {
 }
 const metricsDiffer = (a: readonly [number, number, number], b: readonly [number, number, number]) =>
   Math.abs(a[0] - b[0]) > 0.05 || Math.abs(a[1] - b[1]) > 0.05 || Math.abs(a[2] - b[2]) > 0.05
-function detectLocalCjkSerif(ctx: Context): boolean {
+function detectLocalCjkSerif(ctx: Context, hostOs: string = os, loc: Locale = activeLocale()): boolean {
   const realSans = probeMetrics(ctx, '64px sans-serif')
   const realMono = probeMetrics(ctx, '64px monospace')
   ctx.font = '64px sans-serif'
@@ -171,7 +172,7 @@ function detectLocalCjkSerif(ctx: Context): boolean {
   if (!(realSans[0] > 0) || !(broad > narrow + 1) && !metricsDiffer(realSans, realMono)) return true
   const missSans = probeMetrics(ctx, `64px "${CJK_SERIF_ABSENT}", sans-serif`)
   const missMono = probeMetrics(ctx, `64px "${CJK_SERIF_ABSENT}", monospace`)
-  for (const family of CJK_SERIF_CANDIDATES) {
+  for (const family of cjkSerifCandidatesFor(hostOs, loc)) {
     const withSans = probeMetrics(ctx, `64px "${family}", sans-serif`)
     const withMono = probeMetrics(ctx, `64px "${family}", monospace`)
     if (metricsDiffer(withSans, missSans) || metricsDiffer(withMono, missMono)) return true
@@ -180,20 +181,22 @@ function detectLocalCjkSerif(ctx: Context): boolean {
 }
 // Injectable test hook: pass `true` or `false` to pin detection, or `undefined` to restore automatic probing.
 export function setLocalCjkSerifForTest(value: boolean | undefined) {
-  cjkSerifOverride = value; cjkSerifCache = undefined
+  cjkSerifOverride = value; cjkSerifCache.clear()
 }
 // Cached zero-permission probe for local CJK serif availability via OffscreenCanvas.measureText.
 // In headless test hosts without a native text engine (`ruler === null`), returns `true` deterministically.
-export function hasLocalCjkSerif(probeCtx?: Context | null): boolean {
+export function hasLocalCjkSerif(probeCtx?: Context | null, hostOs: string = os, loc: Locale = activeLocale()): boolean {
   if (cjkSerifOverride !== undefined) return cjkSerifOverride
-  if (probeCtx === undefined && cjkSerifCache !== undefined) return cjkSerifCache
+  const key = `${hostOs}:${loc}`
+  if (probeCtx === undefined && cjkSerifCache.has(key)) return cjkSerifCache.get(key)!
   const ctx = probeCtx !== undefined ? probeCtx : canvasRuler()
   if (!ctx) return true
-  const found = detectLocalCjkSerif(ctx)
-  if (probeCtx === undefined) cjkSerifCache = found
+  const found = detectLocalCjkSerif(ctx, hostOs, loc)
+  if (probeCtx === undefined) cjkSerifCache.set(key, found)
   return found
 }
-export const resolvedTemplateSerif = () => hasLocalCjkSerif() ? TEMPLATE_SERIF : TEMPLATE_SANS
+export const resolvedTemplateSerif = (hostOs: string = os, loc: Locale = activeLocale()) =>
+  hasLocalCjkSerif(undefined, hostOs, loc) ? templateSerif(hostOs, loc) : templateSans(hostOs, loc)
 export function measure(text: string, f: Face) {
   if (!text) return 0
   return measureRaw(text, f.size, familyOf(f), {
