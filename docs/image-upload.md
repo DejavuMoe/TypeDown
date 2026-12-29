@@ -1,6 +1,6 @@
 # TypeDown 图片保存与上传配置指南
 
-TypeDown 默认将图片保存在本地，也支持在「偏好设置 → 图片」（*Preferences → Images*）中按需启用本机命令行工具（Pail、PicGo、PicList）或自定义 HTTP API 上传图床。本文汇总本地保存策略、各上传方式的完整配置参数、六个常见平台的复制即用示例，以及隐私与安全边界。
+TypeDown 默认将图片保存在本地，也支持在「偏好设置 → 图片」（*Preferences → Images*，右上角提供 `配置指南 ↗` 直达入口）中按需启用本机 `Pail` 命令行工具或自定义 HTTP API 上传图床。本文汇总本地保存策略、支持的图片格式、各上传方式的完整配置参数、六个常见平台（含 PicGo / PicList 本地服务）的复制即用示例，以及凭据加密与安全边界。
 
 ## 目录
 
@@ -8,7 +8,6 @@ TypeDown 默认将图片保存在本地，也支持在「偏好设置 → 图片
 - [本地保存与网络图片](#本地保存与网络图片)
 - [上传方式与独立配置](#上传方式与独立配置)
 - [Pail CLI（S3 / R2 / MinIO）](#pail-clis3--r2--minio)
-- [PicGo CLI 与 PicList CLI](#picgo-cli-与-piclist-cli)
 - [自定义 HTTP API 参数说明](#自定义-http-api-参数说明)
 - [六个平台配置示例](#六个平台配置示例)
 - [隐私、安全与可靠性](#隐私安全与可靠性)
@@ -27,12 +26,12 @@ TypeDown 默认将图片保存在本地，也支持在「偏好设置 → 图片
 
 ### 文件夹内图片（*Folder Images*）
 
-粘贴截图、拖入图片或通过「格式 → 插入图片…」插入 PNG、JPEG、GIF 或 WebP 图片（单张上限 8 MiB）时，本地保存行为如下：
+粘贴截图、拖入图片或通过「格式 → 插入图片…」（所见即所得与源码模式均支持直接粘贴剪贴板截图或图片文件）插入 PNG、JPEG、GIF、WebP、BMP、SVG 或 TIFF 图片（读取与粘贴上限 48 MiB，**不做任何格式转换**，原字节、扩展名与 MIME 原样保留）时，本地保存行为如下：
 
 | 选项 | 说明 |
 | --- | --- |
-| `assets/`（默认） | 在当前文稿所在目录创建 `assets/` 并保存图片，正文写入相对路径 `assets/文件名` |
-| `同名.assets`（*Note.assets*） | 保存到与文稿同名的 `<文稿名>.assets/` 目录，正文写入相对路径 |
+| `assets/`（默认） | 在当前文稿所在目录创建 `assets/` 并保存图片，正文写入相对路径 `assets/文件名`（超过 8 MiB 的本地磁盘图片文件直接以原路径引用） |
+| `同名.assets`（*Note.assets*） | 保存到与文稿同名的 `<文稿名>.assets/` 目录，正文写入相对路径（超过 8 MiB 的本地磁盘图片文件直接以原路径引用） |
 | `原路径`（*Original*） | 选取或拖入已有图片时保留原路径（同级时写相对路径）；粘贴的剪贴板截图写入临时目录 |
 
 未命名草稿、单独打开的文稿或所开文件夹以外的文稿，粘贴的截图会存进 TypeDown 临时目录，无需先保存文稿。本地保存时，同名且内容完全一致的图片只留一份，同名但内容不同时自动编号。
@@ -46,8 +45,8 @@ TypeDown 默认将图片保存在本地，也支持在「偏好设置 → 图片
 
 在「偏好设置 → 图片 → 图片上传（*Image Upload*）」中：
 
-- **上传方式（*Uploader*）**：提供五个选项——`关闭`（*Off*）、`Pail`、`PicGo`、`PicList`、`自定义 API`（*Custom API*）。
-- **各方式独立保存**：Pail、PicGo、PicList 与自定义 API 的配置彼此独立持久化。在几种方式之间切换，或临时切回「关闭」，均不会丢失已填参数。
+- **上传方式（*Uploader*）**：提供三个选项——`关闭`（*Off*）、`Pail`、`自定义 API`（*Custom API*）。（旧版 `PicGo` / `PicList` CLI 配置在升级后会自动迁移为 `自定义 API` 下的 **PicGo / PicList Server** 预设 `http://127.0.0.1:36677/upload`。）
+- **各方式独立保存**：Pail 与自定义 API 的配置彼此独立持久化。在两种方式之间切换，或临时切回「关闭」，均不会丢失已填参数。
 - **插入或粘贴时自动上传（*Auto-Upload on Insert & Paste*）**：默认关闭。打开后，向文稿插入或粘贴本地图片时会先上传并写入返回的 `https://` / `http://` 地址；未开启时仅保存在本地。
 - **自动回退**：无论网络超时、接口报错还是手动点击取消，TypeDown 都会自动回退到本地保存，不会丢失图片。
 
@@ -86,37 +85,6 @@ pail url --kind cdn s3://my-bucket/notes/test.png
 - **同名冲突**：`重命名`
 - **账号**：`r2-main`（单账号可留空）
 
-## PicGo CLI 与 PicList CLI
-
-如果你已经在使用 [PicGo-Core](https://github.com/PicGo/PicGo-Core) 或 [PicList-Core](https://github.com/Kuingsmile/PicList-Core) 命令行版，可以直接在 TypeDown 中复用现有图床配置与插件。
-
-### 1. 安装并配置 CLI
-
-```sh
-# 二选一：安装 PicGo CLI 或 PicList CLI
-npm install -g picgo
-# 或
-npm install -g piclist
-
-# 按交互提示选择图床并填写凭据
-picgo set uploader
-# 或
-piclist set uploader
-
-# 验证命令行上传能输出有效的 http(s) 图片链接
-picgo u ./test.png
-```
-
-请确保 `picgo` 或 `piclist` 在系统 `PATH` 中；macOS 也会自动探测 `/opt/homebrew/bin/` 与 `/usr/local/bin/`。
-
-### 2. 在 TypeDown 中启用
-
-进入「偏好设置 → 图片 → 图片上传」，将「上传方式」选为 **PicGo** 或 **PicList**，点击 **检测（*Test*）** 核对「命令行状态（*CLI Status*）」与版本号，再开启「插入或粘贴时自动上传」。
-
-TypeDown 上传时直接执行 `picgo u <file>` 或 `piclist u <file>`（不经过 shell），自动识别 JSON 输出与 `[PicGo SUCCESS]` / `[PicList SUCCESS]` 标准输出中的链接。
-
-> 提示：如果本机已经运行 PicGo 或 PicList 桌面应用并开启了内置 Server（默认 `http://127.0.0.1:36677/upload`），无需单独安装 CLI，可直接选用下方「自定义 API」中的 **PicGo / PicList Server** 预设。
-
 ## 自定义 HTTP API 参数说明
 
 将「上传方式」选为 **自定义 API（*Custom API*）** 后，可直接对接任意提供 HTTP `POST` / `PUT` 接口的自建图床、云存储网关、本地上传服务或 Cloudflare Worker。
@@ -145,7 +113,7 @@ TypeDown 上传时直接执行 `picgo u <file>` 或 `piclist u <file>`（不经�
 | --- | --- | --- |
 | 接口地址、URL 模板 | `{filename}` | 清理后的完整文件名（含扩展名），如 `diagram.png` |
 | 接口地址、URL 模板 | `{name}` | 不含扩展名的文件主名，如 `diagram` |
-| 接口地址、URL 模板 | `{ext}` | 不含点号的小写扩展名，如 `png`、`jpg`、`gif`、`webp` |
+| 接口地址、URL 模板 | `{ext}` | 不含点号的小写扩展名，如 `png`、`jpg`、`gif`、`webp`、`bmp`、`svg`、`tif` |
 | 接口地址、URL 模板 | `{uuid}` | 本次上传生成的随机唯一标识 |
 | 接口地址、URL 模板 | `{year}`、`{month}`、`{day}` | 当前日期的四位年份、两位月份、两位日期（如 `2026`、`08`、`15`） |
 | 接口地址、URL 模板 | `{timestamp}` | Unix 毫秒时间戳 |
@@ -155,10 +123,11 @@ TypeDown 上传时直接执行 `picgo u <file>` 或 `piclist u <file>`（不经�
 | JSON 请求体模板 | `{filename}`、`{name}`、`{ext}`、`{mime}` | 文件名、主名、扩展名、MIME 类型（如 `image/png`） |
 | JSON 请求体模板 | `{path}` | 待上传图片的本机文件路径（用于 PicGo / PicList 本地服务等） |
 
-### 敏感字段保护
+### 敏感字段保护（系统凭据库与只写覆盖）
 
-- 在 **请求头** 与 **附加表单字段** 中，名称包含 `Authorization`、`Token`、`Key`、`Secret`、`Password`、`Cookie`（不区分大小写）的条目，在设置界面默认以掩码隐藏，可点击行旁的显示/隐藏按钮核对。
-- 在「偏好设置 → 通用 → 配置备份」导出 JSON 时，上述敏感请求头、敏感表单字段，以及接口地址中的敏感查询参数与 `user:pass@` 凭据会自动脱敏清空，不会写入备份文件。
+- 在 **请求头** 与 **附加表单字段** 中，名称包含 `Authorization`、`Token`、`Key`、`Secret`、`Password`、`Cookie`（不区分大小写）的条目会加密存入系统原生凭据存储（Windows 凭据管理器 *Credential Manager*、macOS 钥匙串 *Keychain*；无系统钥匙串或 Linux 便携环境下自动回退至 `${dataDir}/.vault/secrets.enc` 独立 AES-256-GCM 加密保险库，权限 `0700` / `0600`），`storage.json` 中仅保存不透明槽位引用，绝不落盘明文密钥（旧版 `0.2.10` 明文敏感字段在启动时自动迁移加密）。
+- 已保存的敏感条目在界面以锁定态 `••••••••••••` 加存储后端徽标呈现，不提供明文「显示」开关，仅支持 **替换（*Replace*）** 与 **删除（*Remove*）**：点击「替换」会打开空白掩码输入框（留空提交或按 `Escape` 取消并保留原密钥不变，输入新值则原子覆盖）。
+- 在「偏好设置 → 通用 → 配置备份」导出 JSON 及写入运行日志时，所有敏感请求头、敏感表单字段、槽位引用以及接口地址中的敏感查询参数与 `user:pass@` 凭据均自动脱敏清空。
 
 ## 六个平台配置示例
 
@@ -255,9 +224,9 @@ TypeDown 上传时直接执行 `picgo u <file>` 或 `piclist u <file>`（不经�
 ## 隐私、安全与可靠性
 
 - **默认关闭、单图触发**：图片上传默认处于关闭状态；开启后也仅在你主动插入或粘贴某张图片时上传该单张文件，绝不扫描或后台上传整个文件夹。
-- **最小网络与进程权限**：`nsh.json` 的 `capabilities.network.http` 仅放行 `http` 与 `https` 的 `GET`、`POST`、`PUT`；外部 CLI 仅经 `capabilities.process.execute` 白名单精确调用本机 `pail`、`picgo`、`piclist`（不含 shell、参数按数组传递）。
+- **最小网络与进程权限**：`nsh.json` 的 `capabilities.network.http` 仅放行 `http` 与 `https` 的 `GET`、`POST`、`PUT`；外部 CLI 仅经 `capabilities.process.execute` 白名单精确调用本机 `pail`（不含 shell、参数按数组传递）。
 - **返回地址校验**：上传器返回的地址必须经过严格的 `http://` 或 `https://` 校验（拒绝 `javascript:`、`file:` 等非网络协议），并自动对括号进行百分号编码以保护 Markdown `![](url)` 语法。
 - **超时、可取消与本地兜底**：上传期间窗口右下角卡片显示进度与「取消」按钮；遇到网络超时、认证失败、服务不可用或手动取消时，TypeDown 会提示原因并自动改存本地，确保写作不中断、图片不丢失。
-- **凭据不外泄**：Pail / PicGo / PicList 的密钥保存在各自工具或系统钥匙串中；自定义 API 的敏感请求头与表单字段在界面掩码显示，导出偏好设置备份 JSON 时自动脱敏移除敏感字段与链接凭据。
+- **凭据加密与不外泄**：Pail 的密钥保存在系统钥匙串或工具配置中；自定义 API 的敏感请求头与表单字段保存在系统凭据管理器 / 钥匙串或独立 AES-256-GCM 加密保险库（`.vault/secrets.enc`）中，界面只写替换不可回显，导出配置备份与运行日志自动脱敏。
 
 [用户手册](manual.md) · [设计与性能](design.md) · [功能与验证](roadmap.md)

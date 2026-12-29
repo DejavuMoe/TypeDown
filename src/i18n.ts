@@ -829,6 +829,18 @@ const RAW_DICTIONARY: readonly (readonly [zh: string, en: string, zhHant: string
   ["尚未添加自定义导出", "No custom exports yet", "尚未新增自訂匯出", "カスタム書き出しはまだありません", "사용자 지정 내보내기가 없습니다"],
   ["占位符：{input} · {output} · {title} · {dir}", "Placeholders: {input} · {output} · {title} · {dir}", "佔位符：{input} · {output} · {title} · {dir}", "プレースホルダー：{input} · {output} · {title} · {dir}", "자리 표시자: {input} · {output} · {title} · {dir}"],
   ["返回导出", "Back to Export", "返回匯出", "書き出しに戻る", "내보내기로 돌아가기"],
+  ["返回偏好设置", "Back to Preferences", "返回偏好設定", "環境設定に戻る", "환경설정으로 돌아가기"],
+  ["← 偏好设置", "← Preferences", "← 偏好設定", "← 環境設定", "← 환경설정"],
+  ["输入新值以覆盖（留空取消）", "Enter new value to overwrite (blank cancels)", "輸入新值以覆寫（留空取消）", "新しい値を入力して上書き（空欄でキャンセル）", "새 값을 입력해 덮어쓰기 (비워 두면 취소)"],
+  ["凭据管理器", "Credential Manager", "認證管理員", "資格情報マネージャー", "자격 증명 관리자"],
+  ["系统钥匙串", "Keychain", "系統鑰匙圈", "キーチェーン", "키체인"],
+  ["系统密钥环", "Secret Service", "系統鑰匙圈服務", "シークレットサービス", "시크릿 서비스"],
+  ["加密保险库", "Encrypted Vault", "加密保險庫", "暗号化ボールト", "암호화 볼트"],
+  ["插入图片", "Insert Image", "插入圖片", "画像を挿入", "이미지 삽입"],
+  ["图片超过 48 MiB，无法导入", "Picture exceeds 48 MiB and cannot be imported", "圖片超過 48 MiB，無法匯入", "画像が 48 MiB を超えているため読み込めません", "이미지가 48 MiB를 초과하여 가져올 수 없습니다"],
+  ["仅支持 PNG、JPEG、GIF、WebP、BMP、SVG 或 TIFF 图片", "Only PNG, JPEG, GIF, WebP, BMP, SVG and TIFF pictures are supported", "僅支援 PNG、JPEG、GIF、WebP、BMP、SVG 或 TIFF 圖片", "PNG、JPEG、GIF、WebP、BMP、SVG、TIFF 画像のみ対応しています", "PNG, JPEG, GIF, WebP, BMP, SVG, TIFF 이미지만 지원합니다"],
+  ["剪贴板图片超过 8 MiB 本地写入上限，请先保存为文件再插入或启用自定义 HTTP 上传", "Clipboard picture exceeds the 8 MiB local write limit; save it as a file first or use Custom HTTP upload", "剪貼簿圖片超過 8 MiB 本機寫入上限，請先儲存為檔案再插入或啟用自訂 HTTP 上傳", "クリップボード画像が 8 MiB のローカル書き込み上限を超えています。先にファイルとして保存してから挿入するか、カスタム HTTP アップロードをご利用ください", "클립보드 이미지가 8 MiB 로컬 쓰기 한도를 초과했습니다. 먼저 파일로 저장한 뒤 삽입하거나 사용자 지정 HTTP 업로드를 사용해 주세요"],
+  ["图片超过 48 MiB，无法处理", "Picture exceeds 48 MiB", "圖片超過 48 MiB，無法處理", "画像が 48 MiB を超えているため処理できません", "이미지가 48 MiB를 초과하여 처리할 수 없습니다"],
 ]
 
 const DICTIONARY = new Map<string, TranslationTriplet>(
@@ -1320,6 +1332,24 @@ export const PATTERNS: readonly PatternRule[] = [
       `搜尋已達上限（200 筆 / 512 個檔案），僅顯示前 ${m[1]} 筆結果`,
       `検索の上限（200 件 / 512 ファイル）に達したため、先頭の ${m[1]} 件のみ表示しています`,
       `검색 한도(200건 / 512개 파일)에 도달하여 처음 ${m[1]}건만 표시합니다`,
+    ],
+  },
+  {
+    zh: /^未找到请求头「([\s\S]+)」的已保存凭据，请在偏好设置中重新填写$/,
+    en: /^Saved credential for header “([\s\S]+)” was not found; replace it in Preferences → Images$/,
+    format: m => [
+      `未找到請求標頭「${m[1]}」的已儲存憑證，請在「偏好設定 → 圖片」中重新填寫`,
+      `ヘッダー「${m[1]}」の保存済み認証情報が見つかりません。「環境設定 → 画像」で置き換えてください`,
+      `헤더 “${m[1]}”의 저장된 자격 증명을 찾을 수 없습니다. ‘환경설정 → 이미지’에서 교체해 주세요`,
+    ],
+  },
+  {
+    zh: /^未找到表单字段「([\s\S]+)」的已保存凭据，请在偏好设置中重新填写$/,
+    en: /^Saved credential for field “([\s\S]+)” was not found; replace it in Preferences → Images$/,
+    format: m => [
+      `未找到表單欄位「${m[1]}」的已儲存憑證，請在「偏好設定 → 圖片」中重新填寫`,
+      `フィールド「${m[1]}」の保存済み認証情報が見つかりません。「環境設定 → 画像」で置き換えてください`,
+      `필드 “${m[1]}”의 저장된 자격 증명을 찾을 수 없습니다. ‘환경설정 → 이미지’에서 교체해 주세요`,
     ],
   },
 ]
