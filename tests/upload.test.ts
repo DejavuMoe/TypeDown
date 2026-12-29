@@ -11,9 +11,9 @@ import { configure, exportPreferencesJson, loadPreferences, parsePreferencesJson
 import { removeRecovery, stashImage } from '../src/disk'
 import { EXTERNAL_EXECUTE } from '../src/external'
 import { logPath, setLogging } from '../src/log'
-import { SECRET_MASK, SECRET_SLOT_PREFIX, VAULT_FILE_NAME, configureSecretsForTest, createOsKeyringAdapter,
-  decryptVaultBytes, deleteSecret, flushPendingSecrets, isSecretSlotRef, resolveSecret, saveSecret,
-  secretBackendOf, type NativeSecretAdapter } from '../src/secrets'
+import { SECRET_MASK, SECRET_SLOT_PREFIX, VAULT_DIR_NAME, VAULT_FILE_NAME, configureSecretsForTest,
+  createOsKeyringAdapter, decryptVaultBytes, deleteSecret, flushPendingSecrets, isSecretSlotRef, resolveSecret,
+  saveSecret, secretBackendOf, vaultDirPath, vaultFilePath, type NativeSecretAdapter } from '../src/secrets'
 import { CUSTOM_UPLOAD_DEFAULTS, IMAGE_UPLOAD_DEFAULTS, UPLOAD_EXECUTE, UPLOAD_HTTP_PRESETS, applyUrlPrefix,
   buildPailDest, bytesToBase64, cleanPailAccount, cleanPailBucket, cleanPailPrefix, clearUploadProbeCache,
   cloneCustomUploadConfig, extractJsonPath, isSensitiveField, isValidPailBucket, parsePailCpOutput, parsePailUrlOutput,
@@ -34,7 +34,7 @@ afterEach(async () => {
   w = undefined
   clearUploadProbeCache()
   await setLogging(false)
-  configureSecretsForTest({ adapter: undefined, vaultDir: undefined, resetMemory: true })
+  configureSecretsForTest({ adapter: undefined, vaultDir: undefined, disableNativeSeal: false, resetMemory: true })
   loadPreferences(null)
   await Storage.removeItem('preferences')
 })
@@ -258,10 +258,12 @@ test('native OS credential adapter, AES-256-GCM secrets.enc vault fallback, tamp
         await osAdapter!.delete(slot)
         expect(await osAdapter!.get(slot)).toBeNull()
       } catch (e) {
-        // Headless macOS CI runners with a locked login keychain reject with SecItem status (-25308 / -25293)
-        // without blocking on any GUI prompt, allowing automatic `secrets.enc` fallback.
+        // Headless macOS CI runners with a locked or missing default keychain reject fast without blocking on GUI
+        // prompts (`-25308` locked, `-25293` auth, `-25291` unavailable); `errSecParam (-50)` must never occur.
         if (process.platform !== 'macos') throw e
-        expect(String(e)).toMatch(/SecItem/)
+        const msg = String(e)
+        expect(msg).not.toContain('-50')
+        expect(msg).toMatch(/-(?:25308|25293|25291)\b/)
       } finally {
         try { await osAdapter?.delete(slot) } catch { /* Best-effort cleanup. */ }
       }
@@ -290,19 +292,25 @@ test('native OS credential adapter, AES-256-GCM secrets.enc vault fallback, tamp
     expect(savedNative.backend).toBe('keychain')
     expect(secretBackendOf(savedNative.ref)).toBe('keychain')
     expect(await resolveSecret(savedNative.ref)).toBe('Bearer keychain-tok-1')
-    expect(await lstat(join(vaultDir, VAULT_FILE_NAME)).then(() => true, () => false)).toBe(false)
+    expect(await lstat(vaultFilePath(vaultDir)).then(() => true, () => false)).toBe(false)
 
-    // Simulate OS keyring becoming unavailable -> automatic fallback to `secrets.enc` AES-256-GCM encrypted vault.
+    // Simulate OS keyring becoming unavailable -> automatic fallback to `.vault/secrets.enc` AES-256-GCM encrypted vault.
     denyKeyring = true
     const savedFallback = await saveSecret('Bearer vault-fallback-secret-999')
     expect(savedFallback.backend).toBe('vault')
     expect(secretBackendOf(savedFallback.ref)).toBe('vault')
     expect(await resolveSecret(savedFallback.ref)).toBe('Bearer vault-fallback-secret-999')
 
-    const vaultFile = join(vaultDir, VAULT_FILE_NAME)
+    const vaultSubdir = vaultDirPath(vaultDir)
+    const vaultFile = vaultFilePath(vaultDir)
+    expect(vaultSubdir).toBe(join(vaultDir, VAULT_DIR_NAME))
+    expect(vaultFile).toBe(join(vaultDir, VAULT_DIR_NAME, VAULT_FILE_NAME))
+    const vaultDirStat = await lstat(vaultSubdir)
     const vaultStat = await lstat(vaultFile)
+    expect(vaultDirStat.isDirectory()).toBe(true)
     expect(vaultStat.isFile()).toBe(true)
     if (process.platform !== 'windows') {
+      expect(vaultDirStat.mode & 0o777).toBe(0o700)
       expect(vaultStat.mode & 0o777).toBe(0o600)
     }
     const rawVault = new Uint8Array(await readFile(vaultFile))
@@ -311,7 +319,7 @@ test('native OS credential adapter, AES-256-GCM secrets.enc vault fallback, tamp
     expect(new TextDecoder('latin1').decode(rawVault)).not.toContain('vault-fallback-secret-999')
 
     // Tampering with ciphertext or GCM tag fails AEAD authentication cleanly.
-    const masterKey = new Uint8Array(await readFile(join(vaultDir, '.vault', 'master.key')))
+    const masterKey = new Uint8Array(await readFile(join(vaultSubdir, 'master.key')))
     const validMap = await decryptVaultBytes(rawVault, masterKey)
     expect(Object.values(validMap)).toEqual(['Bearer vault-fallback-secret-999'])
     const tampered = rawVault.slice()
@@ -324,6 +332,22 @@ test('native OS credential adapter, AES-256-GCM secrets.enc vault fallback, tamp
     await deleteSecret(savedFallback.ref)
     expect(await resolveSecret(savedFallback.ref)).toBeNull()
     expect(await lstat(vaultFile).then(() => true, () => false)).toBe(false)
+
+    // 2b. Pure-JS fallback (packaged `--target linux` without `Keyring.seal` linked) isolates `secrets.enc`
+    // inside a newly created `0o700` `.vault/` subdirectory even when `${dataDir}` already exists with `0o755`.
+    const unlinkedDataDir = join(root, 'linux-packaged-datadir')
+    configureSecretsForTest({ adapter: null, vaultDir: unlinkedDataDir, disableNativeSeal: true, resetMemory: true })
+    const pureJsSaved = await saveSecret('Bearer pure-js-linux-vault-token')
+    expect(pureJsSaved.backend).toBe('vault')
+    expect(await resolveSecret(pureJsSaved.ref)).toBe('Bearer pure-js-linux-vault-token')
+    const pureJsSubdirStat = await lstat(vaultDirPath(unlinkedDataDir))
+    const pureJsFileStat = await lstat(vaultFilePath(unlinkedDataDir))
+    expect(pureJsSubdirStat.isDirectory()).toBe(true)
+    expect(pureJsFileStat.isFile()).toBe(true)
+    if (process.platform !== 'windows') {
+      expect(pureJsSubdirStat.mode & 0o777).toBe(0o700)
+    }
+    configureSecretsForTest({ adapter: mockAdapter, vaultDir, disableNativeSeal: false, resetMemory: true })
 
     // 3. Diagnostic logs never emit secret values even when echoed by HTTP errors or network exceptions.
     await setLogging(true, vaultDir)

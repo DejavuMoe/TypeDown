@@ -105,6 +105,10 @@ fn write_atomic_restricted(target: &Path, bytes: &[u8]) -> Result<(), String> {
             .mode(0o700)
             .create(parent)
             .map_err(|e| format!("mkdir failed: {e}"))?;
+        if parent.file_name().and_then(|n| n.to_str()) == Some(".vault") {
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+                .map_err(|e| format!("chmod parent 0700 failed: {e}"))?;
+        }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
@@ -298,8 +302,14 @@ mod imp {
     pub const BACKEND: &str = "keychain";
     const UTF8_ENCODING: u32 = 0x0800_0100;
     const ERR_SEC_SUCCESS: i32 = 0;
+    const ERR_SEC_PARAM: i32 = -50;
+    const ERR_SEC_NOT_AVAILABLE: i32 = -25291;
+    const ERR_SEC_AUTH_FAILED: i32 = -25293;
     const ERR_SEC_DUPLICATE_ITEM: i32 = -25299;
     const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+    const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
+    const K_SEC_UNLOCK_STATE_STATUS: u32 = 1;
+    const K_SEC_WRITE_PERM_STATUS: u32 = 4;
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
@@ -341,6 +351,8 @@ mod imp {
         static kSecUseAuthenticationUI: *const c_void;
         static kSecUseAuthenticationUIFail: *const c_void;
 
+        fn SecKeychainCopyDefault(keychain: *mut *const c_void) -> i32;
+        fn SecKeychainGetStatus(keychain: *const c_void, keychain_status: *mut u32) -> i32;
         fn SecItemAdd(attributes: *const c_void, result: *mut *const c_void) -> i32;
         fn SecItemCopyMatching(query: *const c_void, result: *mut *const c_void) -> i32;
         fn SecItemUpdate(query: *const c_void, attributes_to_update: *const c_void) -> i32;
@@ -399,31 +411,80 @@ mod imp {
         Ok(CfRef(ptr))
     }
 
-    // Disallows interactive authentication prompts (`kSecUseAuthenticationUIFail`) so ad-hoc signed builds
-    // before notarization (#19), locked keychains, and headless CI runners fail fast and fall back to `secrets.enc`.
-    fn base_pairs(service: &CfRef, account: &CfRef) -> Vec<(*const c_void, *const c_void)> {
+    // Checks that the default login Keychain exists and is unlocked before invoking `SecItem*` so headless
+    // CI runners and locked sessions fail fast without GUI unlock prompts and fall back to `.vault/secrets.enc`.
+    fn ensure_default_keychain_ready(writable: bool) -> Result<(), String> {
+        let mut kc: *const c_void = core::ptr::null();
+        let copy_status = unsafe { SecKeychainCopyDefault(&mut kc) };
+        let kc_ref = CfRef(kc);
+        if copy_status != ERR_SEC_SUCCESS || kc_ref.0.is_null() {
+            return Err(format!(
+                "SecKeychainCopyDefault unavailable ({ERR_SEC_NOT_AVAILABLE}: {copy_status})"
+            ));
+        }
+        let mut status_bits: u32 = 0;
+        let st = unsafe { SecKeychainGetStatus(kc_ref.0, &mut status_bits) };
+        if st != ERR_SEC_SUCCESS {
+            return Err(format!(
+                "SecKeychainGetStatus unavailable ({ERR_SEC_NOT_AVAILABLE}: {st})"
+            ));
+        }
+        if (status_bits & K_SEC_UNLOCK_STATE_STATUS) == 0 {
+            return Err(format!(
+                "SecKeychain is locked ({ERR_SEC_INTERACTION_NOT_ALLOWED})"
+            ));
+        }
+        if writable && (status_bits & K_SEC_WRITE_PERM_STATUS) == 0 {
+            return Err(format!(
+                "SecKeychain is not writable ({ERR_SEC_AUTH_FAILED})"
+            ));
+        }
+        Ok(())
+    }
+
+    // `SecItemAdd` on the file-based macOS Keychain rejects `kSecUseAuthenticationUI` with `errSecParam (-50)`,
+    // so item attributes stay separate from read/update/delete query options.
+    fn item_pairs(service: &CfRef, account: &CfRef) -> Vec<(*const c_void, *const c_void)> {
         unsafe {
             vec![
                 (kSecClass, kSecClassGenericPassword),
                 (kSecAttrService, service.0),
                 (kSecAttrAccount, account.0),
-                (kSecUseAuthenticationUI, kSecUseAuthenticationUIFail),
             ]
         }
     }
 
+    fn query_pairs(
+        service: &CfRef,
+        account: &CfRef,
+        no_ui: bool,
+    ) -> Vec<(*const c_void, *const c_void)> {
+        let mut pairs = item_pairs(service, account);
+        if no_ui {
+            unsafe { pairs.push((kSecUseAuthenticationUI, kSecUseAuthenticationUIFail)) };
+        }
+        pairs
+    }
+
     pub fn get(service: &str, account: &str) -> Result<Option<String>, String> {
+        ensure_default_keychain_ready(false)?;
         let service_cf = cf_string(service)?;
         let account_cf = cf_string(account)?;
-        let mut pairs = base_pairs(&service_cf, &account_cf);
-        unsafe {
-            pairs.push((kSecReturnData, kCFBooleanTrue));
-            pairs.push((kSecMatchLimit, kSecMatchLimitOne));
+        let run_copy = |no_ui: bool| -> Result<(i32, CfRef), String> {
+            let mut pairs = query_pairs(&service_cf, &account_cf, no_ui);
+            unsafe {
+                pairs.push((kSecReturnData, kCFBooleanTrue));
+                pairs.push((kSecMatchLimit, kSecMatchLimitOne));
+            }
+            let query = cf_dict(&pairs)?;
+            let mut out: *const c_void = core::ptr::null();
+            let st = unsafe { SecItemCopyMatching(query.0, &mut out) };
+            Ok((st, CfRef(out)))
+        };
+        let (mut status, mut out_ref) = run_copy(true)?;
+        if status == ERR_SEC_PARAM {
+            (status, out_ref) = run_copy(false)?;
         }
-        let query = cf_dict(&pairs)?;
-        let mut out: *const c_void = core::ptr::null();
-        let status = unsafe { SecItemCopyMatching(query.0, &mut out) };
-        let out_ref = CfRef(out);
         if status == ERR_SEC_ITEM_NOT_FOUND {
             return Ok(None);
         }
@@ -443,17 +504,24 @@ mod imp {
     }
 
     pub fn set(service: &str, account: &str, secret: &str) -> Result<(), String> {
+        ensure_default_keychain_ready(true)?;
         let service_cf = cf_string(service)?;
         let account_cf = cf_string(account)?;
         let data_cf = cf_data(secret.as_bytes())?;
-        let query = cf_dict(&base_pairs(&service_cf, &account_cf))?;
         let update = cf_dict(&unsafe { [(kSecValueData, data_cf.0)] })?;
-        let status = unsafe { SecItemUpdate(query.0, update.0) };
+        let run_update = |no_ui: bool| -> Result<i32, String> {
+            let query = cf_dict(&query_pairs(&service_cf, &account_cf, no_ui))?;
+            Ok(unsafe { SecItemUpdate(query.0, update.0) })
+        };
+        let mut status = run_update(true)?;
+        if status == ERR_SEC_PARAM {
+            status = run_update(false)?;
+        }
         if status == ERR_SEC_SUCCESS {
             return Ok(());
         }
         if status == ERR_SEC_ITEM_NOT_FOUND {
-            let mut add_pairs = base_pairs(&service_cf, &account_cf);
+            let mut add_pairs = item_pairs(&service_cf, &account_cf);
             unsafe { add_pairs.push((kSecValueData, data_cf.0)) };
             let add_dict = cf_dict(&add_pairs)?;
             let add_status = unsafe { SecItemAdd(add_dict.0, core::ptr::null_mut()) };
@@ -461,7 +529,10 @@ mod imp {
                 return Ok(());
             }
             if add_status == ERR_SEC_DUPLICATE_ITEM {
-                let retry = unsafe { SecItemUpdate(query.0, update.0) };
+                let mut retry = run_update(true)?;
+                if retry == ERR_SEC_PARAM {
+                    retry = run_update(false)?;
+                }
                 if retry == ERR_SEC_SUCCESS {
                     return Ok(());
                 }
@@ -472,10 +543,17 @@ mod imp {
     }
 
     pub fn remove(service: &str, account: &str) -> Result<bool, String> {
+        ensure_default_keychain_ready(true)?;
         let service_cf = cf_string(service)?;
         let account_cf = cf_string(account)?;
-        let query = cf_dict(&base_pairs(&service_cf, &account_cf))?;
-        let status = unsafe { SecItemDelete(query.0) };
+        let run_delete = |no_ui: bool| -> Result<i32, String> {
+            let query = cf_dict(&query_pairs(&service_cf, &account_cf, no_ui))?;
+            Ok(unsafe { SecItemDelete(query.0) })
+        };
+        let mut status = run_delete(true)?;
+        if status == ERR_SEC_PARAM {
+            status = run_delete(false)?;
+        }
         if status == ERR_SEC_SUCCESS {
             return Ok(true);
         }

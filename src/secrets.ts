@@ -16,6 +16,7 @@ export interface NativeSecretAdapter {
 
 export const SECRET_SLOT_PREFIX = 'urn:typedown:slot:'
 export const SECRET_MASK = '••••••••••••'
+export const VAULT_DIR_NAME = '.vault'
 export const VAULT_FILE_NAME = 'secrets.enc'
 
 const APP_SERVICE = 'com.packr2.typedown'
@@ -86,10 +87,6 @@ function toBuffer(bytes: Uint8Array): ArrayBuffer {
 let cachedNativeModule: KeyringModule | null | undefined
 async function loadNativeKeyringModule(): Promise<KeyringModule | null> {
   if (cachedNativeModule !== undefined) return cachedNativeModule
-  if (process.platform !== 'windows' && process.platform !== 'macos') {
-    cachedNativeModule = null
-    return null
-  }
   try {
     const mod = await import('typedown-secrets')
     cachedNativeModule = mod?.Keyring ?? null
@@ -137,6 +134,7 @@ export async function createOsKeyringAdapter(service = APP_SERVICE): Promise<Nat
 let adapterOverride: NativeSecretAdapter | null | undefined
 let defaultOsAdapterPromise: Promise<NativeSecretAdapter | null> | undefined
 let vaultDirOverride: string | null | undefined
+let disableNativeSealOverride = false
 
 async function resolveActiveAdapter(): Promise<NativeSecretAdapter | null> {
   if (adapterOverride !== undefined) return adapterOverride
@@ -149,8 +147,11 @@ function activeVaultDir(): string | null {
   return vaultDirOverride !== undefined ? vaultDirOverride : process.dataDir
 }
 
+export const vaultDirPath = (base = activeVaultDir()): string =>
+  base ? join(base, VAULT_DIR_NAME) : ''
+
 export const vaultFilePath = (base = activeVaultDir()): string =>
-  base ? join(base, VAULT_FILE_NAME) : ''
+  base ? join(base, VAULT_DIR_NAME, VAULT_FILE_NAME) : ''
 
 const slotBackends = signal<Record<string, SecretBackend>>({})
 const probedSlots = new Set<string>()
@@ -220,7 +221,7 @@ let memoryMasterKey: Uint8Array | null = null
 let memoryVaultBlob: Uint8Array | null = null
 
 async function sealFile(filePath: string, bytes: Uint8Array): Promise<void> {
-  const keyring = await loadNativeKeyringModule()
+  const keyring = disableNativeSealOverride ? null : await loadNativeKeyringModule()
   if (keyring) {
     keyring.seal(filePath, bytesToHex(bytes))
     return
@@ -242,7 +243,7 @@ async function loadOrCreateMasterKey(baseDir: string | null): Promise<Uint8Array
     memoryMasterKey ??= randomBytes(MASTER_KEY_LEN)
     return memoryMasterKey
   }
-  const keyDir = join(baseDir, '.vault')
+  const keyDir = vaultDirPath(baseDir)
   const keyFile = join(keyDir, 'master.key')
   try {
     const raw = await readFile(keyFile)
@@ -344,9 +345,14 @@ async function readVaultMapUnlocked(baseDir: string | null): Promise<Record<stri
   if (!baseDir) {
     blob = memoryVaultBlob
   } else {
-    const file = join(baseDir, VAULT_FILE_NAME)
-    const existsOnDisk = await lstat(file).then(s => s.isFile(), () => false)
-    if (!existsOnDisk) return {}
+    let file = vaultFilePath(baseDir)
+    let existsOnDisk = await lstat(file).then(s => s.isFile(), () => false)
+    if (!existsOnDisk) {
+      const legacy = join(baseDir, VAULT_FILE_NAME)
+      existsOnDisk = await lstat(legacy).then(s => s.isFile(), () => false)
+      if (!existsOnDisk) return {}
+      file = legacy
+    }
     blob = new Uint8Array(await readFile(file))
   }
   if (!blob) return {}
@@ -365,14 +371,17 @@ async function writeVaultMapUnlocked(baseDir: string | null, entries: Record<str
     memoryVaultBlob = await encryptVaultBytes(entries, masterKey)
     return
   }
-  const file = join(baseDir, VAULT_FILE_NAME)
+  const file = vaultFilePath(baseDir)
+  const legacy = join(baseDir, VAULT_FILE_NAME)
   if (!keys.length) {
     await unlink(file).catch(() => {})
+    await unlink(legacy).catch(() => {})
     return
   }
   const masterKey = await loadOrCreateMasterKey(baseDir)
   const encrypted = await encryptVaultBytes(entries, masterKey)
   await sealFile(file, encrypted)
+  await unlink(legacy).catch(() => {})
 }
 
 async function readVaultSecret(slotId: string): Promise<string | null> {
@@ -504,10 +513,12 @@ export const flushPendingSecrets = (): Promise<void> => pendingQueue
 export function configureSecretsForTest(options: {
   adapter?: NativeSecretAdapter | null
   vaultDir?: string | null
+  disableNativeSeal?: boolean
   resetMemory?: boolean
 } = {}) {
   if ('adapter' in options) adapterOverride = options.adapter
   if ('vaultDir' in options) vaultDirOverride = options.vaultDir
+  if ('disableNativeSeal' in options) disableNativeSealOverride = !!options.disableNativeSeal
   if (options.resetMemory) {
     pendingSecrets.clear()
     probedSlots.clear()
