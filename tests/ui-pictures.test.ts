@@ -60,15 +60,17 @@ test('a centered header of HTML puts its icon in the middle of the card', () => 
 
 test('#177 Rich Mode and Source Mode paste BMP screenshots and local SVG images, and render block/inline/HTML SVG & BMP pictures', () =>
   inFolder(async root => {
-    const row = 16, pix = row * 3, bmp = new Uint8Array(54 + pix), dv = new DataView(bmp.buffer)
+    const row = 12, pix = row * 3, bmp = new Uint8Array(54 + pix), dv = new DataView(bmp.buffer)
     bmp[0] = 0x42; bmp[1] = 0x4d
     dv.setUint32(2, bmp.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
     dv.setInt32(18, 4, true); dv.setInt32(22, 3, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
     dv.setUint32(34, pix, true); bmp.fill(0x66, 54)
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40" viewBox="0 0 80 40">' +
       '<rect width="80" height="40" rx="6" fill="#2563eb"/></svg>'
-    const clipBmp = join(root, 'clip.bmp'), iconSvg = join(root, 'icon.svg'), note = join(root, 'note.md')
+    const clipBmp = join(root, 'clip.bmp'), shotPng = join(root, 'shot.png')
+    const iconSvg = join(root, 'icon.svg'), note = join(root, 'note.md')
     await writeFile(clipBmp, bmp)
+    await writeFile(shotPng, solidPng(16, 12))
     await writeFile(iconSvg, svg)
     await writeFile(note, '\n\nHello ![s](icon.svg) world\n\n<div align="center">\n<img src="icon.svg" width="80" alt="icon">\n</div>\n')
 
@@ -79,15 +81,23 @@ test('#177 Rich Mode and Source Mode paste BMP screenshots and local SVG images,
     await app.waitFor('id:inline-picture')
     await app.waitFor('id:html-card')
 
-    // Paste BMP screenshot in Rich Mode -> saved as .bmp without format conversion and rendered as picture.
-    await app.paste('id:rich', { files: [clipBmp] })
+    // Paste BMP in Rich Mode -> saved as .bmp without format conversion and rendered as picture.
+    // NSH's macOS AppKit test pasteboard maps PNG/JPEG/GIF for `files`, while `uris` exercises `public.file-url` there.
+    const bmpPaste = process.platform === 'macos' ? { uris: [pathToFileURL(clipBmp).href] } : { files: [clipBmp] }
+    await app.paste('id:rich', bmpPaste)
     await app.waitUntil(() => app.shows('id:picture') || app.shows('id:picture-pending'))
     expect(await readFile(join(root, 'assets', 'clip.bmp'))).toEqual(Buffer.from(bmp))
 
-    // Switch to Source Code Mode (`Mod+/`), paste BMP screenshot + SVG file URI directly into `<Editor testID="source">`.
+    // Switch to Source Code Mode (`Mod+/`), paste screenshot bytes + BMP/SVG file URIs directly into `<Editor testID="source">`.
     await app.keyboard.press('mod+/')
     await app.waitFor('id:source')
-    await app.paste('id:source', { files: [clipBmp] })
+    if (process.platform === 'macos') {
+      await app.paste('id:source', { files: [shotPng] })
+      await app.waitUntil(() => /!\[\]\(assets\/(?:shot|image)\.png\)/.test(app.value('id:source') ?? ''))
+      await app.paste('id:source', { uris: [pathToFileURL(clipBmp).href] })
+    } else {
+      await app.paste('id:source', { files: [clipBmp] })
+    }
     await app.waitUntil(() => ((app.value('id:source') ?? '').match(/assets\/clip\.bmp/g)?.length ?? 0) >= 2)
     await app.paste('id:source', { uris: [pathToFileURL(iconSvg).href] })
     await app.waitUntil(() => (app.value('id:source') ?? '').includes('![](assets/icon.svg)'))

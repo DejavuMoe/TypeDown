@@ -1078,6 +1078,10 @@ test('#171/#172 Hugo index.md disambiguation, folded-sidebar header dot, measure
     await app.waitFor('id:side')
     expect(app.shows('id:header-dot')).toBe(false)
 
+    // Restore default sidebar width so Header has full horizontal room even on 1024px-wide CI displays.
+    await app.drag('id:splitter', { x: -240 })
+    await app.waitUntil(() => box(app, 'side').width < 300)
+
     // Measured TitleInput starts compact for `index.md` (basename only) and grows smoothly as a longer name is typed.
     await app.press('id:doc-title')
     await app.waitFor('id:doc-title-input')
