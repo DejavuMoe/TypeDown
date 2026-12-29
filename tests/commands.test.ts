@@ -10,7 +10,6 @@ import { NSH_VERSION, PREFERENCES_IMPORT_LIMIT, PREFERENCES_SCHEMA, bodyFont, ca
   reserved, resetShortcut, rowOf, run, setShortcut, slashMatches, t, tableMenu, uiFont, windows, type Item } from '../src/commands'
 import { BODY, SERIF, fontFor, fontPresets, presetOf } from '../src/fonts'
 import { removeRecovery } from '../src/disk'
-import { trayOptions } from '../src/tray'
 import { icons } from '../src/icons'
 import { createDocument } from '../src/markdown'; import { findNote } from '../src/notes'
 import { splitKeyLabel } from '../src/preferences'
@@ -445,7 +444,7 @@ test('settings are validated the same way from storage and from the panel', () =
     exportDpi: 216, exportPageSize: 'a4', exportLongScale: 2, exportHeaderFooter: true,
     exportFontMode: 'template', exportEditorialGround: 'parchment', exportSocialPalette: 'parchment', exportSocialLayout: 'long',
     uiFont: '', bodyFont: '', monoFont: 'Fira Code', ownUi: '', ownBody: '', ownMono: 'Fira Code', showAllFiles: false, imageStore: 'assets',
-    returnKey: 'paragraph', whenClosed: 'quit', checkUpdates: false,
+    returnKey: 'paragraph', checkUpdates: false,
     updateEvery: 'week', updateChecked: 0, updateSource: 'mirror', skippedUpdate: '', log: false, exporters: [], lastExporter: '',
     imageUploader: 'none', imageAutoUpload: false, pailBucket: '', pailPrefix: '', pailAccount: '', pailUrlKind: '', pailConflict: '',
     customUpload: {
@@ -459,7 +458,16 @@ test('settings are validated the same way from storage and from the panel', () =
   loadPreferences('{"imageStore":"original"}')
   expect(prefs().imageStore).toBe('original')
   // Switches that left Preferences are gone from the settings, so an old file cannot bring them back.
-  for (const gone of ['restore', 'exportAsk', 'embedImages', 'imageTheme', 'headingFont', 'openLinks']) expect(gone in prefs()).toBe(false)
+  for (const gone of ['restore', 'exportAsk', 'embedImages', 'imageTheme', 'headingFont', 'openLinks', 'whenClosed'])
+    expect(gone in prefs()).toBe(false)
+  // Legacy storage and imported preference backups containing `whenClosed: "tray"` load cleanly without error.
+  loadPreferences('{"whenClosed":"tray","autoSave":true}')
+  expect([prefs().autoSave, 'whenClosed' in prefs()]).toEqual([true, false])
+  const imported = parsePreferencesJson(JSON.stringify({
+    app: 'TypeDown', schema: PREFERENCES_SCHEMA, preferences: { whenClosed: 'tray', autoSave: true, fontSize: 19 },
+  }))
+  expect([imported.autoSave, imported.fontSize, 'whenClosed' in imported]).toEqual([true, 19, false])
+  expect(exportPreferencesJson()).not.toContain('whenClosed')
   // The new papers, five templates and export prefs are checked the same way: invalid values fall back.
   loadPreferences('{"appearance":"kami","systemLight":"kami","exportTemplate":"report","exportFontMode":"editor",' +
     '"exportEditorialGround":"white","exportSocialPalette":"ink","exportSocialLayout":"cards","lastExporter":"pandoc-docx"}')
@@ -796,6 +804,18 @@ test('errors of the system are said in the reader’s words, with none of its nu
     [coded('ERR_CONFLICT', 'The file changed on disk.'), '磁盘上的文件已更改，未覆盖',
       'The file changed on disk. Nothing was overwritten'],
     [coded('EILSEQ', 'Expected UTF-8 text.'), '这不是 UTF-8 纯文本文件', 'This is not a UTF-8 text file'],
+    [new RangeError('`C:\\Users\\alice\\Desktop\\.typedown-123.tmp` write is 16098649 bytes, over the 8388608-byte fs.writeFile limit'),
+      '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
+    [Object.assign(new RangeError('`/tmp/.typedown-1.tmp` write is 9000000 bytes, over the 8388608-byte fs.writeFile limit'), { code: 'ERR_OUT_OF_RANGE' }),
+      '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
+    [Error('`/Users/alice/out.tmp` write is 12000000 bytes, over the 8388608-byte fs.writeFile limit'),
+      '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
+    [coded('ERR_OUT_OF_RANGE', 'File exceeds 64 MiB.'),
+      '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
     [coded('ERR_OUT_OF_RANGE', 'File exceeds 8 MiB.'), '文件超过 8 MiB，无法处理', 'The file is larger than 8 MiB'],
     [coded('ENOSPC'), '磁盘空间不足', 'The disk is full'],
     [coded('EBUSY'), '文件正被其他程序占用，请稍后再试', 'The file is in use by another program. Try again shortly'],
@@ -812,26 +832,18 @@ test('errors of the system are said in the reader’s words, with none of its nu
     expect(friendlyError(error)).toBe(zh)
     configure({ language: 'en' }, false)
     expect(friendlyError(error)).toBe(en)
-    expect(friendlyError(error)).not.toMatch(/os error|cannot stat|No such file|lstat|is not a function/)
+    expect(friendlyError(error)).not.toMatch(/os error|cannot stat|No such file|lstat|is not a function|fs\.writeFile|8388608/)
   }
 })
 
-test('the tray’s menu brings the window back first, and lists the documents opened last', async () => {
-  configure({ language: 'zh' }, false)
-  const w = createWorkspace(), said: string[] = [], show = () => { said.push('show') }
-  const names = () => trayOptions(w, show).menu!.map(row => row && 'label' in row ? row.label : null)
-  expect(names()).toEqual(['打开 TypeDown', '新建文稿', null, '退出'])
-  w.recent.set(Array.from({ length: 7 }, (_, i) => resolve('笔记', `第 ${i} 篇.md`)))
-  expect(names()).toEqual(['打开 TypeDown', '新建文稿', null, '最近的文稿', ...[0, 1, 2, 3, 4].map(i => `第 ${i} 篇.md`),
-    null, '退出'])
-  const row = (label: string) => trayOptions(w, show).menu!.find(row => row && 'label' in row && row.label === label) as {
-    onSelect: () => void }
-  row('新建文稿').onSelect()
-  expect([said, w.tabs().length]).toEqual([['show'], 2])
-  row('打开 TypeDown').onSelect()
-  // The icon itself opens the window, except in a Mac's menu bar, where it opens the menu.
-  trayOptions(w, show).onClick?.({ bounds: null })
-  expect(said.length).toBe(mac ? 2 : 3)
+test('#166 system tray logic and unused resources/tray.svg asset are completely removed', async () => {
+  await expect(lstat(resolve('resources/tray.svg'))).rejects.toThrow()
+  const traySrc = await readFile(resolve('src/tray.ts'), 'utf8')
+  const appSrc = await readFile(resolve('App.tsx'), 'utf8')
+  for (const gone of ['Tray', 'tray.svg', 'trayOptions', 'stays', 'closeWindow', 'whenClosed']) {
+    expect(traySrc).not.toContain(gone)
+    expect(appSrc).not.toContain(gone)
+  }
 })
 
 test('every Lucide icon in the resources is imported once, and every imported icon is drawn somewhere', async () => {

@@ -9,6 +9,7 @@ import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } 
 import { drawMath, layoutMath, type MathBox } from './math'; import { canvasRuler, guessTextWidth, measureRaw } from './measure'
 import { plainNotes } from './notes'; import { isInlineWithText } from './picture'
 import { depths, hasToc, headingOf, plainToc, titlesOf } from './toc'
+import { compactPngAsync, preparePdfImageAsync, type PdfImage } from './pdf'
 import { alertMeta, alertTone, highlightTone, isAlertKind, socialPalettes, type AlertKind, type EditorialGround,
   type ExportFontMode, type Look, type SocialLayout, type SocialPaletteId, type TemplateId } from './themes'
 // A document laid out on paper and drawn on a canvas: the pages of a PDF, a long picture, or 3:4 social cards.
@@ -227,8 +228,10 @@ const glyph = new RegExp(`(\\s+)|([${cjk}\\u{20000}-\\u{3FFFD}]|[\\u{1F1E6}-\\u{
 export const numericCell = /^[+\-\u2212]?(?:[$€£¥₩])?\d[\d,._ ]*(?:\.\d+)?(?:%|‰|\s*(?:ms|s|px|pt|em|KB|MB|GB|KiB|MiB|GiB|×|x))?$/i
 export type Run = { x: number; y: number; size: number; w: number; parts: [string, number][] }
 export type Area = { x: number; y: number; w: number; h: number; to: string }
-export type Layer = { runs: Run[]; areas: Area[]; spots: Map<string, number> }
+export type PlacedPdfImage = { x: number; y: number; w: number; h: number; key: string; image: PdfImage }
+export type Layer = { runs: Run[]; areas: Area[]; spots: Map<string, number>; images?: PlacedPdfImage[] }
 let layer: Layer | undefined
+let pdfEmbed: { map: ReadonlyMap<string, PdfImage>; scale: number } | undefined
 const pieces = new RegExp(`[\\u{1F1E6}-\\u{1F1FF}]{2}|[${pict}]${tone}(?:\\u200d[${pict}]${tone})*|` +
   '[\\s\\S]\\p{M}{0,16}', 'gu')
 function say(text: string, x: number, y: number, face: Face, w = 0) { if (!layer || !text) return
@@ -668,10 +671,17 @@ export function layout(nodes: Node[], sheet: Sheet, assets: Assets, options: Lay
     else after(S * 1.2)
   }
   function picture(n: Node, env: Env, top: number) {
-    const pic = assets.images.get(String(n.attrs?.src ?? ''))!, mark = take(env), { to } = leads(n.marks)
+    const src = String(n.attrs?.src ?? ''), pic = assets.images.get(src)!, mark = take(env), { to } = leads(n.marks)
     const k = Math.min(1, env.width / pic.width, room * 0.72 / pic.height), w = pic.width * k, h = pic.height * k
     add({ h: h + 4, frames: env.frames, paint(ctx, x, y) { if (mark) mark(ctx, x, y + S)
-      const left = x + env.left + (env.width - w) / 2; ctx.drawImage(pic.path, left, y + 2, w, h)
+      const left = x + env.left + (env.width - w) / 2, candidate = layer && pdfEmbed?.map.get(src)
+      const s = pdfEmbed?.scale ?? 1, rasterPixels = w * s * h * s
+      const embedDirect = candidate && (candidate.kind === 'jpeg'
+        ? candidate.data.length <= Math.max(64 * 1024, rasterPixels * 1.5)
+        : candidate.width * candidate.height <= rasterPixels * 1.15 ||
+          candidate.data.length <= Math.max(64 * 1024, rasterPixels * 0.6))
+      if (embedDirect) (layer!.images ??= []).push({ x: left, y: y + 2, w, h, key: src, image: candidate })
+      else ctx.drawImage(pic.path, left, y + 2, w, h)
       if (to) layer?.areas.push({ x: left, y: y + 2, w, h, to }) } }, top); after(S * 0.6)
   }
   function code(value: string, language: unknown, env: Env, label = '', note = '') {
@@ -986,11 +996,12 @@ function frame(ctx: Context, placed: Placed[], sheet: Sheet) {
 export type Footer = { text: string; right?: string; warn?: boolean }
 export type GalleryMeta = { left?: string; right?: string }
 export function paint(ctx: Context, placed: Placed[], sheet: Sheet, footer?: Footer, header?: string,
-  notes?: Layer, meta?: GalleryMeta) {
+  notes?: Layer, meta?: GalleryMeta, embed?: { map: ReadonlyMap<string, PdfImage>; scale: number }) {
   const { width, height } = ctx.canvas, gallery = sheet.gallery
   ctx.fillStyle = sheet.paper; ctx.fillRect(0, 0, width, height)
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; frame(ctx, placed, sheet)
-  try { layer = notes; for (const { slab, y } of placed) slab.paint(ctx, sheet.left, y) } finally { layer = undefined }
+  try { layer = notes; pdfEmbed = embed; for (const { slab, y } of placed) slab.paint(ctx, sheet.left, y) }
+  finally { layer = undefined; pdfEmbed = undefined }
   const span = width - sheet.left - sheet.right
   // Flat gallery card top meta bar (Social Card).
   if (gallery && (meta?.left || meta?.right)) {
@@ -1220,6 +1231,13 @@ export async function drawPages(nodes: Node[], assets: Assets, alive = () => tru
   }
   const { pages, truncated } = paged, { omitted } = laid, total = pages.length, pictures: Uint8Array[] = []
   const layers: Layer[] = []
+  const pdfImages = new Map<string, PdfImage>()
+  for (const [src, pic] of assets.images) {
+    if (!alive()) throw new Cancelled()
+    const prepared = await preparePdfImageAsync(pic.mime, pic.bytes, alive)
+    if (prepared) pdfImages.set(src, prepared)
+  }
+  const embed = pdfImages.size ? { map: pdfImages, scale } : undefined
   let currentSection = ''
   for (let n = 0; n < total; n++) {
     if (!alive()) throw new Cancelled()
@@ -1240,7 +1258,7 @@ export async function drawPages(nodes: Node[], assets: Assets, alive = () => tru
     const header = showChrome && style.running && n > 0 && !suppressHeader ? (pageSection || print?.title || undefined) : undefined
     const meta: GalleryMeta | undefined = sheet.gallery ? { left: print?.title, right: showChrome ? `${String(n + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}` : undefined } : undefined
     const picture = await inInks(style, () => render(
-      ctx => paint(ctx, placed, sheet, footer, header, layers[n] = { runs: [], areas: [], spots: new Map() }, meta),
+      ctx => paint(ctx, placed, sheet, footer, header, layers[n] = { runs: [], areas: [], spots: new Map() }, meta, embed),
       sheet.width, sheet.height, scale))
     if (!alive()) throw new Cancelled()
     pictures.push(picture)
@@ -1271,9 +1289,10 @@ export async function drawCards(nodes: Node[], assets: Assets, alive = () => tru
     const footer: Footer = last ? { text: t(`仅导出前 ${limit} 张卡片`, `First ${limit} cards only`), right: tag, warn: true } :
       { text: activePrint.colophon || activePrint.title, right: tag }
     const meta: GalleryMeta = { left: topLeft, right: tag }
-    const picture = await inInks(style, () => paintCard(
+    const rawPicture = await inInks(style, () => paintCard(
       ctx => paint(ctx, pages[n], sheet, footer, undefined, undefined, meta),
       sheet.width, sheet.height, SOCIAL_CARD_SCALE))
+    const picture = await compactPngAsync(rawPicture, alive)
     if (!alive()) throw new Cancelled()
     pictures.push(picture)
     options.onProgress?.(n + 1, total)
@@ -1283,7 +1302,7 @@ export async function drawCards(nodes: Node[], assets: Assets, alive = () => tru
 }
 export async function drawLong(nodes: Node[], assets: Assets, sheet = LONG, dim = false, print?: Print, scale = 2) {
   const { drawing, truncated, omitted, height } = sketch(nodes, assets, sheet, dim, print, scale)
-  return { bytes: await drawing, truncated, omitted, width: Math.round(sheet.width * scale),
+  return { bytes: await compactPngAsync(await drawing), truncated, omitted, width: Math.round(sheet.width * scale),
     height: Math.round(height * scale) }
 }
 const sketch = (nodes: Node[], assets: Assets, sheet: Sheet, dim: boolean, print: Print | undefined, scale: number) =>

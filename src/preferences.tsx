@@ -1,10 +1,10 @@
 import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, untracked, type JSX, type Signal } from 'nsh'
-import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
+import { Input, Switch, Tab, Tabs } from 'nsh/base'
 import mark from '../resources/icon.png'
 import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type ExportDpi, type ExportLongScale, type ExportPageSize,
   type Preferences as Prefs } from './commands'
-import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
+import { listVersions } from './disk'; import { logsDir, openLogsFolder } from './log'; import { icons, type IconName } from './icons'
 import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probeTool, validateExporter,
   type ExporterError, type ExternalExporter, type ExternalPreset, type ExternalTool, type ToolProbe } from './external'
 import { UPLOAD_HTTP_PRESETS, UPLOAD_TOOLS, cleanCustomUploadConfig, cleanPailAccount, cleanPailBucket,
@@ -18,7 +18,7 @@ import { pageTurn, sheetMotion } from './motion'
 import { Paper, TemplatePicker } from './templates'; import { socialPaletteIds, socialPalettes, templates,
   type EditorialGround, type ExportFontMode, type SocialLayout } from './themes'
 import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
-import { stays } from './tray'; import { RELEASES, updates, type NotePart } from './updates'; import { w, type Section } from './workspace'
+import { RELEASES, updates, type NotePart } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
 // returns to the document as it was left. Seven pages, and no switch that does not earn its place.
@@ -533,15 +533,6 @@ function General() { const versions = signal<number>(), path = w.active().path()
       <View class={column}><Segments id="lang" value={prefs().language} change={language => configure({ language })}
         options={[['system', t('自动', 'Auto')], ['zh', '中文'], ['en', 'English']]} /></View>
     </Line>
-  </Group>, <Group title={t('窗口', 'Window')}>
-    <Line first label={t('关闭窗口时', 'When the Window Closes')} note={process.platform === 'linux' && stays() ?
-      t('GNOME 装上 AppIndicator 扩展才显示托盘图标。再启动一次 TypeDown，窗口也会回来。',
-        'GNOME shows the tray icon with the AppIndicator extension. Starting TypeDown again also brings the window ' +
-        'back.') : undefined}>
-      <View class={column}><Segments id="when-closed" value={prefs().whenClosed}
-        change={whenClosed => configure({ whenClosed })} options={[['quit', t('退出', 'Quit')],
-          ['tray', mac ? t('留在菜单栏', 'Stay in Menu Bar') : t('留在托盘', 'Stay in Tray')]]} /></View>
-    </Line>
   </Group>, <Group title={t('文稿', 'Documents')}>
     <Line first label={t('自动保存', 'Auto Save')} note={t('停止输入约 2 秒后写回磁盘。',
       'Written back about 2 seconds after you stop typing.')}>
@@ -568,14 +559,13 @@ function General() { const versions = signal<number>(), path = w.active().path()
       </View>
     </Line>
   </Group>, <Group id="diagnostics" title={t('诊断', 'Diagnostics')}>
-    <Line first label={t('记录运行日志', 'Keep a Log')} note={t('只写在这台电脑上，不含文稿内容。',
-      'Kept on this computer only, without a word of your documents.')}>
-      <If when={prefs().log && logPath()}>
-        <Action id="log-reveal" label={t('显示日志文件', 'Show the Log File')}
-          onPress={() => w.invoke(() => w.revealInFolder(logPath()))} />
-      </If>
-      <Toggle id="log" label={t('记录运行日志', 'Keep a Log')} on={prefs().log}
-        change={() => configure({ log: !prefs().log })} />
+    <Line first label={t('记录运行日志', 'Keep a Log')}>
+      <View class="flex-row items-center gap-3">
+        <Action id="open-logs" label={t('打开日志文件夹', 'Open Logs Folder')} disabled={!logsDir()}
+          onPress={() => w.invoke(() => openLogsFolder())} />
+        <Toggle id="log" label={t('记录运行日志', 'Keep a Log')} on={prefs().log}
+          change={() => configure({ log: !prefs().log })} />
+      </View>
     </Line>
   </Group>]
 } // A face of the interface or document: a preset, or a family list typed in, which goes in once Return is pressed or

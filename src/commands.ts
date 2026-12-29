@@ -57,7 +57,7 @@ const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 
   // Where the pictures of a note in the open folder go: `assets/` beside it, a folder of its name, or where they lie.
   imageStore: 'assets' as ImageStore,
   // What Return writes in a paragraph: a new one, as Markdown has it, or a line break, and a paragraph the next time.
-  returnKey: 'paragraph' as 'paragraph' | 'line', whenClosed: 'quit' as 'quit' | 'tray',
+  returnKey: 'paragraph' as 'paragraph' | 'line',
   // Whether a newer version is looked for on its own, which is off until asked for, and how often; when that was
   // last done; which of the two places is asked first; and the version a person chose to pass over.
   checkUpdates: false, updateEvery: 'week' as 'start' | 'day' | 'week' | 'month', updateChecked: 0,
@@ -120,7 +120,7 @@ export function persistPreferences() {
     ? p.lastExporter.trim() : ''
   if (!['assets', 'sibling', 'original', 'temp'].includes(p.imageStore)) p.imageStore = 'assets'
   if (!['paragraph', 'line'].includes(p.returnKey)) p.returnKey = 'paragraph'
-  if (!['quit', 'tray'].includes(p.whenClosed)) p.whenClosed = 'quit'
+  delete (p as Record<string, unknown>).whenClosed
   if (!['start', 'day', 'week', 'month'].includes(p.updateEvery)) p.updateEvery = 'week'
   if (!['mirror', 'github'].includes(p.updateSource)) p.updateSource = 'mirror'
   sanitizeUploadPrefs(p)
@@ -203,6 +203,9 @@ const said: [RegExp, string, string][] = [
   [/ERR_NAME/, '名称不可用：不能为空或以点开头，也不能包含 \\ / : * ? " < > |',
     'That name cannot be used: no \\ / : * ? " < > | and no leading dot'],
   [/ERR_CONFLICT/, '磁盘上的文件已更改，未覆盖', 'The file changed on disk. Nothing was overwritten'],
+  [/(?:8388608-byte\s+)?fs\.writeFile limit|write is \d+ bytes, over the \d+-byte|File exceeds 64 MiB/i,
+    '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+    'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
   [/ERR_OUT_OF_RANGE/, '文件超过 8 MiB，无法处理', 'The file is larger than 8 MiB'],
   [/ERR_TOO_MUCH|more than \d+ entries/, '内容太多或嵌套太深，页面放不下',
     'There is more here, or nested deeper, than the page can hold'],
@@ -237,7 +240,8 @@ export function friendlyError(error: unknown): string {
   const table = numbered[process.platform === 'windows' ? 'windows' : 'unix']
   const code = typeof e?.code === 'string' ? e.code : number ? table[+number] ?? 'os' : ''
   // What TypeDown says itself is written for the reader already: an error without a code of the system's.
-  if (!code && (e?.name ?? 'Error') === 'Error' && !/\(os error|^cannot /i.test(message))
+  if (!code && (e?.name ?? 'Error') === 'Error' &&
+      !/\(os error|^cannot |fs\.writeFile limit|write is \d+ bytes, over the \d+-byte/i.test(message))
     return message || t('操作未能完成', 'The operation could not be completed')
   const known = said.find(([test]) => test.test(code + ' ' + message)), label = /^E[A-Z]+$/.test(code) ? code : ''
   return known ? t(known[1], known[2]) : t('操作未能完成', 'The operation could not be completed') +

@@ -225,33 +225,38 @@ async function exportHtml(app: Awaited<ReturnType<typeof open>>) {
   await app.press('id:menu-exportHtml')
 }
 
-test('the window closes to the tray only where Preferences say so, its unsaved words kept, and comes back as it was',
+test('#166 closing the window always quits directly without a system tray, and legacy whenClosed storage loads cleanly',
   async () => {
   const icons: unknown[] = [], modules = { 'nsh/desktop': { 'Tray.set': (icon: unknown) => { icons.push(icon) } } }
-  const options = { platform: 'windows' as const, width: 850, height: 600, locale: 'en-US', modules }
-  const app = await launch(options), shown = () => app.window('main').state()?.visible
-  expect(icons.at(-1)).toBeNull()
+  const options = {
+    platform: 'windows' as const, width: 850, height: 600, locale: 'en-US', modules,
+    storage: { preferences: JSON.stringify({ whenClosed: 'tray', autoSave: false }) },
+  }
+  const app = await launch(options)
+  expect(icons).toEqual([])
   await app.press('id:do-settings')
-  await app.press('id:when-closed-tray')
-  await app.waitUntil(() => icons.at(-1) != null)
-  expect((icons.at(-1) as { menu: { label?: string }[] }).menu.map(row => row.label ?? null))
-    .toEqual(['Open TypeDown', 'New Note', null, 'Quit'])
+  await app.waitFor('id:preferences')
+  expect(app.shows('id:when-closed')).toBe(false)
+  expect(app.texts().some(t => /When the Window Closes|Stay in Tray|Stay in Menu Bar/.test(t))).toBe(false)
   await app.press('id:prefs-back')
+  await app.waitFor('id:preferences', { state: 'gone' })
   await app.type('id:rich', 'unsaved words')
   await app.window('main').pressClose()
-  await app.waitUntil(() => shown() === false)
-  // Nothing was asked and nothing is lost: what a stopped machine would leave is on the disk already.
-  expect([app.quit(), app.shows('id:confirm')]).toEqual([false, false])
+  await app.waitUntil(() => app.quit())
   const storage = app.storage()
   expect(Object.keys(storage).some(key => key.endsWith('.draft'))).toBe(true)
+  expect(storage.preferences ?? '').not.toContain('whenClosed')
   const next = await launch({ ...options, storage })
   await next.waitFor('text:unsaved words')
-  // Quitting quits, and with the setting back where it starts the window's button does too.
-  await next.quitRequest()
-  expect(next.quit()).toBe(true)
-  const last = await launch({ ...options, storage: {} })
-  await last.window('main').pressClose()
-  await last.waitUntil(() => last.quit())
+  // While an unsaved-change confirmation dialog is open, pressing close respects the confirmation flow and does not force-quit behind it.
+  await next.keyboard.press('mod+w')
+  await next.waitFor('id:confirm')
+  await next.window('main').pressClose()
+  expect([next.quit(), next.shows('id:confirm')]).toEqual([false, true])
+  await next.press('id:confirm-discard')
+  await next.waitFor('id:confirm', { state: 'gone' })
+  await next.window('main').pressClose()
+  await next.waitUntil(() => next.quit())
 })
 
 test('a folder and a note named at launch open from the working directory, each in its own place', () =>
