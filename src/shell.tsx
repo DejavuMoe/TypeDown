@@ -1204,8 +1204,8 @@ function Vacant() {
       const all = same || !w.filesShown() ? [] : rows(), from = rowOfDoc(was, all), to = rowOfDoc(now, all)
       page.turn(from < 0 || to < 0 ? 0 : Math.sign(to - from)) }) })
   const finding = lingers(() => w.finder.visible() || undefined, LEAVES)
-  const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
-  const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
+  const panelShown = lingers(w.panelSession, POPOVER_EXIT), dialog = computed(() => { const s = panelShown(); return s ? [s] : [] })
+  const askedShown = lingers(w.confirmDialog, POPOVER_EXIT), asked = computed(() => { const a = askedShown(); return a ? [a] : [] }), gone = () => w.active().gone()
   const shutting = lingers(w.menuState, SHUTS), menu = computed(() => [shutting()].filter(Boolean))
   const toastShown = lingers(w.toast, POPOVER_EXIT), busyShown = lingers(w.busyTask, POPOVER_EXIT)
   const settingsShown = lingers(() => w.settings() ?? undefined, SHEET_EXIT)
@@ -1328,7 +1328,7 @@ function Vacant() {
       </View>
     </If>
     <If when={w.linkPeek()}><LinkPeek /></If>
-    <Each of={dialog()}>{() => <Panels />}</Each>
-    <Each of={asked()}>{() => <Confirm />}</Each>
+    <Each of={dialog()}>{s => <Panels kind={() => s().kind()} leaving={() => w.panelSession() !== s()} />}</Each>
+    <Each of={asked()}>{item => <Confirm asked={item} leaving={() => w.confirmDialog() !== item()} />}</Each>
     <Each of={menu()}>{() => <PaperMenu />}</Each>
   </View><ResizeEdges /></View> }

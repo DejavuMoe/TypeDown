@@ -73,51 +73,12 @@
   "imagesTitle": "画像は手元へ、必要なら送信",
   "imagesLead": "環境設定 → 画像",
   "imageModes": [
-    ["既定はローカル保存", "貼り付けたスクリーンショットは `assets/`、`Note.assets`、または元のパスに保存されます（未保存の下書きは一時フォルダへ）。アップロードに失敗またはキャンセルしても自動でローカル保存に戻ります。"],
-    ["Pail・PicGo・PicList CLI", "手元の `pail`、`picgo`、`piclist` をシェルを通さず直接呼び出します。認証情報は OS のキーチェーンやツール側の設定に留まり、方式を切り替えても各設定は独立して保持されます。"],
-    ["カスタム HTTP API", "`POST` / `PUT` と `Multipart`・`Binary`・`JSON` に対応。URL や JSON のプレースホルダー、カスタムヘッダー、`JSON Path`（`||` フォールバック対応）・`Plain Text`・`URL Template` 解析を備えています。"],
-    ["オプトインと機密マスク", "既定ではオフで、挿入・貼り付けした 1 枚の画像だけを送信します。機密ヘッダーやフォーム項目は画面でマスクされ、設定のバックアップ出力時に自動で伏せられます。"]
+    ["既定はローカル保存", "貼り付けたスクリーンショットは `assets/`、`Note.assets`、または元のパスに保存（未保存の下書きは一時フォルダへ）。送信失敗やキャンセル時も自動でローカル保存に戻ります。"],
+    ["Pail CLI（S3 / R2）", "手元の `pail` をシェルを介さず直接呼び出し、S3・Cloudflare R2・MinIO へ送信します。認証情報は OS のキーチェーンに留まります。"],
+    ["カスタム HTTP API とプリセット", "`POST` / `PUT`（`Multipart`・`Binary`・`JSON`）に対応し、Lsky Pro・EasyImage・Chevereto・SM.MS・PicGo / PicList サーバー・Cloudflare Worker のプリセットを備えています。"],
+    ["オプトインとプライバシー", "既定ではオフで、挿入・貼り付けした 1 枚の画像だけを送信します。機密ヘッダーやトークンは設定バックアップに含まれません。"]
   ],
-  "imageExamples": [
-    [
-      "Pail・PicGo・PicList CLI",
-      "先にターミナルで動作を確認し、**環境設定 → 画像**で選んで **テスト** を押します。",
-      [
-        "**Pail（S3 / R2 / MinIO）**：**Bucket**、任意の **Path Prefix**、**URL Kind**（`Default` / `CDN` / `Public`）、**On Conflict**（`Rename` / `Overwrite` / `Skip`）、**Account** を入力します。",
-        "**PicGo / PicList CLI**：`picgo set uploader` または `piclist set uploader` で設定済みなら、TypeDown が `picgo u <file>` / `piclist u <file>` を実行します。"
-      ],
-      "pail cp ./test.png s3://my-bucket/notes/test.png && pail url --kind cdn s3://my-bucket/notes/test.png"
-    ],
-    [
-      "Lsky Pro v2 · EasyImage 2.0 · Chevereto · SM.MS",
-      "**カスタム API → プリセット**から選ぶと項目が自動入力されます。ドメインとトークンだけを書き換えてください。",
-      [
-        "**Lsky Pro v2**：`POST /api/v1/upload`、`Multipart` 項目 `file`、ヘッダー `Authorization: Bearer <token>` と `Accept: application/json`、JSON パス `data.links.url`。",
-        "**EasyImage 2.0**：`POST /api/index.php`、`Multipart` 項目 `image`、フォーム項目 `token`、JSON パス `url`。",
-        "**Chevereto**：`POST /api/1/upload`、`Multipart` 項目 `source`、ヘッダー `X-API-Key`、JSON パス `image.url`。",
-        "**SM.MS**：`POST https://sm.ms/api/v2/upload`、`Multipart` 項目 `smfile`、ヘッダー `Authorization`、JSON パス `data.url || images`。"
-      ],
-      ""
-    ],
-    [
-      "PicGo / PicList ローカルサーバー（127.0.0.1:36677）",
-      "起動中の PicGo / PicList デスクトップ版の内蔵サーバーを CLI なしでそのまま使えます。",
-      [
-        "**エンドポイント**：`POST http://127.0.0.1:36677/upload`、**リクエスト形式**：`JSON`、**JSON パス**：`result[0]`。"
-      ],
-      "{\"list\":[\"{path}\"]}"
-    ],
-    [
-      "Cloudflare Worker / WebDAV 生 PUT",
-      "画像の生バイト列を `PUT` で直接送り、プレースホルダーから公開 CDN URL を組み立てます。",
-      [
-        "**メソッド**：`PUT`、**リクエスト形式**：`Binary`、ヘッダー `Authorization: Bearer <token>`。",
-        "**レスポンス解析**：`URL Template` → `https://cdn.example.com/{year}/{month}/{uuid}.{ext}`。"
-      ],
-      "https://upload.example.com/{year}/{month}/{uuid}.{ext}"
-    ]
-  ],
-  "imagesNote": "全プレースホルダー、6 種類の構成例、安全性の詳細は [画像アップロードガイド](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md)（中国語）をご覧ください。",
+  "imagesNote": "プレースホルダー、プリセット、構成例の詳細は [画像アップロードガイド](https://github.com/DejavuMoe/TypeDown/blob/master/docs/image-upload.md) をご覧ください。",
   "version": "バージョン",
   "windows": "Windows（インストーラ）",
   "portable": "Windows（ポータブル版）",

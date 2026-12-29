@@ -3,7 +3,7 @@
 import { mkdir, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { expect, test } from 'nsh/test'
-import { box, inFolder, launch, openPath, source } from './kit'
+import { box, inFolder, launch, menu, openPath, source } from './kit'
 
 for (const find of ['', 'mod+shift+j']) {
   test(`the empty window still takes presses after the Find shortcut is ${find ? 'changed' : 'cleared'}`, async () => {
@@ -351,3 +351,49 @@ test('Quick Open finds a note by its name anywhere in the folder, and by its wor
     await app.keyboard.press('x')
     expect((await source(app))?.includes('湖面有雾 x')).toBe(true)
   }), 30000)
+
+test('#175 Find in Folder preserves query & hits across closes, replaces on typing, and pins partial-limit status above scroll', () =>
+  inFolder(async root => {
+    const body = Array.from({ length: 215 }, (_, i) => `Beacon match line ${i + 1}`).join('\n')
+    await writeFile(join(root, 'a.md'), `# A\n\n${body}`)
+    await writeFile(join(root, 'b.md'), '# B\n\nQuiet harbor note')
+    const app = await launch({ reducedMotion: true })
+    await openPath(app, root)
+    await app.waitFor('id:file-a.md')
+
+    // Search hitting the 200-item limit shows pinned status strip directly above scrollable hits.
+    await app.keyboard.press('mod+shift+f')
+    await app.waitFor('id:chooser')
+    await app.type('label:在文件夹的 Markdown 文稿中查找', 'beacon')
+    await app.waitFor('id:search-partial')
+    await app.waitFor('id:hit-0')
+    const stripBefore = box(app, 'search-partial'), hit0 = box(app, 'hit-0')
+    expect(stripBefore.y + stripBefore.height).toBeLessThanOrEqual(hit0.y + 4)
+    await app.scroll('id:chooser', 320)
+    expect(box(app, 'search-partial').y).toBe(stripBefore.y)
+
+    // Choose a hit -> panel closes & target doc opens -> reopening Find in Folder restores previous query and results immediately.
+    await app.keyboard.press('enter')
+    await app.waitFor('id:panel', { state: 'gone' })
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'a.md')
+    await app.keyboard.press('mod+shift+f')
+    await app.waitFor('id:chooser')
+    await app.waitFor('id:hit-0')
+    expect(app.shows('id:search-partial')).toBe(true)
+
+    // Typing immediately on reopen replaces the restored query rather than appending to 'beacon'.
+    await app.type('label:在文件夹的 Markdown 文稿中查找', 'harbor')
+    await app.waitUntil(() => !app.shows('id:search-partial') && app.texts('id:chooser').some(t => t.includes('Quiet')))
+    expect(app.shows('id:hit-0')).toBe(true)
+    await app.keyboard.press('escape')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:panel', { state: 'gone' })
+
+    // Closing the folder clears the session search cache.
+    await menu(app, 'file', 'closeFolder')
+    await openPath(app, root)
+    await app.waitFor('id:file-a.md')
+    await app.keyboard.press('mod+shift+f')
+    await app.waitFor('id:chooser')
+    expect(app.shows('id:hit-0')).toBe(false)
+  }), 35000)

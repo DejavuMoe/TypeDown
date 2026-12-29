@@ -1,5 +1,5 @@
-import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, untracked, type JSX, type Signal } from 'nsh'
-import { Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
+import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, untracked, windowSize, type JSX, type Signal } from 'nsh'
+import { Collapsible, Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
 import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type ExportDpi, type ExportLongScale, type ExportPageSize,
@@ -14,7 +14,7 @@ import { UPLOAD_HTTP_PRESETS, UPLOAD_TOOLS, cleanCustomUploadConfig, cleanPailAc
   type PailConflict, type PailUrlKind, type UploadCli, type UploadHttpPreset, type UploadProbe } from './upload'
 import { chrome } from './chrome'
 import { Action, ChromeBar, ProgressBar, Segments, Tool, WindowControls, glide, ring, settle, tip } from './panels'
-import { pageTurn, sheetMotion } from './motion'
+import { SPRING, pageTurn, sheetMotion } from './motion'
 import { Paper, TemplatePicker } from './templates'; import { socialPaletteIds, socialPalettes, templates,
   type EditorialGround, type ExportFontMode, type SocialLayout } from './themes'
 import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
@@ -31,21 +31,26 @@ const sectionTitle = 'px-0.5 text-[12.5px] font-semibold text-muted-foreground'
 const paperCard = 'rounded-xl border border-border/75 bg-card'
 // Every control at the right of a line shares one height and one corner, and the segmented controls and steppers
 // one width, so the right edges of the rows stand on one line.
-const column = 'w-[196px]'
+const column = 'w-[196px] max-w-full'
+const wideColumn = 'w-[264px] max-w-full'
 function Group(p: { title: string; id?: string; bodyClass?: string; footer?: JSX.Element; children: JSX.Element }) {
   return <View testID={p.id} class="gap-2">
     <Text class={sectionTitle}>{p.title}</Text>
     <View class={`${paperCard} ${p.bodyClass ?? 'px-4'}`}>{p.children}</View>
     {p.footer}
   </View>
-} // A line of a group: its name and what it means at the left, its control at the right.
+} // A line of a group: its name and what it means at the left, its control at the right. Wraps cleanly in narrow
+// 680pt windows so localized labels never crush into 80pt columns (#176).
 function Line(p: { label: string; note?: string; first?: boolean; children?: JSX.Element }) {
-  return <View class={`min-h-[52px] flex-row items-center gap-6 py-3 ${p.first ? '' : 'border-t border-border/70'}`}>
-    <View class="flex-1 gap-1">
+  return <View class={`min-h-[52px] flex-row flex-wrap items-center justify-between gap-x-6 gap-y-2.5 py-3
+    ${p.first ? '' : 'border-t border-border/70'}`}>
+    <View class="min-w-[180px] flex-1 gap-1">
       <Text class="text-[14px] font-medium text-foreground">{p.label}</Text>
       <If when={p.note}><Text class={hint}>{p.note}</Text></If>
     </View>
-    {p.children}
+    <If when={p.children}>
+      <View class="ml-auto max-w-full flex-row items-center justify-end gap-2">{p.children}</View>
+    </If>
   </View>
 } const Toggle = (p: { id: string; label: string; on: boolean; change: () => void }) =>
   <Switch testID={p.id} checked={p.on} onChange={() => p.change()} accessibilityLabel={p.label}
@@ -239,15 +244,11 @@ function ImageUploadSection() {
     ? validateCustomUploadConfig(readCustomDraft(), t) : ''
   const customTestNote = () => {
     const fb = feedback()
-    if (fb) return fb.text
-    const err = customDraftError()
-    if (err) return err
-    return t('发送 1×1 测试 PNG 验证接口连通性与链接提取规则。',
-      'Uploads a 1×1 test PNG to verify connectivity and URL extraction.')
+    return fb ? fb.text : customDraftError()
   }
   const bucketMissing = () => prefs().imageUploader === 'pail' && prefs().imageAutoUpload && !isValidPailBucket(bucket())
   const customInvalid = () => prefs().imageUploader === 'custom' && prefs().imageAutoUpload && !!customDraftError()
-  const box = 'h-[30px] w-[224px] rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground'
+  const box = 'h-[30px] w-[224px] max-w-full rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground'
   const fullBox = 'h-[30px] w-full rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground'
   const conflictValue = () => {
     const c = prefs().pailConflict
@@ -311,33 +312,22 @@ function ImageUploadSection() {
     </View>
   }
 
-  return <Group id="image-upload" title={t('图片上传', 'Image Upload')}
-    footer={prefs().imageUploader !== 'none' ? <Text testID="image-upload-boundary-hint" class={hint + ' px-0.5'}>{
-      prefs().imageUploader === 'custom'
-        ? t('仅在你启用自动上传或点击测试后向配置接口发送单张图片；敏感请求头与令牌在界面掩码显示，导出配置备份时自动脱敏。',
-          'Sends a single image to your configured endpoint only when enabled or tested; sensitive headers and tokens are masked in UI and redacted on backup export.')
-        : t('仅调用本机已安装的命令行工具传入单张图片，凭据由工具自行保管；各方式配置独立保存。',
-          'Runs locally installed CLI tools on a single image path; credentials stay with the tool. Each provider’s config is saved independently.')
-    }</Text> : undefined}>
-    <Line first label={t('上传方式', 'Uploader')} note={prefs().imageUploader === 'none' ? t(
-      '默认仅保存在本地；可选用本机 Pail、PicGo、PicList 或自定义 HTTP 接口，各配置独立保存。',
-      'Saved locally by default; optionally upload via Pail, PicGo, PicList, or a Custom HTTP API. Each provider’s config is saved independently.') : undefined}>
-      <View class="w-[368px]"><Segments id="image-uploader" value={prefs().imageUploader}
+  return <Group id="image-upload" title={t('图片上传', 'Image Upload')}>
+    <Line first label={t('上传方式', 'Uploader')}>
+      <View class="w-[368px] max-w-full"><Segments id="image-uploader" value={prefs().imageUploader}
         change={v => switchProvider(v as ImageUploader)}
         options={[['none', t('关闭', 'Off')], ['pail', 'Pail'], ['picgo', 'PicGo'], ['piclist', 'PicList'],
           ['custom', t('自定义 API', 'Custom API')]]} /></View>
     </Line>
     <If when={prefs().imageUploader !== 'none'}>
-      <Line label={t('插入或粘贴时自动上传', 'Auto-Upload on Insert & Paste')} note={t(
-        '上传失败或取消时自动回退到本地保存，不会丢失图片。',
-        'Falls back to local storage if upload fails or is cancelled.')}>
+      <Line label={t('插入或粘贴时自动上传', 'Auto-Upload on Insert & Paste')}>
         <Toggle id="image-auto-upload" label={t('插入或粘贴时自动上传', 'Auto-Upload on Insert & Paste')}
           on={prefs().imageAutoUpload} change={() => configure({ imageAutoUpload: !prefs().imageAutoUpload })} />
       </Line>
     </If>
     <If when={prefs().imageUploader === 'pail'}>
       <View class="border-t border-border/70">
-        <Line first label={t('存储桶', 'Bucket')} note={t('目标 S3 / R2 存储桶名称。', 'Target S3 / R2 bucket name.')}>
+        <Line first label={t('存储桶', 'Bucket')}>
           <Input testID="pail-bucket" value={bucket()} autoCorrect={false} autoCapitalize="none"
             accessibilityLabel={t('Pail 存储桶', 'Pail Bucket')} placeholder="my-bucket"
             onChange={e => { bucket.set(e.value); feedback.set(null) }} onSubmit={commitBucket} onBlur={commitBucket}
@@ -349,27 +339,25 @@ function ImageUploadSection() {
             'Enter a bucket name or uploads will fall back to local storage.')}</Text>
         </If>
       </View>
-      <Line label={t('路径前缀', 'Path Prefix')} note={t('可选，留空上传到存储桶根目录。',
-        'Optional; leave blank to upload to bucket root.')}>
+      <Line label={t('路径前缀', 'Path Prefix')}>
         <Input testID="pail-prefix" value={prefix()} autoCorrect={false} autoCapitalize="none"
           accessibilityLabel={t('Pail 路径前缀', 'Pail Path Prefix')} placeholder="images/blog"
           onChange={e => { prefix.set(e.value); feedback.set(null) }} onSubmit={commitPrefix} onBlur={commitPrefix}
           class={box} style={{ fontFamily: mono }} />
       </Line>
-      <Line label={t('链接类型', 'URL Kind')} note={t('默认跟随 Pail 自身设置。', 'Follows Pail’s default when unset.')}>
+      <Line label={t('链接类型', 'URL Kind')}>
         <View class={column}><Segments id="pail-url-kind"
           value={prefs().pailUrlKind || 'default'}
           change={v => configure({ pailUrlKind: (v === 'default' ? '' : v) as PailUrlKind })}
           options={[['default', t('默认', 'Default')], ['cdn', 'CDN'], ['public', t('公开', 'Public')]]} /></View>
       </Line>
-      <Line label={t('同名冲突', 'On Conflict')} note={t('默认跟随 Pail 自身策略。', 'Follows Pail’s default policy when unset.')}>
-        <View class="w-[264px]"><Segments id="pail-conflict" value={conflictValue()}
+      <Line label={t('同名冲突', 'On Conflict')}>
+        <View class={wideColumn}><Segments id="pail-conflict" value={conflictValue()}
           change={v => configure({ pailConflict: (v === 'default' ? '' : v) as PailConflict })}
           options={[['default', t('默认', 'Default')], ['rename', t('重命名', 'Rename')],
             ['overwrite', t('覆盖', 'Overwrite')], ['skip', t('跳过', 'Skip')]]} /></View>
       </Line>
-      <Line label={t('账号', 'Account')} note={t('可选，留空使用 Pail 默认账号；凭据由系统钥匙串保管。',
-        'Optional; blank uses Pail’s default account. Credentials stay in Pail’s OS keychain.')}>
+      <Line label={t('账号', 'Account')}>
         <Input testID="pail-account" value={account()} autoCorrect={false} autoCapitalize="none"
           accessibilityLabel={t('Pail 账号', 'Pail Account')} placeholder={t('默认账号', 'Default account')}
           onChange={e => { account.set(e.value); feedback.set(null) }} onSubmit={commitAccount} onBlur={commitAccount}
@@ -378,11 +366,7 @@ function ImageUploadSection() {
     </If>
     <If when={prefs().imageUploader === 'custom'}>
       <View testID="custom-upload-presets" class="gap-2 border-t border-border/70 py-3">
-        <View class="gap-0.5">
-          <Text class="text-[14px] font-medium text-foreground">{t('常用预设', 'Presets')}</Text>
-          <Text class={hint}>{t('一键填入常见图床与自建接口模板，随后修改域名与令牌即可。',
-            'Fill common image host templates in one click, then enter your endpoint and token.')}</Text>
-        </View>
+        <Text class="text-[14px] font-medium text-foreground">{t('常用预设', 'Presets')}</Text>
         <View class="flex-row flex-wrap items-center gap-1.5">
           {UPLOAD_HTTP_PRESETS.map(p => <Action compact id={'custom-preset-' + p.id}
             primary={prefs().customUpload.preset === p.id}
@@ -395,8 +379,6 @@ function ImageUploadSection() {
           accessibilityLabel={t('接口地址', 'Endpoint URL')} placeholder="https://img.example.com/api/v1/upload"
           onChange={e => { customUrl.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
           onBlur={() => commitCustom()} class={fullBox} style={{ fontFamily: mono }} />
-        <Text class={hint}>{t('支持 http(s):// 及占位符：{filename} {name} {ext} {uuid} {year} {month} {day} {timestamp}',
-          'Supports http(s):// and placeholders: {filename} {name} {ext} {uuid} {year} {month} {day} {timestamp}')}</Text>
         <If when={customInvalid()}>
           <Text testID="custom-upload-warning" role="alert" class="pt-0.5 text-xs text-warning">{customDraftError()}</Text>
         </If>
@@ -406,24 +388,20 @@ function ImageUploadSection() {
           change={v => updateCustom({ method: v as CustomUploadMethod })}
           options={[['POST', 'POST'], ['PUT', 'PUT']]} /></View>
       </Line>
-      <Line label={t('请求体格式', 'Request Body')} note={prefs().customUpload.bodyMode === 'binary' ? t(
-        '直接发送图片原始字节，自动附带对应图片的 Content-Type。',
-        'Sends raw image bytes directly with the image’s Content-Type.') : undefined}>
-        <View class="w-[264px]"><Segments id="custom-upload-body-mode" value={prefs().customUpload.bodyMode}
+      <Line label={t('请求体格式', 'Request Body')}>
+        <View class={wideColumn}><Segments id="custom-upload-body-mode" value={prefs().customUpload.bodyMode}
           change={v => updateCustom({ bodyMode: v as CustomUploadBodyMode })}
           options={[['multipart', 'Multipart'], ['binary', t('二进制', 'Binary')], ['json', 'JSON']]} /></View>
       </Line>
       <If when={prefs().customUpload.bodyMode === 'multipart'}>
-        <Line label={t('文件字段名', 'File Field')} note={t('Multipart 表单中的文件字段名，常见如 file、image、smfile、source。',
-          'Multipart form field name for the file, e.g. file, image, smfile, or source.')}>
+        <Line label={t('文件字段名', 'File Field')}>
           <Input testID="custom-upload-file-field" value={customFileField()} autoCorrect={false} autoCapitalize="none"
             accessibilityLabel={t('文件字段名', 'File Field')} placeholder="file"
             onChange={e => { customFileField.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
             onBlur={() => commitCustom()} class={box} style={{ fontFamily: mono }} />
         </Line>
         <PairEditor id="custom-upload-form-fields" prefix="custom-form" title={t('附加表单字段', 'Extra Form Fields')}
-          note={t('可选，随 Multipart 请求附带的额外文本字段（含 token/key/secret 自动掩码）。',
-            'Optional extra form fields sent with multipart requests (token/key/secret masked automatically).')}
+          note=""
           addLabel={t('+ 添加字段', '+ Add Field')} keyPlaceholder="token" valuePlaceholder={t('字段值', 'Value')}
           rows={customFormFields} />
       </If>
@@ -434,24 +412,19 @@ function ImageUploadSection() {
             accessibilityLabel={t('JSON 请求体模板', 'JSON Body Template')} placeholder='{"list":["{path}"]}'
             onChange={e => { customJsonTemplate.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
             onBlur={() => commitCustom()} class={fullBox} style={{ fontFamily: mono }} />
-          <Text class={hint}>{t('可用占位符：{base64} {dataUrl} {filename} {name} {ext} {mime} {path}（自动 JSON 转义）。',
-            'Placeholders: {base64} {dataUrl} {filename} {name} {ext} {mime} {path} (JSON-escaped automatically).')}</Text>
         </View>
       </If>
       <PairEditor id="custom-upload-headers" prefix="custom-header" title={t('请求头', 'Headers')}
-        note={t('例如 Authorization、X-API-Key、Accept（敏感请求头自动掩码）。',
-          'e.g. Authorization, X-API-Key, Accept (sensitive headers are masked automatically).')}
+        note=""
         addLabel={t('+ 添加请求头', '+ Add Header')} keyPlaceholder="Authorization" valuePlaceholder="Bearer ..."
         rows={customHeaders} />
       <Line label={t('响应解析', 'Response Mode')}>
-        <View class="w-[264px]"><Segments id="custom-upload-response-mode" value={prefs().customUpload.responseMode}
+        <View class={wideColumn}><Segments id="custom-upload-response-mode" value={prefs().customUpload.responseMode}
           change={v => updateCustom({ responseMode: v as CustomUploadResponseMode })}
           options={[['json', 'JSON'], ['text', t('纯文本', 'Plain Text')], ['template', t('URL 模板', 'URL Template')]]} /></View>
       </Line>
       <If when={prefs().customUpload.responseMode === 'json'}>
-        <Line label={t('JSON 路径', 'JSON Path')} note={t(
-          '支持点号、数组下标与 || 回退链（如 data.links.url、result[0]、data.url || images）。',
-          'Supports dot notation, array indices and || fallbacks (e.g. data.links.url, result[0], data.url || images).')}>
+        <Line label={t('JSON 路径', 'JSON Path')}>
           <Input testID="custom-upload-response-path" value={customResponsePath()} autoCorrect={false} autoCapitalize="none"
             accessibilityLabel={t('JSON 路径', 'JSON Path')} placeholder="data.links.url"
             onChange={e => { customResponsePath.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
@@ -465,12 +438,9 @@ function ImageUploadSection() {
             accessibilityLabel={t('URL 模板', 'URL Template')} placeholder="https://cdn.example.com/{year}/{month}/{uuid}.{ext}"
             onChange={e => { customUrlTemplate.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
             onBlur={() => commitCustom()} class={fullBox} style={{ fontFamily: mono }} />
-          <Text class={hint}>{t('可用占位符：{filename} {name} {ext} {uuid} {year} {month} {day} {timestamp} {response}',
-            'Placeholders: {filename} {name} {ext} {uuid} {year} {month} {day} {timestamp} {response}')}</Text>
         </View>
       </If>
-      <Line label={t('URL 前缀', 'URL Prefix')} note={t('可选，仅当接口返回相对路径时自动拼接。',
-        'Optional; prepended only when the response returns a relative path.')}>
+      <Line label={t('URL 前缀', 'URL Prefix')}>
         <Input testID="custom-upload-url-prefix" value={customUrlPrefix()} autoCorrect={false} autoCapitalize="none"
           accessibilityLabel={t('URL 前缀', 'URL Prefix')} placeholder="https://cdn.example.com/"
           onChange={e => { customUrlPrefix.set(e.value); feedback.set(null) }} onSubmit={() => commitCustom()}
@@ -510,9 +480,8 @@ function ImageUploadSection() {
 }
 function ImagesPage() {
   return [<Group id="image-storage" title={t('本地保存', 'Local Storage')}>
-    <Line first label={t('文件夹内图片', 'Folder Images')} note={t('单篇文稿的剪贴板截图存入 TypeDown 临时目录。',
-      'Standalone screenshots use a temp folder.')}>
-      <View class="w-[264px]"><Segments id="image-store" value={prefs().imageStore === 'sibling' ? 'sibling' :
+    <Line first label={t('文件夹内图片', 'Folder Images')}>
+      <View class={wideColumn}><Segments id="image-store" value={prefs().imageStore === 'sibling' ? 'sibling' :
         prefs().imageStore === 'assets' ? 'assets' : 'original'} change={imageStore => configure({ imageStore })}
         options={[['assets', 'assets/'], ['sibling', t('同名.assets', 'Note.assets')],
           ['original', t('原路径', 'Original')]]} /></View>
@@ -543,8 +512,7 @@ function General() { const versions = signal<number>(), path = w.active().path()
           ['tray', mac ? t('留在菜单栏', 'Stay in Menu Bar') : t('留在托盘', 'Stay in Tray')]]} /></View>
     </Line>
   </Group>, <Group title={t('文稿', 'Documents')}>
-    <Line first label={t('自动保存', 'Auto Save')} note={t('停止输入约 2 秒后写回磁盘。',
-      'Written back about 2 seconds after you stop typing.')}>
+    <Line first label={t('自动保存', 'Auto Save')}>
       <Toggle id="autosave" label={t('自动保存', 'Auto Save')} on={prefs().autoSave}
         change={() => configure({ autoSave: !prefs().autoSave })} />
     </Line>
@@ -559,9 +527,7 @@ function General() { const versions = signal<number>(), path = w.active().path()
         onPress={() => run(w, 'versions')} />
     </Line>
   </Group>, <Group id="prefs-transfer" title={t('配置备份', 'Settings Backup')}>
-    <Line first label={t('导出或导入偏好设置', 'Export or Import Preferences')} note={t(
-      '保存外观、字体、图片、快捷键、导出与更新策略为 JSON；不含运行日志、打开中的文稿及上传凭据。',
-      'Saves appearance, fonts, images, shortcuts, export and update settings as JSON; excludes logs, open tabs and upload secrets.')}>
+    <Line first label={t('导出或导入偏好设置', 'Export or Import Preferences')}>
       <View class="flex-row items-center gap-2">
         <Action id="prefs-backup-export" label={t('导出…', 'Export…')} onPress={() => w.invoke(() => w.exportPreferences())} />
         <Action id="prefs-backup-import" label={t('导入…', 'Import…')} onPress={() => w.invoke(() => w.importPreferences())} />
@@ -603,13 +569,12 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
           custom.set(true); if (own) configure({ [key]: own }); return }
         commit(); custom.set(false); configure({ [key]: fontPresets[p.kind].find(o => o.id === id)?.value ?? '' }) }} /></View>
     </Line>
-    <If when={chosen() === 'custom'}>
-      <Input testID={'font-' + p.kind + '-input'} value={draft()} autoCorrect={false} autoCapitalize="none"
-        accessibilityLabel={p.label} placeholder={'Inter, "PingFang SC", sans-serif'}
+    <Collapsible open={chosen() === 'custom'} reveal revealSpring={SPRING}
+      content={<View class="pb-3"><Input testID={'font-' + p.kind + '-input'} value={draft()} autoCorrect={false}
+        autoCapitalize="none" accessibilityLabel={p.label} placeholder={'Inter, "PingFang SC", sans-serif'}
         onChange={e => draft.set(e.value)} onSubmit={commit} onBlur={commit}
-        class="mb-3 h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground"
-        style={{ fontFamily: mono }} />
-    </If>
+        class="h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground"
+        style={{ fontFamily: mono }} /></View>} />
   </View>
 } function Appearance() {
   // The papers the page can be written on, each as a small sheet of itself. System pairs the light paper chosen
@@ -623,9 +588,7 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
   const width = () => prefs().followWindow ? 'window' :
     Object.entries(TEXT).find(([, value]) => value === prefs().width)?.[0] ?? ''
   const height = () => heights.find(([, value]) => Math.abs(value - prefs().lineHeight) < 0.005)?.[0] ?? ''
-  return [<Group title={t('主题', 'Theme')} footer={<Text testID="theme-export-hint" class={hint + ' px-0.5'}>{t(
-    '外观主题仅影响写作界面，导出成品版式请在「导出」中设置。',
-    'Appearance themes style the editor only; exported document layouts are configured in Export.')}</Text>}>
+  return [<Group title={t('主题', 'Theme')}>
     <View class="flex-row flex-wrap gap-3 py-3.5" role="radiogroup" accessibilityLabel={t('主题', 'Theme')}>
       {themes.map(([id, name]) => { const on = () => prefs().appearance === id
         return <View testID={'theme-' + id} role="radio" accessibilityLabel={name}
@@ -641,19 +604,18 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
             {name}</Text>
         </View> })}
     </View>
-    <If when={prefs().appearance === 'system'}>
-      <Line label={t('跟随系统时的浅色纸张', 'Light Paper for System')}>
+    <Collapsible open={prefs().appearance === 'system'} reveal revealSpring={SPRING}
+      content={<Line label={t('跟随系统时的浅色纸张', 'Light Paper for System')}>
         <View class={column}><Segments id="system-light" value={prefs().systemLight}
           change={systemLight => configure({ systemLight })} options={[['light', t('暖纸浅色', 'Warm Paper')],
           ['kami', t('和纸・印刷', 'Kami Editorial')]]} /></View>
-      </Line>
-    </If>
+      </Line>} />
   </Group>, <Group title={t('排版', 'Typography')}>
     <Line first label={t('字号', 'Font Size')}>
       <Stepper id="fontSize" label={t('字号', 'Font Size')} value={prefs().fontSize} min={13} max={28} by={1} unit="pt"
         change={fontSize => configure({ fontSize })} /></Line>
     <Line label={t('正文宽度', 'Text Width')}>
-      <View class="w-[264px]"><Segments id="width" value={width()} change={id => configure(id === 'window' ?
+      <View class={wideColumn}><Segments id="width" value={width()} change={id => configure(id === 'window' ?
         { followWindow: true } : { followWindow: false, width: TEXT[id as keyof typeof TEXT] })}
         options={[['window', t('跟随窗口', 'Window')], ['narrow', t('窄', 'Narrow')], ['standard', t('标准', 'Standard')],
           ['wide', t('宽', 'Wide')]]} /></View></Line>
@@ -714,6 +676,8 @@ function Shortcuts() {
   })
   const line = (row: Command, first: boolean) => {
     const id = row[1], keys = () => keysOf(row), own = () => id in prefs().keymap
+    let keptClash: { id: string; key: string; label: string } | undefined
+    const rowClash = () => { const c = clash(); if (c?.id === id) keptClash = c; return keptClash }
     return <View testID={'shortcut-row-' + id} class={first ? '' : 'border-t border-border/60'}>
       <View class={`min-h-[44px] flex-row items-center gap-2.5 px-4 py-1.5 ${glide} hover:bg-accent/45`}>
         <Text class="flex-1 text-[14px] font-medium text-foreground line-clamp-1">{name(row)}</Text>
@@ -740,16 +704,16 @@ function Shortcuts() {
       <If when={recording() === id && note()}>
         <Text testID="shortcut-note" role="alert" class="px-4 pb-2 text-right text-xs text-warning">{note()}</Text>
       </If>
-      <If when={clash()?.id === id}>
-        <View testID="shortcut-conflict" class="mx-4 mb-2.5 flex-row items-center gap-2 rounded-lg bg-warning/10 px-3 py-2">
-          <Text role="alert" class="flex-1 text-xs leading-[18px] text-foreground">{t(`${keymap.label(clash()!.key)} ` +
-            `已被「${clash()!.label}」使用。替换后，它将不再有这个快捷键。`, `${keymap.label(clash()!.key)} belongs to ` +
-            `${clash()!.label}, which loses it if you replace.`)}</Text>
+      <Collapsible open={clash()?.id === id} reveal revealSpring={SPRING}
+        content={<If when={rowClash()}>{c => <View testID="shortcut-conflict"
+          class="mx-4 mb-2.5 flex-row flex-wrap items-center gap-2 rounded-lg bg-warning/10 px-3 py-2">
+          <Text role="alert" class="min-w-[160px] flex-1 text-xs leading-[18px] text-foreground">
+            {t(`${keymap.label(c().key)} 已被「${c().label}」使用。替换后，它将不再有这个快捷键。`,
+              `${keymap.label(c().key)} belongs to ${c().label}, which loses it if you replace.`)}</Text>
           <Action id="shortcut-replace" primary label={t('替换', 'Replace')} onPress={() => {
-            const c = clash()!; clash.set(undefined); setShortcut(c.id, c.key) }} />
+            const cur = clash(); if (cur) { clash.set(undefined); setShortcut(cur.id, cur.key) } }} />
           <Action id="shortcut-cancel" label={t('取消', 'Cancel')} onPress={() => clash.set(undefined)} />
-        </View>
-      </If>
+        </View>}</If>} />
     </View>
   }
   return [<View class="gap-2.5">
@@ -765,20 +729,23 @@ function Shortcuts() {
         disabled={!customCount()}
         onPress={() => { stop(); clash.set(undefined); resetShortcut() }} />
     </View>
-    <View testID="shortcut-filters" role="tablist" accessibilityLabel={t('快捷键分组', 'Shortcut groups')}
-      class="flex-row flex-wrap items-center gap-1.5">
-      {chips().map(chip => { const on = () => !query().trim() && filter() === chip.id
-        return <View testID={'shortcut-filter-' + chip.id} role="tab" accessibilityLabel={chip.label}
-          accessibilityState={{ selected: on() }} onPress={() => { filter.set(chip.id); if (query()) query.set('') }}
-          class={`h-[26px] cursor-pointer flex-row items-center gap-1 rounded-full border px-2.5 ${glide} ${ring}
-            ${on() ? 'border-foreground bg-foreground' : 'border-border bg-card hover:bg-accent/50'}`}>
-          <Text class={`text-[12.5px] ${on() ? 'font-medium text-background' : 'text-muted-foreground'}`}>{chip.label}</Text>
-          <If when={chip.id === 'custom' && customCount() > 0}>
-            <Text class={`text-[11px] tabular-nums ${on() ? 'text-background/80' : 'text-muted-foreground/80'}`}>
-              {String(customCount())}</Text>
-          </If>
-        </View> })}
-    </View>
+    <Scroll horizontal scrollbar={false} class="max-w-full self-start">
+      <Tabs testID="shortcut-filters" orientation="horizontal" accessibilityLabel={t('快捷键分组', 'Shortcut groups')}
+        class="flex-row items-center gap-0.5 rounded-full bg-secondary p-[3px]"
+        indicatorClass="inset-y-[3px] rounded-full bg-background shadow-sm">
+        {chips().map(chip => { const on = () => !query().trim() && filter() === chip.id
+          return <Tab testID={'shortcut-filter-' + chip.id} accessibilityLabel={chip.label} selected={on()}
+            onPress={() => { filter.set(chip.id); if (query()) query.set('') }}
+            class={`group h-[26px] cursor-pointer flex-row items-center gap-1 rounded-full px-3 ${ring}`}>
+            <Text class="text-[12.5px] text-muted-foreground group-selected:font-medium group-selected:text-foreground">
+              {chip.label}</Text>
+            <If when={chip.id === 'custom' && customCount() > 0}>
+              <Text class="text-[11px] tabular-nums text-muted-foreground/80 group-selected:text-foreground/80">
+                {String(customCount())}</Text>
+            </If>
+          </Tab> })}
+      </Tabs>
+    </Scroll>
     <Text class={hint + ' px-0.5'}>{t('点按录制 · Esc 取消 · Backspace 清除',
       'Click to record · Esc cancels · Backspace clears')}</Text>
   </View>, ...menuGroups().map(group => { const rows = () => commands.filter(row => groupOf(row) === group.id && found(row))
@@ -801,6 +768,7 @@ const REPO = 'https://github.com/DejavuMoe/TypeDown'
 const RELEASES_LIST = `${REPO}/releases`
 const LICENSE = `${REPO}/blob/master/LICENSE`
 const NOTICES = `${REPO}/blob/master/THIRD_PARTY_NOTICES.md`
+const IMAGE_GUIDE = `${REPO}/blob/master/docs/image-upload.md`
 const AUTHOR = 'https://blog.dejavu.moe'
 const releaseTagUrl = (version: string, fallback = RELEASES_LIST) =>
   version ? `${REPO}/releases/tag/v${version}` : fallback
@@ -907,13 +875,12 @@ function UpdatesPage() {
       <Toggle id="check-updates" label={t('自动检查更新', 'Check for Updates Automatically')} on={prefs().checkUpdates}
         change={() => configure({ checkUpdates: !prefs().checkUpdates })} />
     </Line>
-    <If when={prefs().checkUpdates}>
-      <Line label={t('检查频率', 'How Often')}>
-        <View class="w-[264px]"><Segments id="update-every" value={prefs().updateEvery}
+    <Collapsible open={prefs().checkUpdates} reveal revealSpring={SPRING}
+      content={<Line label={t('检查频率', 'How Often')}>
+        <View class={wideColumn}><Segments id="update-every" value={prefs().updateEvery}
           change={updateEvery => configure({ updateEvery })} options={[['start', t('每次启动', 'At Start')],
             ['day', t('每天', 'Daily')], ['week', t('每周', 'Weekly')], ['month', t('每月', 'Monthly')]]} /></View>
-      </Line>
-    </If>
+      </Line>} />
     <Line label={t('更新来源', 'Update Source')} note={t('连不上时改用另一个。', 'The other is used when this one cannot be reached.')}>
       <View class={column}><Segments id="update-source" value={prefs().updateSource}
         change={updateSource => configure({ updateSource })}
@@ -1004,10 +971,6 @@ function ExportPage() {
   const statusOf = (id: ExternalTool) => { const p = probes()[id]
     if (!p && checking()) return t('检测中', 'Checking')
     return p?.ok ? t('可用', 'Ready') : t('未找到', 'Not Found') }
-  const anyMissing = () => (['pandoc', 'weavon'] as ExternalTool[]).some(id => {
-    const p = probes()[id]
-    return !!p && !p.ok
-  })
   const hasPreset = (p: ExternalPreset) => prefs().exporters.some(item =>
     item.tool === p.tool && item.extension === p.extension && item.args === p.args)
   function addPreset(p: ExternalPreset) {
@@ -1048,7 +1011,7 @@ function ExportPage() {
     configure(prefs().lastExporter === id ? { exporters: next, lastExporter: '' } : { exporters: next })
   }
   const box = 'h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground'
-  return [<View testID="export-builtin" class="gap-3">
+  return [<View testID="export-builtin">
     <Group title={t('默认版式', 'Default Template')} bodyClass="p-3"
       footer={<Text testID="export-template-about" class={hint + ' px-0.5'}>
         {t(templates[prefs().exportTemplate].aboutZh, templates[prefs().exportTemplate].aboutEn)}</Text>}>
@@ -1057,33 +1020,24 @@ function ExportPage() {
         editorialGround={prefs().exportEditorialGround} socialPalette={prefs().exportSocialPalette}
         change={exportTemplate => configure({ exportTemplate })} />
     </Group>
-    <If when={prefs().exportTemplate === 'editorial'}>
-      <View testID="export-editorial-options" class={`${paperCard} px-4`}>
-        <Line first label={t('纸墨长文底色', 'Editorial Ground')} note={t(
-          '默认使用温润和纸底色；打印为主时可切换为纯白底色。',
-          'Warm Kami parchment by default; switch to pure white for printing.')}>
+    <Collapsible open={prefs().exportTemplate === 'editorial'} reveal revealSpring={SPRING}
+      content={<View class="pt-3"><View testID="export-editorial-options" class={`${paperCard} px-4`}>
+        <Line first label={t('纸墨长文底色', 'Editorial Ground')}>
           <View class={column}><Segments id="export-editorial-ground" value={prefs().exportEditorialGround}
             change={v => configure({ exportEditorialGround: v as EditorialGround })}
             options={[['parchment', t('温润纸面', 'Parchment')], ['white', t('纯白打印', 'Pure White')]]} /></View>
         </Line>
-      </View>
-    </If>
-    <If when={prefs().exportTemplate === 'social'}>
-      <View testID="export-social-options" class={`${paperCard} px-4`}>
-        <Line first label={t('社媒卡片版式', 'Social Card Layout')} note={t(
-          '长图适合单图分享；3:4 卡片适合多图轮播。',
-          'Long image for single-sheet sharing; 3:4 cards for multi-slide posts.')}>
+      </View></View>} />
+    <Collapsible open={prefs().exportTemplate === 'social'} reveal revealSpring={SPRING}
+      content={<View class="pt-3"><View testID="export-social-options" class={`${paperCard} px-4`}>
+        <Line first label={t('社媒卡片版式', 'Social Card Layout')}>
           <View class={column}><Segments id="export-social-layout" value={prefs().exportSocialLayout}
             change={v => configure({ exportSocialLayout: v as SocialLayout })}
             options={[['long', t('长图', 'Long Image')], ['cards', t('3:4 卡片', '3:4 Cards')]]} /></View>
         </Line>
         <View class="gap-2.5 border-t border-border/70 py-3">
           <View class="flex-row items-center justify-between gap-4">
-            <View class="flex-1 gap-1">
-              <Text class="text-[14px] font-medium text-foreground">{t('社媒卡片默认配色', 'Social Card Palette')}</Text>
-              <Text class={hint}>{t('八种高对比纸面色板，导出社媒卡片时可随时临时切换。',
-                'Eight high-contrast paper palettes; also switchable directly in the Export sheet.')}</Text>
-            </View>
+            <Text class="flex-1 text-[14px] font-medium text-foreground">{t('社媒卡片默认配色', 'Social Card Palette')}</Text>
             <Text testID="export-social-palette-name" class="text-[12.5px] font-medium text-muted-foreground">
               {t(socialPalettes[prefs().exportSocialPalette].zh, socialPalettes[prefs().exportSocialPalette].en)}</Text>
           </View>
@@ -1102,22 +1056,15 @@ function ExportPage() {
               </View> })}
           </View>
         </View>
-      </View>
-    </If>
+      </View></View>} />
   </View>, <Group id="export-quality" title={t('页面与画质', 'Page & Quality')}>
-    <Line first label={t('导出字体', 'Export Fonts')} note={prefs().exportFontMode === 'template' ?
-      t('使用各版式推荐的衬线/无衬线字体搭配，代码沿用编辑器等宽字体。',
-        'Uses each template’s curated serif/sans pairing; code follows Appearance → Code.') :
-      t('正文、标题、代码与图表字体全部跟随「外观 → 字体」设置。',
-        'Body, headings, code and diagrams all follow Appearance → Fonts.')}>
-      <View class="w-[264px]"><Segments id="export-font-mode" value={prefs().exportFontMode}
+    <Line first label={t('导出字体', 'Export Fonts')}>
+      <View class={wideColumn}><Segments id="export-font-mode" value={prefs().exportFontMode}
         change={v => configure({ exportFontMode: v as ExportFontMode })}
         options={[['template', t('模板推荐', 'Template')], ['editor', t('跟随编辑器字体', 'Editor Fonts')]]} /></View>
     </Line>
-    <Line label={t('PDF 清晰度', 'PDF Resolution')} note={t(
-      '216 DPI 兼顾高分屏清晰度与体积；300 DPI 适合放大阅读、图表细节与打印。',
-      '216 DPI balances crisp HiDPI viewing and size; 300 DPI gives sharp zoom, diagrams and print.')}>
-      <View class="w-[264px]"><Segments id="export-dpi" value={String(prefs().exportDpi)}
+    <Line label={t('PDF 清晰度', 'PDF Resolution')}>
+      <View class={wideColumn}><Segments id="export-dpi" value={String(prefs().exportDpi)}
         change={v => configure({ exportDpi: Number(v) as ExportDpi })}
         options={[['144', '144 DPI'], ['216', '216 DPI'], ['300', '300 DPI']]} /></View>
     </Line>
@@ -1126,14 +1073,12 @@ function ExportPage() {
         change={v => configure({ exportPageSize: v as ExportPageSize })}
         options={[['a4', 'A4'], ['letter', 'Letter']]} /></View>
     </Line>
-    <Line label={t('长图倍率', 'Long Image Scale')} note={t('超过 16,384 像素单边上限时自动安全截断。',
-      'Automatically capped safely under the 16,384 px canvas edge limit.')}>
+    <Line label={t('长图倍率', 'Long Image Scale')}>
       <View class={column}><Segments id="export-long-scale" value={String(prefs().exportLongScale)}
         change={v => configure({ exportLongScale: Number(v) as ExportLongScale })}
         options={[['2', '2×'], ['3', '3×']]} /></View>
     </Line>
-    <Line label={t('页眉与页码', 'Header & Page Numbers')} note={t('控制 PDF 导出时的页眉标题与页码脚注。',
-      'Shows the running title and page numbers on exported PDF pages.')}>
+    <Line label={t('页眉与页码', 'Header & Page Numbers')}>
       <Toggle id="export-header-footer" label={t('页眉与页码', 'Header & Page Numbers')}
         on={prefs().exportHeaderFooter} change={() => configure({ exportHeaderFooter: !prefs().exportHeaderFooter })} />
     </Line>
@@ -1143,9 +1088,9 @@ function ExportPage() {
       <Action compact id="export-recheck" disabled={checking()} onPress={() => detect(true)}
         label={checking() ? t('正在检测…', 'Checking…') : t('重新检测', 'Recheck')} />
     </View>
-    <View class="flex-row gap-3">
+    <View class="flex-row flex-wrap gap-3">
       {(['pandoc', 'weavon'] as ExternalTool[]).map(id => { const ok = () => !!probes()[id]?.ok
-        return <View testID={'tool-card-' + id} class={`flex-1 gap-1.5 px-4 py-3 ${paperCard}`}>
+        return <View testID={'tool-card-' + id} class={`min-w-[180px] flex-1 gap-1.5 px-4 py-3 ${paperCard}`}>
           <View class="flex-row items-center justify-between gap-2">
             <Text class="text-[14px] font-medium text-foreground">{EXTERNAL_TOOLS[id].label}</Text>
             <View class={`flex-row items-center gap-1.5 rounded-full px-2 py-0.5 ${ok() ? 'bg-primary/12' : 'bg-muted'}`}>
@@ -1158,11 +1103,6 @@ function ExportPage() {
             style={ok() ? { fontFamily: mono } : undefined}>{noteOf(id)}</Text>
         </View> })}
     </View>
-    <If when={anyMissing()}>
-      <Text testID="export-tools-hint" class={hint + ' px-0.5'}>{t(
-        '仅调用本机已安装的 Pandoc 与 Weavon，传入当前文稿的临时 Markdown 快照，不修改原文。未找到工具时，请确认已安装并在系统 PATH 中（Windows 可用 Scoop / winget，macOS 可用 Homebrew）。',
-        'Runs locally installed Pandoc or Weavon on a temp Markdown snapshot without modifying your document. If a tool is missing, install it into your system PATH (Scoop / winget on Windows, Homebrew on macOS).')}</Text>
-    </If>
   </View>, <View testID="export-presets" class="gap-2.5">
     <View class="flex-row items-center justify-between gap-2">
       <Text class={sectionTitle}>{t('自定义导出', 'Custom Exports')}</Text>
@@ -1174,84 +1114,79 @@ function ExportPage() {
         disabled={hasPreset(p) || prefs().exporters.length >= 24} onPress={() => addPreset(p)}
         label={`${hasPreset(p) ? '✓' : '+'} ${EXTERNAL_TOOLS[p.tool].label} · ${p.extension.toUpperCase()}`} />)}
     </View>
-    <If when={prefs().exporters.length > 0} else={<Text testID="exporters-empty" class={hint + ' px-0.5 py-1'}>
-      {t('尚未添加外部导出。添加后可通过「≡ → 文件 → 导出其他格式…」或命令面板使用。',
-        'No external exports yet. Added entries are available via ≡ File → Export Other… or the Command Palette.')}</Text>}>
-      <View class={`overflow-hidden ${paperCard}`}>
-        <Each of={prefs().exporters}>{(item, i) => <View testID={'exporter-row-' + item().id}
-          class={`min-h-[54px] flex-row items-center gap-3 px-4 py-2.5 ${glide} hover:bg-accent/40
-            ${i() === 0 ? '' : 'border-t border-border/60'}`}>
-          <View class="min-w-[50px] shrink-0 items-center justify-center rounded-[5px] border border-border
-            bg-muted px-2 py-1">
-            <Text class="text-[11px] font-semibold text-foreground/85" style={{ fontFamily: mono }}>
-              {item().extension.toUpperCase()}</Text>
-          </View>
-          <View class="min-w-0 flex-1 gap-1">
-            <View class="flex-row items-center gap-2">
-              <Text class="shrink text-[14px] font-medium text-foreground line-clamp-1">{item().name}</Text>
-              <View testID={'exporter-engine-' + item().id}
-                class="shrink-0 rounded-[5px] border border-border/75 bg-muted/70 px-1.5 py-0.5">
-                <Text class="text-[11px] font-medium leading-[14px] text-muted-foreground">
-                  {EXTERNAL_TOOLS[item().tool].label}</Text>
-              </View>
+    <View>
+      <If when={prefs().exporters.length > 0} else={<Text testID="exporters-empty" class={hint + ' px-0.5 py-1'}>
+        {t('尚未添加自定义导出', 'No custom exports yet')}</Text>}>
+        <View class={`overflow-hidden ${paperCard}`}>
+          <Each of={prefs().exporters}>{(item, i) => <View testID={'exporter-row-' + item().id}
+            class={`min-h-[54px] flex-row items-center gap-3 px-4 py-2.5 ${glide} hover:bg-accent/40
+              ${i() === 0 ? '' : 'border-t border-border/60'}`}>
+            <View class="min-w-[50px] shrink-0 items-center justify-center rounded-[5px] border border-border
+              bg-muted px-2 py-1">
+              <Text class="text-[11px] font-semibold text-foreground/85" style={{ fontFamily: mono }}>
+                {item().extension.toUpperCase()}</Text>
             </View>
-            <Text class="text-xs text-muted-foreground line-clamp-1" style={{ fontFamily: mono }}>
-              {item().args}</Text>
+            <View class="min-w-0 flex-1 gap-1">
+              <View class="flex-row items-center gap-2">
+                <Text class="shrink text-[14px] font-medium text-foreground line-clamp-1">{item().name}</Text>
+                <View testID={'exporter-engine-' + item().id}
+                  class="shrink-0 rounded-[5px] border border-border/75 bg-muted/70 px-1.5 py-0.5">
+                  <Text class="text-[11px] font-medium leading-[14px] text-muted-foreground">
+                    {EXTERNAL_TOOLS[item().tool].label}</Text>
+                </View>
+              </View>
+              <Text class="text-xs text-muted-foreground line-clamp-1" style={{ fontFamily: mono }}>
+                {item().args}</Text>
+            </View>
+            <View class="flex-row items-center gap-1">
+              <Tool small icon="pencil" id={'exporter-edit-' + item().id} label={t('编辑', 'Edit')}
+                onPress={() => openEdit(item())} />
+              <Tool small icon="trash" id={'exporter-delete-' + item().id} label={t('删除', 'Delete')}
+                onPress={() => removeItem(item().id)} />
+            </View>
+          </View>}</Each>
+        </View>
+      </If>
+      <Collapsible open={editing() !== null} reveal revealSpring={SPRING}
+        content={<View class="pt-2.5"><View testID="exporter-form" class={`gap-3 p-4 ${paperCard}`}>
+          <View class="flex-row flex-wrap items-center gap-3">
+            <View class="min-w-[160px] flex-1 gap-1">
+              <Text class="text-xs text-muted-foreground">{t('名称', 'Name')}</Text>
+              <Input testID="exporter-name" value={name()} autoCorrect={false}
+                accessibilityLabel={t('导出名称', 'Export Name')} placeholder={t('例如 Word (DOCX)', 'e.g. Word (DOCX)')}
+                onChange={e => { name.set(e.value); problem.set('') }} onSubmit={saveDraft} class={box} />
+            </View>
+            <View class="w-[108px] gap-1">
+              <Text class="text-xs text-muted-foreground">{t('扩展名', 'Extension')}</Text>
+              <Input testID="exporter-ext" value={ext()} autoCorrect={false} autoCapitalize="none"
+                accessibilityLabel={t('输出扩展名', 'Output Extension')} placeholder="docx"
+                onChange={e => { ext.set(e.value); problem.set('') }} onSubmit={saveDraft} class={box}
+                style={{ fontFamily: mono }} />
+            </View>
           </View>
-          <View class="flex-row items-center gap-1">
-            <Tool small icon="pencil" id={'exporter-edit-' + item().id} label={t('编辑', 'Edit')}
-              onPress={() => openEdit(item())} />
-            <Tool small icon="trash" id={'exporter-delete-' + item().id} label={t('删除', 'Delete')}
-              onPress={() => removeItem(item().id)} />
+          <View class="gap-1">
+            <Text class="text-xs text-muted-foreground">{t('工具', 'Tool')}</Text>
+            <View class={column}><Segments id="exporter-tool" value={tool()}
+              options={[['pandoc', 'Pandoc'], ['weavon', 'Weavon']]} change={switchTool} /></View>
           </View>
-        </View>}</Each>
-      </View>
-    </If>
-    <If when={editing() !== null}>
-      <View testID="exporter-form" class={`gap-3 p-4 ${paperCard}`}>
-        <View class="flex-row items-center gap-3">
-          <View class="flex-1 gap-1">
-            <Text class="text-xs text-muted-foreground">{t('名称', 'Name')}</Text>
-            <Input testID="exporter-name" value={name()} autoCorrect={false}
-              accessibilityLabel={t('导出名称', 'Export Name')} placeholder={t('例如 Word (DOCX)', 'e.g. Word (DOCX)')}
-              onChange={e => { name.set(e.value); problem.set('') }} onSubmit={saveDraft} class={box} />
-          </View>
-          <View class="w-[108px] gap-1">
-            <Text class="text-xs text-muted-foreground">{t('扩展名', 'Extension')}</Text>
-            <Input testID="exporter-ext" value={ext()} autoCorrect={false} autoCapitalize="none"
-              accessibilityLabel={t('输出扩展名', 'Output Extension')} placeholder="docx"
-              onChange={e => { ext.set(e.value); problem.set('') }} onSubmit={saveDraft} class={box}
+          <View class="gap-1">
+            <Text class="text-xs text-muted-foreground">{t('参数模板', 'Arguments')}</Text>
+            <Input testID="exporter-args" value={args()} autoCorrect={false} autoCapitalize="none"
+              accessibilityLabel={t('参数模板', 'Arguments')} placeholder="{input} -o {output}"
+              onChange={e => { args.set(e.value); problem.set('') }} onSubmit={saveDraft} class={box}
               style={{ fontFamily: mono }} />
+            <Text class={hint}>{t('占位符：{input} · {output} · {title} · {dir}',
+              'Placeholders: {input} · {output} · {title} · {dir}')}</Text>
           </View>
-        </View>
-        <View class="gap-1">
-          <Text class="text-xs text-muted-foreground">{t('工具', 'Tool')}</Text>
-          <View class={column}><Segments id="exporter-tool" value={tool()}
-            options={[['pandoc', 'Pandoc'], ['weavon', 'Weavon']]} change={switchTool} /></View>
-        </View>
-        <View class="gap-1">
-          <Text class="text-xs text-muted-foreground">{t('参数模板', 'Arguments')}</Text>
-          <Input testID="exporter-args" value={args()} autoCorrect={false} autoCapitalize="none"
-            accessibilityLabel={t('参数模板', 'Arguments')} placeholder="{input} -o {output}"
-            onChange={e => { args.set(e.value); problem.set('') }} onSubmit={saveDraft} class={box}
-            style={{ fontFamily: mono }} />
-          <Text class={hint}>{t('占位符：{input} 临时 Markdown · {output} 输出文件 · {title} 标题 · {dir} 文稿目录',
-            'Placeholders: {input} temp Markdown · {output} output file · {title} title · {dir} document folder')}</Text>
-        </View>
-        <If when={problem()}>
-          <Text testID="exporter-problem" role="alert" class="text-xs text-destructive">{problem()}</Text>
-        </If>
-        <View class="flex-row justify-end gap-2 pt-1">
-          <Action id="exporter-cancel" label={t('取消', 'Cancel')} onPress={() => editing.set(null)} />
-          <Action id="exporter-save" primary label={t('保存', 'Save')} onPress={saveDraft} />
-        </View>
-      </View>
-    </If>
-    <If when={prefs().exporters.length > 0}>
-      <Text class={hint + ' px-0.5'}>{t(
-        '已添加的外部导出可通过「≡ → 文件 → 导出其他格式…」或命令面板快速调用。',
-        'Run configured exporters from ≡ File → Export Other… or directly from the Command Palette.')}</Text>
-    </If>
+          <If when={problem()}>
+            <Text testID="exporter-problem" role="alert" class="text-xs text-destructive">{problem()}</Text>
+          </If>
+          <View class="flex-row justify-end gap-2 pt-1">
+            <Action id="exporter-cancel" label={t('取消', 'Cancel')} onPress={() => editing.set(null)} />
+            <Action id="exporter-save" primary label={t('保存', 'Save')} onPress={saveDraft} />
+          </View>
+        </View></View>} />
+    </View>
   </View>]
 }
 const pages: Record<Section, () => JSX.Element> = { general: General, appearance: Appearance, images: ImagesPage,
@@ -1260,6 +1195,8 @@ export function Preferences(p: { section?: () => Section; leaving?: () => boolea
   const leaving = p.leaving ?? (() => false)
   const section = () => p.section?.() ?? w.settings() ?? 'general'
   const title = () => { const [, , zh, en] = sections.find(([id]) => id === section())!; return t(zh, en) }
+  const backLabel = () => w.returnOrigin() ? t('返回导出', 'Back to Export') : t('返回写作', 'Back to Writing')
+  const compact = () => windowSize().width < 760
   const sheet = sheetMotion(leaving), turn = pageTurn()
   let prevIdx = sections.findIndex(([id]) => id === untracked(section))
   effect(() => {
@@ -1272,16 +1209,16 @@ export function Preferences(p: { section?: () => Section; leaving?: () => boolea
   return <View testID="preferences" accessibilityElementsHidden={leaving()}
     style={{ ...sheet.style(), pointerEvents: leaving() ? 'none' : 'auto' }}
     class="absolute inset-0 z-30 flex-row bg-background">
-    <View class="w-[216px] border-r border-border/45">
+    <View class={`${compact() ? 'w-[180px]' : 'w-[216px]'} border-r border-border/45`}>
       <ChromeBar>
         <View class="flex-1 flex-row items-center px-2.5">
-          <View testID="prefs-back" role="button" accessibilityLabel={t('返回写作', 'Back to Writing')}
+          <View testID="prefs-back" role="button" accessibilityLabel={backLabel()}
             onPress={() => w.showSettings(null)}
             class={`group h-7 cursor-pointer flex-row items-center gap-1.5 rounded-lg px-2 transition
               duration-[130ms] motion-reduce:transition-none hover:bg-sidebar-accent active:scale-[0.97] ${ring}`}>
             <Image src={icons.arrowLeft} class="size-4 tint-muted-foreground group-hover:tint-foreground" />
-            <Text class="text-[12.5px] text-muted-foreground group-hover:text-foreground">
-              {t('返回写作', 'Back to Writing')}</Text>
+            <Text class="text-[12.5px] text-muted-foreground group-hover:text-foreground line-clamp-1">
+              {backLabel()}</Text>
           </View>
         </View>
       </ChromeBar>
@@ -1293,21 +1230,31 @@ export function Preferences(p: { section?: () => Section; leaving?: () => boolea
           class={`group h-[34px] cursor-pointer flex-row items-center gap-2.5 rounded-lg px-2.5 ${ring}`}>
           <Image src={icons[icon]} class="size-4 tint-muted-foreground group-selected:tint-foreground" />
           <Text class="flex-1 text-[13.5px] text-sidebar-foreground group-selected:font-medium
-            group-selected:text-foreground">{t(zh, en)}</Text>
+            group-selected:text-foreground line-clamp-1">{t(zh, en)}</Text>
           <If when={id === 'updates' && updates.pending()}>
             <View testID="prefs-updates-mark" class="size-1.5 rounded-full bg-primary" />
           </If>
         </Tab>)}
       </Tabs>
     </View>
-    <View class="flex-1">
+    <View class="min-w-0 flex-1">
       <ChromeBar><View class="flex-1" /><If when={chrome.custom()}><WindowControls /></If></ChromeBar>
       <View class="flex-1" style={turn.style}>
         <Each of={[section()]}>{page => <Scroll testID="preferences-content" smoothWheel class="flex-1"
-          contentClass="items-center px-8 pb-16 pt-2">
+          contentClass={`items-center ${compact() ? 'px-5' : 'px-8'} pb-16 pt-2`}>
           <View class="w-full max-w-[620px] gap-6">
-            <Text testID="preferences-title" role="header" class="text-[20px] font-semibold tracking-[-0.01em] text-foreground">
-              {title()}</Text>
+            <View class="flex-row items-center justify-between gap-4">
+              <Text testID="preferences-title" role="header"
+                class="text-[20px] font-semibold tracking-[-0.01em] text-foreground">{title()}</Text>
+              <If when={page() === 'images'}>
+                <View testID="images-guide" role="link" accessibilityLabel={t('配置指南 ↗', 'Guide ↗')}
+                  onPress={() => w.invoke(() => w.openLink(IMAGE_GUIDE))}
+                  class={`group cursor-pointer rounded-md px-2 py-1 ${glide} hover:bg-accent/60 ${ring}`}>
+                  <Text class="text-xs font-medium text-muted-foreground group-hover:text-primary">
+                    {t('配置指南 ↗', 'Guide ↗')}</Text>
+                </View>
+              </If>
+            </View>
             {pages[page()]()}
           </View>
         </Scroll>}</Each>

@@ -1,7 +1,7 @@
 import { extname, isAbsolute, join, normalize } from 'path'
 import process from 'process'; import { fileURLToPath } from 'url'
 import { Clipboard, Picker, Storage, batch, colorScheme, computed, openUrl, reduceMotion, signal, untracked, windowSize, type Bounds,
-  type Point, type ViewRef } from 'nsh'
+  type Point, type Signal, type ViewRef } from 'nsh'
 import { chain, cut, extendMarkRange, insertContentAt, redo, selectAll, setLink, setNodeAttribute,
   setTextSelection, undo, unsetLink, type EditorRef, type EditorSelection, type RichCommand, type RichEditorRef,
   type RichNodeJSON, type TreeItem } from 'nsh/base'
@@ -16,7 +16,7 @@ import { basename, collectMarkdown, createEntry, documentStamp, entryName, entry
   listRecoveries, listVersions, moveEntry, moveVersions, nameOf, openKinds, parentPath, pickSave, pictureKinds,
   readBoundedText, readDocument, readVersion, recordVersion, removeRecovery, renameEntry, sameMeta, sameStamp, saveFile,
   stashImage, unfitting, uniqueId, writeRecovery,
-  type Entry, type Hit, type Stamp, type Version } from './disk'
+  type Entry, type Hit, type Hits, type Stamp, type Version } from './disk'
 import type { Format } from './export'
 import type { ExternalExporter } from './external'
 import type { UploadFetcher, UploadRunner } from './upload'
@@ -399,6 +399,35 @@ function inSourceCodeFence(lines: string[], targetLine: number): boolean {
   }
   return false
 }
+export type Comparison = { before: string; after: string; label: string; relative?: string; fromVersions?: boolean
+  versionId?: string }
+export type ReturnOrigin = { kind: 'export'; format: 'pdf' | 'png' | 'html' } | { kind: 'exportOther' }
+export type PanelSession = { kind: Signal<Exclude<Panel, null | 'link'>> }
+export function relativeTime(timestamp: number, now = Date.now()): string {
+  const diff = Math.max(0, now - timestamp)
+  if (diff < 45_000) return t('刚刚', 'Just now')
+  const mins = Math.floor(diff / 60_000)
+  if (mins < 60) return t(`${mins} 分钟前`, `${mins} min ago`)
+  const dNow = new Date(now), dThen = new Date(timestamp)
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const dayDiff = Math.round((startOfDay(dNow) - startOfDay(dThen)) / 86_400_000)
+  if (dayDiff <= 0) {
+    const hrs = Math.max(1, Math.floor(diff / 3_600_000))
+    return t(`${hrs} 小时前`, `${hrs} hr ago`)
+  }
+  if (dayDiff === 1) return t('昨天', 'Yesterday')
+  if (dayDiff < 7) return t(`${dayDiff} 天前`, `${dayDiff}d ago`)
+  if (dayDiff < 30) {
+    const wks = Math.max(1, Math.floor(dayDiff / 7))
+    return t(`${wks} 周前`, `${wks} wk ago`)
+  }
+  if (dayDiff < 365) {
+    const mos = Math.max(1, Math.floor(dayDiff / 30))
+    return t(`${mos} 个月前`, `${mos} mo ago`)
+  }
+  const yrs = Math.max(1, Math.floor(dayDiff / 365))
+  return t(`${yrs} 年前`, `${yrs} yr ago`)
+}
 // How much the live editors of the documents out of sight may take together. Those shown last keep theirs, and their
 // history of edits with it, as long as there is room: some twenty notes of 9 KiB, while a document of many tables or of
 // a few hundred KiB rests as soon as another is shown. The script engine has 256 MB for everything.
@@ -422,7 +451,23 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   const recentFolders = signal<string[]>([]), chosen = signal<string | null>(null), revealed = signal('')
   // The folders of the tree that stand open, which are open again the next time.
   const expanded = signal<string[]>([])
-  const comparison = signal<{ before: string; after: string; label: string }>()
+  const comparison = signal<Comparison>()
+  const selectedVersionId = signal('')
+  const folderSearch = { query: signal(''), hits: signal<Hits>([]) }
+  const returnOrigin = signal<ReturnOrigin | null>(null)
+  const panelByKey = signal(false)
+  const panelSession = signal<PanelSession>()
+  function setPanel(next: Panel, keepHistory = false) {
+    panel.set(next)
+    if (!next || next === 'link') { panelSession.set(undefined); return }
+    const cur = untracked(panelSession)
+    if (keepHistory && cur && (cur.kind() === 'versions' || cur.kind() === 'compare')) {
+      cur.kind.set(next)
+      return
+    }
+    panelSession.set({ kind: signal(next) })
+  }
+  let menuClosedAt = 0
   const confirmDialog = signal<Ask>(), problem = signal(''), menuState = signal<MenuState>()
   // Why the disk refused the name typed in the tree, shown under the folder's name until it is typed again.
   // `placing` is the entry a folder is being chosen for.
@@ -485,7 +530,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     return new Promise<{ choice: Choice; value: string }>(done => {
       settle = (choice, value) => { settle = undefined
         batch(() => { confirmDialog.set(undefined); problem.set('') }); done({ choice, value })
-        if (!held()) active().view().ref?.focus() }
+        if (!held()) {
+          active().view().ref?.focus()
+          queueMicrotask(() => { if (!held()) active().view().ref?.focus() })
+        } }
       batch(() => { problem.set(''); menuState.set(undefined); confirmDialog.set(options) }) })
   } async function answer(choice: Choice, value = '') {
     const asked = confirmDialog(); if (!asked || answering) return
@@ -498,26 +546,43 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   // The document and the button that opened it give the keyboard to an open menu, so its keys choose a row:
   // they type nothing, and Return does not press the button again.
   function showMenu(next?: MenuState) { const ref = active().view().ref, by = next?.at
+    if (!next && menuState()) menuClosedAt = Date.now()
     if (by && 'blur' in by) by.blur()
     if (next) ref?.blur(); else if (menuState() && !panel() && !confirmDialog()) ref?.focus()
-    batch(() => { if (next) { renaming.set(false); if (panel() === 'link') panel.set(null) }; menuState.set(next) })
+    batch(() => { if (next) { renaming.set(false); if (panel() === 'link') setPanel(null) }; menuState.set(next) })
   }
   function startRename() {
-    batch(() => { menuState.set(undefined); if (panel()) panel.set(null); linkPeek.set(undefined); renaming.set(true) })
+    batch(() => { menuState.set(undefined); if (panel()) setPanel(null); linkPeek.set(undefined); renaming.set(true) })
   } // Whether a menu, a card, a panel, Preferences, a picture shown whole or a field (the find bar's, a name being
   // typed in the tree or the title bar) has the keyboard. The document leaves it there.
   const held = () => !!(menuState() || confirmDialog() || panel() || settings() || finder.typing || naming() ||
     renaming() || linkPeek())
   // Preferences cover the window and keep the document under them as it was: its caret, its scrolling and its
   // history. Closing them gives it the keyboard back cleanly. They open at the page they were left on.
-  function showSettings(next: Section | null = settings() ? null : section) {
+  function showSettings(next: Section | null = settings() ? null : section, origin: ReturnOrigin | null = null) {
     if (next === settings()) return; if (next) section = next
-    if (next && !settings()) { finder.close(false); active().view().ref?.blur() }
-    batch(() => { menuState.set(undefined); panel.set(null); settings.set(next) })
+    if (next && !settings()) {
+      finder.close(false); active().view().ref?.blur()
+      returnOrigin.set(origin)
+    }
+    const backTo = !next ? untracked(returnOrigin) : null
+    if (!next) returnOrigin.set(null)
+    batch(() => { menuState.set(undefined); setPanel(null); settings.set(next) })
     if (!next) {
+      if (backTo && !vacant()) {
+        if (backTo.kind === 'exportOther') { showPanel('exportOther'); return }
+        invoke(() => exportFile(backTo.format)); return
+      }
       active().view().ref?.focus()
       queueMicrotask(() => { if (!held()) active().view().ref?.focus() })
     }
+  }
+  function openExportSettings(origin: ReturnOrigin & { template?: TemplateId }) {
+    if (origin.kind === 'export' && origin.template && origin.template !== prefs().exportTemplate)
+      configure({ exportTemplate: origin.template })
+    if (confirmDialog()) settle?.('cancel', '')
+    const kept: ReturnOrigin = origin.kind === 'export' ? { kind: 'export', format: origin.format } : { kind: 'exportOther' }
+    showSettings('export', kept)
   }
   // Paths that are gone are dropped. One the system cannot answer for is kept: its disk may only be away.
   const present = async (list: string[]) => (await Promise.all(list.map(async path =>
@@ -599,7 +664,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       !current.composing && !current.saveTask
     finder.close(false); compareRequest++; const left = tab !== current ? current.whereabouts() : undefined
     if (tab.locked()) ensureRich(tab); else tab.view()
-    batch(() => { panel.set(null); menuState.set(undefined); comparison.set(undefined); linkPeek.set(undefined)
+    batch(() => { setPanel(null); menuState.set(undefined); comparison.set(undefined); selectedVersionId.set('')
+      returnOrigin.set(null); linkPeek.set(undefined)
       renaming.set(false); if (autoClose) tabs.update(list => list.filter(item => item !== current)); active.set(tab) })
     if (autoClose) { if (left) rememberPlace(current.path(), left); current.dispose() }
     // The outline marks the section of the document switched to at once, before its page reports where it is.
@@ -693,7 +759,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     revealed.set(path) }
   function closeFolder() { rootRequest++; scanRequest++; made.clear(); madeFolders.clear(); savedPlaces.clear(); untracked(folders).clear()
     batch(() => { folder.set(''); folders.set(new Map()); expanded.set([]); chosen.set(null); naming.set(undefined)
-      namingProblem.set('') }); remember()
+      namingProblem.set(''); folderSearch.query.set(''); folderSearch.hits.set([]) }); remember()
   } // Leaving the folder takes its documents along: those as they are on disk close without a word, and one with
   // edits asks first, as closing it does. A question left unanswered keeps the folder open.
   async function leaveFolder() { const root = folder(); if (!root) return; log('leave folder', named(root))
@@ -712,8 +778,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     // Listed again and found as it was, a folder keeps its rows.
     const known = folders().get(dir); if (!root && known && sameList(known, list)) { batch(also); return ahead(known, request, scan) }
     if (root) { made.clear(); madeFolders.clear() }
+    const switchedRoot = root && dir !== untracked(folder)
     batch(() => { folder.set(root ? dir : folder()); folders.set(new Map(root ? [] : folders()).set(dir, list)); also()
       if (root) { naming.set(undefined); expanded.set([]) }
+      if (switchedRoot) { folderSearch.query.set(''); folderSearch.hits.set([]) }
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
     remember(); ahead(list, request, scan).catch(() => {}) }
   // The folders just listed are read one level on, so a folder shows its rows the moment it is opened and no
@@ -796,12 +864,37 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     // With no folder open there is nowhere to look: one is chosen first, and the search comes up in it.
     if (next === 'search' && !folder()) return invoke(async () => {
       if (await openFolder(t('选择要查找的文件夹', 'Choose a Folder to Search'))) showPanel('search') })
-    finder.close(false); compareRequest++; if (next !== 'compare') comparison.set(undefined)
-    batch(() => { menuState.set(undefined); if (next) renaming.set(false); panel.set(next); if (next) settings.set(null) })
+    finder.close(false); compareRequest++
+    if (next !== 'compare') comparison.set(undefined)
+    if (next !== 'compare' && next !== 'versions') selectedVersionId.set('')
+    if (next) {
+      returnOrigin.set(null)
+      panelByKey.set(!untracked(menuState) && Date.now() - menuClosedAt > 80)
+    }
+    const keepHistory = next === 'compare' && untracked(panel) === 'versions'
+    batch(() => { menuState.set(undefined); if (next) renaming.set(false); setPanel(next, keepHistory); if (next) settings.set(null) })
     if (next === 'open') invoke(() => browse())
-    if (next === 'versions') invoke(async () => {
-      versions.set([]); const list = path ? await listVersions(path) : []
-      if (active() === tab && tab.path() === path) versions.set(list) }); if (!next) tab.view().ref?.focus()
+    if (next === 'versions') {
+      selectedVersionId.set('')
+      invoke(async () => {
+        versions.set([]); const list = path ? await listVersions(path) : []
+        if (active() === tab && tab.path() === path) versions.set(list) })
+    }
+    if (!next) {
+      tab.view().ref?.focus()
+      queueMicrotask(() => { if (!held()) active().view().ref?.focus() })
+    }
+  }
+  function backToVersions() {
+    const c = comparison(), tab = active(), path = tab.path()
+    if (!c?.fromVersions || !path) return showPanel('versions')
+    if (c.versionId) selectedVersionId.set(c.versionId)
+    compareRequest++
+    batch(() => { menuState.set(undefined); renaming.set(false); setPanel('versions', true) })
+    if (!versions().length) invoke(async () => {
+      const list = await listVersions(path)
+      if (active() === tab && tab.path() === path) versions.set(list)
+    })
   } // What to open is chosen in the system's dialog, one dialog at a time: files where the document in the window lies,
   // and a folder beside the one that is open. A file picked by itself opens alone, without the folder it lies in.
   let picking = false
@@ -936,10 +1029,14 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   } async function compare(version?: Version, copy = false) {
     const request = ++compareRequest, tab = active(), path = tab.path(), current = tab.guard()
     if (!path || tab.composing) return
+    const fromVersions = !!version && panel() === 'versions'
     const before = version ? await readVersion(path, version.id) : (await readDocument(path)).source
     if (request !== compareRequest || tab !== active() || !current()) return; if (copy) return openCopy(before)
     const label = version ? new Date(version.updatedAt).toLocaleString() : t('磁盘文件', 'On disk')
-    comparison.set({ before, after: tab.snapshot(), label }); showPanel('compare')
+    const relative = version ? relativeTime(version.updatedAt) : undefined
+    if (fromVersions && version) selectedVersionId.set(version.id)
+    comparison.set({ before, after: tab.snapshot(), label, relative, fromVersions, versionId: version?.id })
+    showPanel('compare')
   } // Local pictures go into an export only when asked for here, once per export.
   async function embed(count: number) { const { choice } = await ask({
       title: t('嵌入本地图片？', 'Embed local pictures?'),
@@ -1523,12 +1620,12 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, vacant, focus, reading, inSource, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, busyTask, recent, folder, folders,
     tree, treeRows, rowsWith, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
-    problem, menuState, versions, comparison, ready, finder, placing, naming, namingProblem, renaming, linkPeek,
+    problem, menuState, versions, comparison, selectedVersionId, folderSearch, returnOrigin, panelByKey, panelSession, ready, finder, placing, naming, namingProblem, renaming, linkPeek,
     notify, busy, clearBusy, fail, invoke, start, startRename, exportPreferences, importPreferences,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,
     back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
-    open, reopen, receive, browse, rescan, showPanel, showSettings, openFile, openFolder, closeFolder, leaveFolder,
+    open, reopen, receive, browse, rescan, showPanel, backToVersions, showSettings, openExportSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, remember, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
     exportFile, exportWith, close, closeOthers, confirmUpdateRestart, quit, putAway, edit, link, insertLink, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,
