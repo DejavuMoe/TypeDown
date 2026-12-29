@@ -2,7 +2,7 @@ import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, un
 import { Collapsible, Input, Switch, Tab, Tabs } from 'nsh/base'; import process from 'process'
 import mark from '../resources/icon.png'
 import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
-  reserved, resetShortcut, run, setShortcut, t, type ExportDpi, type ExportLongScale, type ExportPageSize,
+  reserved, resetShortcut, setShortcut, t, type ExportDpi, type ExportLongScale, type ExportPageSize,
   type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { logPath } from './log'; import { icons, type IconName } from './icons'
 import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probeTool, validateExporter,
@@ -524,7 +524,7 @@ function General() { const versions = signal<number>(), path = w.active().path()
     </Line>
     <Line label={t('本地版本', 'Local Versions')} note={count()}>
       <Action id="prefs-versions" label={t('查看本地版本…', 'Local Versions…')} disabled={!path}
-        onPress={() => run(w, 'versions')} />
+        onPress={() => w.openVersionsFromSettings()} />
     </Line>
   </Group>, <Group id="prefs-transfer" title={t('配置备份', 'Settings Backup')}>
     <Line first label={t('导出或导入偏好设置', 'Export or Import Preferences')}>
@@ -666,7 +666,9 @@ function Shortcuts() {
       `「${owner.label}」，请换一个`, `${keymap.label(key)} is the system’s ${owner.label}. Try another.`) :
       t(`${keymap.label(key)} 由系统保留，请换一个`, `${keymap.label(key)} is kept by the system. Try another.`))
     stop(); if (owner) clash.set({ id, key, label: owner.label }); else setShortcut(id, key)
-  } cleanup(() => recording.set('')); effect(() => { const id = recording(); if (!id) return
+  } cleanup(() => recording.set('')); effect(() => {
+    if (!w.settings()) { if (recording()) recording.set(''); return }
+    const id = recording(); if (!id) return
     const options = { scope: 'app', when: 'always', overFocused: true } as const
     const map: Record<string, () => void> = { escape: stop, backspace: () => { stop(); setShortcut(id, '') },
       delete: () => { stop(); setShortcut(id, '') } }

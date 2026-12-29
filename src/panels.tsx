@@ -836,7 +836,19 @@ function Chooser(p: { kind?: ReturnType<typeof w.panel>; leaving?: () => boolean
       w.open(id)); w.follow() })
   }
   const showPartial = () => (kind === 'search' || kind === 'open') && !!hits().partial && hits().length > 0
+  const fromPrefs = () => kind === 'versions' && !!w.versionsOrigin()
   return <View class="relative">
+    <If when={fromPrefs()}>
+      <View class="mb-1.5 flex-row items-center px-0.5">
+        <View testID="versions-back" role="button" accessibilityLabel={t('返回偏好设置', 'Back to Preferences')}
+          onPress={() => { if (!leaving()) w.showPanel(null) }}
+          class={`group h-7 cursor-pointer flex-row items-center gap-1 rounded-[7px] border border-border
+            bg-background px-2 ${glide} hover:bg-accent/50 active:scale-[0.96] ${ring}`}>
+          <Image src={icons.arrowLeft} class="size-3.5 tint-muted-foreground group-hover:tint-foreground" />
+          <Text class="text-xs font-medium text-foreground">{t('← 偏好设置', '← Preferences')}</Text>
+        </View>
+      </View>
+    </If>
     <Command testID="chooser" ref={ref => { cmdRef = ref }} autoFocus={!leaving()} items={items()}
       query={kind === 'search' ? query() : undefined} loading={busy()}
       filterable={kind === 'commands' || kind === 'versions'}
@@ -897,10 +909,11 @@ export function marked(text: string, query: string) { const needle = query.trim(
       if (request === statsRequest) stats.set({ added: value.added, deleted: value.deleted }) }) })
   effect(() => {
     if (!active() || !c().fromVersions) return
+    const back = () => { if (active()) w.backToVersions() }
     return keymap.bind({
-      'alt+left': () => w.backToVersions(),
-      'mod+[': () => w.backToVersions(),
-      backspace: () => w.backToVersions(),
+      'alt+left': back,
+      'mod+[': back,
+      backspace: back,
     }, { scope: 'app', when: 'always', overFocused: true })
   })
   return <View testID="compare" class="flex-1 gap-2 p-2">
@@ -1078,7 +1091,7 @@ export function Panels(p: { kind?: () => ReturnType<typeof w.panel> | undefined;
           style={{ opacity: diffOpacity, pointerEvents: isCompare() ? 'auto' : 'none' }}
           class={isCompare() ? 'flex-1' : 'absolute inset-0'}>
           <If when={w.comparison() ?? lastComp}>
-            <Compare data={(w.comparison() ?? lastComp)!} active={isCompare} />
+            <Compare data={(w.comparison() ?? lastComp)!} active={() => !leaving() && isCompare()} />
           </If>
         </View>
       </If>

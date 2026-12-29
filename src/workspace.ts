@@ -402,6 +402,7 @@ function inSourceCodeFence(lines: string[], targetLine: number): boolean {
 export type Comparison = { before: string; after: string; label: string; relative?: string; fromVersions?: boolean
   versionId?: string }
 export type ReturnOrigin = { kind: 'export'; format: 'pdf' | 'png' | 'html' } | { kind: 'exportOther' }
+export type VersionsOrigin = { section: Section; returnOrigin: ReturnOrigin | null }
 export type PanelSession = { kind: Signal<Exclude<Panel, null | 'link'>> }
 export function relativeTime(timestamp: number, now = Date.now()): string {
   const diff = Math.max(0, now - timestamp)
@@ -455,6 +456,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   const selectedVersionId = signal('')
   const folderSearch = { query: signal(''), hits: signal<Hits>([]) }
   const returnOrigin = signal<ReturnOrigin | null>(null)
+  const versionsOrigin = signal<VersionsOrigin | null>(null)
   const panelByKey = signal(false)
   const panelSession = signal<PanelSession>()
   function setPanel(next: Panel, keepHistory = false) {
@@ -567,11 +569,18 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     }
     const backTo = !next ? untracked(returnOrigin) : null
     if (!next) returnOrigin.set(null)
+    if (next) versionsOrigin.set(null)
     batch(() => { menuState.set(undefined); setPanel(null); settings.set(next) })
     if (!next) {
       if (backTo && !vacant()) {
-        if (backTo.kind === 'exportOther') { showPanel('exportOther'); return }
-        invoke(() => exportFile(backTo.format)); return
+        const activeTab = active()
+        const guard = () => !settings() && !panel() && !confirmDialog() && !menuState() && !vacant() && active() === activeTab
+        queueMicrotask(() => {
+          if (!guard()) return
+          if (backTo.kind === 'exportOther') { showPanel('exportOther'); return }
+          invoke(() => exportFile(backTo.format))
+        })
+        return
       }
       active().view().ref?.focus()
       queueMicrotask(() => { if (!held()) active().view().ref?.focus() })
@@ -583,6 +592,14 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (confirmDialog()) settle?.('cancel', '')
     const kept: ReturnOrigin = origin.kind === 'export' ? { kind: 'export', format: origin.format } : { kind: 'exportOther' }
     showSettings('export', kept)
+  }
+  function openVersionsFromSettings() {
+    if (!active().path() || vacant()) return
+    const fromSection = untracked(settings) ?? 'general'
+    const priorReturn = untracked(returnOrigin)
+    returnOrigin.set(null)
+    showPanel('versions')
+    versionsOrigin.set({ section: fromSection, returnOrigin: priorReturn })
   }
   // Paths that are gone are dropped. One the system cannot answer for is kept: its disk may only be away.
   const present = async (list: string[]) => (await Promise.all(list.map(async path =>
@@ -665,7 +682,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     finder.close(false); compareRequest++; const left = tab !== current ? current.whereabouts() : undefined
     if (tab.locked()) ensureRich(tab); else tab.view()
     batch(() => { setPanel(null); menuState.set(undefined); comparison.set(undefined); selectedVersionId.set('')
-      returnOrigin.set(null); linkPeek.set(undefined)
+      returnOrigin.set(null); versionsOrigin.set(null); linkPeek.set(undefined)
       renaming.set(false); if (autoClose) tabs.update(list => list.filter(item => item !== current)); active.set(tab) })
     if (autoClose) { if (left) rememberPlace(current.path(), left); current.dispose() }
     // The outline marks the section of the document switched to at once, before its page reports where it is.
@@ -867,6 +884,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     finder.close(false); compareRequest++
     if (next !== 'compare') comparison.set(undefined)
     if (next !== 'compare' && next !== 'versions') selectedVersionId.set('')
+    const backPrefs = !next ? untracked(versionsOrigin) : null
+    if (next !== 'compare') versionsOrigin.set(null)
     if (next) {
       returnOrigin.set(null)
       panelByKey.set(!untracked(menuState) && Date.now() - menuClosedAt > 80)
@@ -881,6 +900,10 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
         if (active() === tab && tab.path() === path) versions.set(list) })
     }
     if (!next) {
+      if (backPrefs && !vacant()) {
+        showSettings(backPrefs.section, backPrefs.returnOrigin)
+        return
+      }
       tab.view().ref?.focus()
       queueMicrotask(() => { if (!held()) active().view().ref?.focus() })
     }
@@ -1024,7 +1047,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     record(path); if (folders().has(parentPath(path))) invoke(() => browse(parentPath(path)))
     await Promise.all([recordVersion(path, source, undefined, stamp).catch(fail),
       tab.checkpoint(!tab.dirty()).catch(fail)]); return true
-  }; function openCopy(source: string) { const copy = createTab(source); copy.saved = null
+  }; function openCopy(source: string) {
+    versionsOrigin.set(null); setPanel(null)
+    const copy = createTab(source); copy.saved = null
     add(copy); changed(copy)
   } async function compare(version?: Version, copy = false) {
     const request = ++compareRequest, tab = active(), path = tab.path(), current = tab.guard()
@@ -1048,7 +1073,9 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   } // Before a PDF, an image/card or a page is saved, the Export sheet offers the five templates, starting from the
   // one last used.
   const kinds = { pdf: ['PDF', 'PDF'], png: ['长图 / 卡片 PNG', 'Image / Cards (PNG)'], html: ['可打印 HTML', 'Printable HTML'] }
-  async function pickTemplate(format: 'pdf' | 'png' | 'html') { const current = prefs().exportTemplate
+  async function pickTemplate(format: 'pdf' | 'png' | 'html') {
+    if (panel() || settings()) return undefined
+    const current = prefs().exportTemplate
     const [zh, en] = kinds[format]
     const { choice, value } = await ask({ title: t(`导出为 ${zh}`, `Export as ${en}`),
       description: t('选一种版式。PDF、长图/卡片和 HTML 共用这五种模板，下次导出会从这里选的开始。',
@@ -1620,12 +1647,12 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, vacant, focus, reading, inSource, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, busyTask, recent, folder, folders,
     tree, treeRows, rowsWith, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
-    problem, menuState, versions, comparison, selectedVersionId, folderSearch, returnOrigin, panelByKey, panelSession, ready, finder, placing, naming, namingProblem, renaming, linkPeek,
+    problem, menuState, versions, comparison, selectedVersionId, folderSearch, returnOrigin, versionsOrigin, panelByKey, panelSession, ready, finder, placing, naming, namingProblem, renaming, linkPeek,
     notify, busy, clearBusy, fail, invoke, start, startRename, exportPreferences, importPreferences,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,
     back: () => travel(behind, beyond), forward: () => travel(beyond, behind),
     canGo: (by: -1 | 1) => !!(by < 0 ? behind : beyond).length,
-    open, reopen, receive, browse, rescan, showPanel, backToVersions, showSettings, openExportSettings, openFile, openFolder, closeFolder, leaveFolder,
+    open, reopen, receive, browse, rescan, showPanel, backToVersions, showSettings, openExportSettings, openVersionsFromSettings, openFile, openFolder, closeFolder, leaveFolder,
     showFolder, filesShown, outlineShown, toggleFiles, toggleOutline, clearRecentFolders, showMenu,
     held, answer, changed, remember, toggleSource, toggleAllFiles, checkDisk, look, reload, save, saveName, openCopy, compare,
     exportFile, exportWith, close, closeOthers, confirmUpdateRestart, quit, putAway, edit, link, insertLink, openLink, zoomIn, zoomOut, zoomReset, copy, copyMarkdown,

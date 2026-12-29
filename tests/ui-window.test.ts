@@ -1405,7 +1405,7 @@ test('#163 Preferences trims redundant disclaimer copy, exposes Guide ↗ on Ima
 test('#175 Local Versions shows relative time, morphs continuously into Compare, and ← Versions restores selection', () =>
   inFolder(async root => {
     const file = join(root, 'history.md')
-    const app = await launch({ reducedMotion: true })
+    const app = await launch()
     await openPath(app, root)
     await app.press('id:new-note')
     await app.submit('id:naming-input')
@@ -1437,26 +1437,39 @@ test('#175 Local Versions shows relative time, morphs continuously into Compare,
     await app.keyboard.press('enter')
     await app.waitFor('id:compare')
     expect([app.shows('id:panel'), app.shows('id:compare-back'), app.shows('id:compare-relative')]).toEqual([true, true, true])
-    expect(Math.round(box(app, 'panel-card').width)).toBe(880)
+    await app.waitUntil(() => Math.round(box(app, 'panel-card').width) === 880)
 
     // Pressing ← Versions shrinks smoothly back to 520pt Versions with the inspected snapshot highlighted.
     await app.press('id:compare-back')
     await app.waitFor('id:chooser')
-    expect(Math.round(box(app, 'panel-card').width)).toBe(520)
+    await app.waitUntil(() => Math.round(box(app, 'panel-card').width) === 520)
     // Pressing Enter immediately re-opens that same older snapshot (which lacks '第二版补充'), and Alt+Left returns again.
     await app.keyboard.press('enter')
     await app.waitFor('id:compare')
     await app.keyboard.press('alt+left')
     await app.waitFor('id:chooser')
-    expect(Math.round(box(app, 'panel-card').width)).toBe(520)
+    await app.waitUntil(() => Math.round(box(app, 'panel-card').width) === 520)
+
+    // Re-enter Compare under normal motion (reducedMotion: false), close it, and immediately press Backspace during the
+    // 110ms POPOVER_EXIT linger: Backspace must edit the refocused document, NEVER reopen Local Versions.
+    await app.keyboard.press('enter')
+    await app.waitFor('id:compare')
+    await app.press('id:panel-close')
+    await app.keyboard.press('backspace')
+    await app.waitUntil(() => app.texts().some(t => t.includes('当前未保存改') && !t.includes('当前未保存改动')))
+    expect([app.shows('id:chooser'), app.shows('id:panel')]).toEqual([false, false])
     expect(file.endsWith('history.md')).toBe(true)
   }), 35000)
 
-test('#176 Preferences deep-links back to Export & ExportOtherSheet, wraps cleanly at 680×460, and PaperMenu resets hover across tabs', async () => {
+test('#176 Preferences deep-links back to Export & ExportOtherSheet, wraps cleanly at 680×460, and PaperMenu resets hover across tabs', () =>
+  inFolder({ 'note.md': '# Deep Link & Responsive\n\nBody text\n' }, async root => {
   const app = await launch({ reducedMotion: true })
-  await app.type('id:rich', '# Deep Link & Responsive\n\nBody text')
+  await openPath(app, join(root, 'note.md'))
+  await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'note.md')
+  await app.keyboard.press('mod+s')
 
-  // 1. Export as PDF -> Export Settings… -> Back to Export returns directly to Export PDF sheet with updated settings.
+  // 1. Export as PDF -> Export Settings… -> General -> Local Versions… opens Local Versions alone (never stacking
+  // Export sheet), returns to Preferences → General with returnOrigin intact, and Back to Export restores Export PDF.
   await menu(app, 'file', 'exportPdf')
   await app.waitFor('id:export-sheet')
   await app.press('id:template-social')
@@ -1464,6 +1477,17 @@ test('#176 Preferences deep-links back to Export & ExportOtherSheet, wraps clean
   await app.waitFor('id:export-builtin')
   expect(app.accessibility('id:prefs-back')?.label).toBe('返回导出')
   await app.press('id:export-dpi-144')
+  await app.press('id:prefs-general')
+  await app.waitFor('id:prefs-versions')
+  await app.press('id:prefs-versions')
+  await app.waitFor('id:chooser')
+  await app.wait(80)
+  expect([app.shows('id:panel'), app.shows('id:versions-back'), app.shows('id:preferences'),
+    app.shows('id:confirm'), app.shows('id:export-sheet')]).toEqual([true, true, false, false, false])
+  await app.press('id:versions-back')
+  await app.waitFor('id:prefs-versions')
+  expect([app.shows('id:panel'), app.shows('id:preferences'),
+    app.accessibility('id:prefs-back')?.label]).toEqual([false, true, '返回导出'])
   await app.press('id:prefs-back')
   await app.waitFor('id:export-sheet')
   expect(app.texts().some(t => t.includes('144 DPI'))).toBe(true)
@@ -1519,4 +1543,4 @@ test('#176 Preferences deep-links back to Export & ExportOtherSheet, wraps clean
   await app.waitFor('id:shortcut-filters')
   expect(app.accessibility('id:shortcut-filters')?.role).toBe('tablist')
   expect(box(app, 'shortcut-filters').width).toBeLessThanOrEqual(content.width)
-}, 40000)
+  }), 40000)
