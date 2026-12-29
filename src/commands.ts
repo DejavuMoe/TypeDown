@@ -203,6 +203,9 @@ const said: [RegExp, string, string][] = [
   [/ERR_NAME/, '名称不可用：不能为空或以点开头，也不能包含 \\ / : * ? " < > |',
     'That name cannot be used: no \\ / : * ? " < > | and no leading dot'],
   [/ERR_CONFLICT/, '磁盘上的文件已更改，未覆盖', 'The file changed on disk. Nothing was overwritten'],
+  [/over the (?:\d+-byte )?fs\.writeFile limit/i,
+    '导出文件超过 8 MiB 写入上限，请降低 PDF DPI（如 216 / 144）或长图倍率（2×）后重试',
+    'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (e.g. 216 / 144) or Long Image scale (2×) and try again'],
   [/ERR_OUT_OF_RANGE/, '文件超过 8 MiB，无法处理', 'The file is larger than 8 MiB'],
   [/ERR_TOO_MUCH|more than \d+ entries/, '内容太多或嵌套太深，页面放不下',
     'There is more here, or nested deeper, than the page can hold'],
@@ -237,7 +240,7 @@ export function friendlyError(error: unknown): string {
   const table = numbered[process.platform === 'windows' ? 'windows' : 'unix']
   const code = typeof e?.code === 'string' ? e.code : number ? table[+number] ?? 'os' : ''
   // What TypeDown says itself is written for the reader already: an error without a code of the system's.
-  if (!code && (e?.name ?? 'Error') === 'Error' && !/\(os error|^cannot /i.test(message))
+  if (!code && (e?.name ?? 'Error') === 'Error' && !/\(os error|^cannot |fs\.writeFile limit/i.test(message))
     return message || t('操作未能完成', 'The operation could not be completed')
   const known = said.find(([test]) => test.test(code + ' ' + message)), label = /^E[A-Z]+$/.test(code) ? code : ''
   return known ? t(known[1], known[2]) : t('操作未能完成', 'The operation could not be completed') +

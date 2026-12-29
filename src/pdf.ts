@@ -30,25 +30,40 @@ export function readPng(bytes: Uint8Array): Png {
 const inflateAsync = (input: Uint8Array) => new Promise<Uint8Array>((resolve, reject) =>
   inflate(input, (err, res) => err ? reject(err) : resolve(new Uint8Array(res))))
 const deflateAsync = (input: Uint8Array) => new Promise<Uint8Array>((resolve, reject) =>
-  deflate(input, { level: 3 }, (err, res) => err ? reject(err) : resolve(new Uint8Array(res))))
+  deflate(input, { level: 6 }, (err, res) => err ? reject(err) : resolve(new Uint8Array(res))))
+// When every RGBA pixel has identical filtered R, G, and B bytes across all rows (iff R == G == B before PNG
+// row filtering), collapse the already-stripped RGB rows down to 1-channel DeviceGray losslessly.
+function collapseGray(rgbRows: Uint8Array, width: number, height: number) {
+  const srcStride = 1 + width * 3, dstStride = 1 + width
+  const gray = new Uint8Array(dstStride * height)
+  for (let y = 0, src = 0, dst = 0; y < height; y++, src += srcStride, dst += dstStride) {
+    gray[dst] = rgbRows[src]
+    for (let x = 0; x < width; x++) gray[dst + 1 + x] = rgbRows[src + 1 + x * 3]
+  }
+  return gray
+}
 const STRIP_ROWS = 256
 async function opaqueAsync(png: Png, alive: () => boolean) {
   const { width, height, colors } = png, stride = 1 + width * colors, keep = colors - 1
   const rows = await inflateAsync(png.data)
   if (!alive()) throw new Cancelled()
   if (rows.length !== stride * height) fail('The PNG image does not match its size.')
-  const out = new Uint8Array((1 + width * keep) * height); let to = 0, at = 0
+  const out = new Uint8Array((1 + width * keep) * height); let to = 0, at = 0, isGray = keep === 3
   for (let y = 0; y < height; y++) {
     if (y > 0 && y % STRIP_ROWS === 0) { await yieldTurn(); if (!alive()) throw new Cancelled() }
     out[to++] = rows[at++]
     if (keep === 3) for (let x = 0; x < width; x++, at += 4, to += 3) {
-      out[to] = rows[at]; out[to + 1] = rows[at + 1]; out[to + 2] = rows[at + 2] }
+      const r = rows[at], g = rows[at + 1], b = rows[at + 2]
+      if (isGray && (r !== g || r !== b)) isGray = false
+      out[to] = r; out[to + 1] = g; out[to + 2] = b }
     else for (let x = 0; x < width; x++, at += 2) out[to++] = rows[at]
   }
   await yieldTurn(); if (!alive()) throw new Cancelled()
-  const data = await deflateAsync(out)
+  const finalColors = isGray ? 1 : keep
+  const payload = isGray ? collapseGray(out, width, height) : out
+  const data = await deflateAsync(payload)
   if (!alive()) throw new Cancelled()
-  return { colors: keep, data }
+  return { colors: finalColors, data }
 }
 // The rows of a PNG without their alpha. A row's filter works on each channel by itself, a byte against the
 // bytes one pixel before and one row above, so the bytes of the other channels stand as they are, filtered, and
@@ -56,12 +71,16 @@ async function opaqueAsync(png: Png, alive: () => boolean) {
 function opaque(png: Png) {
   const { width, height, colors } = png, stride = 1 + width * colors, rows = inflateSync(png.data), keep = colors - 1
   if (rows.length !== stride * height) fail('The PNG image does not match its size.')
-  const out = new Uint8Array((1 + width * keep) * height); let to = 0
+  const out = new Uint8Array((1 + width * keep) * height); let to = 0, isGray = keep === 3
   for (let y = 0, at = 0; y < height; y++) { out[to++] = rows[at++]
     if (keep === 3) for (let x = 0; x < width; x++, at += 4, to += 3) {
-      out[to] = rows[at]; out[to + 1] = rows[at + 1]; out[to + 2] = rows[at + 2] }
+      const r = rows[at], g = rows[at + 1], b = rows[at + 2]
+      if (isGray && (r !== g || r !== b)) isGray = false
+      out[to] = r; out[to + 1] = g; out[to + 2] = b }
     else for (let x = 0; x < width; x++, at += 2) out[to++] = rows[at] }
-  return { colors: keep, data: new Uint8Array(deflateSync(out)) }
+  const finalColors = isGray ? 1 : keep
+  const payload = isGray ? collapseGray(out, width, height) : out
+  return { colors: finalColors, data: new Uint8Array(deflateSync(payload)) }
 }
 const hex = (n: number) => n.toString(16).padStart(4, '0').toUpperCase()
 const utf16 = (s: string) => Array.from({ length: s.length }, (_, i) => hex(s.charCodeAt(i))).join('')

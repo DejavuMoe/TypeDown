@@ -797,6 +797,12 @@ test('errors of the system are said in the reader’s words, with none of its nu
       'The file changed on disk. Nothing was overwritten'],
     [coded('EILSEQ', 'Expected UTF-8 text.'), '这不是 UTF-8 纯文本文件', 'This is not a UTF-8 text file'],
     [coded('ERR_OUT_OF_RANGE', 'File exceeds 8 MiB.'), '文件超过 8 MiB，无法处理', 'The file is larger than 8 MiB'],
+    [new RangeError('`C:\\Users\\demo\\Desktop\\.typedown-abc.tmp` write is 16098649 bytes, over the 8388608-byte fs.writeFile limit'),
+      '导出文件超过 8 MiB 写入上限，请降低 PDF DPI（如 216 / 144）或长图倍率（2×）后重试',
+      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (e.g. 216 / 144) or Long Image scale (2×) and try again'],
+    [Error('write is 9000000 bytes, over the 8388608-byte fs.writeFile limit'),
+      '导出文件超过 8 MiB 写入上限，请降低 PDF DPI（如 216 / 144）或长图倍率（2×）后重试',
+      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (e.g. 216 / 144) or Long Image scale (2×) and try again'],
     [coded('ENOSPC'), '磁盘空间不足', 'The disk is full'],
     [coded('EBUSY'), '文件正被其他程序占用，请稍后再试', 'The file is in use by another program. Try again shortly'],
     // What the table does not know is still said calmly. A code of the system's stays as a short label.

@@ -682,3 +682,40 @@ test('#136/#142/#143/#141 exports render GFM alerts, Icy highlighter, 4 alignmen
     }
   })
 })
+
+test('#168 grayscale RGBA PDF pages collapse losslessly to DeviceGray and buildPdfAsync uses default deflate level', async () => {
+  const width = 48, height = 64, row = 1 + width * 4
+  const raw = new Uint8Array(row * height)
+  for (let y = 0; y < height; y++) {
+    raw[y * row] = y % 5
+    for (let x = 0; x < width; x++) {
+      const v = (x * 7 + y * 13) & 0xff
+      const at = y * row + 1 + x * 4
+      raw[at] = v; raw[at + 1] = v; raw[at + 2] = v; raw[at + 3] = 255
+    }
+  }
+  let a = 1, b = 0; for (const x of raw) { a = (a + x) % 65521; b = (b + a) % 65521 }
+  const zlib = [0x78, 0x01, 1, raw.length & 0xff, raw.length >> 8, ~raw.length & 0xff, ~raw.length >> 8 & 0xff, ...raw,
+    b >> 8, b & 0xff, a >> 8, a & 0xff]
+  const u32 = (n: number) => [n >>> 24, n >> 16 & 0xff, n >> 8 & 0xff, n & 0xff]
+  const chunk = (type: string, data: number[]) => { const body = Uint8Array.from([...type].map(c => c.charCodeAt(0))
+    .concat(data)); return [...u32(data.length), ...body, ...u32(crc(body))] }
+  const grayRgba = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ...chunk('IHDR', [...u32(width), ...u32(height), 8, 6, 0, 0, 0]),
+    ...chunk('IDAT', zlib), ...chunk('IEND', [])])
+  const meta = { title: 'Gray', width: A4.width, height: A4.height, date: new Date(Date.UTC(2026, 11, 20, 0, 0, 0)) }
+  const syncPdf = buildPdf([grayRgba], meta)
+  const asyncPdf = await buildPdfAsync([grayRgba], meta)
+  for (const pdf of [syncPdf, asyncPdf]) {
+    const text = latin(pdf)
+    expect(text).toContain('/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 1')
+    expect(text).not.toContain('/ColorSpace /DeviceRGB')
+    const head = text.indexOf(`/Width ${width} /Height ${height} `)
+    const at = text.indexOf('stream\n', head) + 7
+    const length = Number(/\/Length (\d+) >>\nstream\n/.exec(text.slice(head))?.[1])
+    const rows = inflateSync(pdf.subarray(at, at + length))
+    expect(rows.length).toBe((1 + width) * height)
+    expect(unfilter(rows, width, height, 1)).toEqual(unfilter(raw, width, height, 4).filter((_, i) => i % 4 === 0))
+  }
+  expect(asyncPdf.length).toBe(syncPdf.length)
+})
