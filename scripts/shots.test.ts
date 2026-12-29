@@ -127,11 +127,13 @@ async function openApp(options: {
       active: options.active ?? options.paths?.[0] ?? '',
     })
   }
+  const locale = options.locale ?? (options.language === 'en' ? 'en-US' : 'zh-CN')
   const app = await open('../App.tsx', {
     platform: 'windows',
     width: 1090,
     height: 750,
-    locale: options.locale ?? (options.language === 'en' ? 'en-US' : 'zh-CN'),
+    locale,
+    localeSettings: { languages: [locale] },
     colorScheme: options.appearance === 'dark' ? 'dark' : 'light',
     reducedMotion: true,
     storage,
@@ -319,7 +321,7 @@ test('refresh all documentation screenshots from isolated sample notes', () =>
 
     // 5) Export raster renders (Editorial PDF page 1 at 216 DPI & Social Card 2x long image) via native OffscreenCanvas.
     {
-      const app = await open('./shots-export.tsx', { width: 400, height: 240, locale: 'zh-CN' })
+      const app = await open('./shots-export.tsx', { width: 400, height: 240, locale: 'zh-CN', localeSettings: { languages: ['zh-CN'] } })
       await app.type('id:out', OUT)
       await app.press('id:run')
       const state = () => app.texts().find(text => /^(?:done|error)/.test(text)) ?? ''

@@ -2131,7 +2131,7 @@ mount(() => <View class="flex-1">
 </View>)
 `)
   const app = await open('../' + basename(root) + '/toast-progress-probe.tsx', {
-    platform: 'macos', width: 1090, height: 750, locale: 'zh-CN', reducedMotion: true,
+    platform: 'macos', width: 1090, height: 750, locale: 'zh-CN', localeSettings: { languages: ['zh-CN'] }, reducedMotion: true,
   })
   await app.waitFor('id:toast-busy-card')
   await app.waitFor('id:toast-progress')

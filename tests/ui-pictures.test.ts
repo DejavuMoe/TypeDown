@@ -195,7 +195,8 @@ test('a PDF is drawn page by page and a long picture up to its limit, by the pla
     await writeFile(join(root, 'long.md'), Array.from({ length: 700 }, (_, i) =>
       `第 ${i + 1} 段 Paragraph ${i + 1} of a very long note.`).join('\n\n'))
     // A native target refuses stand-ins for its modules: only there is there a canvas that draws.
-    const options = { width: 640, height: 360, locale: 'zh-CN' } as const; let native = false
+    const options: NonNullable<Parameters<typeof open>[1]> = { width: 640, height: 360, locale: 'zh-CN', localeSettings: { languages: ['zh-CN'] } }
+    let native = false
     let app = await open('./export-app.tsx', { ...options, modules: { nsh: {} } }).catch(e => {
       if ((e as { code?: string })?.code !== 'ERR_NSH_TEST_UNSUPPORTED') throw e
       native = true; return open('./export-app.tsx', options) })

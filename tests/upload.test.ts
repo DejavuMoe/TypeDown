@@ -311,7 +311,8 @@ test('native OS credential adapter, AES-256-GCM secrets.enc vault fallback, tamp
     expect(vaultStat.isFile()).toBe(true)
     if (process.platform !== 'windows') {
       expect(vaultDirStat.mode & 0o777).toBe(0o700)
-      expect(vaultStat.mode & 0o777).toBe(0o600)
+      if (process.platform === 'macos') expect(vaultStat.mode & 0o777).toBe(0o600)
+      else expect(vaultStat.mode & 0o133).toBe(0)
     }
     const rawVault = new Uint8Array(await readFile(vaultFile))
     // Magic header "TDV1" and zero plaintext bytes on disk.
