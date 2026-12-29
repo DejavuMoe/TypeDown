@@ -54,15 +54,17 @@ if (latest) for (const item of [...Object.values(latest.localizedNotes ?? {}), .
 
 // The languages: the page's path, its `lang`, and the release notes it reads, the first that is there.
 const languages = [['en', '', 'en', ['']], ['zh-hans', 'zh-hans/', 'zh-Hans', ['.zh']],
-  ['zh-hant', 'zh-hant/', 'zh-Hant', ['.zh-Hant', '.zh']], ['ja', 'ja/', 'ja', ['.ja', '']]]
-const locales = { en: 'en_US', 'zh-hans': 'zh_CN', 'zh-hant': 'zh_TW', ja: 'ja_JP' }
-const names = { en: 'English', 'zh-hans': '简体中文', 'zh-hant': '繁體中文', ja: '日本語' }
+  ['zh-hant', 'zh-hant/', 'zh-Hant', ['.zh-Hant', '.zh']], ['ja', 'ja/', 'ja', ['.ja', '']],
+  ['ko', 'ko/', 'ko', ['.ko', '']]]
+const locales = { en: 'en_US', 'zh-hans': 'zh_CN', 'zh-hant': 'zh_TW', ja: 'ja_JP', ko: 'ko_KR' }
+const names = { en: 'English', 'zh-hans': '简体中文', 'zh-hant': '繁體中文', ja: '日本語', ko: '한국어' }
 const parts = text => text.split('.').map(Number)
 const newer = (a, b) => { const [x, y] = [parts(a), parts(b)]; return y[0] - x[0] || y[1] - x[1] || y[2] - x[2] }
 const versions = readdirSync('release').map(name => /^(\d+\.\d+\.\d+)\.md$/.exec(name)?.[1]).filter(Boolean)
   .filter(one => newer(one, version) >= 0).sort(newer)
-// The version on the page has its notes in every language; older ones may lack some.
-for (const suffix of ['', '.zh', '.zh-Hant', '.ja']) if (!existsSync(`release/${version}${suffix}.md`))
+// The version on the page has its notes in every language (Korean starting in 0.2.11); older ones fall back gracefully.
+const requiredNotes = newer('0.2.11', version) >= 0 ? ['', '.zh', '.zh-Hant', '.ja', '.ko'] : ['', '.zh', '.zh-Hant', '.ja']
+for (const suffix of requiredNotes) if (!existsSync(`release/${version}${suffix}.md`))
   throw Error(`Write release/${version}${suffix}.md first`)
 const notesOf = (one, suffixes) => { const file = suffixes.map(s => `release/${one}${s}.md`).concat(`release/${one}.md`).find(existsSync)
   return readFileSync(file, 'utf8').replaceAll('\r', '').trim() }

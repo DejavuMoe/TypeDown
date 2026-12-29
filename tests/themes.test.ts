@@ -7,7 +7,8 @@ import { codeColors, codeInk, createHighlighter, kamiColors, monoColors } from '
 import { renderMathSvg } from '../src/math'
 import { isSocialPalette, isTemplate, looking, looks, palettes, paperOf, schemeOf, socialPaletteIds,
   socialPalettes, swatches, templateIds, templates, themeOf, type Appearance } from '../src/themes'
-import { BODY, MONO, SERIF, canvasFontList, cleanFont, fontFor, fontPresets, presetOf } from '../src/fonts'
+import { BODY, MONO, SERIF, canvasFontList, cleanFont, fontFor, fontPresets, monoStackFor, presetOf, sansStackFor,
+  serifStackFor, systemStackFor } from '../src/fonts'
 
 const channel = (hex: string, at: number) => { const v = parseInt(hex.slice(at, at + 2), 16) / 255
   return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
@@ -32,10 +33,10 @@ test('Warm Paper and Charcoal Ink are the themes nsh.json is built with, and Kam
 })
 
 test('faces: no list names a Song bitmap face, headings follow the body, and a typed list is cleaned', async () => {
-  for (const list of [BODY, MONO, SERIF]) expect(/songti|simsun|宋体/i.test(list)).toBe(false)
-  // #117: SERIF leads with lining-figure CJK/Latin serifs (zero Georgia oldstyle figures) and passes cleanFont intact.
+  for (const list of [BODY, MONO, SERIF]) expect(/songti|simsun|宋体|pmingliu|mingliu|batang/i.test(list)).toBe(false)
+  // #117/#165: SERIF prioritizes host OS + locale lining-figure serifs (zero Georgia oldstyle figures) and passes cleanFont intact.
   expect(/georgia/i.test(SERIF)).toBe(false)
-  expect(SERIF.startsWith('"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", Cambria')).toBe(true)
+  expect(SERIF).toBe(serifStackFor())
   expect(cleanFont(SERIF)).toBe(SERIF)
   for (const kind of ['ui', 'body'] as const) {
     const preset = fontPresets[kind].find(p => p.id === 'serif')!
@@ -43,45 +44,49 @@ test('faces: no list names a Song bitmap face, headings follow the body, and a t
   }
   for (const file of ['src/pages.ts', 'src/export.ts', 'src/shell.tsx', 'src/themes.ts'])
     expect(/songti|simsun/i.test(await readFile(resolve(file), 'utf8'))).toBe(false)
-  expect(BODY.startsWith('Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC"')).toBe(true)
-  expect(MONO.startsWith('"JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas')).toBe(true)
+  expect(BODY).toBe(sansStackFor())
+  expect(MONO).toBe(monoStackFor())
   expect([fontFor('body', {}), fontFor('body', { bodyFont: 'Lora, serif' })]).toEqual([BODY, 'Lora, serif'])
   expect([headingFont(), bodyFont()]).toEqual([bodyFont(), bodyFont()])
   expect(fontFor('mono', { monoFont: '  ' })).toBe(MONO)
   expect(cleanFont('Lora; color: red}, SimSun, "Noto Serif SC", serif')).toBe('Lora color red, "Noto Serif SC", serif')
   expect([cleanFont('宋体'), cleanFont(42), cleanFont('x'.repeat(400))]).toEqual(['', '', ''])
-  expect([presetOf('body', ''), presetOf('body', SERIF), presetOf('body', 'Lora')]).toEqual(['default', 'serif',
-    'custom'])
+  expect([presetOf('body', ''), presetOf('body', 'serif'), presetOf('body', SERIF), presetOf('body', 'Lora')]).toEqual([
+    'default', 'serif', 'serif', 'custom'])
   configure({ bodyFont: 'Lora, serif', monoFont: 'SimSun' })
   expect([prefs().bodyFont, prefs().monoFont, headingFont()]).toEqual(['Lora, serif', '', 'Lora, serif'])
   expect('headingFont' in prefs()).toBe(false)
-  // A preset chosen after it leaves the list that was typed in where Custom finds it again.
-  configure({ bodyFont: SERIF })
+  // A preset chosen after it stores a semantic preset ID and leaves the typed custom list where Custom finds it again.
+  configure({ bodyFont: 'serif' })
+  expect(prefs().bodyFont).toBe('serif')
   configure({ bodyFont: '' })
   expect([prefs().bodyFont, prefs().ownBody, prefs().ownMono]).toEqual(['', 'Lora, serif', ''])
   configure({ bodyFont: '', monoFont: '', ownBody: '' })
 })
 
-test('#64/#100 fontFor appends default fallbacks for portable custom fonts and canvasFontList normalizes system stacks per OS', () => {
-  // Single custom family without a generic fallback gets safe default fallback stack appended.
+test('#64/#100/#165 fontFor appends OS+locale fallbacks for portable custom fonts and canvasFontList normalizes per OS & locale', () => {
+  // Single custom family without a generic fallback gets safe OS+locale default fallback stack appended.
   expect(fontFor('body', { bodyFont: 'Fira Sans' })).toBe(`Fira Sans, ${BODY}`)
   expect(fontFor('mono', { monoFont: 'Fira Code' })).toBe(`Fira Code, ${MONO}`)
+  expect(fontFor('body', { bodyFont: 'system' }, 'windows', 'ko')).toBe(systemStackFor('body', 'windows', 'ko'))
   // Explicit generic family keeps the user's stack verbatim.
   expect(fontFor('body', { bodyFont: 'Lora, serif' })).toBe('Lora, serif')
   expect(fontFor('mono', { monoFont: '"IBM Plex Mono", monospace' })).toBe('"IBM Plex Mono", monospace')
-  // canvasFontList quotes multi-word families, expands system-ui/ui-monospace, keeps -apple-system, and omits Linux emoji.
-  const win = canvasFontList('Source Han Sans SC, system-ui, sans-serif', 'windows', false)
+  // canvasFontList quotes multi-word families, expands system-ui/ui-monospace per OS & locale, keeps -apple-system, and omits Linux emoji.
+  const win = canvasFontList('Source Han Sans SC, system-ui, sans-serif', 'windows', false, true, 'zh-Hans')
   expect(win).toContain('"Source Han Sans SC"')
   expect(win).toContain('"Segoe UI"')
   expect(win).toContain('"Microsoft YaHei UI"')
   expect(win).not.toContain('system-ui')
-  const macStack = canvasFontList('Inter, -apple-system, BlinkMacSystemFont, ui-monospace', 'macos', true)
+  const macStack = canvasFontList('Inter, -apple-system, BlinkMacSystemFont, ui-monospace', 'macos', true, true, 'ja')
   expect(macStack).toContain('-apple-system')
   expect(macStack).toContain('BlinkMacSystemFont')
   expect(macStack).toContain('"SF Mono"')
+  expect(macStack).toContain('"Hiragino Sans"')
   expect(macStack).not.toContain('ui-monospace')
-  const linux = canvasFontList('Noto Sans, sans-serif', 'linux', false, false)
+  const linux = canvasFontList('Noto Sans, sans-serif', 'linux', false, false, 'ko')
   expect(linux).toContain('"Noto Sans"')
+  expect(linux).toContain('"Noto Sans CJK KR"')
   expect(linux).not.toContain('Emoji')
 })
 

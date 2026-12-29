@@ -8,7 +8,7 @@ import { NSH_VERSION, PREFERENCES_IMPORT_LIMIT, PREFERENCES_SCHEMA, bodyFont, ca
   exportPreferencesJson, externalCommandId, fileMenu, follows, friendlyError, insertBlock, keysOf, loadPreferences,
   mac, menu, menuGroups, menus, openMenu, ownerOf, palette, paperMenu, parsePreferencesJson, prefs, recording,
   reserved, resetShortcut, rowOf, run, setShortcut, slashMatches, t, tableMenu, uiFont, windows, type Item } from '../src/commands'
-import { BODY, SERIF, fontFor, fontPresets, presetOf } from '../src/fonts'
+import { BODY, SERIF, fontFor, fontPresets, presetOf, systemStackFor } from '../src/fonts'
 import { removeRecovery } from '../src/disk'
 import { icons } from '../src/icons'
 import { createDocument } from '../src/markdown'; import { findNote } from '../src/notes'
@@ -1037,23 +1037,29 @@ test('#64 preferences export and import JSON preserves portable settings, exclud
   }
 })
 
-test('#111 interface font is configured independently from body font with Sans, Serif, System and Custom presets', () => {
-  expect(fontPresets.ui.map(p => p.id)).toEqual(['default', 'serif', 'system'])
+test('#111/#165 interface font is configured independently from body font with semantic Sans, Serif, System and Custom presets', () => {
+  configure({ language: 'zh-Hans' }, false)
+  expect(fontPresets.ui.map(p => [p.id, p.value])).toEqual([['default', ''], ['serif', 'serif'], ['system', 'system']])
   expect(/georgia/i.test(SERIF)).toBe(false)
   expect(fontPresets.ui.find(p => p.id === 'serif')?.noteEn).not.toContain('Georgia')
   expect(fontPresets.body.find(p => p.id === 'serif')?.noteEn).not.toContain('Georgia')
-  expect([fontFor('ui', {}), fontFor('ui', { uiFont: SERIF }), fontFor('ui', { uiFont: 'system-ui, sans-serif' }),
-    fontFor('ui', { uiFont: 'Fira Sans' })]).toEqual([BODY, SERIF, 'system-ui, sans-serif', `Fira Sans, ${BODY}`])
-  expect([presetOf('ui', ''), presetOf('ui', SERIF), presetOf('ui', 'system-ui, sans-serif'), presetOf('ui', 'Fira Sans')])
-    .toEqual(['default', 'serif', 'system', 'custom'])
-  // Setting bodyFont to Serif leaves uiFont on default Sans; setting uiFont leaves bodyFont untouched.
-  configure({ bodyFont: SERIF, uiFont: '' }, false)
-  expect([uiFont(), bodyFont()]).toEqual([BODY, SERIF])
+  const sysUi = systemStackFor('ui', undefined, 'zh-Hans')
+  const legacySerif = '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", Cambria, "Iowan Old Style", "Palatino Linotype", "PingFang SC", "Microsoft YaHei UI", serif'
+  expect([fontFor('ui', {}), fontFor('ui', { uiFont: 'serif' }), fontFor('ui', { uiFont: legacySerif }),
+    fontFor('ui', { uiFont: 'system' }), fontFor('ui', { uiFont: 'system-ui, sans-serif' }),
+    fontFor('ui', { uiFont: 'Fira Sans' })]).toEqual([BODY, SERIF, SERIF, sysUi, sysUi, `Fira Sans, ${BODY}`])
+  expect([presetOf('ui', ''), presetOf('ui', 'serif'), presetOf('ui', legacySerif), presetOf('ui', 'system'),
+    presetOf('ui', 'system-ui, sans-serif'), presetOf('ui', 'Fira Sans')])
+    .toEqual(['default', 'serif', 'serif', 'system', 'system', 'custom'])
+  // Setting bodyFont to Serif stores semantic 'serif' and leaves uiFont on default Sans; legacy strings migrate seamlessly.
+  configure({ bodyFont: legacySerif, uiFont: '' }, false)
+  expect([prefs().bodyFont, uiFont(), bodyFont()]).toEqual(['serif', BODY, SERIF])
   configure({ uiFont: 'Lora, serif' }, false)
   expect([uiFont(), bodyFont(), prefs().ownUi]).toEqual(['Lora, serif', SERIF, 'Lora, serif'])
-  // Switching UI font to a preset remembers the previous custom list in ownUi.
+  // Switching UI font to System stores semantic 'system' and remembers the previous custom list in ownUi.
   configure({ uiFont: 'system-ui, sans-serif' }, false)
-  expect([uiFont(), prefs().ownUi, bodyFont()]).toEqual(['system-ui, sans-serif', 'Lora, serif', SERIF])
+  expect([prefs().uiFont, uiFont(), prefs().ownUi, bodyFont()]).toEqual(['system', sysUi, 'Lora, serif', SERIF])
+  configure({ uiFont: '', bodyFont: '', ownUi: '', language: 'system' }, false)
 })
 
 test('#109 File menu consolidates external exporters under Export Other while Command Palette keeps them searchable', () => {

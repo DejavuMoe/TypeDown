@@ -10,9 +10,9 @@ import { HTML } from './syntax'; import { createDocument, isBlockAlign } from '.
 import { breaksLines } from './breaks'; import { noteContent } from './notes'
 import { depths, hasToc, titlesOf } from './toc'
 import { buildPdfAsync } from './pdf'
-import { Cancelled, TEMPLATE_MONO, TEMPLATE_SANS, colophonOf, drawCards, drawLong, drawPages,
+import { Cancelled, colophonOf, drawCards, drawLong, drawPages,
   localPictures, numericCell, parseFrontMatter, prepareAssets, printOf, releaseAssets, resolvedTemplateSerif,
-  skinOf, yieldTurn, type Assets, type FrontMatterMeta } from './pages'
+  skinOf, templateMono, templateSans, yieldTurn, type Assets, type FrontMatterMeta } from './pages'
 import { isInlineWithText } from './picture'
 import { alertKinds, alertMeta, alertTone, highlightTone, isAlertKind, isSocialPalette, type AlertKind,
   type EditorialGround, type ExportFontMode, type Look, type SocialLayout, type SocialPaletteId,
@@ -48,10 +48,10 @@ function stylesheet(id: TemplateId, title: string, pageSize: ExportPageSize = 'a
   const editorialGround: EditorialGround = options.editorialGround === 'white' ? 'white' : 'parchment'
   const socialPalette: SocialPaletteId = isSocialPalette(options.socialPalette) ? options.socialPalette : 'parchment'
   const k = skinOf(id, 'png', false, { editorialGround, socialPalette, fontMode })
-  const serifStack = resolvedTemplateSerif()
-  const bodyCss = fontMode === 'editor' ? cssFamily(bodyFont()) : cssFamily(k.bodySerif ? serifStack : TEMPLATE_SANS)
-  const headCss = fontMode === 'editor' ? cssFamily(headingFont()) : cssFamily(k.serif ? serifStack : TEMPLATE_SANS)
-  const monoCss = fontMode === 'editor' ? cssFamily(monoFont()) : cssFamily(TEMPLATE_MONO)
+  const serifStack = resolvedTemplateSerif(), sansStack = templateSans(), monoStack = templateMono()
+  const bodyCss = fontMode === 'editor' ? cssFamily(bodyFont()) : cssFamily(k.bodySerif ? serifStack : sansStack)
+  const headCss = fontMode === 'editor' ? cssFamily(headingFont()) : cssFamily(k.serif ? serifStack : sansStack)
+  const monoCss = fontMode === 'editor' ? cssFamily(monoFont()) : cssFamily(monoStack)
   const social = id === 'social', tech = id === 'tech', minimal = id === 'minimal', report = id === 'report'
   const socialDark = social && socialPalette !== 'parchment'
   const width = tech ? '56em' : social ? '42em' : '44em', size = tech ? 14.5 : social ? 16 : 15.5

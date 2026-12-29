@@ -679,6 +679,9 @@ function manifest(folder, mirror, previous) {
     throw Error('Usage: NSH_UPDATER_KEY=<key or its file> nsh.mjs manifest <folder> <mirror folder> [<previous folder>]')
   const notes = [`release/${version}.md`, `release/${version}.zh.md`]
   for (const file of notes) if (!existsSync(file) || !readFileSync(file, 'utf8').trim()) throw Error(`Write ${file} first`)
+  const extraNotes = [['zh-Hant', '.zh-Hant'], ['ja', '.ja'], ['ko', '.ko']]
+    .map(([tag, suffix]) => [tag, `release/${version}${suffix}.md`])
+    .filter(([, file]) => existsSync(file) && readFileSync(file, 'utf8').trim())
   const archives = ['macos-aarch64', 'macos-x86_64', 'windows-x86_64', 'linux-x86_64'].map(system => {
     const found = readdirSync(folder).filter(name => name.startsWith(`TypeDown-${version}-${system}.`) &&
       /\.(?:zip|tar\.gz)$/.test(name))
@@ -696,16 +699,23 @@ function manifest(folder, mirror, previous) {
       writeFileSync(out, plainManifestNotes(readFileSync(file, 'utf8')))
       return out
     })
+    const taggedNotes = [['zh', feedNotes[1]], ...extraNotes.map(([tag, file]) => {
+      const out = resolve(held, `notes.${tag}.md`)
+      writeFileSync(out, plainManifestNotes(readFileSync(file, 'utf8')))
+      return [tag, out]
+    })]
     mkdirSync(mirror, { recursive: true })
     for (const [base, out] of [[`https://github.com/DejavuMoe/TypeDown/releases/download/v${version}`, folder],
       [MIRROR, mirror]]) {
       // Not through run(), which ends the process on a failure and would leave the key's file behind.
-      const made = spawnSync(binary, ['update-manifest', ...archives, '--notes', feedNotes[0], '--notes', `zh=${feedNotes[1]}`,
+      const made = spawnSync(binary, ['update-manifest', ...archives, '--notes', feedNotes[0],
+        ...taggedNotes.flatMap(([tag, file]) => ['--notes', `${tag}=${file}`]),
         ...before.flatMap(file => ['--previous', file]), '--key', key, '--base-url', base, '-o', out], { stdio: 'inherit' })
       if (made.status !== 0) throw made.error ?? Error('nsh update-manifest failed')
     }
   } finally { rmSync(held, { recursive: true, force: true }) }
-  for (const out of [folder, mirror]) for (const name of ['latest.json', 'latest.json.sig', 'notes.zh.md'])
+  for (const out of [folder, mirror]) for (const name of ['latest.json', 'latest.json.sig', 'notes.zh.md',
+    ...extraNotes.map(([tag]) => `notes.${tag}.md`)])
     if (!existsSync(resolve(out, name))) throw Error(`The manifest was written without ${name}`)
 }
 // macOS decides by the SDK an app was linked with which looks and ways of its own it gives it: the same runner, linked

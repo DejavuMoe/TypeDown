@@ -1,6 +1,6 @@
 import process from 'process'
-import { Storage, colorScheme, computed, effect, keymap, locale, platform, setColorScheme, setTheme, signal,
-  windowSize } from 'nsh'
+import { Storage, colorScheme, computed, effect, keymap, locale, localeSettings, platform, setColorScheme, setTheme,
+  signal, windowSize } from 'nsh'
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, chain, command, deleteColumn, deleteRange,
   deleteRow, deleteTable, insertContentAt, insertTable, scrollIntoView, setMeta, setNodeSelection, setTextSelection,
   unsetAllMarks, unsetMark,
@@ -13,7 +13,10 @@ import { alertNode, blockPlace, isAlertKind, resolve } from './markdown'; import
 import { isSocialPalette, isTemplate, looking, paperOf, schemeOf, themeOf, type Appearance, type EditorialGround,
   type ExportFontMode, type Look, type SocialLayout, type SocialPaletteId, type TemplateId } from './themes'
 import type { EditRole, Workspace } from './workspace'
-import { MONO, cleanFont, fontFor, presetOf } from './fonts'; import { log, setLogging } from './log'
+import { MONO, cleanFont, fontFor, normalizeFontChoice, presetOf } from './fonts'
+import { normalizeLanguagePreference, resolveLocale, translateFor, type LanguagePreference,
+  type Locale } from './i18n'
+import { log, setLogging } from './log'
 type Run<T = unknown> = (w: Workspace) => T
 type Row = [group: string, id: string, zh: string, en: string, keys: string, run: Run, on?: Run<boolean>]
 // A row of a menu TypeDown draws itself. A gap between two groups of rows is null. The rows of a `segment` sit
@@ -39,7 +42,7 @@ export type ExportLongScale = 2 | 3
 const defaults = { appearance: 'system' as Appearance, fontSize: 17, sideWidth: 244, railWidth: 232,
   // The text is as wide as the window makes it, or as `width` says.
   followWindow: true, width: 668,
-  language: 'system' as 'system' | 'zh' | 'en', showFiles: true, showOutline: true, autoSave: false,
+  language: 'system' as LanguagePreference, showFiles: true, showOutline: true, autoSave: false,
   // Whether the window is only read in, which lasts until it is turned off.
   reading: false,
   lineHeight: 1.72, remoteImages: true, showHidden: false, keymap: {} as Record<string, string>,
@@ -82,22 +85,25 @@ export const measured = computed(() => prefs().followWindow ?
 // not this number, so a computed that is equal as it was notifies no picture. It is made here, where `prefs` exists,
 // and picture.tsx hands it on.
 export const pictureRoom = computed(() => Math.min(measured(), textWidth()))
-const chinese = computed(() => /^zh\b/i.test(prefs().language === 'system' ? locale() : prefs().language))
-export const t = (zh: string, en: string) => chinese() ? zh : en
+export const activeLocale = computed<Locale>(() =>
+  resolveLocale(prefs().language, localeSettings().languages, locale()))
+export const t = (zh: string, en: string) => translateFor(activeLocale(), zh, en)
 // The paper the editor wears now. It decides what diagrams, formulas and code are drawn in, and what the editor's
 // own serif headings and callouts look like.
 export const look = computed<Look>(() => looking(prefs().appearance, prefs().systemLight, colorScheme()))
-// The faces the interface and the document are set in, as Preferences choose them. Headings follow the body.
-export const uiFont = computed(() => fontFor('ui', prefs()))
-export const bodyFont = computed(() => fontFor('body', prefs()))
+// The faces the interface and the document are set in, as Preferences and the active locale choose them.
+export const uiFont = computed(() => fontFor('ui', prefs(), platform.os, activeLocale()))
+export const bodyFont = computed(() => fontFor('body', prefs(), platform.os, activeLocale()))
 export const headingFont = bodyFont
-export const monoFont = computed(() => fontFor('mono', prefs()))
+export const monoFont = computed(() => fontFor('mono', prefs(), platform.os, activeLocale()))
 let dressed = ''
 // Kami Editorial lives in the light section of the theme, put on while the app runs; the interface and code faces
 // drive the theme's `font-sans` and `font-mono` (the document body reads `bodyFont` directly). The theme is put on
-// again only when the paper or a face changes.
-function dress(p: Preferences) { const next = paperOf(p.appearance, p.systemLight)
-  const fonts = { sans: fontFor('ui', p), mono: fontFor('mono', p) }, key = [next, fonts.sans, fonts.mono].join('|')
+// again only when the paper, a face or the resolved locale changes.
+function dress(p: Preferences, loc: Locale = resolveLocale(p.language, localeSettings().languages, locale())) {
+  const next = paperOf(p.appearance, p.systemLight)
+  const fonts = { sans: fontFor('ui', p, platform.os, loc), mono: fontFor('mono', p, platform.os, loc) }
+  const key = [next, fonts.sans, fonts.mono].join('|')
   if (key === dressed) return; dressed = key; setTheme(themeOf(next, fonts))
 }
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -105,7 +111,7 @@ export function persistPreferences() {
   clearTimeout(timer); return Storage.setItem('preferences', JSON.stringify(prefs()))
 }; function sanitize(p: Preferences, normalizeLists = true) {
   if (!['system', 'light', 'dark', 'kami'].includes(p.appearance)) p.appearance = 'system'
-  if (!['system', 'zh', 'en'].includes(p.language)) p.language = 'system'
+  p.language = normalizeLanguagePreference(p.language)
   if (!['light', 'kami'].includes(p.systemLight)) p.systemLight = 'light'
   if (!isTemplate(p.exportTemplate)) p.exportTemplate = 'editorial'
   if (![144, 216, 300].includes(p.exportDpi)) p.exportDpi = 216
@@ -133,10 +139,13 @@ export function persistPreferences() {
     lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
   for (const [kind, key, own] of [['ui', 'uiFont', 'ownUi'], ['body', 'bodyFont', 'ownBody'],
     ['mono', 'monoFont', 'ownMono']] as const) {
-    p[key] = cleanFont(p[key]); p[own] = presetOf(kind, p[key]) === 'custom' ? p[key] : cleanFont(p[own]) }
+    p[key] = normalizeFontChoice(kind, p[key])
+    p[own] = presetOf(kind, p[key]) === 'custom' ? p[key] : cleanFont(p[own])
+  }
   return p
 }
-export function configure(patch: Partial<Preferences>, persist = true) { const p = { ...prefs(), ...patch }
+export type PreferencesPatch = Partial<Omit<Preferences, 'language'>> & { language?: LanguagePreference | 'zh' }
+export function configure(patch: PreferencesPatch, persist = true) { const p = { ...prefs(), ...patch } as Preferences
   // The keys a person chose are checked once, as they come in, so the keymap stays the same object otherwise.
   if ('keymap' in patch) p.keymap = ownKeys(p.keymap)
   if ('exporters' in patch) p.exporters = cleanExporters(p.exporters)
@@ -619,7 +628,7 @@ export const slashBlocks: { id: string; icon: IconName; zh: string; en: string; 
   { id: 'alertWarning', icon: 'triangleAlert', zh: '警告提示 (WARNING)', en: 'Warning Alert', words: 'alert callout warning warn 警告 警示' },
   { id: 'alertCaution', icon: 'octagonAlert', zh: '注意提示 (CAUTION)', en: 'Caution Alert', words: 'alert callout caution danger 注意 危险' }]
 export function slashMatches(query: string) { const q = query.trim().toLowerCase()
-  const score = (b: typeof slashBlocks[number]) => { const all = [b.zh, b.en, ...b.words.split(' ')]
+  const score = (b: typeof slashBlocks[number]) => { const all = [t(b.zh, b.en), b.zh, b.en, ...b.words.split(' ')]
     .map(s => s.toLowerCase()); return all.some(s => s.startsWith(q)) ? 0 : all.some(s => s.includes(q)) ? 1 : 2 }
   return slashBlocks.map(b => [b, score(b)] as const).filter(([, s]) => s < 2).sort((a, b) => a[1] - b[1])
     .map(([b]) => b)
@@ -654,6 +663,7 @@ export function insertBlock(w: Workspace, id: string, range: { from: number; to:
   // Only the Mac has a menu bar of the system's. Elsewhere every menu is one TypeDown draws. Preferences keep
   // only the key that opened them, which closes them.
   const layered = () => !!(w.menuState() || w.confirmDialog())
+  effect(() => dress(prefs(), activeLocale()))
   effect(() => { if (mac && w.ready()) Menu.setApplicationMenu(menus(w, true)) }); effect(() => {
     if (!w.ready() || recording()) return
     // With no document open, take the shortcuts of disabled document commands too.

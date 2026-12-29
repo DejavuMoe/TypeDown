@@ -4,7 +4,8 @@ import { loadPele } from '../src/diagram'
 import { cardPaths, exportDocument, renderHtml, snapshotNodes } from '../src/export'
 import { A4, CJK_SERIF_CANDIDATES, Cancelled, LONG, SOCIAL_CARD_HEIGHT, SOCIAL_CARD_SCALE, SOCIAL_CARD_WIDTH, TEMPLATE_SANS,
   TEMPLATE_SERIF, column, colophonOf, drawCards, hasLocalCjkSerif, inInks, layout, night, paginate, paint, parseFrontMatter,
-  printOf, resolvedTemplateSerif, setLocalCjkSerifForTest, sheetOf, skinOf, type Assets, type Print } from '../src/pages'
+  printOf, resolvedTemplateSerif, setLocalCjkSerifForTest, sheetOf, skinOf, templateSans, templateSerif, type Assets,
+  type Print } from '../src/pages'
 import { alertKinds, alertTone, highlightPalettes, socialPaletteIds, socialPalettes, templateIds, templates,
   type TemplateId } from '../src/themes'
 import { createTab } from '../src/workspace'
@@ -316,12 +317,13 @@ test('an export asks for its template first, stops quietly on no answer, and wor
   expect([A4.width, LONG.width]).toEqual([595, 780])
 })
 
-test('#117 lining-figure CJK serif stack, local CJK serif fallback to unified sans, and balanced heading spacing', () => {
-  // TEMPLATE_SERIF leads with lining-figure CJK/Latin serifs and contains zero Georgia or banned Song faces.
-  expect(TEMPLATE_SERIF.startsWith('"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", Cambria'))
-    .toBe(true)
-  expect(/georgia|songti|simsun|stsong/i.test(TEMPLATE_SERIF)).toBe(false)
-  expect([...CJK_SERIF_CANDIDATES]).toEqual(['Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC'])
+test('#117/#165 lining-figure OS+locale CJK serif stack, local CJK serif fallback to unified sans, and balanced heading spacing', () => {
+  configure({ language: 'zh-Hans' }, false)
+  // TEMPLATE_SERIF prioritizes host OS + locale lining-figure serifs and contains zero Georgia or banned Song faces.
+  expect(TEMPLATE_SERIF).toContain('"Source Han Serif SC"')
+  expect(/georgia|songti|simsun|stsong|pmingliu|mingliu/i.test(TEMPLATE_SERIF)).toBe(false)
+  expect([...CJK_SERIF_CANDIDATES]).toContain('Source Han Serif SC')
+  expect([...CJK_SERIF_CANDIDATES]).toContain('Noto Serif CJK SC')
   // Mock Canvas2D ruler tests: missing CJK serif -> false; installed CJK serif -> true; null or constant-width stub -> deterministic true.
   const makeProbe = (installed: string[]) => {
     let font = ''
@@ -361,18 +363,25 @@ test('#117 lining-figure CJK serif stack, local CJK serif fallback to unified sa
     const htmlWithSerif = renderHtml(nodes, '测试', new Map(), 'editorial')
     expect(htmlWithSerif).toContain('"Source Han Serif SC"')
     expect(/georgia/i.test(htmlWithSerif)).toBe(false)
-    // When local CJK serif is missing, Editorial/Report/Social fall back the ENTIRE template stack to TEMPLATE_SANS.
+    // When local CJK serif is missing, Editorial/Report/Social fall back the ENTIRE template stack to templateSans.
     setLocalCjkSerifForTest(false)
     expect(hasLocalCjkSerif()).toBe(false)
     expect(resolvedTemplateSerif()).toBe(TEMPLATE_SANS)
+    const leadSans = TEMPLATE_SANS.split(',')[0].trim().replace(/^"|"$/g, '')
     for (const id of ['editorial', 'report', 'social'] as const) {
       const noSerif = drawn(printOf(id, 'png', { title: '测试' }), 0, doc)
-      expect([id, noSerif.fonts.some(f => f.includes('Inter'))]).toEqual([id, true])
+      expect([id, noSerif.fonts.some(f => f.includes(leadSans))]).toEqual([id, true])
       expect([id, noSerif.fonts.some(f => /Source Han Serif|Noto Serif|Cambria|Georgia/i.test(f))]).toEqual([id, false])
       const htmlNoSerif = renderHtml(nodes, '测试', new Map(), id)
-      expect([id, htmlNoSerif.includes('Inter,')]).toEqual([id, true])
+      expect([id, htmlNoSerif.includes(TEMPLATE_SANS.split(',')[0].trim())]).toEqual([id, true])
       expect([id, /Source Han Serif|Noto Serif|Cambria|Georgia/i.test(htmlNoSerif)]).toEqual([id, false])
     }
+    // Switching locale to Japanese resolves Japanese serif/sans stacks instead of Simplified Chinese.
+    setLocalCjkSerifForTest(true)
+    configure({ language: 'ja' }, false)
+    expect(templateSerif()).not.toContain('Source Han Serif SC')
+    expect(/Hiragino Mincho ProN|Yu Mincho|Noto Serif CJK JP/.test(templateSerif())).toBe(true)
+    expect(/Hiragino Sans|Yu Gothic UI|Noto Sans CJK JP/.test(templateSans())).toBe(true)
     // Editor fontMode still respects user's configured Appearance → Fonts even when local CJK serif is absent.
     configure({ bodyFont: 'Lora, serif' }, false)
     try {
@@ -381,6 +390,7 @@ test('#117 lining-figure CJK serif stack, local CJK serif fallback to unified sa
       expect(renderHtml(nodes, '测试', new Map(), 'editorial', 'a4', true, { fontMode: 'editor' })).toContain('Lora, serif')
     } finally { configure({ bodyFont: '' }, false) }
   } finally {
+    configure({ language: 'system' }, false)
     setLocalCjkSerifForTest(undefined)
   }
   // Heading bottom clearance: H1/H2 leave S * 0.8 * air, H3+ leave S * 0.6 * air before the opening paragraph.

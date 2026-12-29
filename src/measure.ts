@@ -1,5 +1,5 @@
 import { OffscreenCanvas, platform, type CanvasRenderingContext2D as Context } from 'nsh'
-import { bodyFont, headingFont, monoFont } from './commands'
+import { activeLocale, bodyFont, headingFont, monoFont } from './commands'
 import { canvasFontList } from './fonts'
 
 // Shared lightweight text measurer backed by a single OffscreenCanvas(4, 4) and a count + UTF-16 byte-bounded LRU
@@ -21,10 +21,10 @@ export const MEASURE_CACHE_BYTES = 1 << 20
 const os = platform.os
 const ended = new Map<string, string>()
 const ending = (list: string, mono = false) => {
-  const key = (mono ? 'm:' : 's:') + list, hit = ended.get(key)
+  const loc = activeLocale(), key = (mono ? 'm:' : 's:') + loc + ':' + list, hit = ended.get(key)
   if (hit) return hit
   if (ended.size > 32) ended.clear()
-  const full = canvasFontList(list, os, mono, true)
+  const full = canvasFontList(list, os, mono, true, loc)
   ended.set(key, full)
   return full
 }

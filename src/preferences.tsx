@@ -1,7 +1,8 @@
-import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, signal, untracked, type JSX, type Signal } from 'nsh'
-import { Input, Switch, Tab, Tabs } from 'nsh/base'
+import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, platform, signal, untracked, type JSX,
+  type Signal } from 'nsh'
+import { Input, Select, Switch, Tab, Tabs } from 'nsh/base'
 import mark from '../resources/icon.png'
-import { TEXT, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
+import { TEXT, activeLocale, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
   reserved, resetShortcut, run, setShortcut, t, type ExportDpi, type ExportLongScale, type ExportPageSize,
   type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { logsDir, openLogsFolder } from './log'; import { icons, type IconName } from './icons'
@@ -17,7 +18,8 @@ import { Action, ChromeBar, ProgressBar, Segments, Tool, WindowControls, glide, 
 import { pageTurn, sheetMotion } from './motion'
 import { Paper, TemplatePicker } from './templates'; import { socialPaletteIds, socialPalettes, templates,
   type EditorialGround, type ExportFontMode, type SocialLayout } from './themes'
-import { fontFor, fontPresets, presetOf, type FontKind } from './fonts'
+import { fontFor, fontPlaceholder, fontPresets, fontSubtitle, presetOf, type FontKind } from './fonts'
+import { LANGUAGE_AUTONYMS, LOCALES, type LanguagePreference } from './i18n'
 import { RELEASES, updates, type NotePart } from './updates'; import { w, type Section } from './workspace'
 type Command = typeof commands[number]
 // Preferences take the whole window: the pages at the left, the one chosen at the right. Escape or the way back
@@ -530,8 +532,26 @@ function General() { const versions = signal<number>(), path = w.active().path()
     t(`${versions()} 个本地版本`, `${versions()} local ${versions() === 1 ? 'version' : 'versions'}`)
   return [<Group title={t('语言', 'Language')}>
     <Line first label={t('界面语言', 'Interface Language')}>
-      <View class={column}><Segments id="lang" value={prefs().language} change={language => configure({ language })}
-        options={[['system', t('自动', 'Auto')], ['zh', '中文'], ['en', 'English']]} /></View>
+      <Select value={prefs().language} presentation="popover" cover={false} align="end" offset={4}
+        accessibilityLabel={t('界面语言', 'Interface Language')}
+        items={[{ value: 'system', title: t('跟随系统', 'Auto'), keywords: ['Auto', 'System'] },
+          ...LOCALES.map(code => ({ value: code, title: LANGUAGE_AUTONYMS[code], group: 'locales', keywords: [code] }))]}
+        onChange={e => { if (e.value) configure({ language: e.value as LanguagePreference }) }}
+        trigger={<View testID="lang" class={`h-[30px] w-[148px] cursor-pointer flex-row items-center justify-between
+          gap-2 rounded-[7px] border border-border bg-background px-2.5 ${glide} hover:bg-accent/55 ${ring}`}>
+          <Text testID="lang-value" class="flex-1 text-[12.5px] font-medium text-foreground line-clamp-1">
+            {(() => { const l = prefs().language; return l === 'system' ? t('跟随系统', 'Auto') : LANGUAGE_AUTONYMS[l] })()}</Text>
+          <Image src={icons.chevronRight} class="size-3.5 shrink-0 rotate-90 tint-muted-foreground" />
+        </View>}
+        popupClass="w-[164px] overflow-hidden rounded-[10px] border border-border bg-popover p-1 shadow-lg transition duration-[140ms] motion-reduce:transition-none"
+        popupStartingClass="opacity-0 scale-[0.97]" popupEndingClass="opacity-0 scale-[0.98]"
+        itemClass="group h-[30px] cursor-pointer flex-row items-center justify-between gap-2 rounded-[6px] px-2.5 focus:bg-accent"
+        renderGroup={() => <View testID="lang-divider" class="mx-1.5 my-1 h-[1px] bg-border/75" />}
+        renderItem={item => <View testID={'lang-' + item.value} class="flex-1 flex-row items-center justify-between gap-2">
+          <Text class="flex-1 text-[13px] text-popover-foreground group-selected:font-medium group-selected:text-foreground">
+            {item.title}</Text>
+          <Image src={icons.check} class="size-3.5 shrink-0 opacity-0 tint-primary group-selected:opacity-100" />
+        </View>} />
     </Line>
   </Group>, <Group title={t('文稿', 'Documents')}>
     <Line first label={t('自动保存', 'Auto Save')} note={t('停止输入约 2 秒后写回磁盘。',
@@ -581,7 +601,7 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
     ['custom', t('自定义', 'Custom')]]
   const note = () => {
     const preset = fontPresets[p.kind].find(o => o.id === chosen())
-    return preset ? t(preset.noteZh, preset.noteEn) :
+    return preset ? fontSubtitle(p.kind, preset.id, platform.os, activeLocale()) :
       t('按顺序匹配本机已安装字体，用逗号分隔', 'Matches installed local fonts in order, comma-separated')
   }
   return <View class={p.first ? '' : 'border-t border-border/70'}>
@@ -589,13 +609,13 @@ function FontLine(p: { kind: FontKind; label: string; first?: boolean }) {
       <View class={column}><Segments id={'font-' + p.kind} value={chosen()} options={options} change={id => {
         if (id === chosen()) return
         // The list typed in before comes back as it was; the first time, the field starts from the face in use.
-        if (id === 'custom') { const own = prefs()[ownKey[p.kind]]; draft.set(own || fontFor(p.kind, prefs()))
+        if (id === 'custom') { const own = prefs()[ownKey[p.kind]]; draft.set(own || fontFor(p.kind, prefs(), platform.os, activeLocale()))
           custom.set(true); if (own) configure({ [key]: own }); return }
         commit(); custom.set(false); configure({ [key]: fontPresets[p.kind].find(o => o.id === id)?.value ?? '' }) }} /></View>
     </Line>
     <If when={chosen() === 'custom'}>
       <Input testID={'font-' + p.kind + '-input'} value={draft()} autoCorrect={false} autoCapitalize="none"
-        accessibilityLabel={p.label} placeholder={'Inter, "PingFang SC", sans-serif'}
+        accessibilityLabel={p.label} placeholder={fontPlaceholder(p.kind, platform.os, activeLocale())}
         onChange={e => draft.set(e.value)} onSubmit={commit} onBlur={commit}
         class="mb-3 h-[30px] rounded-[7px] border border-border bg-background px-2.5 text-[12.5px] text-foreground"
         style={{ fontFamily: mono }} />
@@ -680,7 +700,7 @@ function Shortcuts() {
   // By default the page lists the commands that have keys, or whose keys a person is changing: a wall of
   // "None" rows says nothing. Group chips narrow the view; what is typed in the search finds any command.
   const found = (row: Command) => { const q = query().trim().toLowerCase()
-    if (q) return [row[1], row[2], row[3], ...keysOf(row).flatMap(k => [k, keymap.label(k)])]
+    if (q) return [row[1], t(row[2], row[3]), row[2], row[3], ...keysOf(row).flatMap(k => [k, keymap.label(k)])]
       .some(s => s.toLowerCase().includes(q))
     const active = row[1] in prefs().keymap || recording() === row[1] || clash()?.id === row[1]
     if (filter() === 'custom') return active

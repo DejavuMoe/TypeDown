@@ -3,7 +3,7 @@ import { Canvas, Image, Text, View, cleanup, computed, effect, keymap, platform,
 import { Collapsible, Input, Popover, insertContentAt, setTextSelection, type RichEditorSession as Editor,
   type RichNodeViewProps } from 'nsh/base'
 import { windowState } from 'nsh/desktop'
-import { bodyFont, look, mono, monoFont, prefs, t } from './commands'
+import { activeLocale, bodyFont, look, mono, monoFont, prefs, t } from './commands'
 import { canvasFontList } from './fonts'
 import { canvasRuler, measureRaw } from './measure'
 import { lookName, type Look } from './themes'
@@ -50,8 +50,8 @@ export function loadPele() {
 // Labels follow the editor's configured body and code faces (with OS CJK fallbacks), never hardcoding a separate
 // diagram font list. Single-quoted family names avoid XML `&quot;` semicolons inside SVG inline styles.
 const os = platform.os
-const svgFamily = () => canvasFontList(bodyFont(), os, false, false).replace(/"/g, "'")
-const svgMono = () => canvasFontList(monoFont(), os, true, false).replace(/"/g, "'")
+const svgFamily = () => canvasFontList(bodyFont(), os, false, false, activeLocale()).replace(/"/g, "'")
+const svgMono = () => canvasFontList(monoFont(), os, true, false, activeLocale()).replace(/"/g, "'")
 const weights = { '--pele-title-weight': '600', '--pele-heading-weight': '600', '--pele-bold-weight': '700',
   '--pele-radius': '6px' }
 // Paper and ink of the two themes, with muted hues for the series a chart cycles through.
