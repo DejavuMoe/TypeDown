@@ -11,10 +11,11 @@ export type Slide<Row> = { dir: string; opens: boolean; value: AnimatedValue; go
   rows: number; drawn: number; back: number }
 type Step = ReturnType<AnimatedValue['interpolate']>
 export function createSlides<Row>(where: () => Map<string, number>, isOpen: (dir: string) => boolean,
-  within: (id: string, dir: string) => boolean, pitch: number) {
+  within: (id: string, dir: string) => boolean, pitch: number,
+  topOf: (dir: string, map: Map<string, number>) => number | undefined = (dir, map) => map.get(dir)) {
   const slides = signal<Slide<Row>[]>([])
   // A folder that something else opened, shut or took away meanwhile no longer slides.
-  const live = computed(() => slides().filter(one => where().has(one.dir) && isOpen(one.dir) === one.opens))
+  const live = computed(() => slides().filter(one => topOf(one.dir, where()) !== undefined && isOpen(one.dir) === one.opens))
   // `change` opens or shuts the folder. `room` is how many rows the tree can show: past that nothing slides out or in.
   function run(change: () => void, to: Omit<Slide<Row>, 'value' | 'drawn'>, room: number) {
     const old = untracked(slides).find(one => one.dir === to.dir), rest = untracked(slides).filter(one => one !== old)
@@ -41,9 +42,9 @@ export function createSlides<Row>(where: () => Map<string, number>, isOpen: (dir
   }
   // How a row is drawn now, or anything that belongs to one.
   function style(id: string): { opacity?: Step | number; transform?: { translateY: Step }[] } {
-    const list = live(), at = list.length ? where().get(id) : undefined; if (at === undefined) return {}
+    const list = live(), map = list.length ? where() : undefined, at = map?.get(id); if (at === undefined) return {}
     const steps: { translateY: Step }[] = []; let opacity: Step | number = 1
-    for (const one of list) { const top = where().get(one.dir)!
+    for (const one of list) { const top = topOf(one.dir, map!)!
       if (one.opens && at > top && within(id, one.dir)) { opacity = ink(one, at - top - 1); continue }
       const by = at <= top ? 0 : !one.opens ? one.drawn * pitch : one.rows > one.drawn ? 0 : -one.rows * pitch
       if (by - one.back) steps.push({ translateY: one.value.interpolate({ inputRange: [0, 1],

@@ -688,9 +688,9 @@ test('the window is quiet: the menu above, the title, Settings beside Outline, f
   await app.waitUntil(() => app.accessibility('id:heading-2')?.selected === true)
   const moved = box(app, 'outline-mark')
   expect([app.count('id:outline-mark'), moved.y > rows[2].y, moved.y < rows[2].y + 30]).toEqual([1, true, true])
-  // The rail keeps room at its foot for the count, so no heading lies under the capsule.
-  const clear = rail.y + rail.height - (box(app, 'outline').y + box(app, 'outline').height)
-  expect(clear).toBeGreaterThanOrEqual(44)
+  // The outline stretches to the foot of the rail so headings scroll smoothly behind Status, while inner pb-14 clears the foot.
+  const clear = Math.abs(rail.y + rail.height - (box(app, 'outline').y + box(app, 'outline').height))
+  expect(clear).toBeLessThan(2)
 }, 30000)
 
 test('folded away, the files leave the menu and their switch at the page’s top left, and the capsules keep the corners',
@@ -1303,8 +1303,8 @@ test('#132 Paragraph menu surfaces active table actions when the caret is inside
 
 test('#144 LinkPeek uses an adaptive compact layout without the persistent open-links hint', async () => {
   const panels = await readFile(resolve('src/panels.tsx'), 'utf8')
-  const start = panels.indexOf('export function LinkPeek()'), end = panels.indexOf('function Chooser()', start)
-  const peekSource = panels.slice(start, end)
+  const start = panels.indexOf('export function LinkPeek('), end = panels.indexOf('function QuickOpenLabel(', start)
+  const peekSource = panels.slice(start, end > start ? end : panels.indexOf('function Chooser()', start))
   expect(peekSource).toContain('min-w-[180px] max-w-[440px]')
   expect(peekSource).toContain('line-clamp-2')
   expect(peekSource).not.toContain('w-[360px]')
@@ -1455,3 +1455,16 @@ test('#164/#165 compact paper Select switches all 5 locales live with clean auto
   await app.keyboard.press('escape')
   await app.waitFor('id:paper-menu', { state: 'gone' })
 }, 30000)
+
+test('#176 opening Preferences steps shell-stage back and hides background workspace from accessibility until closed', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '# Stage\n\nBody words here.' })
+  await app.waitFor('id:shell-stage')
+  expect((app.accessibility('id:shell-stage')?.children.length ?? 0) > 0).toBe(true)
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.waitUntil(() => (app.accessibility('id:shell-stage')?.children.length ?? 0) === 0)
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  await app.waitUntil(() => (app.accessibility('id:shell-stage')?.children.length ?? 0) > 0)
+}, 20000)

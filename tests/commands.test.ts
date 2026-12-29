@@ -233,7 +233,7 @@ test('a link edited while its Markdown is showing keeps the new address and undo
   expect(tab.snapshot()).toBe(original)
 })
 
-test('#146 clipboardUrl validates http/https/mailto/relative links and insertLink works inline in Rich & Source modes', async () => {
+test('#173/#146 clipboardUrl validates links, Rich-Mode insertLink opens LinkCard with prefill, and Source Mode inserts inline', async () => {
   for (const good of ['https://example.com', '  http://localhost:3000/a?b=1#c  ', 'mailto:hi@example.com',
     './guide.md', '../assets/doc.md#top', '/docs/manual', '#标题', 'notes/next.md', 'readme.md']) {
     expect([good, clipboardUrl(good)]).toEqual([good, good.trim()])
@@ -243,32 +243,32 @@ test('#146 clipboardUrl validates http/https/mailto/relative links and insertLin
     expect([bad, clipboardUrl(bad)]).toEqual([bad, ''])
   }
 
-  // Rich mode: selection + valid clipboard URL wraps inline without opening LinkCard.
+  // Rich mode: selection + valid clipboard URL opens LinkCard in morph mode with clipboard URL prefilled.
   let clip = 'https://typedown.wz.io'
   w = createWorkspace({ readClipboard: async () => clip })
   w.openCopy('前文 山湖 后文')
   const tab = w.active(), editor = tab.editor()!
   editor.run(setTextSelection(4, 6))
   await w.insertLink()
-  expect(w.panel()).toBe(null)
-  expect(editor.textBetween(editor.selection.anchor!, editor.selection.head!)).toBe('https://typedown.wz.io')
-  expect(tab.snapshot()).toBe('前文 [山湖](https://typedown.wz.io) 后文')
+  expect([w.panel(), w.linkOrigin(), w.linkFromBar(), w.linkPrefill()])
+    .toEqual(['link', 'keyboard', true, 'https://typedown.wz.io'])
+  w.link(w.linkPrefill()!)
+  expect([w.panel(), tab.snapshot()]).toEqual([null, '前文 [山湖](https://typedown.wz.io) 后文'])
   editor.run(undo())
   expect(tab.snapshot()).toBe('前文 山湖 后文')
 
-  // Rich mode: selection + non-URL clipboard places caret inside `()`.
+  // Rich mode: selection + non-URL clipboard opens LinkCard with empty prefill.
   clip = 'ordinary words'
   editor.run(setTextSelection(4, 6))
   await w.insertLink()
-  expect([w.panel(), editor.selection.anchor === editor.selection.head, tab.snapshot()])
-    .toEqual([null, true, '前文 [山湖]() 后文'])
-  editor.run(undo())
+  expect([w.panel(), w.linkFromBar(), w.linkPrefill()]).toEqual(['link', true, undefined])
+  w.showPanel(null)
 
   // Rich mode: Reading Mode blocks insertLink.
   w.toggleReading()
   editor.run(setTextSelection(4, 6))
   await w.insertLink()
-  expect(tab.snapshot()).toBe('前文 山湖 后文')
+  expect([w.panel(), tab.snapshot()]).toEqual([null, '前文 山湖 后文'])
   w.toggleReading()
 
   // Source mode: selection with URL, selection without URL, collapsed `[]()`, and fenced code block guard.
@@ -487,7 +487,7 @@ test('settings are validated the same way from storage and from the panel', () =
   expect(prefs().showFiles).toBe(true)
   configure({ sideWidth: 9999, railWidth: 9999, fontSize: 1, width: 5000, language: 'tlh' as 'en', lineHeight: 1.234,
     keymap: [] as unknown as Record<string, string> }, false)
-  expect(prefs()).toMatchObject({ sideWidth: 390, railWidth: 480, fontSize: 13, width: 1040, language: 'system', lineHeight: 1.4,
+  expect(prefs()).toMatchObject({ sideWidth: 520, railWidth: 480, fontSize: 13, width: 1040, language: 'system', lineHeight: 1.4,
     keymap: {} })
   configure({ lineHeight: 1.904 }, false)
   expect(prefs().lineHeight).toBe(1.9)

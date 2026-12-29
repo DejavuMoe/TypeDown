@@ -1,8 +1,8 @@
 import { Clipboard, Image, Overlay, Text, View, cleanup, effect, keymap, signal, untracked, type ViewRef } from 'nsh'
 import { Collapsible, Input, Tooltip, setTextSelection, type RichNodeJSON, type RichNodeViewProps } from 'nsh/base'
 import { mono, pictureRoom, prefs, t } from './commands'; import { icons } from './icons'
-import { keyOf, pageHooks } from './diagram'; import { alive, holdKeys } from './live'
-import { SPRING, popoverMotion } from './motion'
+import { keyOf, pageHooks } from './diagram'; import { through } from './grow'; import { alive, holdKeys } from './live'
+import { POPOVER_EXIT, SPRING, lingers, popoverMotion } from './motion'
 // A picture of the page. Its box takes the picture's own proportions once the picture has loaded, up to the width
 // of the text, and keeps a quiet placeholder of the same width meanwhile. A remote picture is loaded only while
 // Preferences allow it; a blocked or failed one is a small badge that names its address. A press on either expands
@@ -158,11 +158,17 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
           style={{ fontFamily: mono }} />
       </View>
     </View> }
+  const editorShown = () => open() && !!chip()
+  const editorKept = lingers(() => editorShown() || undefined, POPOVER_EXIT)
+  const previewShown = () => hovered() && !open() && !bad() && !!at() && !!chip()
+  const previewKept = lingers(() => previewShown() || undefined, POPOVER_EXIT)
   function InlinePreview() {
-    const motion = popoverMotion(() => false, previewUp), size = () => previewBox()
-    return <Overlay anchor={chip()!} placement="top" align="center" offset={8} margin={12}
-      onPosition={({ placement }) => previewUp.set(placement === 'top')}>
-      <View testID="inline-picture-preview" style={{ pointerEvents: 'none', ...motion.style() }}
+    const leaving = () => !previewShown()
+    const motion = popoverMotion(leaving, previewUp), size = () => previewBox()
+    return <Overlay anchor={chip()!} placement="top" align="center" offset={8} margin={12} closing={leaving()}
+      style={{ pointerEvents: 'none' }} onPosition={({ placement }) => previewUp.set(placement === 'top')}>
+      <View testID="inline-picture-preview" accessibilityElementsHidden={leaving()}
+        style={{ pointerEvents: 'none', ...motion.style() }}
         class="items-center gap-1 rounded-lg border border-border bg-popover p-2 shadow-lg">
         <View style={{ ...size() }} class="items-center justify-center overflow-hidden rounded">
           <Image src={at()} accessibilityLabel={label() || nameOf(raw())}
@@ -178,12 +184,14 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
     let armed = false
     const arm = setTimeout(() => { armed = true }, 0)
     cleanup(() => clearTimeout(arm))
-    const motion = popoverMotion(() => false, editorUp)
+    const leaving = () => !editorShown()
+    const motion = popoverMotion(leaving, editorUp)
     effect(() => { if (open()) keymap.bind('escape', () => done(true), { scope: 'app', when: 'always', overFocused: true }) })
-    return <Overlay anchor={chip()!} placement="bottom" align="start" offset={6} margin={12}
-      onPosition={({ placement }) => editorUp.set(placement === 'top')}
+    return <Overlay anchor={chip()!} placement="bottom" align="start" offset={6} margin={12} closing={leaving()}
+      style={through(leaving)} onPosition={({ placement }) => editorUp.set(placement === 'top')}
       onCancel={() => done(true)} onPressOutside={() => { if (armed) done(false, true) }}>
-      <View testID="inline-picture-card" style={{ width: Math.min(420, Math.max(240, pictureRoom())), ...motion.style() }}
+      <View testID="inline-picture-card" accessibilityElementsHidden={leaving()}
+        style={{ width: Math.min(420, Math.max(240, pictureRoom())), pointerEvents: leaving() ? 'none' : 'auto', ...motion.style() }}
         class="h-9 flex-row items-center rounded-lg border border-border bg-popover px-2.5 shadow-lg">
         <Input testID="picture-source" autoFocus autoCorrect={false} autoCapitalize="none" value={draft()}
           accessibilityLabel={t('图片的 Markdown', 'The picture’s Markdown')} onChange={e => draft.set(e.value)}
@@ -239,10 +247,10 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
     <View ref={node => chip.set(node)} style={{
       marginBottom: -Math.round((!at() || bad() ? Math.round(prefs().fontSize * 1.4) : inlineBox().height) * 0.2),
       marginLeft: 2, marginRight: 2 }}>
-      <If when={open() && chip()}>
+      <If when={editorKept() && chip()}>
         <InlineEditor />
       </If>
-      <If when={hovered() && !open() && !bad() && !!at() && chip()}>
+      <If when={previewKept() && chip()}>
         <InlinePreview />
       </If>
       <If when={at()} else={<Text testID="inline-picture-badge" onTouchStart={touchStart} onPress={press}

@@ -449,3 +449,27 @@ test('#145 creating the first heading in a heading-less document and typing insi
   await app.wait(450)
   expect(app.accessibility('id:heading-0')?.selected).toBe(true)
 }, 30000)
+
+test('#176 Outline supports keyboard arrow navigation, Left/Right section fold, and Enter jump', async () => {
+  const app = await launch()
+  await app.paste('id:rich', { text: '# One\n\nBody 1\n\n## One-A\n\nSub 1\n\n## One-B\n\nSub 2\n\n# Two\n\nBody 2' })
+  await app.waitFor('id:heading-3')
+  // Pressheading-fold-0 focuses Outline and collapses `# One`; ArrowRight re-expands `# One`, ArrowLeft collapses again.
+  await app.press('id:heading-fold-0')
+  await app.waitFor('id:heading-1', { state: 'gone' })
+  await app.keyboard.press('right')
+  await app.waitFor('id:heading-2')
+  await app.keyboard.press('left')
+  await app.waitFor('id:heading-1', { state: 'gone' })
+  expect([app.shows('id:heading-2'), app.shows('id:heading-3')]).toEqual([false, true])
+  // ArrowDown moves to `# Two` and Enter jumps the caret there.
+  await app.keyboard.press('down')
+  await app.keyboard.press('enter')
+  await app.waitUntil(() => app.accessibility('id:heading-3')?.selected === true)
+  // Pressing heading-fold-0 again focuses Outline, and Home -> ArrowDown walks cleanly.
+  await app.press('id:heading-fold-0')
+  await app.waitFor('id:heading-2')
+  await app.keyboard.press('down')
+  await app.keyboard.press('enter')
+  await app.waitUntil(() => app.accessibility('id:heading-1')?.selected === true)
+}, 25000)

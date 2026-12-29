@@ -1,34 +1,35 @@
 import { basename, extname } from 'path'
 import { Image, Overlay, Scroll, Text, View, batch, cleanup, computed, createMotion, effect, keymap,
   reduceMotion, signal, token, untracked, windowSize, type AuxClickEvent, type Point, type Signal, type ViewRef } from 'nsh'
-import { Editor, Input, RichEditor, chain, deleteTable, setMeta, setNodeAttribute, setSuggestionOpen,
+import { Collapsible, Editor, Input, RichEditor, chain, deleteTable, setMeta, setNodeAttribute, setSuggestionOpen,
   setTextSelection, undo as undoCommand, type RichDecoration, type RichEditorSession as Session,
   type RichEditorStyles, type RichNodeJSON } from 'nsh/base'
 import { titleBar, windowState } from 'nsh/desktop'
 import { cancelReach, gliding, restoreScroll, sourceOffset, wordsIn, type Extent, type Run } from './analysis'
 import { ownLine } from './breaks'; import { chrome, framed } from './chrome'
-import { moveColumns, shifts, there } from './columns'; import { alive, decorate, holdKeys, typedIn } from './live'
+import { moveColumns, shifts, sideCap, sideWidth, there } from './columns'; import { alive, decorate, holdKeys, typedIn } from './live'
 import { bodyFont, configure, follows, headingFont, insertBlock, keysOf, look, mac, measured, mono, monoFont, prefs, resting,
   rowOf, run, slashMatches, t } from './commands'
 import { PICTURE_LIMIT } from './disk'
 import { createHighlighter, languageKnown, languageLabel, languageMatches, type Part } from './highlight'
 import { icons, type IconName } from './icons'
-import { Action, CONTROLS, ChromeBar, bar, Do, FindBar, LinkCard, LinkPeek, Outline, Panels, ProgressBar, ResizeEdges, Rise,
-  Sidebar, Tool, WindowControls, card, fitRail, glide, ring, settle, tip } from './panels'
+import { Action, CONTROLS, ChromeBar, Dot, bar, Do, FindBar, LinkCard, LinkPeek, Outline, Panels, ProgressBar, ResizeEdges, Rise,
+  Sidebar, Tool, WindowControls, card, fitRail, fitSide, glide, ring, settle, tip, told } from './panels'
 import { Confirm, PaperMenu } from './paper'; import { textWidth } from './picture'; import { measure } from './measure'
-import { Grow, through } from './grow'; import { LEAVES, POPOVER_EXIT, SHEET_EXIT, SHUTS, lingers, pageTurn, steady } from './motion'
+import { Grow, through } from './grow'; import { LEAVES, LINK_MORPH_EXIT, POPOVER_EXIT, SHEET_EXIT, SHUTS, SPRING,
+  lingers, pageTurn, quick, sheetStepBack, statusMotion, steady } from './motion'
 import { pagePlace, sourcePlace, type Place } from './place'; import { readerKeys } from './reading'
 import { Faces } from './notes'; import { Preferences } from './preferences'; import { sourceMarks } from './source'
 import { OUTSIDE, isAlertKind, richTree, sizeOf } from './markdown'; import { HTML, MARKER, QUIET, selectionInMarker } from './syntax'; import { updates } from './updates'
 import { alertKinds, alertMeta, alertTone, highlightTone, type AlertKind } from './themes'
-import { w, type Mode, type Tab as Doc } from './workspace'
+import { standing, w, type Mode, type Tab as Doc } from './workspace'
 type Size = { width: number; height: number }
 const marks = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code', 'link'] as const
 // The outline rail at the right is as wide as it was dragged to. A window too small for that leaves the page
 // PAGE points and narrows the rail instead, though never below the width it starts with; the width chosen is kept.
 const RAIL = 232, PAGE = 420
 const railWidth = () => Math.min(prefs().railWidth,
-  Math.max(RAIL, windowSize().width - (w.filesShown() ? prefs().sideWidth : 0) - PAGE))
+  Math.max(RAIL, windowSize().width - (w.filesShown() ? sideWidth() : 0) - PAGE))
 // The edge of a side column, dragged or moved with the arrow keys. `at` is the pointer's place across the window,
 // `by` moves the edge to the right, and `fit`, on a second press right after the first, makes the column as wide as
 // what it holds.
@@ -229,7 +230,7 @@ function useAlerts(editor: Session, caret: () => number | undefined) {
 // nearest first, and what scrolls into view is colored once the scrolling rests. The badges are measured again
 // whenever the laid-out document changes size.
 function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => number | undefined,
-  refocus: () => void) {
+  refocus: () => void, scrollTop: () => number) {
   const paint = createHighlighter(undefined, () => look() === 'kami'), badges = signal<Badge[]>([]), copied = signal(-1)
   const hovered = signal(-1), overBadge = signal(-1), overLang = signal(-1)
   const typingPos = signal(-1), focusedPos = signal(-1), autoFocusPos = signal(-1)
@@ -315,17 +316,20 @@ function useCode(editor: Session, runs: () => Run[] | undefined, caret: () => nu
   } // Top-right copy buttons reveal smoothly on hover/copy; bottom-right language chips show a quiet passive label
   // at rest for tagged blocks and smoothly transition into the interactive editable chip on hover or caret entry.
   // Compact single-line blocks (height < 60) align copy and language side-by-side vertically centered so they never
-  // overlap; multi-line blocks keep copy at top-right and language at bottom-right.
+  // overlap; multi-line blocks pin the icon-only copy badge sticky inside the visible upper-right corner while keeping
+  // language at bottom-right.
   const layer = <If when={!w.focus() || w.reading()}>
     <Each of={badges()} key="index">{(b, i) => {
       const compact = () => b().height < 60
       const showCopy = () => hovered() === b().pos || overBadge() === b().pos || overLang() === b().pos || copied() === b().pos
+      const maxBadgeTop = () => Math.max(6, b().height - (w.reading() ? 30 : 58))
+      const badgeTop = () => Math.min(maxBadgeTop(), Math.max(6, scrollTop() + 6 - b().y))
       return <View style={{ position: 'absolute', left: b().x, top: b().y, width: b().width, height: b().height,
         pointerEvents: 'box-none' }}
-        class={compact() ? 'flex-row items-center justify-end gap-1.5 pr-2' : 'flex-col items-end justify-between py-1.5 pr-2'}>
+        class={compact() ? 'flex-row items-center justify-end gap-1.5 pr-2' : 'flex-col items-end justify-end py-1.5 pr-2'}>
         <View testID={`code-badge-${i()}`} onMouseEnter={() => overBadge.set(b().pos)}
           onMouseLeave={() => { if (overBadge() === b().pos) overBadge.set(-1) }}
-          style={{ backdropFilter: 'blur(10px)' }}
+          style={{ ...(compact() ? {} : { position: 'absolute', right: 8, top: badgeTop() }), backdropFilter: 'blur(10px)' }}
           class={`h-6 flex-row items-center rounded-lg border border-border/50 bg-background/80 shadow-sm
             transition duration-[180ms] motion-reduce:transition-none focus-within:opacity-100
             focus-within:scale-100 focus-within:translate-y-0 ${showCopy() ?
@@ -668,50 +672,60 @@ function useTableBar(editor: Session, refocus: () => void, scrollTop: () => numb
     </View>
   // Keep vertical clearance above the table (36px -> >=6px gap above top border) and clamp sticky inside the
   // visible top of tall tables so actions stay reachable while editing lower rows.
+  const lastBox = signal<{ x: number; y: number; width: number; height: number } | undefined>()
+  effect(() => { const b = box(); if (b) lastBox.set(b) })
+  const shown = () => !w.focus() && !w.reading() ? box() : undefined
+  const kept = lingers(shown, POPOVER_EXIT)
+  const curBox = () => box() ?? lastBox()
+  let barNode: ViewRef | undefined, wasArmed = false
+  effect(() => { const now = armed(); if (now === wasArmed) return; wasArmed = now
+    if (!untracked(reduceMotion)) barNode?.animateLayout(steady) })
   const barTop = () => {
-    const b = box()!, natural = b.y - 36, minTop = scrollTop() + 6
+    const b = curBox()!, natural = b.y - 36, minTop = scrollTop() + 6
     const maxTop = b.height > 36 ? b.y + b.height - 34 : natural
     return Math.min(Math.max(natural, maxTop), Math.max(natural, minTop))
   }
-  const sticky = () => { const b = box(); return !!b && barTop() > b.y - 36 + 0.5 }
-  const bar = <If when={box() && !w.focus() && !w.reading()}>{() => <View class="flex-row justify-end"
-    style={{ position: 'absolute', left: box()!.x, top: barTop(), width: box()!.width,
+  const sticky = () => { const b = curBox(); return !!b && barTop() > b.y - 36 + 0.5 }
+  const bar = <If when={kept() && curBox()}>{() => <View class="flex-row justify-end"
+    style={{ position: 'absolute', left: curBox()!.x, top: barTop(), width: curBox()!.width,
       pointerEvents: 'box-none' }}>
-    <View testID="table-bar" role="toolbar" accessibilityLabel={t('表格', 'Table')}
-      style={{ backdropFilter: 'blur(12px)' }}
-      onMouseEnter={() => { clearTimeout(leaveTimer); leaveTimer = undefined }}
-      onMouseLeave={() => { if (untracked(armed)) { clearTimeout(leaveTimer); leaveTimer = setTimeout(disarm, 180) } }}
-      class={`flex-row items-center gap-0.5 rounded-lg border p-0.5 transition duration-150
-        motion-reduce:transition-none hover:opacity-100 ${sticky() ?
-        'border-border bg-background/95 opacity-95 shadow-md' :
-        'border-border/75 bg-background/90 opacity-85 shadow-sm'} ${armed() ? 'opacity-100' : ''}`}>
-      <Button id="addRowAfter" icon="plus" text={t('行', 'Row')} label={t('在下方插入行', 'Insert Row Below')} />
-      <Button id="addColumnAfter" icon="plus" text={t('列', 'Column')} label={t('在右侧插入列', 'Insert Column Right')} />
-      <View class="mx-0.5 h-3.5 w-px bg-border" />
-      <Button id="alignLeft" icon="alignLeft" label={t('左对齐', 'Align Left')} on={align() === 'left'} />
-      <Button id="alignCenter" icon="alignCenter" label={t('居中', 'Align Center')} on={align() === 'center'} />
-      <Button id="alignRight" icon="alignRight" label={t('右对齐', 'Align Right')} on={align() === 'right'} />
-      <View class="mx-0.5 h-3.5 w-px bg-border" />
-      <If when={armed()} else={<View testID="table-deleteTable" role="button"
-        accessibilityLabel={t('删除表格', 'Delete Table')} tooltip={tip(t('删除表格', 'Delete Table'))}
-        onPress={requestDelete}
-        class={`h-6 cursor-pointer flex-row items-center gap-1 rounded-md px-1.5 hover:bg-accent ${ring}`}>
-        <Image src={icons.trash} class="size-3.5 tint-muted-foreground" />
-      </View>}>
-        <View testID="table-delete-confirm" role="button"
-          accessibilityLabel={t('确认删除表格', 'Confirm Delete Table')}
-          onTouchStart={() => { clearTimeout(blurTimer); blurTimer = undefined; confirmFocused = true }}
-          onFocus={() => { clearTimeout(blurTimer); blurTimer = undefined; confirmFocused = true }}
-          onBlur={() => { confirmFocused = false
-            if (untracked(armed)) { clearTimeout(blurTimer); blurTimer = setTimeout(disarm, 120) } }}
-          onPress={performDelete}
-          class={`h-6 cursor-pointer flex-row items-center gap-1 rounded-md border border-destructive/30
-            bg-destructive/12 px-2 hover:bg-destructive/20 ${glide} ${ring}`}>
-          <Image src={icons.trash} class="size-3 tint-destructive" />
-          <Text class="text-[11px] font-medium text-destructive">{t('确认删除', 'Confirm')}</Text>
-        </View>
-      </If>
-    </View>
+    <Rise leaving={() => !shown()} up={() => true} class="flex-row">
+      <View testID="table-bar" ref={node => { barNode = node }} role="toolbar" accessibilityLabel={t('表格', 'Table')}
+        style={{ backdropFilter: 'blur(12px)' }}
+        onMouseEnter={() => { clearTimeout(leaveTimer); leaveTimer = undefined }}
+        onMouseLeave={() => { if (untracked(armed)) { clearTimeout(leaveTimer); leaveTimer = setTimeout(disarm, 180) } }}
+        class={`flex-row items-center gap-0.5 rounded-lg border p-0.5 transition duration-150
+          motion-reduce:transition-none hover:opacity-100 ${sticky() ?
+          'border-border bg-background/95 opacity-95 shadow-md' :
+          'border-border/75 bg-background/90 opacity-85 shadow-sm'} ${armed() ? 'opacity-100' : ''}`}>
+        <Button id="addRowAfter" icon="plus" text={t('行', 'Row')} label={t('在下方插入行', 'Insert Row Below')} />
+        <Button id="addColumnAfter" icon="plus" text={t('列', 'Column')} label={t('在右侧插入列', 'Insert Column Right')} />
+        <View class="mx-0.5 h-3.5 w-px bg-border" />
+        <Button id="alignLeft" icon="alignLeft" label={t('左对齐', 'Align Left')} on={align() === 'left'} />
+        <Button id="alignCenter" icon="alignCenter" label={t('居中', 'Align Center')} on={align() === 'center'} />
+        <Button id="alignRight" icon="alignRight" label={t('右对齐', 'Align Right')} on={align() === 'right'} />
+        <View class="mx-0.5 h-3.5 w-px bg-border" />
+        <If when={armed()} else={<View testID="table-deleteTable" role="button"
+          accessibilityLabel={t('删除表格', 'Delete Table')} tooltip={tip(t('删除表格', 'Delete Table'))}
+          onPress={requestDelete}
+          class={`h-6 cursor-pointer flex-row items-center gap-1 rounded-md px-1.5 hover:bg-accent ${ring}`}>
+          <Image src={icons.trash} class="size-3.5 tint-muted-foreground" />
+        </View>}>
+          <View testID="table-delete-confirm" role="button"
+            accessibilityLabel={t('确认删除表格', 'Confirm Delete Table')}
+            onTouchStart={() => { clearTimeout(blurTimer); blurTimer = undefined; confirmFocused = true }}
+            onFocus={() => { clearTimeout(blurTimer); blurTimer = undefined; confirmFocused = true }}
+            onBlur={() => { confirmFocused = false
+              if (untracked(armed)) { clearTimeout(blurTimer); blurTimer = setTimeout(disarm, 120) } }}
+            onPress={performDelete}
+            class={`h-6 cursor-pointer flex-row items-center gap-1 rounded-md border border-destructive/30
+              bg-destructive/12 px-2 hover:bg-destructive/20 ${glide} ${ring}`}>
+            <Image src={icons.trash} class="size-3 tint-destructive" />
+            <Text class="text-[11px] font-medium text-destructive">{t('确认删除', 'Confirm')}</Text>
+          </View>
+        </If>
+      </View>
+    </Rise>
   </View>}</If>; return { bar, place }
 }
 // How long a caret that only moved, and a selection, rest before the page answers: with the Markdown at the caret, and
@@ -726,7 +740,7 @@ const aside = ({ button }: AuxClickEvent) => { if (button === 'back') run(w, 'ba
 const chosen = signal<{ view: Mode; from: number; to: number } | undefined>(undefined)
 const choose = (view: Mode, a: number, b: number) =>
   chosen.set(a === b ? undefined : { view, from: Math.min(a, b), to: Math.max(a, b) })
-function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
+function Surface(p: { tab: Doc; view: Mode; pane: () => Size; linkMorphing: () => boolean }) {
   const { tab, view } = p, f = w.finder, on = signal<string[]>([])
   const selected = signal(false), rested = signal(false)
   let frame = 0, probe = 0, restore = tab.offset, positioned = false, moved = 0
@@ -770,6 +784,9 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     let was = untracked(set)
     effect(() => { const now = set(); if (now !== was) { was = now; untracked(() => place.hold()) } }) }
   if (view.kind === 'source') { const place = freed(sourcePlace(view)); keepsPlace(place); reads(place)
+    { let hadConflict = untracked(tab.conflict)
+      effect(() => { const now = tab.conflict(); if (now !== hadConflict) { hadConflict = now
+        untracked(() => place.hold(true)) } }) }
     let scrollPending = false
     // Where the text in the middle of the source view starts, for the page to open on, or the start of all while the
     // first line shows, and the section read.
@@ -892,7 +909,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
       const end = to > from ? editor.pageCoordsAtPos(to) as Box | null : start
       const pageTop = mac ? 40 : 36
       selPlace.set(start.y - pageTop < 54 ? 'bottom' : 'top')
-      const barW = 224, pageLeft = w.filesShown() ? prefs().sideWidth : 0, winW = windowSize().width
+      const barW = 224, pageLeft = w.filesShown() ? sideWidth() : 0, winW = windowSize().width
       const pageRight = winW - (w.outlineShown() ? railWidth() : 0)
       const mid = end && Math.abs(end.y - start.y) < 4 ? (start.x + end.x) / 2 : start.x
       const left = mid - barW / 2, right = mid + barW / 2
@@ -932,11 +949,30 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   { const { type, anchor = 0, head = 0 } = editor.selection
     told({ kind: type, from: anchor ?? 0, to: head ?? 0 }) }
   const caret = signal<number | undefined>(editor.selection.head ?? undefined), refocus = () => view.ref?.focus()
-  const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus)
+  const code = useCode(editor, () => view === tab.view() ? tab.index()?.runs : undefined, caret, refocus, scrollTop)
   const alerts = useAlerts(editor, caret)
+  const resumedFromMorph = signal(false)
+  { let wasLink = untracked(() => w.panel() === 'link'), wasMorph = untracked(p.linkMorphing)
+    effect(() => {
+      const inLink = w.panel() === 'link'
+      if (wasLink && !inLink && alive(editor) && untracked(selected) && !held) {
+        untracked(() => {
+          const codeBlock = editor.isActive('codeBlock') || selectionInMarker(editor)
+          if (!codeBlock) positionBubble()
+          batch(() => { inCode.set(codeBlock); on.set(marks.filter(mark => editor.isActive(mark))); rested.set(true) })
+        })
+      }
+      wasLink = inLink
+    })
+    effect(() => {
+      const morph = p.linkMorphing()
+      if (wasMorph && !morph) resumedFromMorph.set(true)
+      else if (morph || !selected()) resumedFromMorph.set(false)
+      wasMorph = morph
+    }) }
   const quiet = () => !w.reading() && !f.visible() && !w.panel() && !w.menuState() && !w.settings()
-  const bubbleShown = () => quiet() && selected() && rested() && !inCode()
-  const bubbleKept = lingers(() => bubbleShown() || undefined, POPOVER_EXIT)
+  const bubbleShown = () => quiet() && !p.linkMorphing() && selected() && rested() && !inCode()
+  const bubbleKept = lingers(() => bubbleShown() || undefined, () => p.linkMorphing() ? 0 : POPOVER_EXIT)
   const slash = useSlash(tab, view, quiet), table = useTableBar(editor, refocus, scrollTop)
   const placeOver = () => { table.place(); slash.place() }
   // The layer over the text: the code blocks' buttons, GFM alert headers, the bar of the table the caret is in, and
@@ -962,6 +998,9 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
     if (!gone && view === tab.view() && w.active() === tab && !w.held() && !typedIn()) view.ref?.focus()
   }
   const place = freed(pagePlace(editor, view)); keepsPlace(place); reads(place)
+  { let hadConflict = untracked(tab.conflict)
+    effect(() => { const now = tab.conflict(); if (now !== hadConflict) { hadConflict = now
+      untracked(() => { place.hold(true); relayout() }) } }) }
   // Typewriter Mode as it is turned on: what is on the screen stays where it is while the room above and below the page
   // comes, and the caret's line then glides to the middle.
   let settling: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(settling))
@@ -998,7 +1037,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
           ...(selShift() > 0 ? { paddingLeft: selShift() * 2 } :
           selShift() < 0 ? { paddingRight: -selShift() * 2 } : {}) }}>
           <Rise id="selection-bar" up={() => selPlace() === 'top'} leaving={() => !bubbleShown()}
-            class={card + ' flex-row gap-0.5 p-1'}>
+            instant={resumedFromMorph()} class={card + ' flex-row gap-0.5 p-1'}>
             {marks.map(id => id === 'link' ?
               <Tool id="do-link" icon="link" label={t('链接', 'Link')} on={on().includes('link')}
                 onPress={() => w.showPanel('link')} /> :
@@ -1050,15 +1089,19 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size }) {
   </View>
 } // The document's name in the title bar, typed over in place: Return renames the file on disk, or names the
 // draft for its first save; Escape leaves it as it was, and so does a name that did not change.
-function TitleInput() { const doc = w.active(), own = doc.title(), value = signal(own); let done = false
+function TitleInput(p: { onResize?: () => void }) { const doc = w.active(), own = doc.title(), value = signal(own); let done = false
   const stem = doc.path() ? own.length - extname(own).length : own.length
   const commit = () => { if (done || !w.renaming()) return; done = true
     w.invoke(async () => { try { await w.renameActive(value()) } finally { done = false } }) }
+  const width = () => Math.max(132, Math.min(380, Math.ceil(measure(value() || own, { size: 13, weight: 500 })) + 36))
+  let lastW = untracked(width)
+  effect(() => { const next = width(); if (next === lastW) return; lastW = next; p.onResize?.() })
   cleanup(() => { if (!w.held()) w.active().view().ref?.focus() })
   return <Input testID="doc-title-input" autoFocus autoCorrect={false} autoCapitalize="none" value={value()}
     accessibilityLabel={t('文稿名称', 'Document name')} ref={ref => ref.setSelection(0, stem)}
     onChange={e => value.set(e.value)} onSubmit={commit} onBlur={commit}
-    class="h-7 w-[300px] max-w-[58%] shrink rounded-lg border border-input bg-card px-2.5 text-center text-[13px]
+    style={{ ...shifts.page(railWidth), width: width() }}
+    class="h-7 max-w-[58%] shrink rounded-lg border border-input bg-card px-2.5 text-center text-[13px]
       font-medium text-foreground" />
 } // The ≡ button, which opens the menu: at the top left of the window, in the files' bar while they are shown and
 // in the page's bar once they are folded away. The switch of the files goes with it: it stands at the right end of
@@ -1111,7 +1154,8 @@ const SettingsButton = () => <Do plain id="settings" icon="settings" label={t('�
 // and the window's buttons, the system's or, in a frame the app draws, its own. The name is centered on the page, not
 // on what the buttons leave of the bar: the space beside the name on their side is that much narrower, and gives way
 // first when the bar is short.
-function Header() { const doc = () => w.active()
+function Header() { const doc = () => w.active(), info = computed(() => w.displayTitle(doc()))
+  const headerLevel = () => !w.filesShown() ? standing(doc()) : 0
   const where = () => doc().path() || t('尚未保存的文稿', 'Not saved yet')
   const right = () => chrome.custom() ? CONTROLS : titleBar().right, left = () => chrome.custom() ? 0 : titleBar().left
   const lean = () => (w.outlineShown() ? 0 : right()) - (w.filesShown() ? 0 : left())
@@ -1119,22 +1163,32 @@ function Header() { const doc = () => w.active()
   const beside = () => !w.focus() && (!w.filesShown() || !w.outlineShown()) ? 64 : 36
   const space = (by: () => number) => <View style={{ flexGrow: 1, flexShrink: 1000, flexBasis: Math.max(0, by()),
     minWidth: 6 }} />
+  let titleRow: ViewRef | undefined, wasRenaming = untracked(w.renaming)
+  const animateTitle = () => { if (!untracked(reduceMotion)) titleRow?.animateLayout(quick) }
+  effect(() => { const now = w.renaming(); if (now === wasRenaming) return; wasRenaming = now; animateTitle() })
   return <ChromeBar>
-    <View class="flex-1 flex-row items-center px-2">
+    <View ref={node => { titleRow = node }} class="flex-1 flex-row items-center px-2">
       <View class="flex-row items-center gap-1" style={{ width: beside() }}>
         <If when={!w.filesShown()}><MenuButton /></If>
         <If when={!w.filesShown() && !w.focus()}><FilesSwitch /></If>
       </View>
       {space(lean)}
-      <If when={!w.vacant()}><If when={w.renaming()} else={<View testID="doc-title" role="button" accessibilityLabel={doc().title()}
+      <If when={!w.vacant()}><If when={w.renaming()} else={<View testID="doc-title" role="button"
+        accessibilityLabel={info().label} accessibilityDescription={told(headerLevel())}
         accessibilityHint={t('重命名', 'Rename')} tooltip={tip(where() + t('  ·  点按重命名', '  ·  Press to rename'))}
         onPress={() => w.startRename()} onContextMenu={e => { if (doc().path()) w.showMenu({ kind: 'file',
           at: e.pagePosition, target: { path: doc().path(), directory: false } }) }}
         style={shifts.page(railWidth)} class={`h-7 min-w-0 max-w-[58%] shrink cursor-text flex-row
-          items-center justify-center gap-2 rounded-lg px-3 ${settle} hover:bg-accent/70 ${ring}`}>
+          items-center justify-center gap-1.5 rounded-lg px-3 ${settle} hover:bg-accent/70 ${ring}`}>
+        <If when={headerLevel() > 1}><Dot level={headerLevel()} id="header-dot" /></If>
+        <If when={info().parent}>
+          <Text testID="doc-title-parent" style={{ textOverflow: 'ellipsis-middle' }}
+            class="min-w-0 max-w-[45%] shrink text-[13px] text-muted-foreground line-clamp-1">
+            {info().parent + ' /'}</Text>
+        </If>
         <Text testID="doc-title-text" style={{ textOverflow: 'ellipsis-middle' }} class="min-w-0 shrink text-[13px] font-medium text-foreground line-clamp-1">
-          {doc().title()}</Text>
-      </View>}><TitleInput /></If></If>
+          {info().name}</Text>
+      </View>}><TitleInput onResize={animateTitle} /></If></If>
       {space(() => -lean())}
       <View class="flex-row items-center justify-end gap-1" style={{ width: beside() }}>
         <If when={!w.outlineShown() && !w.focus()}><SettingsButton /><OutlineSwitch /></If>
@@ -1161,10 +1215,10 @@ function Status(p: { pane: () => number }) {
       t(`选中 ${n} 字`, some === 1 ? '1 word selected' : `${n} words selected`)
     const long = some == null && all ? [t(`${words} · ${minutesOf(all)} 分钟`, `${words} · ${minutesOf(all)} min`)] : []
     return [...long, words].find(text => measure(text, { size: 11 }) <= room) ?? '' })
-  const yielding = () => !!(w.toast() || w.busyTask())
+  const yielding = () => !!(w.toast() || w.busyTask()), drift = statusMotion(yielding)
   return <If when={!w.vacant() && said()}><View testID="status"
     class={`absolute bottom-5 right-5 ${settle} ${yielding() ? 'opacity-0' : aloof()}`}
-    style={{ pointerEvents: !yielding() && w.focus() ? 'auto' : 'none' }}>
+    style={{ ...drift.style(), pointerEvents: !yielding() && w.focus() ? 'auto' : 'none' }}>
     <Text class="text-[11px] leading-4 tabular-nums text-muted-foreground line-clamp-1">{said()}</Text>
   </View></If>
 } // The page while no document is open: three quiet rows, each with its keys, where one would look for the text. The first
@@ -1192,7 +1246,7 @@ function Vacant() {
   effect(() => textWidth.set(Math.max(80, textIn(pane().width))))
   // The width of the page once the columns stand as `at` says.
   const stand = () => ({ files: w.filesShown(), outline: w.outlineShown(), wide: railWidth(), window: windowSize().width })
-  const wideWith = (at: ReturnType<typeof stand>) => Math.round(at.window) - (at.files ? prefs().sideWidth : 0) -
+  const wideWith = (at: ReturnType<typeof stand>) => Math.round(at.window) - (at.files ? sideWidth() : 0) -
     (at.outline ? at.wide : 0) - (framed() ? 2 : 0)
   // What a column takes is known before it is there, so the page is laid out once for where all ends, and not first in
   // the new pane with the margins of the old one. Its layout then tells the size it really has.
@@ -1209,86 +1263,101 @@ function Vacant() {
       const all = same || !w.filesShown() ? [] : rows(), from = rowOfDoc(was, all), to = rowOfDoc(now, all)
       page.turn(from < 0 || to < 0 ? 0 : Math.sign(to - from)) }) })
   const finding = lingers(() => w.finder.visible() || undefined, LEAVES)
+  const linkKept = lingers(() => w.panel() === 'link' ? (w.linkFromBar() ? 'morph' : 'card') : undefined,
+    () => w.linkFromBar() ? LINK_MORPH_EXIT : POPOVER_EXIT)
+  const linkMorphing = () => linkKept() === 'morph'
+  const peekKept = lingers(w.linkPeek, POPOVER_EXIT)
   const dialog = computed(() => ['link', null].includes(w.panel()) ? [] : [w.panel()])
-  const asked = computed(() => [w.confirmDialog()].filter(Boolean)), gone = () => w.active().gone()
+  const asked = computed(() => [w.confirmDialog()].filter(Boolean))
+  const lastGone = signal(untracked(() => w.active().gone()))
+  effect(() => { if (w.active().conflict()) lastGone.set(w.active().gone()) })
+  const gone = () => w.active().conflict() ? w.active().gone() : lastGone()
   const shutting = lingers(w.menuState, SHUTS), menu = computed(() => [shutting()].filter(Boolean))
   const toastShown = lingers(w.toast, POPOVER_EXIT), busyShown = lingers(w.busyTask, POPOVER_EXIT)
   const settingsShown = lingers(() => w.settings() ?? undefined, SHEET_EXIT)
+  const stageBack = sheetStepBack(() => !!w.settings())
   effect(() => { const state = windowState(); if (state) chrome.mode.set(state.mode) })
   // A frame the app draws has a soft border all round; rounded corners stay on Linux's transparent frame, while
   // Windows 10's opaque custom frame keeps crisp square corners so DWM can paint its native drop shadow.
   const frame = () => framed() ? `${chrome.transparent() ? 'rounded-[10px] ' : ''}border border-border/90 overflow-hidden` : ''
   // The edges to resize by lie over the border, so they stand outside the bordered shell, in a view of its size.
   return <View class="flex-1"><View testID="shell" class={`flex-1 flex-row bg-background ${frame()}`}>
-    <If when={there.files()}>
-      {/* The files lie on the page's own paper, held off it by a hairline as the outline is. On their way out they take
-          no room, and lie over the page until they are gone. Their bar has its place at once: ≡ never moves. */}
-      <View testID={w.filesShown() ? 'side' : 'side-leaving'} style={{ width: prefs().sideWidth,
-        ...w.filesShown() ? {} : { marginRight: -prefs().sideWidth, pointerEvents: 'none' } }}
-        accessibilityElementsHidden={!w.filesShown()}>
-        <If when={w.filesShown()} else={<View class={bar} />}><ChromeBar>
-          <View class="flex-1 flex-row items-center justify-between px-2"><MenuButton /><FilesSwitch /></View>
-        </ChromeBar></If>
-        <View class="flex-1 bg-background" style={shifts.files()}><Sidebar /></View>
-        <View testID="side-edge" class="absolute inset-y-0 right-0 w-px bg-border/45" style={shifts.files()} />
-      </View>
-    </If>
-    <If when={w.filesShown()}>
-      <Splitter id="splitter" label={t('调整侧栏宽度', 'Resize sidebar')} grows={1} class="-ml-[3px] -mr-[2px] items-center"
-        at={x => configure({ sideWidth: x })} by={d => configure({ sideWidth: prefs().sideWidth + d })} />
-    </If>
-    {/* The page lies below the columns, which pass over it on their way. */}
-    <View class="flex-1" style={{ zIndex: -1 }}>
-      <Header />
-      <If when={w.active().conflict()}>
-        <View testID="conflict"
-          class="flex-row items-center gap-2 border-b border-border bg-warning/12 px-4 py-1.5">
-          <View class="size-1.5 rounded-full bg-warning" />
-          <Text role="status" class="flex-1 text-xs text-foreground">{gone() ?
-            t('原文件已被移动或删除，这里仍保留着它的内容。', 'The file was moved or deleted. Its text is still here.') :
-            t('磁盘上的文件已被其他程序更改。', 'The file was changed on disk by another program.')}</Text>
-          <If when={!gone()}>
-            <Action id="compare-disk" label={t('比较', 'Compare')} onPress={() => w.invoke(() => w.compare())} />
-            <Action id="reload" label={t('重新载入', 'Reload')} onPress={() => w.invoke(() => w.reload())} />
-          </If>
-          <Action id="save-as" primary label={t('另存为…', 'Save As…')} onPress={() => w.save(w.active(), true)} />
+    <View testID="shell-stage" class="min-h-0 min-w-0 flex-1 flex-row" accessibilityElementsHidden={!!w.settings()}
+      style={stageBack.style()}>
+      <If when={there.files()}>
+        {/* The files lie on the page's own paper, held off it by a hairline as the outline is. On their way out they take
+            no room, and lie over the page until they are gone. Their bar has its place at once: ≡ never moves. */}
+        <View testID={w.filesShown() ? 'side' : 'side-leaving'} class="min-h-0 min-w-0" style={{ width: sideWidth(),
+          ...w.filesShown() ? {} : { marginRight: -sideWidth(), pointerEvents: 'none' } }}
+          accessibilityElementsHidden={!w.filesShown()}>
+          <If when={w.filesShown()} else={<View class={bar} />}><ChromeBar>
+            <View class="flex-1 flex-row items-center justify-between px-2"><MenuButton /><FilesSwitch /></View>
+          </ChromeBar></If>
+          <View class="min-h-0 min-w-0 flex-1 bg-background" style={shifts.files()}><Sidebar /></View>
+          <View testID="side-edge" class="absolute inset-y-0 right-0 w-px bg-border/45" style={shifts.files()} />
         </View>
       </If>
-      <View class="flex-1" onLayout={e => { const width = Math.round(e.bounds.size.width),
-        height = Math.round(e.bounds.size.height), now = untracked(pane)
-        if (width !== now.width || height !== now.height) pane.set({ width, height }) }}
-        onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
-        <View class="flex-1" style={{ ...shifts.page(railWidth), ...shifts.ink() }}>
-          <View testID="page" class="flex-1" style={page.style}>
-            <Each of={w.vacant() ? [] : [shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane} />}</Each>
-            <If when={w.vacant()}><Vacant /></If>
+      <If when={w.filesShown()}>
+        <Splitter id="splitter" label={t('调整侧栏宽度', 'Resize sidebar')} grows={1} class="-ml-[3px] -mr-[2px] items-center"
+          at={x => configure({ sideWidth: Math.min(x, sideCap()) })}
+          by={d => configure({ sideWidth: Math.min(sideWidth() + d, sideCap()) })}
+          fit={() => { const wide = fitSide(); if (wide) configure({ sideWidth: wide }) }} />
+      </If>
+      {/* The page lies below the columns, which pass over it on their way. */}
+      <View class="min-h-0 min-w-0 flex-1" style={{ zIndex: -1 }}>
+        <Header />
+        <Collapsible open={w.active().conflict()} reveal revealSpring={SPRING}
+          content={<View testID={w.active().conflict() ? 'conflict' : 'conflict-leaving'}
+            accessibilityElementsHidden={!w.active().conflict()}
+            style={{ pointerEvents: w.active().conflict() ? 'auto' : 'none' }}
+            class="flex-row items-center gap-2 border-b border-border bg-warning/12 px-4 py-1.5">
+            <View class="size-1.5 rounded-full bg-warning" />
+            <Text role="status" class="flex-1 text-xs text-foreground">{gone() ?
+              t('原文件已被移动或删除，这里仍保留着它的内容。', 'The file was moved or deleted. Its text is still here.') :
+              t('磁盘上的文件已被其他程序更改。', 'The file was changed on disk by another program.')}</Text>
+            <If when={!gone()}>
+              <Action id="compare-disk" label={t('比较', 'Compare')} onPress={() => w.invoke(() => w.compare())} />
+              <Action id="reload" label={t('重新载入', 'Reload')} onPress={() => w.invoke(() => w.reload())} />
+            </If>
+            <Action id="save-as" primary label={t('另存为…', 'Save As…')} onPress={() => w.save(w.active(), true)} />
+          </View>} />
+        <View class="min-h-0 min-w-0 flex-1" onLayout={e => { const width = Math.round(e.bounds.size.width),
+          height = Math.round(e.bounds.size.height), now = untracked(pane)
+          if (width !== now.width || height !== now.height) pane.set({ width, height }) }}
+          onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
+          <View class="flex-1" style={{ ...shifts.page(railWidth), ...shifts.ink() }}>
+            <View testID="page" class="flex-1" style={page.style}>
+              <Each of={w.vacant() ? [] : [shown()]}>{v => <Surface tab={w.active()} view={v()} pane={pane}
+                linkMorphing={linkMorphing} />}</Each>
+              <If when={w.vacant()}><Vacant /></If>
+            </View>
           </View>
+          <If when={finding()}><View class="absolute inset-0"
+            style={{ ...shifts.corner(railWidth), pointerEvents: 'box-none' }}><FindBar /></View></If>
+          <If when={linkKept()}><LinkCard leaving={() => w.panel() !== 'link'} /></If>
         </View>
-        <If when={finding()}><View class="absolute inset-0"
-          style={{ ...shifts.corner(railWidth), pointerEvents: 'box-none' }}><FindBar /></View></If>
-        <If when={w.panel() === 'link'}><LinkCard /></If>
       </View>
+      <If when={w.outlineShown()}>
+        {/* The outline's switch and the window's buttons stand in the bar over the rail, and no title. A hairline at
+            its left edge holds it to the page, and the edge to drag lies on the rail's side of it, clear of the page's
+            scroll bar. */}
+        <Splitter id="rail-splitter" label={t('调整大纲宽度', 'Resize outline')} grows={-1} class="-mr-[5px] items-start"
+          at={x => configure({ railWidth: windowSize().width - x })} by={d => configure({ railWidth: railWidth() - d })}
+          fit={() => { const wide = fitRail(); if (wide) configure({ railWidth: wide }) }} />
+      </If>
+      <If when={there.outline()}>
+        <View testID={w.outlineShown() ? 'outline-rail' : 'rail-leaving'} class="min-h-0 min-w-0" style={{ width: railWidth(),
+          ...w.outlineShown() ? {} : { marginLeft: -railWidth(), pointerEvents: 'none' } }}
+          accessibilityElementsHidden={!w.outlineShown()}>
+          <If when={w.outlineShown()} else={<View class={bar} />}>
+            <ChromeBar><View class="flex-1 flex-row items-center justify-end gap-1 px-2"><SettingsButton /><OutlineSwitch /></View>
+              <If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar></If>
+          <View class="min-h-0 min-w-0 flex-1 bg-background pl-px" style={shifts.outline(railWidth)}><Outline /></View>
+          <View testID="rail-edge" class="absolute inset-y-0 left-0 w-px bg-border/45" style={shifts.outline(railWidth)} />
+        </View>
+      </If>
+      <Dock /><Status pane={() => pane().width} /><Faces />
     </View>
-    <If when={w.outlineShown()}>
-      {/* The outline's switch and the window's buttons stand in the bar over the rail, and no title. A hairline at
-          its left edge holds it to the page, and the edge to drag lies on the rail's side of it, clear of the page's
-          scroll bar. */}
-      <Splitter id="rail-splitter" label={t('调整大纲宽度', 'Resize outline')} grows={-1} class="-mr-[5px] items-start"
-        at={x => configure({ railWidth: windowSize().width - x })} by={d => configure({ railWidth: railWidth() - d })}
-        fit={() => { const wide = fitRail(); if (wide) configure({ railWidth: wide }) }} />
-    </If>
-    <If when={there.outline()}>
-      <View testID={w.outlineShown() ? 'outline-rail' : 'rail-leaving'} style={{ width: railWidth(),
-        ...w.outlineShown() ? {} : { marginLeft: -railWidth(), pointerEvents: 'none' } }}
-        accessibilityElementsHidden={!w.outlineShown()}>
-        <If when={w.outlineShown()} else={<View class={bar} />}>
-          <ChromeBar><View class="flex-1 flex-row items-center justify-end gap-1 px-2"><SettingsButton /><OutlineSwitch /></View>
-            <If when={chrome.custom() && !w.settings()}><WindowControls /></If></ChromeBar></If>
-        <View class="flex-1 bg-background pb-12 pl-px" style={shifts.outline(railWidth)}><Outline /></View>
-        <View testID="rail-edge" class="absolute inset-y-0 left-0 w-px bg-border/45" style={shifts.outline(railWidth)} />
-      </View>
-    </If>
-    <Dock /><Status pane={() => pane().width} /><Faces />
     <If when={settingsShown()}><Preferences section={() => settingsShown()!} leaving={() => !w.settings()} /></If>
     <If when={toastShown() || busyShown()}>
       <View testID="toast-stack" class="absolute bottom-3 right-3 z-30 items-end gap-2"
@@ -1332,7 +1401,7 @@ function Vacant() {
         </Rise>}</If>
       </View>
     </If>
-    <If when={w.linkPeek()}><LinkPeek /></If>
+    <If when={peekKept()}>{peek => <LinkPeek peek={peek} leaving={() => !w.linkPeek()} />}</If>
     <Each of={dialog()}>{() => <Panels />}</Each>
     <Each of={asked()}>{() => <Confirm />}</Each>
     <Each of={menu()}>{() => <PaperMenu />}</Each>

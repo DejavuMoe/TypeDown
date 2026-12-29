@@ -136,7 +136,7 @@ export function persistPreferences() {
     p.exporters = cleanExporters(p.exporters)
   }
   Object.assign(p, { fontSize: clamp(p.fontSize, 13, 28), width: clamp(p.width, 520, 1040),
-    sideWidth: clamp(p.sideWidth, 224, 390), railWidth: clamp(p.railWidth, 200, 480),
+    sideWidth: clamp(p.sideWidth, 224, 520), railWidth: clamp(p.railWidth, 200, 480),
     lineHeight: clamp(Math.round(p.lineHeight * 100) / 100, 1.4, 2.2) })
   for (const [kind, key, own] of [['ui', 'uiFont', 'ownUi'], ['body', 'bodyFont', 'ownBody'],
     ['mono', 'monoFont', 'ownMono']] as const) {
@@ -591,6 +591,8 @@ export function fileMenu(w: Workspace, target: Target): Item[] {
     disabled: w.tabs().length < 2, run: () => w.closeOthers(doc) }, null] : [],
     { id: 'newNote', icon: 'squarePen', label: t('新建文稿', 'New Note'), run: () => w.startNaming(dir) },
     { id: 'newFolder', icon: 'folderPlus', label: t('新建文件夹', 'New Folder'), run: () => w.startNaming(dir, true) },
+    ...(root && w.expanded().length ? [{ id: 'collapseAll', icon: 'chevronsDownUp' as const,
+      label: t('全部折叠', 'Collapse All'), run: () => w.collapseAll() }] : []),
     ...(root ? [null, ...openMenu(w), null,
       ...up !== path ? [{ id: 'parent', icon: 'arrowUp' as const, label: t('打开上级文件夹', 'Open Parent Folder'),
         run: () => w.browse(up, true) }] : [],

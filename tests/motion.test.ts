@@ -4,9 +4,10 @@ import { basename, resolve } from 'path'
 import { AnimatedValue, reduceMotion, signal } from 'nsh'
 import { expect, open, test } from 'nsh/test'
 import { lessOf } from '../src/grow'
-import { MENU_CLOSE, MENU_OPEN, PROGRESS_CREEP_CAP, PROGRESS_CREEP_DELAY, PROGRESS_CREEP_DURATION,
-  PROGRESS_CREEP_EASING, PROGRESS_FINISH, PROGRESS_SPRING, SHEET_CLOSE, SHEET_EXIT, SHEET_OPEN, SHUTS,
-  menuMotion, progressCeiling, progressMotion, sheetMotion } from '../src/motion'
+import { LINK_MORPH_EXIT, LINK_MORPH_KEYBOARD, LINK_MORPH_POINTER, MENU_CLOSE, MENU_OPEN, PROGRESS_CREEP_CAP,
+  PROGRESS_CREEP_DELAY, PROGRESS_CREEP_DURATION, PROGRESS_CREEP_EASING, PROGRESS_FINISH, PROGRESS_SPRING, SHEET_CLOSE,
+  SHEET_EXIT, SHEET_OPEN, SHUTS, STATUS_SHIFT, linkMorphMotion, menuMotion, progressCeiling, progressMotion,
+  sheetMotion, sheetStepBack, statusMotion } from '../src/motion'
 import { createSlides } from '../src/slide'
 import { inFolder } from './kit'
 
@@ -300,5 +301,94 @@ test('#153 createSlides inner drawer aligns flush with rising siblings and all p
   for (const line of animateLines) expect(line).toContain('reduceMotion')
   expect(panelsSrc).toContain("textOverflow: 'ellipsis-middle'")
   const shellSrc = await readFile(resolve('src/shell.tsx'), 'utf8')
+  const shellAnimateLines = shellSrc.split('\n').filter(line => line.includes('animateLayout('))
+  expect(shellAnimateLines.length).toBeGreaterThanOrEqual(3)
+  for (const line of shellAnimateLines) expect(line).toContain('reduceMotion')
   expect(shellSrc).toContain("testID=\"doc-title-text\" style={{ textOverflow: 'ellipsis-middle' }}")
+})
+
+test('#171/#172/#173/#176 sheetStepBack, linkMorphMotion, statusMotion and root/subfolder NameRow createSlides honor reducedMotion', async () => {
+  const realInterp = AnimatedValue.prototype.interpolate
+  const realTiming = AnimatedValue.prototype.timing
+  const timings: { to: number; duration?: number }[] = []
+  AnimatedValue.prototype.interpolate = ((range: unknown) => range) as unknown as typeof realInterp
+  AnimatedValue.prototype.timing = (function (this: AnimatedValue, to: number, opts?: { duration?: number }) {
+    timings.push({ to, duration: opts?.duration })
+    this.set(to)
+    return Promise.resolve({ finished: true })
+  }) as unknown as typeof realTiming
+  try {
+    // 1. sheetStepBack: 1 -> 0.985 scale & 1 -> 0.72 opacity when Preferences opens, reversing on close.
+    const openSig = signal(false)
+    const step = sheetStepBack(openSig)
+    const sStyle = step.style() as unknown as { opacity: { outputRange: number[] }; transform: { scale: { outputRange: number[] } }[] }
+    expect(sStyle.opacity.outputRange).toEqual([1, 0.72])
+    expect(sStyle.transform[0].scale.outputRange).toEqual([1, 0.985])
+    openSig.set(true)
+    expect(timings.at(-1)).toEqual({ to: 1, duration: SHEET_OPEN.duration })
+    openSig.set(false)
+    expect(timings.at(-1)).toEqual({ to: 0, duration: SHEET_CLOSE.duration })
+
+    // 2. linkMorphMotion: 25% non-link tools fade-out, 45%->100% URL input reveal, pointer (200ms) / keyboard (150ms) / exit (160ms).
+    const leaving = signal(false), dur = signal(LINK_MORPH_POINTER)
+    const morph = linkMorphMotion(leaving, dur)
+    expect(morph.toolsOpacity).toEqual({ inputRange: [0, 0.25], outputRange: [1, 0] })
+    expect(morph.fieldsOpacity).toEqual({ inputRange: [0.45, 1], outputRange: [0, 1] })
+    expect(timings.at(-1)).toEqual({ to: 1, duration: 200 })
+    dur.set(LINK_MORPH_KEYBOARD)
+    expect(timings.at(-1)).toEqual({ to: 1, duration: 150 })
+    leaving.set(true)
+    expect(timings.at(-1)).toEqual({ to: 0, duration: LINK_MORPH_EXIT })
+
+    // 3. statusMotion: -5pt vertical drift when Status yields to Toast / BusyTask.
+    const yielding = signal(false)
+    statusMotion(yielding)
+    yielding.set(true)
+    expect(timings.at(-1)?.to).toBe(STATUS_SHIFT)
+    yielding.set(false)
+    expect(timings.at(-1)?.to).toBe(0)
+
+    // 4. Root-level \0naming slide (topOf = -1) shifts all root siblings smoothly by 1 row pitch (30pt).
+    const naming = signal(false)
+    const rows = () => [...(naming() ? ['root\0naming'] : []), 'a.md', 'b.md']
+    const slides = createSlides<string>(
+      () => new Map(rows().map((id, i) => [id, i])),
+      id => id.endsWith('\0naming') ? naming() : false,
+      (id, dir) => dir.endsWith('\0naming') && id === dir,
+      30,
+      (id, map) => id.endsWith('\0naming') ? -1 : map.get(id),
+    )
+    slides.run(() => naming.set(true), { dir: 'root\0naming', opens: true, rows: 1, gone: [], back: 0 }, 8)
+    expect(slides.live().length).toBe(1)
+    const shiftA = slides.style('a.md').transform![0].translateY as unknown as { outputRange: number[] }
+    expect(shiftA.outputRange).toEqual([-30, 0])
+  } finally {
+    AnimatedValue.prototype.interpolate = realInterp
+    AnimatedValue.prototype.timing = realTiming
+  }
+
+  // 5. Strict 0ms snap under reducedMotion: true in an isolated engine.
+  await inFolder({
+    'calm-probe.tsx': `
+import { Text, View, mount, signal } from 'nsh'
+import { linkMorphMotion, sheetStepBack, statusMotion } from '../src/motion'
+const open = signal(false), leaving = signal(false), yielding = signal(false), told = signal('ready')
+mount(() => {
+  const step = sheetStepBack(open), morph = linkMorphMotion(leaving, () => 200), st = statusMotion(yielding)
+  const flip = () => {
+    open.set(true); leaving.set(true); yielding.set(true)
+    setTimeout(async () => {
+      const [a, b, c] = await Promise.all([step.progress.getValue(), morph.progress.getValue(), st.drift.getValue()])
+      told.set([a, b, c].join(','))
+    }, 0)
+  }
+  return <View><View testID="flip" role="button" onPress={flip}><Text>flip</Text></View><Text>{told()}</Text></View>
+})
+`,
+  }, async dir => {
+    const calm = await open('../' + basename(dir) + '/calm-probe.tsx', { reducedMotion: true })
+    await calm.press('id:flip')
+    await calm.waitUntil(() => calm.texts().includes('1,0,-5'))
+    expect(calm.texts()).toContain('1,0,-5')
+  })
 })

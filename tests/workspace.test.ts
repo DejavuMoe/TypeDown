@@ -10,7 +10,7 @@ import { configure, loadPreferences, prefs, resting, rowOf } from '../src/comman
 import { editorKey, pageHooks } from '../src/diagram'
 import { PICTURE_BOUNDS, PICTURE_LIMIT, PICTURE_WRITE_LIMIT, basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
 import { footprint } from '../src/weight'
-import { AWAKE, SETTLES, createTab, createWorkspace, type Workspace } from '../src/workspace'
+import { AWAKE, SETTLES, createTab, createWorkspace, isGenericBasename, splitDisplayPath, type Workspace } from '../src/workspace'
 import { box, launch, makeFolder, menu, remove, removeFolder } from './kit'
 
 let root: string, file: string
@@ -2544,4 +2544,67 @@ test('#177 Source Mode pastes clipboard screenshots & SVG/BMP files without form
     PICTURE_BOUNDS.write = PICTURE_WRITE_LIMIT
     PICTURE_BOUNDS.read = PICTURE_LIMIT
   }
+})
+
+test('#171/#172 O(1) entryOf & hasInTree, bounded ahead() prefetch, collapseAll, and Hugo/collision displayTitle disambiguation', async () => {
+  // 1. Generic basenames (index.md, _index.md, README.md, .markdown, .mdx, case-insensitive) and collisions disambiguate cleanly.
+  expect([
+    isGenericBasename('index.md'), isGenericBasename('_INDEX.MD'), isGenericBasename('readme.markdown'),
+    isGenericBasename('Index.mdx'), isGenericBasename('guide.md'),
+  ]).toEqual([true, true, true, true, false])
+  expect(splitDisplayPath(join(root, 'posts', 'hello-hugo', 'index.md'))).toEqual({
+    parent: 'hello-hugo', name: 'index.md', label: 'hello-hugo / index.md',
+  })
+  expect(splitDisplayPath(join(root, 'guide.md'), false)).toEqual({
+    parent: '', name: 'guide.md', label: 'guide.md',
+  })
+  expect(splitDisplayPath(join(root, 'notes', 'guide.md'), true)).toEqual({
+    parent: 'notes', name: 'guide.md', label: 'notes / guide.md',
+  })
+
+  // 2. Create 30 sibling folders + colliding & Hugo files to verify bounded ahead() (<= 24 prefetched) and O(1) entryOf/hasInTree.
+  for (let i = 0; i < 30; i++) {
+    const sub = join(root, `dir-${String(i).padStart(2, '0')}`)
+    await mkdir(sub, { recursive: true })
+    await writeFile(join(sub, 'index.md'), `# Post ${i}\n`)
+  }
+  await mkdir(join(root, 'alpha'), { recursive: true })
+  await mkdir(join(root, 'beta'), { recursive: true })
+  const alphaNote = join(root, 'alpha', 'same.md'), betaNote = join(root, 'beta', 'same.md')
+  const hugoPost = join(root, 'dir-00', 'index.md'), uniqueNote = join(root, 'unique.md')
+  await writeFile(alphaNote, '# Alpha')
+  await writeFile(betaNote, '# Beta')
+  await writeFile(uniqueNote, '# Unique')
+
+  await w.start()
+  await w.showFolder(root)
+  // Wait for ahead() prefetch to settle: root + at most 24 child folders prefetched (not all 32).
+  await until(() => w.folders().size >= 25)
+  await pause(80)
+  expect(w.folders().size).toBe(25)
+
+  // O(1) entryOf & hasInTree resolve root children, prefetched nested entries, and absent paths accurately.
+  expect(w.entryOf(uniqueNote)?.name).toBe('unique.md')
+  expect(w.entryOf(join(root, 'dir-00'))?.directory).toBe(true)
+  expect(w.entryOf(hugoPost)?.name).toBe('index.md')
+  expect([w.hasInTree(uniqueNote), w.hasInTree(hugoPost), w.hasInTree(join(root, 'missing.md'))]).toEqual([true, true, false])
+
+  // Expand two folders, then collapseAll resets expanded() to [].
+  w.expand([join(root, 'alpha'), join(root, 'beta')])
+  expect(w.expanded().length).toBe(2)
+  w.collapseAll()
+  expect(w.expanded()).toEqual([])
+
+  // Hugo index.md disambiguates even when opened alone; unique.md stays bare; colliding same.md tabs disambiguate when both stay open.
+  await w.open(hugoPost)
+  expect(w.displayTitle()).toEqual({ parent: 'dir-00', name: 'index.md', label: 'dir-00 / index.md' })
+  await w.open(uniqueNote)
+  expect(w.displayTitle()).toEqual({ parent: '', name: 'unique.md', label: 'unique.md' })
+  await w.open(alphaNote)
+  w.active().editor()!.insertContent('dirty ')
+  w.changed(w.active())
+  expect(w.displayTitle()).toEqual({ parent: '', name: 'same.md', label: 'same.md' })
+  await w.open(betaNote)
+  expect(w.displayTitle()).toEqual({ parent: 'beta', name: 'same.md', label: 'beta / same.md' })
+  expect(w.displayPath(alphaNote)).toEqual({ parent: 'alpha', name: 'same.md', label: 'alpha / same.md' })
 })
