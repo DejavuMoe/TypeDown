@@ -367,6 +367,15 @@ export function under(path: string, entry: string) { const base = entry.replace(
 export const standing = (tab: Tab) => tab.conflict() ? 3 : tab.dirty() ? 2 : 1
 // Whether an entry can go into a folder: neither the one it is in, nor itself, nor one inside it.
 export const fits = (path: string, dir: string) => dir !== parentPath(path) && !under(dir, path)
+export type DisplayTitle = { parent: string; name: string; label: string }
+export const GENERIC_BASENAME = /^(?:_?index|readme)\.(?:md|markdown|mdx)$/i
+export const isGenericBasename = (name: string) => GENERIC_BASENAME.test(name)
+export function splitDisplayPath(path: string, collide = false): DisplayTitle {
+  const name = basename(path)
+  if (!path || (!collide && !isGenericBasename(name))) return { parent: '', name, label: name }
+  const dir = parentPath(path), parent = dir && dir !== path ? nameOf(dir) : ''
+  return parent ? { parent, name, label: `${parent} / ${name}` } : { parent: '', name, label: name }
+}
 const desktop = { trash: moveToTrash as (path: string) => Promise<unknown>,
   reveal: revealPath as (path: string) => Promise<unknown>, perform: (role: EditRole) => Menu.perform(role),
   copy: (text: string): Promise<string> => Clipboard.writeText(text),
@@ -649,6 +658,68 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   // the tree is handed the same rows again and draws none of them anew. A folder that opens with what was read
   // ahead, or is listed again and found unchanged, moves nothing on the screen.
   const made = new Map<string, { list: Entry[]; kids: (TreeItem[] | undefined)[]; key: string; rows: TreeItem[] }>()
+  const entriesByDir = new WeakMap<Entry[], Map<string, Entry>>()
+  let namingHook: ((dir: string, opens: boolean, commit: () => void) => void) | undefined
+  let collapseHook: (() => void) | undefined
+  function entryOf(id: string | null | undefined): Entry | undefined {
+    if (!id || id.includes('\0')) return undefined
+    const list = folders().get(parentPath(id)); if (!list) return undefined
+    let map = entriesByDir.get(list)
+    if (!map) entriesByDir.set(list, map = new Map(list.map(e => [e.path, e])))
+    return map.get(id)
+  }
+  function hasInTree(id: string): boolean {
+    const root = folder(); if (!root || !id) return false
+    if (id.endsWith('\0naming')) {
+      const dir = id.slice(0, -'\0naming'.length)
+      if (naming()?.dir !== dir || !under(dir, root)) return false
+      for (let at = dir; at !== root; at = parentPath(at)) if (!entryOf(at)) return false
+      return folders().has(root)
+    }
+    if (id === root || !under(id, root) || !entryOf(id)) return false
+    for (let at = parentPath(id); at !== root; at = parentPath(at)) if (!entryOf(at)) return false
+    return true
+  }
+  const collidingNames = computed(() => {
+    const seen = new Map<string, string>(), dup = new Set<string>()
+    for (const tab of tabs()) {
+      const p = tab.path(); if (!p) continue
+      const key = basename(p).toLowerCase(), prev = seen.get(key)
+      if (prev && prev !== p) dup.add(key); else seen.set(key, p)
+    }
+    return dup
+  })
+  function displayTitle(tab = active()): DisplayTitle {
+    const p = tab.path()
+    if (!p) { const name = tab.title(); return { parent: '', name, label: name } }
+    return splitDisplayPath(p, collidingNames().has(basename(p).toLowerCase()))
+  }
+  function displayPath(path: string, collide = false): DisplayTitle {
+    if (!path) return { parent: '', name: '', label: '' }
+    return splitDisplayPath(path, collide || collidingNames().has(basename(path).toLowerCase()))
+  }
+  const linkOrigin = signal<'pointer' | 'keyboard'>('pointer'), linkFromBar = signal(false)
+  const linkPrefill = signal<string | undefined>(undefined)
+  let linkPrefillSeq = 0, pendingLinkOpen: Promise<void> | undefined
+  function prepareLinkOpen(origin: 'pointer' | 'keyboard'): Promise<void> {
+    const tab = active(), page = tab.editor()
+    if (!page) return Promise.resolve()
+    const shown = tab.mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
+    const { type, head, anchor } = page.selection
+    if (head != null && head === anchor && head > 1 && !page.isActive('link') && page.getMarkRange(head - 1, 'link'))
+      page.run(setTextSelection(head - 1))
+    const sel = page.selection
+    const hasSelection = sel.type === 'text' && sel.anchor != null && sel.head != null && sel.anchor !== sel.head
+    const existing = (page.getAttributes('link') as { href?: string }).href ?? ''
+    const hadLink = !!existing || page.isActive('link')
+    const seq = ++linkPrefillSeq
+    batch(() => { linkOrigin.set(origin); linkFromBar.set(hasSelection && !page.isActive('codeBlock')); linkPrefill.set(undefined) })
+    if (hadLink || !hasSelection || type !== 'text') return Promise.resolve()
+    return system.readClipboard().catch(() => '').then(raw => {
+      const url = clipboardUrl(raw)
+      if (url && seq === linkPrefillSeq && panel() === 'link' && active() === tab) linkPrefill.set(url)
+    })
+  }
   function items(dir: string): TreeItem[] {
     const list = folders().get(dir) ?? [], more = t('仅显示前 1000 项', 'First 1,000 items only')
     const kids = list.map(e => e.directory ? items(e.path) : undefined), typing = naming()?.dir === dir
@@ -716,14 +787,29 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (root) { naming.set(undefined); expanded.set([]) }
       if (root) recentFolders.update(all => [dir, ...all.filter(p => p !== dir)].slice(0, 8)) })
     remember(); ahead(list, request, scan).catch(() => {}) }
-  // The folders just listed are read one level on, so a folder shows its rows the moment it is opened and no
-  // empty row stands there first: at most 24 of them, one after another, and none that is already known.
-  async function ahead(list: Entry[], request: number, scan = scanRequest) { const found = new Map<string, Entry[]>()
-    for (const e of list.filter(e => e.directory && !folders().has(e.path)).slice(0, 24)) {
-      if (request !== rootRequest || scan !== scanRequest) return
-      try { found.set(e.path, await listFolder(e.path, 1000, prefs().showHidden, prefs().showAllFiles, madeFolders))
-      } catch { /* Gone or closed to us: it is read when it is opened. */ } }
-    if (request === rootRequest && scan === scanRequest && found.size) folders.set(new Map([...found, ...folders()])) }
+  // The folders just listed are read one level on with bounded concurrency, so a folder shows its rows the moment it
+  // is opened and no empty row stands there first: at most 24 of them, and none that is already known.
+  async function ahead(list: Entry[], request: number, scan = scanRequest) {
+    const targets = list.filter(e => e.directory && !folders().has(e.path)).slice(0, 24)
+    if (!targets.length) return
+    const showHidden = prefs().showHidden, showAll = prefs().showAllFiles
+    const found = new Map<string, Entry[]>()
+    let cursor = 0
+    const workers = Math.min(6, targets.length)
+    await Promise.all(Array.from({ length: workers }, async () => {
+      while (cursor < targets.length) {
+        if (request !== rootRequest || scan !== scanRequest) return
+        const e = targets[cursor++]
+        if (folders().has(e.path)) continue
+        try {
+          const entries = await listFolder(e.path, 1000, showHidden, showAll, madeFolders)
+          if (request !== rootRequest || scan !== scanRequest) return
+          found.set(e.path, entries)
+        } catch { /* Gone or closed to us: it is read when it is opened. */ }
+      }
+    }))
+    if (request === rootRequest && scan === scanRequest && found.size) folders.set(new Map([...found, ...folders()]))
+  }
   // The folders that stood open are listed and opened again, a few at a time. One that is gone since, or whose disk is
   // away, stays shut and says nothing, and what the user opened or shut meanwhile is kept.
   async function unfold(list: string[]) { const root = folder(), inside = list.filter(p => p !== root && under(p, root))
@@ -781,17 +867,17 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   function toggleAllFiles() { configure({ showAllFiles: !prefs().showAllFiles }); rescan() }
   // A folder opened before leaves the list, or every one but the folder open now does. No folder is touched.
   function clearRecentFolders() { recentFolders.set(folder() ? [folder()] : []); remember() }
-  function showPanel(next: Panel) {
+  function showPanel(next: Panel, origin: 'pointer' | 'keyboard' = 'pointer') {
     const tab = active(), path = tab.path(), page = tab.editor()
     if (next === 'exportOther' && vacant()) return
     if (next === 'link' && (!page || page.isActive('codeBlock'))) return
     // Collapse revealed inline syntax first so the link mark and caret range reflect settled Markdown (never stale
     // delimiters), and a caret right after a link is treated as inside it.
     if (next === 'link' && page) {
-      const shown = tab.mode(); if (shown?.kind === 'rich') shown.doc.syntax.settle()
-      const { head, anchor } = page.selection
-      if (head != null && head === anchor && head > 1 && !page.isActive('link') && page.getMarkRange(head - 1, 'link'))
-        page.run(setTextSelection(head - 1))
+      if (panel() !== 'link') pendingLinkOpen = prepareLinkOpen(origin)
+    } else if (panel() === 'link') {
+      linkPrefillSeq++
+      pendingLinkOpen = undefined
     }
     // With no folder open there is nowhere to look: one is chosen first, and the search comes up in it.
     if (next === 'search' && !folder()) return invoke(async () => {
@@ -1127,18 +1213,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (editor.composing || editor.isActive('codeBlock')) return
       const { type, anchor, head } = editor.selection
       if (type !== 'text' || anchor == null || head == null) return
-      const from = Math.min(anchor, head), to = Math.max(anchor, head)
-      if (from === to) {
-        if (v.doc.syntax.insertInlineLink(from, to)) v.ref?.focus()
-        return
-      }
-      const url = clipboardUrl(await system.readClipboard().catch(() => ''))
-      if (tab.closed || tab.composing || active() !== tab || tab.view() !== v || reading()) return
-      if (editor.composing || editor.isActive('codeBlock')) return
-      const now = editor.selection
-      if (now.type !== 'text' || now.anchor == null || now.head == null) return
-      const nowFrom = Math.min(now.anchor, now.head), nowTo = Math.max(now.anchor, now.head)
-      if (v.doc.syntax.insertInlineLink(nowFrom, nowTo, url)) v.ref?.focus()
+      showPanel('link', 'keyboard')
+      await pendingLinkOpen
       return
     }
     if (tab.plain()) return
@@ -1368,13 +1444,21 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   async function startNaming(dir: string, directory = false) { const root = folder()
     if (!root || !under(dir, root)) return createIn(dir, directory)
     focus.set(false); if (!prefs().showFiles) configure({ showFiles: true }); await browse(dir)
+    if (dir !== root && !expanded().includes(dir)) expand([...expanded(), dir])
     const taken = new Set((folders().get(dir) ?? []).map(e => e.name.toLowerCase()))
     const base = directory ? t('新建文件夹', 'New Folder') : t('未命名', 'Untitled'), ext = directory ? '' : '.md'
     let name = base + ext; for (let n = 2; taken.has(name.toLowerCase()) && n < 100; n++) name = `${base} ${n}${ext}`
-    batch(() => { namingProblem.set(''); naming.set({ dir, directory, name }); revealed.set(dir + '\0naming') })
-  } function cancelNaming() { if (!naming()) return; batch(() => { naming.set(undefined); namingProblem.set('') })
+    const commit = () => batch(() => { namingProblem.set(''); naming.set({ dir, directory, name }); revealed.set(dir + '\0naming') })
+    if (namingHook && !naming()) namingHook(dir, true, commit); else commit()
+  } function cancelNaming() { const at = naming(); if (!at) return
+    const commit = () => batch(() => { naming.set(undefined); namingProblem.set('') })
+    if (namingHook) namingHook(at.dir, false, commit); else commit()
     if (!held()) active().view().ref?.focus()
-  } // The row the name was typed in stays until its folder is listed with the new entry, and both change at once.
+  }
+  function bindTreeHooks(hooks?: { naming: (dir: string, opens: boolean, commit: () => void) => void; collapse: () => void }) {
+    namingHook = hooks?.naming; collapseHook = hooks?.collapse
+  }
+  function collapseAll() { if (collapseHook) collapseHook(); else expand([]) } // The row the name was typed in stays until its folder is listed with the new entry, and both change at once.
   let making: Naming | undefined
   async function finishNaming(input: string) { const at = naming(); if (!at || at === making) return; let made = ''
     making = at; try { made = await createEntry(at.dir, input, at.directory); if (at.directory) keepMadeFolder(made)
@@ -1508,8 +1592,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
   } // A footnote's reference glides to its note and the note back to its reference, in the document shown.
   // A heading of a document, by its place in the outline, glided to from wherever its name was pressed. What was
   // typed a moment ago has moved the headings after it, so they are read again first.
-  function goHeading(tab: Tab, index: number) { leave(); const pos = tab.refresh().headings[index]?.pos
-    if (pos != null) tab.jump(pos, pos, true, centering() ? 'center' : 'start') }
+  function goHeading(tab: Tab, index: number, focus = true) { leave(); const pos = tab.refresh().headings[index]?.pos
+    if (pos != null) tab.jump(pos, pos, focus, centering() ? 'center' : 'start') }
   const keyed = (key: string) => tabs().find(tab => { const v = tab.mode()
     return v?.kind === 'rich' && editorKey(v.doc.editor) === key })
   Object.assign(pageHooks, { reading, headings: (key: string) => keyed(key)?.index()?.headings ?? [],
@@ -1522,7 +1606,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     v.ref?.scrollToPosition(pos, { block: 'center', animated: !reduceMotion() }) },
     openLink: (href: string) => invoke(() => openLink(href)) })
   return { active, tabs, vacant, focus, reading, inSource, toggleReading, told, tell, centering, typewriter, settings, slash, editing, panel, toast, busyTask, recent, folder, folders,
-    tree, treeRows, rowsWith, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
+    tree, treeRows, rowsWith, entryOf, hasInTree, displayTitle, displayPath, linkOrigin, linkFromBar, linkPrefill,
+    bindTreeHooks, collapseAll, others, standings, follow, recentFolders, chosen, revealed, expanded, expand, confirmDialog,
     problem, menuState, versions, comparison, ready, finder, placing, naming, namingProblem, renaming, linkPeek,
     notify, busy, clearBusy, fail, invoke, start, startRename, exportPreferences, importPreferences,
     newTab: () => add(createTab(), false), activate, cycle, goHeading,

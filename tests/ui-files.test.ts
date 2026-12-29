@@ -1,9 +1,10 @@
 // Open documents, folders, the tree and Quick Open.
 // `check` runs it on the simulated desktop and `native` on the system's own.
 import { mkdir, readFile, readdir, writeFile } from 'fs/promises'
-import { basename, join } from 'path'
+import { basename, dirname, join } from 'path'
 import { pathToFileURL } from 'url'
 import { expect, test } from 'nsh/test'
+import { treeIndent } from '../src/panels'
 import { box, folderMenu, inFolder, launch, openPath, solidPng, source, taken } from './kit'
 
 test('documents close from their list after asking on a card of TypeDown’s own, and the title is typed over in place',
@@ -101,11 +102,12 @@ test('long titles stay on one line in the bar and in the list of open documents,
       const side = box(app, 'side'), rows = names.map((_, i) => box(app, `doc-${i}`))
       rows.forEach((row, i) => {
         const title = box(app, `doc-title-${i}`), close = box(app, `doc-close-${i}`)
-        // Rows of 30 points, two apart. A title ends in an ellipsis before the close button, inside the pane.
+        // Rows of 30 points, two apart. At rest the title reclaims the full row width while the close button overlays on hover.
         expect(row.height).toBe(30)
         if (i) expect(row.y - rows[i - 1].y).toBe(32)
         expect(title.height).toBeLessThan(24)
-        expect(title.x + title.width).toBeLessThan(close.x + 0.5)
+        expect(title.x + title.width).toBeLessThan(row.x + row.width + 0.5)
+        if (i === 0) expect(title.x + title.width).toBeGreaterThan(close.x)
         expect(close.x + close.width).toBeLessThan(side.x + side.width + 0.5)
       })
       expect(names.map((_, i) => app.accessibility(`id:doc-${i}`)?.label)).toEqual(names)
@@ -970,4 +972,101 @@ test('#153 large-folder collapse/expand stays bounded and flush, and overflowing
       await app.waitUntil(() => app.accessibility('id:doc-title')?.label === longFile)
       expect(box(app, 'doc-title').height).toBeLessThan(30)
     }
+  }), 50000)
+
+test('#171/#172 Hugo index.md disambiguation, folded-sidebar header dot, measured TitleInput, Collapse All, deep indent & proportional sideWidth', () =>
+  inFolder(async root => {
+    const postA = join(root, 'posts', 'first-hugo-post', 'index.md')
+    const postB = join(root, 'posts', 'second-hugo-post', 'index.md')
+    const shortNote = join(root, 'short.md')
+    const veryLong = '01-extremely-long-hugo-bundle-slug-that-truncates-at-default-sidebar-width-2026.md'
+    let deepDir = root
+    const deepChain: string[] = []
+    for (let d = 1; d <= 8; d++) { deepDir = join(deepDir, `d${d}`); deepChain.push(deepDir) }
+    await mkdir(dirname(postA), { recursive: true })
+    await mkdir(dirname(postB), { recursive: true })
+    await mkdir(deepDir, { recursive: true })
+    await writeFile(postA, '# First Post\n\nHello')
+    await writeFile(postB, '# Second Post\n\nWorld')
+    await writeFile(shortNote, '# Short\n')
+    await writeFile(join(root, veryLong), '# Long\n')
+    await writeFile(join(deepChain[1], 'mid2.md'), '# Mid 2\n')
+    await writeFile(join(deepChain[4], 'mid5.md'), '# Mid 5\n')
+    await writeFile(join(deepDir, 'leaf.md'), '# Deep Leaf\n')
+
+    const app = await launch({ width: 1240, height: 760 })
+    await openPath(app, root)
+    await app.waitFor('id:file-posts')
+    expect(app.shows('id:collapse-all')).toBe(false)
+
+    // Conditional tooltip: short row shows no tree-tooltip on hover, truncated row shows full filename tooltip.
+    await app.hover('id:file-short.md')
+    await app.wait(650)
+    expect(app.shows('id:tree-tooltip')).toBe(false)
+    await app.hover(`id:file-${veryLong}`)
+    await app.waitFor('id:tree-tooltip')
+    expect(app.texts('id:tree-tooltip')).toEqual([veryLong])
+    await app.hover('id:rich')
+    await app.waitFor('id:tree-tooltip', { state: 'gone' })
+
+    // Proportional sidebar drag exceeds old 390pt cap up to <= 42% of 1240pt (520pt) while preserving editor room.
+    await app.drag('id:splitter', { x: 260 })
+    await app.waitUntil(() => box(app, 'side').width > 420)
+    expect(box(app, 'side').width).toBeLessThanOrEqual(520)
+
+    // Expand posts + deep chain: Collapse All button appears, and depth > 6 compresses indent step from 14pt to 10pt.
+    await app.press('id:file-posts')
+    await app.waitFor('id:file-first-hugo-post')
+    expect(app.shows('id:collapse-all')).toBe(true)
+    for (let d = 1; d <= 8; d++) {
+      await app.press(`id:file-d${d}`)
+      await app.waitFor(d < 8 ? `id:file-d${d + 1}` : 'id:file-leaf.md')
+    }
+    expect([treeIndent(6) - treeIndent(5), treeIndent(7) - treeIndent(6)]).toEqual([14, 10])
+    const x5 = app.layout('id:file-d6 >> text:d6')!.x
+    const x6 = app.layout('id:file-d7 >> text:d7')!.x
+    const x7 = app.layout('id:file-d8 >> text:d8')!.x
+    expect([Math.round(x6 - x5), Math.round(x7 - x6)]).toEqual([14, 10])
+
+    // Open Hugo posts/first-hugo-post/index.md: Header shows `first-hugo-post /` + `index.md`, TitleInput edits `index.md` only.
+    await app.press('id:file-first-hugo-post')
+    await app.waitFor('id:file-index.md')
+    await app.press('id:file-index.md')
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'first-hugo-post / index.md')
+    expect([app.texts('id:doc-title-parent'), app.texts('id:doc-title-text')]).toEqual([['first-hugo-post /'], ['index.md']])
+
+    // Header dirty dot: hidden while sidebar is visible, shown ONLY when sidebar is folded and doc is dirty.
+    await app.type('id:rich', '!')
+    await app.waitFor('id:file-dot-index.md')
+    expect(app.shows('id:header-dot')).toBe(false)
+    await app.press('id:do-sidebar')
+    await app.waitFor('id:side', { state: 'gone' })
+    await app.waitFor('id:header-dot')
+    expect([box(app, 'header-dot').width, app.accessibility('id:doc-title')?.description]).toEqual([6, '未保存'])
+    await app.press('id:do-sidebar')
+    await app.waitFor('id:side')
+    expect(app.shows('id:header-dot')).toBe(false)
+
+    // Measured TitleInput starts compact for `index.md` (basename only) and grows smoothly as a longer name is typed.
+    await app.press('id:doc-title')
+    await app.waitFor('id:doc-title-input')
+    expect(app.value('id:doc-title-input')).toBe('index.md')
+    const shortInputW = box(app, 'doc-title-input').width
+    expect(shortInputW).toBeGreaterThanOrEqual(130)
+    expect(shortInputW).toBeLessThan(200)
+    await app.type('id:doc-title-input', 'a-much-longer-renamed-article-filename-2026')
+    await app.waitUntil(() => box(app, 'doc-title-input').width > shortInputW + 80)
+    await app.keyboard.press('escape')
+    await app.waitFor('id:doc-title-input', { state: 'gone' })
+
+    // Collapse All collapses all expanded folders in one press and hides itself.
+    await app.press('id:collapse-all')
+    await app.waitUntil(() => !app.shows('id:collapse-all') && !app.shows('id:file-first-hugo-post'))
+
+    // Quick Open also disambiguates Hugo `index.md` entries with their parent folder prefix.
+    await app.keyboard.press('mod+p')
+    await app.waitFor('id:chooser')
+    await app.type('id:chooser', 'index.md')
+    await app.waitUntil(() => app.texts().includes('first-hugo-post /') && app.texts().includes('second-hugo-post /'))
+    await app.keyboard.press('escape')
   }), 50000)

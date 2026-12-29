@@ -14,10 +14,10 @@ export function pageTurn() {
     if (side) { way.set(side * 8); way.spring(0, SPRING) } } }
 }
 // What goes is drawn for `time` more, on its way out. What comes meanwhile takes its place at once.
-export function lingers<T>(now: () => T | undefined, time: number) {
+export function lingers<T>(now: () => T | undefined, time: number | (() => number)) {
   const kept = signal(untracked(now)); let timer: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(timer))
-  effect(() => { const next = now(); clearTimeout(timer)
-    if (next !== undefined || untracked(reduceMotion)) kept.set(next); else timer = setTimeout(() => kept.set(undefined), time) })
+  effect(() => { const next = now(), ms = typeof time === 'function' ? untracked(time) : time; clearTimeout(timer)
+    if (next !== undefined || ms <= 0 || untracked(reduceMotion)) kept.set(next); else timer = setTimeout(() => kept.set(undefined), ms) })
   return kept
 }
 // A bar that comes down from the upper edge of the page and goes back up to it, turning round where it is when it is
@@ -29,6 +29,9 @@ export const POPOVER_OPEN = { duration: 180, easing: [0.22, 1, 0.36, 1] as [numb
 export const POPOVER_CLOSE = { duration: POPOVER_EXIT, easing: 'easeIn' as const } as const
 export const SHEET_OPEN = { duration: 200, easing: [0.22, 1, 0.36, 1] as [number, number, number, number] } as const
 export const SHEET_CLOSE = { duration: SHEET_EXIT, easing: 'easeIn' as const } as const
+export const LINK_MORPH_POINTER = 200, LINK_MORPH_KEYBOARD = 150, LINK_MORPH_EXIT = 160
+export const LINK_MORPH_EASING = [0.22, 1, 0.36, 1] as [number, number, number, number]
+export const STATUS_SHIFT = -5
 // A full-window sheet (such as Preferences) enters and leaves on a single composite layer with restrained opacity,
 // subtle 8pt lift and 0.985→1 scale, reversing cleanly if interrupted and snapping immediately under reduced motion.
 export function sheetMotion(leaving: () => boolean) {
@@ -39,6 +42,54 @@ export function sheetMotion(leaving: () => boolean) {
     untracked(() => { if (still) { progress.set(goes ? 0 : 1); return }
       progress.timing(goes ? 0 : 1, goes ? SHEET_CLOSE : SHEET_OPEN) }) })
   return { progress, style: () => ({ opacity: progress, transform: [{ translateY: lift }, { scale }] }) }
+}
+// Composite step-back for the underlying writing workspace while a full-window sheet (Preferences) rises over it:
+// scales 1 → 0.985 and dims 1 → 0.72 in lockstep with SHEET_OPEN / SHEET_CLOSE, snapping in 0ms under reduced motion.
+export function sheetStepBack(open: () => boolean) {
+  const progress = new AnimatedValue(untracked(open) ? 1 : 0)
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.985] })
+  const opacity = progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.72] })
+  let was = untracked(open)
+  effect(() => {
+    const now = open(), still = reduceMotion()
+    if (now === was && !still) return
+    was = now
+    untracked(() => {
+      if (still) { progress.set(now ? 1 : 0); return }
+      progress.timing(now ? 1 : 0, now ? SHEET_OPEN : SHEET_CLOSE)
+    })
+  })
+  return { progress, style: () => ({ opacity, transform: [{ scale }] }) }
+}
+// Two-stage inner cross-dissolve for morphing SelectionBar (224×36) ↔ LinkCard (440×40): non-link format buttons fade
+// out in the first 25%, the leading link icon stays anchored throughout, and URL input + actions reveal after 45%.
+export function linkMorphMotion(leaving: () => boolean, duration: () => number) {
+  const calm = untracked(reduceMotion), progress = new AnimatedValue(calm ? 1 : 0)
+  const toolsOpacity = progress.interpolate({ inputRange: [0, 0.25], outputRange: [1, 0] })
+  const fieldsOpacity = progress.interpolate({ inputRange: [0.45, 1], outputRange: [0, 1] })
+  effect(() => {
+    const goes = leaving(), still = reduceMotion(), ms = duration()
+    untracked(() => {
+      if (still) { progress.set(goes ? 0 : 1); return }
+      progress.timing(goes ? 0 : 1, { duration: goes ? LINK_MORPH_EXIT : ms, easing: LINK_MORPH_EASING })
+    })
+  })
+  return { progress, toolsOpacity, fieldsOpacity }
+}
+// Subtle vertical drift (-5pt) when lower-right Status yields to or returns from Toast / BusyTask.
+export function statusMotion(yielding: () => boolean) {
+  const drift = new AnimatedValue(untracked(yielding) ? STATUS_SHIFT : 0)
+  let was = untracked(yielding)
+  effect(() => {
+    const away = yielding(), still = reduceMotion()
+    if (away === was && !still) return
+    was = away
+    untracked(() => {
+      if (still) { drift.set(away ? STATUS_SHIFT : 0); return }
+      drift.timing(away ? STATUS_SHIFT : 0, away ? POPOVER_CLOSE : POPOVER_OPEN)
+    })
+  })
+  return { drift, style: () => ({ transform: [{ translateY: drift }] }) }
 }
 // Continuous, non-linear progress motion for downloads and multi-step exports: retargets mid-flight via a critically
 // damped spring (preserving velocity with zero overshoot), creeps asymptotically below 100% across slow intervals on
@@ -153,8 +204,8 @@ export function menuMotion(leaving: () => boolean, up: () => boolean = () => fal
 // A floating bar, card or toast enters and leaves on a single composite layer with a subtle 5pt directional drift
 // (`up`: rising from +5pt above its anchor or the window foot; otherwise dropping from -5pt below), paired with a
 // gentle scale and opacity fade, reversing cleanly if interrupted and snapping under reduced motion.
-export function popoverMotion(leaving: () => boolean = () => false, up: () => boolean = () => true) {
-  const calm = untracked(reduceMotion), progress = new AnimatedValue(calm ? 1 : 0)
+export function popoverMotion(leaving: () => boolean = () => false, up: () => boolean = () => true, instant = false) {
+  const calm = untracked(reduceMotion) || instant, progress = new AnimatedValue(calm ? 1 : 0)
   const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] })
   const down = progress.interpolate({ inputRange: [0, 1], outputRange: [-5, 0] })
   const lift = progress.interpolate({ inputRange: [0, 1], outputRange: [5, 0] })
@@ -173,6 +224,7 @@ export function hangs(leaving: () => boolean) {
 // The transitions of `animateLayout`. A column, or rows that close up: `steady`. An edge that follows what was typed:
 // `quick`. A mark that goes to another row: `glideTo`. A card that opens out of a button or a line, and goes back.
 const curve = (duration: number, ...bezier: [number, number, number, number]) => ({ type: 'bezier', bezier, duration }) as const
+export const morphLayout = (duration: number) => curve(duration, ...LINK_MORPH_EASING)
 export const steady = { type: 'spring', ...SPRING } as const
 export const glideTo = curve(200, 0.4, 0, 0.2, 1), opens = curve(220, 0.22, 1, 0.36, 1), closes = curve(150, 0.4, 0, 1, 1)
 export const quick = { type: 'spring', stiffness: 1218, damping: 70, mass: 1 } as const

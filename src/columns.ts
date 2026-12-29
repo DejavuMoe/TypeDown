@@ -1,6 +1,10 @@
-import { AnimatedValue, effect, reduceMotion, signal, untracked } from 'nsh'
+import { AnimatedValue, effect, reduceMotion, signal, untracked, windowSize } from 'nsh'
 import { titleBar } from 'nsh/desktop'
 import { chrome } from './chrome'; import { prefs } from './commands'; import { SPRING } from './motion'
+export const SIDE_MIN = 224, SIDE_MAX = 520, PAGE_MIN = 420
+export const sideCap = (winW = windowSize().width) =>
+  winW > 0 ? Math.max(SIDE_MIN, Math.min(SIDE_MAX, Math.floor(winW * 0.42), winW - PAGE_MIN)) : SIDE_MAX
+export const sideWidth = () => Math.min(prefs().sideWidth, sideCap())
 // The files at the left and the outline at the right open and close in one smooth motion, and the page, its name, the
 // find bar and the switch of the files move along at the same pace.
 // A press lays the window out once, for where all ends. What is seen on the way are shifts the system draws by itself,
@@ -13,13 +17,13 @@ const left = column(), right = column(), ink = new AnimatedValue(1)
 // Whether a column is in the window: from the press that opens it until the motion that closes it has ended.
 export const there = { files: () => left.there(), outline: () => right.there() }
 // How far the switch of the files travels: from beside ≡ to the end of the files' bar.
-const way = () => prefs().sideWidth - 76 - (chrome.custom() ? 0 : titleBar().left)
+const way = () => sideWidth() - 76 - (chrome.custom() ? 0 : titleBar().left)
 const across = (translateX: ReturnType<typeof left.value.sub>) => ({ transform: [{ translateX }] })
 // `wide` is the width of the outline. The text and its name are centered, so they move half of what a column takes.
 export const shifts = {
-  files: () => across(left.value.sub(1).mul(prefs().sideWidth)),
+  files: () => across(left.value.sub(1).mul(sideWidth())),
   outline: (wide: () => number) => across(right.value.sub(1).mul(-wide())),
-  page: (wide: () => number) => across(left.off.mul(prefs().sideWidth / 2).sub(right.off.mul(wide() / 2))),
+  page: (wide: () => number) => across(left.off.mul(sideWidth() / 2).sub(right.off.mul(wide() / 2))),
   corner: (wide: () => number) => across(right.off.mul(-wide())),
   knob: () => across(left.off.mul(way())),
   // Text that wraps anew has its new lines at once, and they come up softly on the way.

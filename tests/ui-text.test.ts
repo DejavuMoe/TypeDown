@@ -456,7 +456,7 @@ test('a selection gets its tools, a link is edited in a floating card, and table
   expect(app.shows('id:panel')).toBe(false)
   await app.type('id:url', 'https://example.org')
   await app.press('id:link-apply')
-  expect(app.shows('id:link-card')).toBe(false)
+  await app.waitFor('id:link-card', { state: 'gone' })
   expect(await source(app)).toBe('Lake [**water**](https://example.org)')
   await app.keyboard.press('mod+n')
   await app.type('id:rich', '/table')
@@ -1119,49 +1119,51 @@ test('#141 inline-with-text images render at line height with hover preview and 
     await app.keyboard.press('f7')
   }), 35000)
 
-test('#146 Ctrl/Cmd+K inserts and edits inline Markdown links in Rich & Source modes while SelectionBar keeps LinkCard', async () => {
+test('#173/#146 Rich-Mode Ctrl/Cmd+K unifies onto LinkCard (with SelectionBar morph & clipboard prefill) while Source Mode stays inline', async () => {
   const app = await launch({ reducedMotion: true, clipboard: 'https://typedown.wz.io' })
-  // 1. Rich mode with CJK selection + valid clipboard URL: wraps inline, auto-fills URL selected, no LinkCard popup.
+  // 1. Rich mode with CJK selection + valid clipboard URL: opens LinkCard prefilled, Escape returns to SelectionBar, Apply writes link.
   await app.type('id:rich', '前文 山湖 后文')
   for (let i = 0; i < 3; i++) await app.keyboard.press('left')
   await app.keyboard.press('shift+left'); await app.keyboard.press('shift+left')
   await app.keyboard.press('mod+k')
-  await app.waitUntil(() => app.texts().includes('前文 [山湖](https://typedown.wz.io) 后文'))
+  await app.waitFor('id:link-card')
+  await app.waitUntil(() => app.value('id:url') === 'https://typedown.wz.io')
+  // Pressing Escape while text remains selected returns directly to SelectionBar.
+  await app.keyboard.press('escape')
   expect(app.shows('id:link-card')).toBe(false)
-  // Auto-filled URL is selected so typing immediately replaces it, and leaving settles cleanly into a link.
-  await app.type('id:rich', 'https://example.org')
-  await app.waitUntil(() => app.texts().includes('前文 [山湖](https://example.org) 后文'))
-  await app.keyboard.press('home')
-  await app.waitUntil(() => app.texts().includes('前文 山湖 后文'))
+  await app.waitFor('id:selection-bar')
+  await app.press('id:do-link')
+  await app.waitFor('id:link-card')
+  await app.waitUntil(() => app.value('id:url') === 'https://typedown.wz.io')
+  await app.clear('id:url')
+  await app.type('id:url', 'https://example.org')
+  await app.submit('id:url')
+  expect(app.shows('id:link-card')).toBe(false)
   expect(await source(app)).toBe('前文 [山湖](https://example.org) 后文')
   await app.keyboard.press('mod+/')
   await app.waitFor('id:rich')
 
-  // 2. Collapsed caret on existing link + Ctrl/Cmd+K reveals inline syntax for direct keyboard editing (no LinkCard).
+  // 2. Collapsed caret on existing link + Ctrl/Cmd+K opens LinkCard prefilled with existing href.
   await app.keyboard.press('home')
   for (let i = 0; i < 4; i++) await app.keyboard.press('right')
   await app.keyboard.press('mod+k')
-  await app.waitUntil(() => app.texts().includes('前文 [山湖](https://example.org) 后文'))
-  expect(app.shows('id:link-card')).toBe(false)
-  await app.type('id:rich', 'https://new.example')
-  await app.keyboard.press('home')
-  await app.waitUntil(() => app.texts().includes('前文 山湖 后文'))
+  await app.waitFor('id:link-card')
+  expect(app.value('id:url')).toBe('https://example.org')
+  await app.clear('id:url')
+  await app.type('id:url', 'https://new.example')
+  await app.submit('id:url')
   expect(await source(app)).toBe('前文 [山湖](https://new.example) 后文')
   await app.keyboard.press('mod+/')
   await app.waitFor('id:rich')
 
-  // 3. Collapsed caret outside a link inserts `[]()` with caret inside `[]`; typing label + URL and stepping outside settles cleanly.
+  // 3. Collapsed caret outside a link + Ctrl/Cmd+K opens LinkCard and inserts linked URL on submit.
   await app.keyboard.press('mod+n')
   await app.waitFor('id:rich')
   await app.keyboard.press('mod+k')
-  await app.waitUntil(() => app.texts().includes('[]()'))
-  await app.type('id:rich', '文档')
-  await app.keyboard.press('right'); await app.keyboard.press('right')
-  await app.type('id:rich', 'https://doc.example')
-  await app.keyboard.press('right')
-  await app.type('id:rich', ' ')
-  await app.waitUntil(() => app.texts().includes('文档 ') && !app.texts().includes('https://doc.example'))
-  expect(await source(app)).toBe('[文档](https://doc.example) ')
+  await app.waitFor('id:link-card')
+  await app.type('id:url', 'https://doc.example')
+  await app.submit('id:url')
+  expect(await source(app)).toBe('[https://doc.example](https://doc.example)')
 
   // 4. Source mode: Ctrl/Cmd+K wraps selected text with clipboard URL and inserts `[]()` on collapsed caret.
   await app.keyboard.press('mod+a')
@@ -1174,17 +1176,15 @@ test('#146 Ctrl/Cmd+K inserts and edits inline Markdown links in Rich & Source m
   await app.keyboard.press('mod+k')
   await app.waitUntil(() => app.value('id:source') === '你好 [世界](https://typedown.wz.io)[]()')
 
-  // 5. Rich mode with non-URL clipboard: wraps `[word]()` with caret inside `()`, pasting URL fills plain text cleanly.
+  // 5. Rich mode with non-URL clipboard: opens LinkCard with empty URL input, ready for pasting/typing URL.
   const plain = await launch({ reducedMotion: true, clipboard: 'just plain words' })
   await plain.type('id:rich', 'Lake water')
   for (let i = 0; i < 5; i++) await plain.keyboard.press('shift+left')
   await plain.keyboard.press('mod+k')
-  await plain.waitUntil(() => plain.texts().includes('Lake [water]()'))
-  expect(plain.shows('id:link-card')).toBe(false)
-  await plain.paste('id:rich', { text: 'https://water.example' })
-  await plain.waitUntil(() => plain.texts().includes('Lake [water](https://water.example)'))
-  await plain.keyboard.press('home')
-  await plain.waitUntil(() => plain.texts().includes('Lake water'))
+  await plain.waitFor('id:link-card')
+  expect(plain.value('id:url')).toBe('')
+  await plain.type('id:url', 'https://water.example')
+  await plain.submit('id:url')
   expect(await source(plain)).toBe('Lake [water](https://water.example)')
 }, 45000)
 
@@ -1229,14 +1229,29 @@ test('#147 context-aware URL paste inserts plain text inside shortcodes, attribu
   await app.paste('id:rich', { text: '看 [站点](https://old.example) 尾' })
   await app.keyboard.press('home')
   for (let i = 0; i < 3; i++) await app.keyboard.press('right')
-  await app.keyboard.press('mod+k')
   await app.waitUntil(() => app.texts().includes('看 [站点](https://old.example) 尾'))
+  for (let i = 0; i < 3; i++) await app.keyboard.press('right')
+  for (let i = 0; i < 'https://old.example'.length; i++) await app.keyboard.press('shift+right')
   await app.paste('id:rich', { text: url })
   await app.waitUntil(() => app.texts().includes(`看 [站点](${url}) 尾`))
   await app.keyboard.press('home')
   await app.waitUntil(() => app.texts().includes('看 站点 尾'))
   expect(await source(app)).toBe(`看 [站点](${url}) 尾`)
 }, 35000)
+
+test('#176 tall 200-line code block pins icon-only Copy button sticky inside the visible upper-right corner while scrolling', async () => {
+  const app = await launch({ reducedMotion: true })
+  const codeLines = Array.from({ length: 200 }, (_, i) => `const line_${i} = ${i};`).join('\n')
+  await app.paste('id:rich', { text: `# Tall Code\n\n\`\`\`ts\n${codeLines}\n\`\`\`\n\nAfter code` })
+  await app.waitFor('id:code-badge-0')
+  expect(app.texts('id:code-badge-0').join('').trim()).toBe('')
+  await app.scroll('id:rich', 1200)
+  await app.wait(150)
+  const rich = box(app, 'rich'), badge = box(app, 'code-badge-0')
+  expect(badge.y).toBeGreaterThanOrEqual(rich.y)
+  expect(badge.y).toBeLessThanOrEqual(rich.y + 32)
+  expect(app.texts('id:code-badge-0').join('').trim()).toBe('')
+}, 25000)
 
 test('#148 Source Mode bold CJK heading keeps exact caret alignment and editing boundaries', async () => {
   const app = await launch({ reducedMotion: true })

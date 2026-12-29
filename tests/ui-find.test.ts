@@ -351,3 +351,22 @@ test('Quick Open finds a note by its name anywhere in the folder, and by its wor
     await app.keyboard.press('x')
     expect((await source(app))?.includes('湖面有雾 x')).toBe(true)
   }), 30000)
+
+test('#176 FindBar keeps query and replacement inputs >= 120pt and all controls reachable in narrow split panes', async () => {
+  const app = await launch({ width: 680, height: 460, reducedMotion: true })
+  await app.paste('id:rich', { text: 'Alpha beta alpha gamma alpha' })
+  await app.keyboard.press('mod+f')
+  await app.waitFor('id:find-bar')
+  await app.press('id:toggle-replace')
+  await app.waitFor('id:replacement')
+  await app.type('id:query', 'alpha')
+  await app.waitUntil(() => app.texts('id:find-count')[0] === '1/3')
+  const bar = box(app, 'find-bar'), query = box(app, 'query'), rep = box(app, 'replacement')
+  expect(query.width).toBeGreaterThanOrEqual(120)
+  expect(rep.width).toBeGreaterThanOrEqual(120)
+  for (const id of ['find-case-sensitive', 'find-whole-word', 'find-regex', 'prev', 'next', 'find-close', 'replace', 'replace-all']) {
+    const c = box(app, id)
+    expect(c.x + c.width).toBeLessThanOrEqual(bar.x + bar.width + 1)
+    expect(c.y + c.height).toBeLessThanOrEqual(bar.y + bar.height + 1)
+  }
+}, 20000)

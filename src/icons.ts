@@ -8,6 +8,7 @@ import book from '../resources/lucide/book-open.svg'
 import caseSensitive from '../resources/lucide/case-sensitive.svg'
 import check from '../resources/lucide/check.svg'
 import chevronRight from '../resources/lucide/chevron-right.svg'
+import chevronsDownUp from '../resources/lucide/chevrons-down-up.svg'
 import circleArrowUp from '../resources/lucide/circle-arrow-up.svg'
 import code from '../resources/lucide/code.svg'
 import copy from '../resources/lucide/copy.svg'
@@ -67,7 +68,7 @@ import maximize from '../resources/lucide/square.svg'
 import restore from '../resources/lucide/squares-unite.svg'
 import x from '../resources/lucide/x.svg'
 export const icons = { alignCenter, alignLeft, alignRight, arrowLeft, arrowUp, bold, book, bulletList, caseSensitive, check,
-  chevronRight, circleArrowUp, code, codeBlock, copy, externalLink, fileOutput, fileText, folder, folderInput, folderOpen, folderPlus, heading1,
+  chevronRight, chevronsDownUp, circleArrowUp, code, codeBlock, copy, externalLink, fileOutput, fileText, folder, folderInput, folderOpen, folderPlus, heading1,
   heading2, heading3, highlight, image, imageOff, indent, info, italic, keyboard, lamp, lightbulb, link, maximize, menu, messageSquareWarning, minimize, more,
   octagonAlert, orderedList, palette, pencil, plus, quote, regex, reset, restore, rule, search, settings, sidebar, sigma, signature,
   sliders, sparkles, squarePen, strike, table, taskList, textSelect, trash, triangleAlert, underline, wholeWord, workflow, x }

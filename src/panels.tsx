@@ -1,16 +1,19 @@
 import { homedir } from 'os'; import { extname, isAbsolute, join, normalize } from 'path'
 import { Image, List, Overlay, Text, View, batch, cleanup, computed, effect, keymap, reduceMotion, signal, token,
-  untracked, windowSize, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
+  untracked, windowSize, type InputRef, type JSX, type ListRef, type Signal, type ViewRef } from 'nsh'
 import { Command, Dialog, DiffView, Input, Switch, Tab, Tabs, TitleBar, Tooltip, Tree, type DiffLayout,
   type DiffViewRef, type TreeItem, type TreeRef } from 'nsh/base'
 import { createCarry, homeOf } from './carry'; import { chrome, framed } from './chrome'
+import { SIDE_MIN, sideCap } from './columns'
 import { keysOf, mac, mono, palette, prefs, rowOf, run, t, type Item, type Target } from './commands'
 import { isMarkdownFile, isOpenable, isTextFile, listFolders, nameOf, parentPath, searchFolder, type Hits,
   type Place } from './disk'
-import { ExportOtherSheet } from './external-sheet'
-import { icons, type IconName } from './icons'; import { glideTo, hangs, lingers, popoverMotion, progressMotion, quick, steady } from './motion'
+import { ExportOtherSheet } from './external-sheet'; import { through } from './grow'
+import { icons, type IconName } from './icons'
+import { LINK_MORPH_EXIT, LINK_MORPH_KEYBOARD, LINK_MORPH_POINTER, glideTo, hangs, linkMorphMotion, lingers,
+  morphLayout, popoverMotion, progressMotion, quick, steady } from './motion'
 import { measure } from './measure'; import { createSlides, type Slide } from './slide'
-import { fits, standing, under, w, type Naming, type Tab as Doc } from './workspace'
+import { fits, standing, under, w, type Naming, type Peek, type Tab as Doc } from './workspace'
 // One radius for every surface and control. Only the capsule at the lower left, the switches and the dots are round.
 export const field = 'h-7 flex-1 rounded-lg border border-input bg-card px-2 text-[13px] text-foreground'
 export const row = 'flex-row items-center justify-between gap-4', label = 'text-[13px] text-foreground'
@@ -153,9 +156,9 @@ export function Do(p: { id: string; icon: IconName; on?: boolean; text?: boolean
       <Text class="text-xs font-medium text-muted-foreground group-selected:text-foreground">{name}</Text>
     </Tab>)}
   </Tabs> }; export function Rise(p: { id?: string; class: string; leaving?: () => boolean; up?: () => boolean
-  children: JSX.Element }) {
+  instant?: boolean; children: JSX.Element }) {
   const leaving = p.leaving ?? (() => false), up = p.up ?? (() => true)
-  const motion = popoverMotion(leaving, up)
+  const motion = popoverMotion(leaving, up, p.instant)
   return <View testID={p.id} class={p.class} accessibilityElementsHidden={leaving()}
     style={{ transformOrigin: up() ? 'bottom center' : 'top center', ...motion.style(),
       pointerEvents: leaving() ? 'none' : 'auto' }}>{p.children}</View>
@@ -208,39 +211,176 @@ export const fitRail = () => Math.max(0, ...shownRows(w.active()).slice(0, 500).
 // with headings under it folds them away with its chevron; a section folded away is marked on the heading that
 // holds it. Each document has a pill of its own, which stands on its section at once as the document is shown.
 const PITCH = 32
+type OutlineRow = ReturnType<typeof shownRows>[number]
+function OutlineLeaving(p: { slide: Slide<OutlineRow>; at: number; style: object; inner: object }) {
+  const tall = p.slide.opens ? p.slide.gone.length * PITCH : p.slide.drawn * PITCH
+  return <View accessibilityElementsHidden class={`absolute inset-x-0 ${p.slide.opens ? '' : 'overflow-hidden'}`}
+    style={{ top: p.at * PITCH, height: tall, pointerEvents: 'none', ...p.style }}>
+    <View style={{ height: tall, ...p.inner }}>
+      {p.slide.gone.map((row, idx) => {
+        const indent = (row.h.level - 1) * 12, small = row.h.level > 2
+        return <View testID={'outline-leaving-' + row.i}
+          class="absolute left-3 right-2 h-[30px] justify-center rounded-lg pr-2"
+          style={{ top: idx * PITCH }}>
+          <Text style={{ paddingLeft: 14 + indent }}
+            class={`line-clamp-1 ${small ? 'text-[12px]' : 'text-[13px]'} text-muted-foreground`}>{row.h.title}</Text>
+          <If when={row.parent}>
+            <View style={{ left: indent + 1 }} class="absolute h-[30px] w-3 items-center justify-center">
+              <Image src={icons.chevronRight}
+                class={`size-2.5 tint-muted-foreground ${row.folded ? 'opacity-100' : 'rotate-90 opacity-0'}`} />
+            </View>
+          </If>
+        </View>
+      })}
+    </View>
+  </View>
+}
 export function Outline() {
   const doc = () => w.active(), visible = signal<[number, number]>([0, -1]), ready = signal(false)
-  let ref: ListRef | undefined
+  const listHeight = signal(0), focused = signal(false), cursorKey = signal('')
+  let ref: ListRef | undefined, boxRef: ViewRef | undefined, folding = false
   const rows = computed(() => shownRows(doc()))
+  const descendants = computed(() => {
+    const all = sections(doc()), map = new Map<string, Set<string>>()
+    for (let p = 0; p < all.length; p++) {
+      if (!all[p].parent) continue
+      const set = new Set<string>(), lvl = all[p].h.level
+      for (let q = p + 1; q < all.length && all[q].h.level > lvl; q++) set.add(all[q].key)
+      map.set(all[p].key, set)
+    }
+    return map
+  })
+  const where = computed(() => new Map(rows().map((r, idx) => [r.key, idx])))
+  const slides = createSlides<OutlineRow>(where, key => !foldsOf(doc())().includes(key),
+    (id, dir) => descendants().get(dir)?.has(id) ?? false, PITCH)
+  // Clear in-flight outline fold slides on document switches or bulk context-menu level folds.
+  { let lastDoc = untracked(doc), lastFolds = untracked(() => foldsOf(lastDoc)())
+    effect(() => {
+      const d = doc(), f = foldsOf(d)()
+      const changed = d !== lastDoc || f !== lastFolds
+      lastDoc = d; lastFolds = f
+      if (changed && !folding) slides.clear()
+    }) }
   // The row marked: the heading of the section, or the one its section is folded under.
   const marked = computed(() => { const at = doc().outlineRow(); let found = -1
     for (const [n, row] of rows().entries()) if (row.i <= at) found = n; else break; return at < 0 ? -1 : found })
-  const fold = (key: string) => foldsOf(doc()).update(all => all.includes(key) ? all.filter(k => k !== key) :
-    [...all, key])
+  const markedKey = computed(() => { const m = marked(); return m >= 0 ? rows()[m]?.key : undefined })
+  const cursorIndex = computed(() => {
+    const list = rows(); if (!list.length) return -1
+    const idx = where().get(cursorKey())
+    return idx != null ? idx : Math.max(0, marked())
+  })
+  function fold(key: string) {
+    const cur = foldsOf(doc())(), opens = cur.includes(key)
+    const nextFolds = opens ? cur.filter(k => k !== key) : [...cur, key]
+    const old = rows(), top = old.findIndex(r => r.key === key)
+    const shut = new Set(nextFolds); let hide = Infinity
+    const nextRows = sections(doc()).flatMap(row => { if (row.h.level > hide) return []; hide = Infinity
+      const folded = row.parent && shut.has(row.key); if (folded) hide = row.h.level; return [{ ...row, folded }] })
+    const count = Math.abs(nextRows.length - old.length)
+    const fit = Math.max(1, Math.ceil((listHeight() || 480) / PITCH))
+    const [first] = visible()
+    const room = top >= 0 ? Math.max(1, Math.min(fit, fit - Math.max(0, top - Math.max(0, first)))) : fit
+    const goneCount = !opens ? Math.min(count, room) : count > room ? Math.min(old.length - top - 1, room) : 0
+    const gone = top >= 0 ? old.slice(top + 1, top + 1 + goneCount) : []
+    folding = true
+    try {
+      slides.run(() => foldsOf(doc()).set(nextFolds), { dir: key, opens, rows: count, gone, back: 0 }, room)
+    } finally { folding = false }
+  }
+  function moveCursor(to: number) {
+    const list = rows(); if (!list.length) return
+    const clamped = Math.max(0, Math.min(list.length - 1, to))
+    cursorKey.set(list[clamped].key)
+    const [first, last] = visible()
+    if (ready() && first <= last && (clamped < first || clamped > last))
+      ref?.scrollToIndex({ index: clamped, viewPosition: 0.5, animated: false })
+  }
+  function actKey(key: string) {
+    const list = rows(); if (!list.length) return
+    const cur = cursorIndex(), row = list[cur]
+    if (!row) return
+    if (key === 'ArrowDown') moveCursor(cur + 1)
+    else if (key === 'ArrowUp') moveCursor(cur - 1)
+    else if (key === 'Home') moveCursor(0)
+    else if (key === 'End') moveCursor(list.length - 1)
+    else if (key === 'ArrowLeft') {
+      if (row.parent && !row.folded) fold(row.key)
+      else {
+        for (let p = cur - 1; p >= 0; p--) if (list[p].h.level < row.h.level) { moveCursor(p); break }
+      }
+    } else if (key === 'ArrowRight') {
+      if (row.parent && row.folded) fold(row.key)
+      else if (row.parent && cur + 1 < list.length) moveCursor(cur + 1)
+    } else if (key === 'Enter') { focused.set(false); w.goHeading(doc(), row.i, true) }
+    else if (key === ' ' || key === 'Space') w.goHeading(doc(), row.i, false)
+  }
+  function activateFocus(preferredKey?: string) {
+    const list = rows(); if (!list.length) return
+    if (preferredKey) cursorKey.set(preferredKey)
+    else if (!where().has(cursorKey())) cursorKey.set(list[Math.max(0, marked())]?.key ?? list[0].key)
+    w.active().view().ref?.blur()
+    focused.set(true)
+    boxRef?.focus()
+  }
+  effect(() => { if (w.editing() || w.held()) focused.set(false) })
+  effect(() => {
+    if (!focused() || w.editing() || w.held()) return
+    const opts = { scope: 'app' as const, when: 'always' as const, overFocused: true }
+    return keymap.bind({
+      down: () => actKey('ArrowDown'),
+      up: () => actKey('ArrowUp'),
+      home: () => actKey('Home'),
+      end: () => actKey('End'),
+      left: () => actKey('ArrowLeft'),
+      right: () => actKey('ArrowRight'),
+      enter: () => actKey('Enter'),
+      space: () => actKey('Space'),
+      escape: () => { focused.set(false); w.active().view().ref?.focus() },
+    }, opts)
+  })
   effect(() => { const row = marked(), [first, last] = visible()
     if (ready() && first <= last && row >= 0 && (row < first || row > last))
       ref?.scrollToIndex({ index: row, viewPosition: 0.5, animated: false })
-  }); return <View class="flex-1" onContextMenu={e => { if (rows().some(row => row.parent))
-    w.showMenu({ kind: 'outline', at: e.pagePosition }) }}><List testID="outline" smoothWheel ref={node => { ref = node }} onLayout={() => ready.set(true)}
-    header={<View class="h-0"><Each of={[doc()]}>{() => <View testID="outline-pill" class={`absolute left-3 right-2 top-0
-      h-[30px] rounded-lg bg-accent/65 transition duration-200 motion-reduce:transition-none ${marked() < 0 ? 'opacity-0' :
-      ''}`} style={{ translate: [0, Math.max(0, marked()) * PITCH] }} />}</Each></View>}
+  }); return <View testID="outline-box" ref={node => { boxRef = node }}
+    focusable={rows().length > 0}
+    onFocus={() => activateFocus()} onBlur={() => focused.set(false)}
+    onFocusIn={() => { const list = rows()
+      if (list.length && !where().has(cursorKey())) cursorKey.set(list[Math.max(0, marked())]?.key ?? list[0].key)
+      focused.set(true) }}
+    onFocusOut={() => focused.set(false)}
+    class="min-h-0 min-w-0 flex-1" onContextMenu={e => { if (rows().some(row => row.parent))
+    w.showMenu({ kind: 'outline', at: e.pagePosition }) }}><List testID="outline" smoothWheel ref={node => { ref = node }}
+    accessibilityLabel={t('大纲', 'Outline')}
+    onLayout={e => { listHeight.set(e.bounds.size.height); ready.set(true) }}
+    header={<View class="h-0">
+      <Each of={slides.live().filter(one => one.gone.length)}>{one => <OutlineLeaving slide={one()}
+        at={(where().get(one().dir) ?? 0) + 1} style={slides.rides(one())} inner={slides.inner(one())} />}</Each>
+      <Each of={[doc()]}>{() => <View class="absolute inset-0" style={markedKey() ? slides.style(markedKey()!) : {}}>
+        <View testID="outline-pill" class={`absolute left-3 right-2 top-0
+          h-[30px] rounded-lg bg-accent/65 transition duration-200 motion-reduce:transition-none ${marked() < 0 ? 'opacity-0' :
+          ''}`} style={{ translate: [0, Math.max(0, marked()) * PITCH] }} />
+      </View>}</Each>
+    </View>}
     each={rows()} estimatedItemSize={PITCH} keyExtractor={r => r ? r.key : ''}
     onViewableItemsChange={({ viewableItems }) => { const indexes = viewableItems.map(item => item.index)
       if (indexes.length) visible.set([Math.min(...indexes), Math.max(...indexes)])
-    }} class="flex-1" contentClass="py-1">
+    }} class={`min-h-0 min-w-0 flex-1 ${ring}`} contentClass="pt-1 pb-14">
     {(r, n) => { const at = () => marked() === n(), indent = () => (r()!.h.level - 1) * 12
+      const cursorHere = () => focused() && cursorIndex() === n()
       // A title the rail cuts short is told whole beside its row; one that fits has nothing to add.
       const small = () => r()!.h.level > 2, room = signal(0), cut = () => room() > 0 && room() - 14 - indent() + 0.5 <
         measure(r()!.h.title, { size: small() ? 12 : 13 })
-      return <View testID={`heading-${r()!.i}`} role="button" accessibilityLabel={r()!.h.title}
+      return <View testID={`heading-${r()!.i}`} role="button" focusable={false} accessibilityLabel={r()!.h.title}
         accessibilityState={{ selected: at(), ...r()!.parent ? { expanded: !r()!.folded } : {} }}
         tooltip={<Tooltip placement="left" disabled={!cut()} class="max-w-[420px] rounded-lg border border-border
           bg-popover px-2 py-1 shadow-md"><Text testID="outline-title" class="text-xs text-popover-foreground">
           {r()!.h.title}</Text></Tooltip>}
-        onPress={() => w.goHeading(doc(), r()!.i)}
+        onPress={() => { cursorKey.set(r()!.key); w.goHeading(doc(), r()!.i) }}
+        style={slides.style(r()!.key)}
         class={`group relative mb-0.5 ml-3 mr-2 h-[30px] cursor-pointer justify-center rounded-lg pr-2 transition
-          duration-[130ms] motion-reduce:transition-none ${at() ? '' : 'hover:bg-accent/30'} ${ring}`}>
+          duration-[130ms] motion-reduce:transition-none ${at() ? '' : 'hover:bg-accent/30'}
+          ${cursorHere() ? 'ring-2 ring-primary/45' : ''} ${ring}`}>
         {/* The section read lies on the pill, its title in ink and in the weight of the others, so a title that fits
             is not cut as it is reached; no rule runs down the list. */}
         <Text testID={at() ? 'outline-mark' : undefined} style={{ paddingLeft: 14 + indent() }}
@@ -251,7 +391,7 @@ export function Outline() {
         <If when={r()!.parent}>
           <View testID={`heading-fold-${r()!.i}`} role="button" focusable={false}
             accessibilityLabel={r()!.folded ? t('展开', 'Expand') : t('折叠', 'Collapse')}
-            onPress={() => fold(r()!.key)} style={{ left: indent() + 1 }}
+            onPress={() => { fold(r()!.key); activateFocus(r()!.key) }} style={{ left: indent() + 1 }}
             class="absolute h-[30px] w-3 cursor-pointer items-center justify-center">
             <Image src={icons.chevronRight} class={`size-2.5 tint-muted-foreground transition duration-150
               motion-reduce:transition-none ${r()!.folded ? 'opacity-100' :
@@ -271,12 +411,45 @@ export function Outline() {
 } // One dot marks a document that needs attention: amber with edits that are not saved, red when another program
 // changed or removed its file. Clean open documents carry no dot. The most pressing one counts, never a second dot.
 const TONES = ['', '', 'bg-warning', 'bg-destructive']
-const told = (level: number, inside = false) => [undefined, undefined,
+export const told = (level: number, inside = false) => [undefined, undefined,
   inside ? t('里面有未保存的文稿', 'Unsaved documents inside') : t('未保存', 'Not saved'),
   inside ? t('里面有被其他程序更改的文稿', 'Documents changed by another program inside') :
     t('文件已被其他程序更改', 'Changed by another program')][level]
 export const Dot = (p: { level: number; id?: string; class?: string }) =>
   <View testID={p.id} class={`size-1.5 shrink-0 rounded-full ${TONES[p.level]} ${p.class ?? ''}`} />
+// Per-level sidebar tree indentation: 14pt up to depth 6, gently compressed to 10pt past depth 6 so deeply nested
+// files remain readable.
+export const treeIndent = (depth: number) => depth <= 6 ? depth * 14 : 84 + (depth - 6) * 10
+// Right-aligned hover/focus action overlay background: soft horizontal fade into opaque `sidebar-accent` so full-width
+// resting row labels never jump or collide under revealed action icons.
+const rowActionsBg = () => {
+  const hex = token('sidebar-accent').slice(0, 7)
+  return { backgroundImage: `linear-gradient(90deg, ${hex}00 0%, ${hex}E6 24%, ${hex}FF 44%)` }
+}
+// Auto-fit width for a double press on `#splitter`, bounded between `224` and the window's proportional `sideCap()`.
+export function fitSide() {
+  let best = 0, seen = 0
+  for (const doc of w.others().slice(0, 120)) {
+    best = Math.max(best, 74 + Math.ceil(measure(w.displayTitle(doc).label, { size: 13 })))
+  }
+  if (w.folder()) {
+    const tools = w.expanded().length ? 76 : 52
+    best = Math.max(best, 44 + tools + Math.ceil(measure(nameOf(w.folder()), { size: 12 })))
+    const opened = new Set(w.expanded())
+    const walk = (items: TreeItem[], depth: number) => {
+      for (const item of items) {
+        if (seen >= 500) return
+        if (!item.id.endsWith('\0naming')) {
+          seen++
+          best = Math.max(best, 72 + treeIndent(depth) + Math.ceil(measure(item.label, { size: 13 })))
+        }
+        if (item.children && opened.has(item.id)) walk(item.children, depth + 1)
+      }
+    }
+    walk(w.tree(), 0)
+  }
+  return best ? Math.max(SIDE_MIN, Math.min(best, sideCap())) : 0
+}
 // The fill of the row of the document in the window, one view for all rows of a list, that glides to another row as another
 // document is shown. When rows come or go it stays with its own, however that one gets to its new place.
 function Fill(p: { id: string; at: () => number; pitch: number; top: number; class: string; rows: () => number }) {
@@ -301,9 +474,9 @@ function Documents(p: { below: () => ViewRef | undefined }) {
     if (doc.path()) w.showMenu({ kind: 'file', at, target: { path: doc.path(), directory: false } }) }
   // Without a folder the head of the list stays also when nothing is open: its buttons are the way to a folder.
   return <If when={shown().length || !w.folder()}>
-    <View testID="open-docs" ref={node => { list = node }} class="gap-0.5 px-2 pb-1.5">
-      <View class="h-7 flex-row items-center pl-2">
-        <Text class="flex-1 text-[11px] font-medium text-muted-foreground">{w.folder() ?
+    <View testID="open-docs" ref={node => { list = node }} class="min-w-0 gap-0.5 px-2 pb-1.5">
+      <View class="h-7 min-w-0 flex-row items-center pl-2">
+        <Text class="min-w-0 flex-1 text-[11px] font-medium text-muted-foreground line-clamp-1">{w.folder() ?
           t('其他已打开的', 'Also Open') : t('已打开文稿', 'Open Documents')}</Text>
         <Tool small icon="plus" id="open-new" label={t('新建文稿', 'New Note')} keys={keysOf(rowOf('new'))[0]}
           onPress={() => run(w, 'new')} />
@@ -317,21 +490,30 @@ function Documents(p: { below: () => ViewRef | undefined }) {
           class="h-[30px]" /></View>
       <Each of={shown()}>{(doc, i) => { const live = () => doc() === w.active()
         const level = () => { const s = standing(doc()); return s > 1 ? s : 0 }
-        return <View testID={`doc-${i()}`} role="button" accessibilityLabel={doc().title()}
+        const info = () => w.displayTitle(doc())
+        return <View testID={`doc-${i()}`} role="button" accessibilityLabel={info().label}
           accessibilityState={{ selected: live() }} accessibilityDescription={told(level())}
           onPress={() => w.activate(doc())} onContextMenu={e => menu(doc(), e.pagePosition)}
           tooltip={doc().path() ? tip(doc().path()) : undefined}
-          class={`group relative h-[30px] cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-1.5 pr-0.5
+          class={`group relative h-[30px] min-w-0 cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-1.5 pr-1.5
             ${live() ? '' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
           {/* Only unsaved or conflicted documents wear a dot; the 12-point slot keeps the icons aligned with the tree. */}
-          <View class="size-3 items-center justify-center">
+          <View class="size-3 shrink-0 items-center justify-center">
             <If when={level()}><Dot level={level()} id={`doc-dot-${i()}`} /></If>
           </View>
-          <Image src={icons.fileText} class="size-4 tint-muted-foreground" />
-          <Text testID={`doc-title-${i()}`} style={middleEllipsis} class={`flex-1 text-[13px] line-clamp-1 ${live() ?
-            'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{doc().title()}</Text>
-          <View class="opacity-0 transition duration-[130ms]
-            motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100">
+          <Image src={icons.fileText} class="size-4 shrink-0 tint-muted-foreground" />
+          <View testID={`doc-title-${i()}`} class="min-w-0 flex-1 flex-row items-center gap-1">
+            <If when={info().parent}>
+              <Text style={middleEllipsis} class="max-w-[46%] shrink text-[13px] text-muted-foreground line-clamp-1">
+                {info().parent + ' /'}</Text>
+            </If>
+            <Text style={middleEllipsis} class={`min-w-0 flex-1 text-[13px] line-clamp-1 ${live() ?
+              'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{info().name}</Text>
+          </View>
+          <View style={{ ...rowActionsBg(), pointerEvents: 'box-none' }}
+            class="absolute inset-y-0 right-0 flex-row items-center rounded-r-lg pl-4 pr-0.5 opacity-0 transition
+              duration-[130ms] motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100
+              group-focus-within:opacity-100">
             <Tool icon="x" id={`doc-close-${i()}`} label={t('关闭文稿', 'Close Document')}
               keys={live() ? keysOf(rowOf('close'))[0] : undefined} onPress={() => w.invoke(() => w.close(doc()))} />
           </View>
@@ -349,8 +531,8 @@ function NameRow(p: { depth: number; width: number; style?: object }) { const at
   if (fresh) { named = at; typed.set(at.name) }
   const stem = at.directory ? at.name.length : at.name.length - extname(at.name).length, since = Date.now()
   let leave: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(leave))
-  return <View testID="naming" class="h-[30px] flex-row items-center gap-1.5"
-    style={{ paddingLeft: 6 + p.depth * 14, width: p.width, ...p.style }}>
+  return <View testID="naming" class="h-[30px] min-w-0 flex-row items-center gap-1.5"
+    style={{ paddingLeft: 6 + treeIndent(p.depth), width: p.width, ...p.style }}>
     <View class="size-3" />
     <Image src={at.directory ? icons.folder : icons.fileText}
       class={at.directory ? 'size-4 tint-folder' : 'size-4 tint-muted-foreground'} />
@@ -375,9 +557,9 @@ function Leaving(p: { slide: Slide<Gone>; at: number; width: number; style: obje
     <View style={{ height: tall, ...p.inner }}>
       {p.slide.gone.map((row, i) => { const live = () => !row.folder && row.id === w.active().path()
         const level = () => row.open ? 0 : w.standings().get(row.id) ?? 0
-        return <View testID={'leaving-' + row.label} class={`absolute h-7 flex-row items-center gap-1.5 rounded-lg
+        return <View testID={'leaving-' + row.label} class={`absolute h-7 min-w-0 flex-row items-center gap-1.5 rounded-lg pr-1.5
           ${live() ? 'bg-sidebar-accent' : ''}`}
-          style={{ top: i * 30 + 1, paddingLeft: 6 + row.depth * 14, width: p.width }}>
+          style={{ top: i * 30 + 1, paddingLeft: 6 + treeIndent(row.depth), width: p.width }}>
           <View class="size-3 items-center justify-center">
             <If when={row.folder}><Image src={icons.chevronRight} class={`size-3 tint-muted-foreground ${row.open ? 'rotate-90' : ''}
               ${level() ? 'opacity-0' : ''}`} /></If>
@@ -392,9 +574,10 @@ function Leaving(p: { slide: Slide<Gone>; at: number; width: number; style: obje
 }
 // The files of the open folder. Without one the pane offers to open one. A press on a note opens it; a press on
 // a folder opens or closes it, and a second press does no more: the folder shown stays the one that was opened.
+const TREE_PAD_BOTTOM = 56, ASYNC_SLIDE_MS = 120
 function Files() {
   const ready = signal(false), root = (): Target => ({ path: w.folder(), directory: true, root: true })
-  // A row is as wide as the pane, whatever its name: the name ends in an ellipsis before the button at its end.
+  // A row is as wide as the pane, whatever its name: the name ends in an ellipsis across the full resting row width.
   const span = signal(0)
   // An entry is dragged onto a folder, onto anything in it, or beside the rows, which is the top of the tree. What
   // would take it is lit: the folder's row and what it shows, or the whole tree.
@@ -404,36 +587,87 @@ function Files() {
     const walk = (items: TreeItem[]) => { for (const { id, children } of items) {
       if (id !== dir && under(id, dir)) rows.push(id); if (children && w.expanded().includes(id)) walk(children) } }
     if (dir && dir !== w.folder()) walk(w.tree()); return rows })
-  const has = (items: TreeItem[], id: string): boolean => items.some(i => i.id === id || has(i.children ?? [], id))
-  const entryOf = (id: string | null) => [...w.folders().values()].flat().find(e => e.path === id)
   // A press on a folder opens or shuts it, and the rows after it slide to their places. When a tree that is scrolled
   // down is left with too few rows it scrolls back by itself: how far is known from where it stands before the change.
   const where = computed(() => new Map(w.treeRows().map((id, i) => [id, i])))
   const opened = computed(() => new Set(w.expanded()))
-  const slides = createSlides<Gone>(where, dir => opened().has(dir), under, 30)
+  const slides = createSlides<Gone>(
+    where,
+    id => id.endsWith('\0naming') ? w.naming()?.dir + '\0naming' === id : opened().has(id),
+    (id, dir) => dir.endsWith('\0naming') ? id === dir : under(id, dir),
+    30,
+    (id, map) => {
+      if (!id.endsWith('\0naming')) return map.get(id)
+      const parent = id.slice(0, -'\0naming'.length)
+      return parent === w.folder() ? -1 : map.get(parent)
+    },
+  )
   let head: ViewRef | undefined, folding = false, foldSeq = 0; const height = signal(0), wide = () => Math.max(0, span() - 16)
+  type PendingAsync = { dir: string; seq: number; at: number; top: number; oldLen: number; from: number; measured: boolean; afterRows: Gone[] }
+  let pendingAsync: PendingAsync | undefined
   // Clear any in-flight fold slide when visible tree rows change externally (e.g. showAllFiles / showHidden rescan),
   // without aborting an active slide when `ahead()` prefetches collapsed subfolders in the background.
   let knownRows = untracked(w.treeRows)
   effect(() => {
-    w.folders()
+    w.folders(); w.naming()
     const now = untracked(w.treeRows)
     const changed = now.length !== knownRows.length || now.some((id, i) => id !== knownRows[i])
     knownRows = now
     if (changed && !folding) slides.clear()
   })
+  const fit = () => Math.max(1, Math.ceil(height() / 30))
+  function finishAsyncExpand(id: string) {
+    const p = pendingAsync
+    if (!p || p.dir !== id) return
+    pendingAsync = undefined
+    if (p.seq !== foldSeq || !opened().has(id) || Date.now() - p.at > ASYNC_SLIDE_MS || !p.measured || untracked(reduceMotion)) {
+      knownRows = untracked(w.treeRows)
+      return
+    }
+    const now = untracked(w.treeRows), rows = now.length - p.oldLen
+    if (rows <= 0) { knownRows = now; return }
+    const viewH = height(), clampedFrom = Math.max(0, p.from), dirTop = p.top * 30
+    if (viewH > 0 && (dirTop + 30 < clampedFrom || dirTop > clampedFrom + viewH)) { knownRows = now; return }
+    const room = viewH > 0 ? Math.max(1, Math.min(fit(), Math.ceil((clampedFrom + viewH) / 30) - (p.top + 1))) : fit()
+    const gone = rows > room ? p.afterRows.slice(0, Math.min(p.afterRows.length, room)) : []
+    folding = true
+    try { slides.run(() => { knownRows = now }, { dir: id, opens: true, rows, gone, back: 0 }, room) }
+    finally { folding = false }
+  }
+  function runNamingSlide(dir: string, opens: boolean, commit: () => void) {
+    const key = dir + '\0naming', room = fit()
+    folding = true
+    try {
+      slides.run(() => { commit(); knownRows = untracked(w.treeRows) },
+        { dir: key, opens, rows: 1, gone: [], back: 0 }, room)
+    } finally { folding = false }
+  }
   function fold(next: string[]) {
-    const was = w.expanded(), [dir, ...more] = [...was.filter(id => !next.includes(id)),
-      ...next.filter(id => !was.includes(id))], opens = !was.includes(dir)
-    if (!dir || more.length) { foldSeq++; slides.clear(); w.expand(next); knownRows = untracked(w.treeRows); return }
+    pendingAsync = undefined
+    const was = w.expanded(), removed = was.filter(id => !next.includes(id)), added = next.filter(id => !was.includes(id))
+    let dir = removed[0] ?? added[0], opens = !was.includes(dir)
+    const singleRootCollapse = !added.length && removed.length > 1 ?
+      removed.find(top => removed.every(other => under(other, top))) : undefined
+    if (singleRootCollapse) { dir = singleRootCollapse; opens = false }
+    else if (!dir || removed.length + added.length > 1) {
+      foldSeq++; slides.clear(); w.expand(next); knownRows = untracked(w.treeRows); return
+    }
     const seq = ++foldSeq
-    const fit = () => Math.max(1, Math.ceil(height() / 30))
     const go = (from = 0, measured = true) => {
       if (seq !== foldSeq || opened().has(dir) === opens) return
-      const rest = w.expanded().filter(id => id !== dir), now = opens ? [...rest, dir] : rest
+      const now = singleRootCollapse ? next : opens ? [...w.expanded().filter(id => id !== dir), dir] :
+        w.expanded().filter(id => id !== dir)
       const old = w.treeRows(), top = old.indexOf(dir), to = w.rowsWith(now)
       if (top < 0) { w.expand(now); knownRows = untracked(w.treeRows); return }
-      const viewH = height(), clampedFrom = Math.max(0, from), left = to.length * 30 + 8 - viewH
+      // Un-prefetched folder (>24th child): commit expanded state immediately so the chevron turns, and let fast
+      // `browse(dir)` completions (<= 120ms) launch the spring slide smoothly inside the same batch.
+      if (opens && to.length === old.length && !w.folders().has(dir)) {
+        pendingAsync = { dir, seq, at: Date.now(), top, oldLen: old.length, from, measured, afterRows: after(top, fit()) }
+        folding = true
+        try { w.expand(now); knownRows = untracked(w.treeRows) } finally { folding = false }
+        return
+      }
+      const viewH = height(), clampedFrom = Math.max(0, from), left = to.length * 30 + TREE_PAD_BOTTOM - viewH
       const back = opens ? 0 : Math.max(0, clampedFrom - Math.max(0, left))
       // When the toggled folder is scrolled out of view, scroll-back exceeds the viewport, or `head` was unmounted
       // while deeply scrolled, snap cleanly instead of launching rows from off-screen.
@@ -450,13 +684,33 @@ function Files() {
       try { slides.run(() => { w.expand(now); knownRows = untracked(w.treeRows) }, { dir, opens, rows, gone: after(top, gone), back }, room) }
       finally { folding = false }
     }
-    if (w.treeRows().length * 30 + 8 <= height() || !head || !tree) return go(0, true)
+    if (w.treeRows().length * 30 + TREE_PAD_BOTTOM <= height() || !head || !tree) return go(0, true)
+    if (opens && !w.folders().has(dir)) {
+      const old = w.treeRows(), top = old.indexOf(dir)
+      if (top >= 0) {
+        const now = [...w.expanded().filter(id => id !== dir), dir]
+        const rec: PendingAsync = { dir, seq, at: Date.now(), top, oldLen: old.length, from: 0, measured: true, afterRows: after(top, fit()) }
+        pendingAsync = rec
+        folding = true
+        try { w.expand(now); knownRows = untracked(w.treeRows) } finally { folding = false }
+        w.invoke(async () => {
+          const [a, b] = await Promise.all([tree!.node.measure(), head!.measure()])
+          if (pendingAsync === rec) {
+            rec.measured = !!(a && b)
+            rec.from = a && b ? Math.max(0, a.pagePosition.y - b.pagePosition.y) : 0
+          }
+        })
+        return
+      }
+    }
     w.invoke(async () => {
       const [a, b] = await Promise.all([tree!.node.measure(), head!.measure()])
       if (!a || !b) return go(0, false)
       go(Math.max(0, a.pagePosition.y - b.pagePosition.y), true)
     })
   }
+  w.bindTreeHooks({ naming: runNamingSlide, collapse: () => fold([]) })
+  cleanup(() => w.bindTreeHooks(undefined))
   // As many rows as there is room for, after the one at `at`.
   function after(at: number, most: number) { const rows: Gone[] = []; let i = 0
     const walk = (items: TreeItem[], depth: number) => { for (const { id, label, children, expandable } of items) {
@@ -465,21 +719,25 @@ function Files() {
       if (children && opened().has(id)) walk(children, depth + 1) } }
     walk(w.tree(), 0); return rows }
   let more: ViewRef | undefined, tree: TreeRef | undefined, area: ViewRef | undefined; effect(() => { const id = w.revealed()
-    if (id && ready() && has(w.tree(), id)) { tree?.revealItem(id); w.revealed.set('') } })
+    if (id && ready() && w.hasInTree(id)) { tree?.revealItem(id); w.revealed.set('') } })
   // With no folder open the sidebar holds the open documents alone: the one way to a folder is the button at
   // their head, whose menu also has the folders opened before.
-  const empty = <View class="flex-1" />
-  return <View class="flex-1">
+  const empty = <View class="min-h-0 flex-1" />
+  return <View class="min-h-0 min-w-0 flex-1">
     <Documents below={() => area} />
     <If when={w.folder()} else={empty}>
-      <View testID="files" ref={node => { area = node }} class="flex-1" {...carry.takes(w.folder)} onContextMenu={e => {
-        const picked = e.pointerType === null ? entryOf(w.chosen()) : undefined
+      <View testID="files" ref={node => { area = node }} class="min-h-0 min-w-0 flex-1" {...carry.takes(w.folder)} onContextMenu={e => {
+        const picked = e.pointerType === null ? w.entryOf(w.chosen()) : undefined
         w.showMenu({ kind: 'file', at: e.pagePosition,
           target: picked ? { path: picked.path, directory: picked.directory } : root() }) }}>
-        <View class="h-8 flex-row items-center gap-0.5 pl-3 pr-1.5">
-          <Image src={icons.folderOpen} class="mr-1 size-3.5 tint-folder" />
-          <Text testID="folder-name" style={middleEllipsis} class="flex-1 text-xs font-semibold text-muted-foreground line-clamp-1">
+        <View class="h-8 min-w-0 flex-row items-center gap-0.5 pl-3 pr-1.5">
+          <Image src={icons.folderOpen} class="mr-1 size-3.5 shrink-0 tint-folder" />
+          <Text testID="folder-name" style={middleEllipsis} class="min-w-0 flex-1 text-xs font-semibold text-muted-foreground line-clamp-1">
             {nameOf(w.folder())}</Text>
+          <If when={w.expanded().length > 0}>
+            <Tool small icon="chevronsDownUp" id="collapse-all" label={t('全部折叠', 'Collapse All')}
+              onPress={() => fold([])} />
+          </If>
           <Tool small icon="plus" id="new-note" label={t('新建文稿', 'New Note')}
             onPress={() => w.invoke(() => w.startNaming(w.folder()))} />
           <Tool small icon="more" id="folder-menu" label={t('更多操作', 'More')} view={node => { more = node }}
@@ -492,7 +750,7 @@ function Files() {
         {/* No `reveal`: it slides a row drawn in a reused cell in from where the cell was parked, far above the
           list, so the first row of a folder opened again was missing for a third of a second. `fold` does it instead.
           A list cuts off what is drawn past its rows, so it is at least as tall as the tree. */}
-        <View testID="tree-area" class="group/tree relative flex-1" dragValue={carry.held()}
+        <View testID="tree-area" class="group/tree relative min-h-0 min-w-0 flex-1" dragValue={carry.held()}
           onTouchEnd={carry.release} onTouchCancel={carry.release}
           dragPreview={<If when={carry.held()}>{held => <View testID="carried" class="ml-2.5 mt-2 h-[30px] max-w-60
             flex-row items-center gap-1.5 rounded-lg border border-border bg-popover pl-2 pr-3 shadow-lg">
@@ -511,13 +769,13 @@ function Files() {
             onLayout={e => { span.set(e.bounds.size.width); height.set(e.bounds.size.height); ready.set(true) }}
             selected={w.chosen()} onSelectedChange={({ selected }) => w.chosen.set(selected)}
             expanded={w.expanded()} onExpandedChange={e => fold(e.expanded)} accessibilityLabel={t('文件', 'Files')}
-            itemClass={carry.from() ? entry : entry + ring} class="flex-1"
-            listClass="grid grid-rows-[minmax(min-content,1fr)] gap-0.5 px-2 pb-2"
+            itemClass={carry.from() ? entry : entry + ring} class="min-h-0 min-w-0 flex-1"
+            listClass="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(min-content,1fr)] gap-0.5 px-2 pb-14"
             empty={<Text class="p-4 text-xs leading-5 text-muted-foreground">
               {prefs().showAllFiles ? t('这个文件夹是空的。', 'This folder is empty.') :
                 t('这个文件夹里没有 Markdown 文件。', 'No Markdown files in this folder.')}</Text>}
-            onExpand={({ id }) => w.invoke(() => w.browse(id))} onAction={({ id }) => {
-              if (!id.includes('\0') && entryOf(id)?.directory === false) w.invoke(() =>
+            onExpand={({ id }) => w.invoke(() => w.browse(id, false, () => finishAsyncExpand(id)))} onAction={({ id }) => {
+              if (!id.includes('\0') && w.entryOf(id)?.directory === false) w.invoke(() =>
                 isOpenable(id) ? w.open(id) : w.revealInFolder(id).then(() =>
                   w.notify(t('已在文件管理器中显示', 'Shown in the file manager')))) }}
             renderItem={e => { if (e.id.endsWith('\0naming')) return <NameRow depth={e.depth}
@@ -532,16 +790,21 @@ function Files() {
               const level = computed(() => e.folder && w.expanded().includes(e.id) ? 0 : w.standings().get(e.id) ?? 0)
               const shut = () => { const doc = w.tabs().find(tab => tab.path() === e.id); return doc && w.close(doc) }
               const openable = e.folder || isOpenable(e.id)
+              const indent = treeIndent(e.depth)
+              const cut = () => !e.disabled && wide() > 0 && wide() - indent - 52 + 0.5 < measure(e.label, { size: 13 })
               const pick = e.folder || e.disabled ? undefined : () => { w.chosen.set(e.id)
                 w.invoke(() => openable ? w.open(e.id) : w.revealInFolder(e.id).then(() =>
                   w.notify(t('已在文件管理器中显示', 'Shown in the file manager')))) }
               return <View testID={'file-' + e.label} accessibilityState={{ selected: live() }} focusable={false}
                 accessibilityDescription={told(level(), e.folder)}
-                class={`relative h-7 flex-row items-center gap-1.5 rounded-lg ${taking() ?
+                tooltip={<Tooltip placement="right" disabled={!cut()} class="max-w-[420px] rounded-lg border border-border
+                  bg-popover px-2 py-1 shadow-md"><Text testID="tree-tooltip" class="text-xs text-popover-foreground">
+                  {e.label}</Text></Tooltip>}
+                class={`relative h-7 min-w-0 flex-row items-center gap-1.5 rounded-lg pr-1.5 ${taking() ?
                   'bg-primary/10 ring-[1.5px] ring-inset ring-primary/70' : live() || from() ? '' :
                   'group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45'} ${away(e.id) ?
                   'group-data-dragging/tree:opacity-[.38]' : ''}`} onPress={pick}
-                style={{ paddingLeft: 6 + e.depth * 14, width: wide(), ...slides.style(e.id) }}
+                style={{ paddingLeft: 6 + indent, width: wide(), ...slides.style(e.id) }}
                 onMouseEnter={() => carry.hover(e.disabled ? undefined : target)} onMouseLeave={() => carry.hover()}
                 onTouchStart={at => { if (!e.disabled) carry.press(target, at.nativeEvent.pointerType === 'touch') }}
                 onContextMenu={at => menu(at.pagePosition)}>
@@ -551,7 +814,7 @@ function Files() {
                     ${lit()[0] === e.id ? 'rounded-t-lg' : ''} ${lit().at(-1) === e.id ? 'rounded-b-lg' : ''}`} />
                 {/* The dot has the chevron's place, which a note leaves empty. On a shut folder the chevron is back under
                     the pointer and where the keyboard is. */}
-                <View class="size-3 items-center justify-center">
+                <View class="size-3 shrink-0 items-center justify-center">
                   <If when={e.folder}><Image src={icons.chevronRight} class={`size-3 tint-muted-foreground transition
                     duration-[160ms] motion-reduce:transition-none group-aria-expanded:rotate-90 ${level() ?
                     'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100' : ''}`} /></If>
@@ -560,11 +823,13 @@ function Files() {
                     'group-focus-visible:opacity-0' : ''}`} /></If>
                 </View>
                 <RowIcon path={e.id} folder={e.folder} />
-                <Text style={middleEllipsis} class={`flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
+                <Text style={middleEllipsis} class={`min-w-0 flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
                   openable ? 'text-sidebar-foreground' : 'text-muted-foreground'}`}>{e.label}</Text>
                 <If when={!e.disabled}>
-                  <View class={`flex-row opacity-0 transition duration-[130ms] motion-reduce:transition-none
-                    ${from() ? '' : 'group-hover:opacity-100'}`}>
+                  <View style={{ ...rowActionsBg(), pointerEvents: from() ? 'none' : 'box-none' }}
+                    class={`absolute inset-y-0 right-0 flex-row items-center rounded-r-lg pl-4 pr-0.5 opacity-0
+                      transition duration-[130ms] motion-reduce:transition-none ${from() ? '' :
+                      'group-hover:opacity-100 group-focus-visible:opacity-100 focus-within:opacity-100'}`}>
                     <If when={e.folder}>
                       <Tool icon="plus" id={'file-new-' + e.label} label={t('在此新建文稿', 'New Note Here')}
                         onPress={() => w.invoke(() => w.startNaming(e.id))} />
@@ -586,12 +851,9 @@ function Files() {
       </View>
     </If>
   </View>
-} // The left sidebar holds the files. Its foot is left clear for the tools that float in the window's corner.
+} // The left sidebar holds the files; inner list padding (`pb-14`) lets rows scroll continuously behind `<Dock />`.
 export function Sidebar() {
-  return <View class="flex-1">
-    <Files />
-    <View class="h-12" />
-  </View>
+  return <View class="min-h-0 min-w-0 flex-1"><Files /></View>
 }; export function FindBar() {
   const f = w.finder, found = () => !f.query() ? '' : (f.current() < 0 ? '' : f.current() + 1 + '/') + f.total()
   const hold = (id: string) => () => { f.typing = id }
@@ -599,49 +861,62 @@ export function Sidebar() {
   cleanup(() => { f.field = undefined; f.typing = '' })
   const option = (id: string, icon: IconName, label: string, on: typeof f.regex) =>
     <Tool icon={icon} id={id} label={label} on={on()} onPress={() => { on.update(v => !v); f.schedule(0) }} />
+  const firstRowH = signal(28), secondRowH = signal(28)
   // The second row stands where it will be from the start, and the lower edge of the bar uncovers it or goes over it.
   let bar: ViewRef | undefined, tall = untracked(f.replacing); const second = lingers(() => f.replacing() || undefined, 300)
   effect(() => { const now = f.replacing(); if (now === tall) return; tall = now; if (!untracked(reduceMotion)) bar?.animateLayout(steady) })
+  const barHeight = () => 14 + firstRowH() + (f.replacing() ? 6 + secondRowH() : 0)
   // Two columns on one grid: the chevron stands beside the query and stays there as the second row opens, and the
   // fields of both rows begin at the same edge in the column beside it.
-  return <Hang id="find-bar" view={node => { bar = node }} leaving={() => !f.visible()} height={() => f.replacing() ? 76 : 42}
+  return <Hang id="find-bar" view={node => { bar = node }} leaving={() => !f.visible()} height={barHeight}
     class={float + ' w-[460px] flex-row items-start gap-1 overflow-hidden'}>
     <View testID="toggle-replace" role="button" accessibilityLabel={t('替换', 'Replace')}
       disabled={w.reading()} accessibilityState={{ expanded: f.replacing() }} tooltip={tip(t('替换', 'Replace'))}
       onPress={() => f.replacing.update(on => !on)}
-      class={`h-7 w-6 cursor-pointer items-center justify-center rounded-md ${glide} hover:bg-accent disabled:opacity-40
+      class={`h-7 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md ${glide} hover:bg-accent disabled:opacity-40
         ${ring}`}>
       <Image src={icons.chevronRight} class={`size-3.5 tint-muted-foreground transition duration-150
         motion-reduce:transition-none ${f.replacing() ? 'rotate-90' : ''}`} />
     </View>
-    <View class="flex-1 gap-1.5">
-      <View class="flex-row items-center gap-0.5">
-        <Input testID="query" ref={ref => { f.field = ref; ref.setSelection(0, f.query().length) }} class={field}
+    <View class="min-w-0 flex-1 gap-1.5">
+      <View onLayout={e => { const h = Math.max(28, Math.round(e.bounds.size.height))
+        if (h !== untracked(firstRowH)) firstRowH.set(h) }}
+        class="min-w-0 flex-row flex-wrap items-center gap-x-0.5 gap-y-1">
+        <Input testID="query" ref={ref => { f.field = ref; ref.setSelection(0, f.query().length) }}
+          class={field + ' min-w-[120px]'}
           autoFocus selectTextOnFocus autoCorrect={false} autoCapitalize="none" placeholder={t('查找', 'Find')}
           submitBehavior="submit" value={f.query()} onSubmit={() => f.move(1)}
           onChange={e => { f.query.set(e.value); f.schedule() }} onFocus={hold('query')} onBlur={drop('query')} />
-        {option('find-case-sensitive', 'caseSensitive', t('区分大小写', 'Case Sensitive'), f.caseSensitive)}
-        {option('find-whole-word', 'wholeWord', t('全字匹配', 'Whole Word'), f.wholeWord)}
-        {option('find-regex', 'regex', t('正则表达式', 'Regular Expression'), f.regex)}
-        <If when={f.selectionAvailable()}>
-          {option('find-in-selection', 'textSelect', t('选区内查找', 'Find in Selection'), f.inSelection)}</If>
-        <Text testID="find-count" class={`px-1 text-[11px] ${f.total() ? 'text-muted-foreground' : 'text-warning'}`}>
-          {found()}</Text>
-        <Tool icon="chevronRight" class="-rotate-90" id="prev" label={t('上一处', 'Previous')}
-          onPress={() => f.move(-1)} />
-        <Tool icon="chevronRight" class="rotate-90" id="next" label={t('下一处', 'Next')} onPress={() => f.move(1)} />
-        <Tool icon="x" id="find-close" label={t('关闭', 'Close')} onPress={() => f.close()} />
+        <View class="shrink-0 flex-row items-center gap-0.5">
+          {option('find-case-sensitive', 'caseSensitive', t('区分大小写', 'Case Sensitive'), f.caseSensitive)}
+          {option('find-whole-word', 'wholeWord', t('全字匹配', 'Whole Word'), f.wholeWord)}
+          {option('find-regex', 'regex', t('正则表达式', 'Regular Expression'), f.regex)}
+          <If when={f.selectionAvailable()}>
+            {option('find-in-selection', 'textSelect', t('选区内查找', 'Find in Selection'), f.inSelection)}</If>
+        </View>
+        <View class="ml-auto shrink-0 flex-row items-center gap-0.5">
+          <Text testID="find-count" class={`px-1 text-[11px] tabular-nums ${f.total() ? 'text-muted-foreground' : 'text-warning'}`}>
+            {found()}</Text>
+          <Tool icon="chevronRight" class="-rotate-90" id="prev" label={t('上一处', 'Previous')}
+            onPress={() => f.move(-1)} />
+          <Tool icon="chevronRight" class="rotate-90" id="next" label={t('下一处', 'Next')} onPress={() => f.move(1)} />
+          <Tool icon="x" id="find-close" label={t('关闭', 'Close')} onPress={() => f.close()} />
+        </View>
       </View>
       <If when={second()}>
-        <View class="flex-row items-center gap-1" accessibilityElementsHidden={!f.replacing()}
+        <View onLayout={e => { const h = Math.max(28, Math.round(e.bounds.size.height))
+          if (h !== untracked(secondRowH)) secondRowH.set(h) }}
+          class="min-w-0 flex-row flex-wrap items-center gap-1" accessibilityElementsHidden={!f.replacing()}
           style={{ pointerEvents: f.replacing() ? 'auto' : 'none' }}>
-          <Input testID="replacement" class={field} autoCorrect={false} autoCapitalize="none" submitBehavior="submit"
+          <Input testID="replacement" class={field + ' min-w-[120px]'} autoCorrect={false} autoCapitalize="none" submitBehavior="submit"
             value={f.replacement()} placeholder={t('替换为', 'Replace with')}
             onChange={e => f.replacement.set(e.value)} onSubmit={() => f.replace(false)}
             onFocus={hold('replacement')} onBlur={drop('replacement')} />
-          <Action compact id="replace" label={t('替换', 'Replace')} onPress={() => f.replace(false)} />
-          <Action compact id="replace-all" label={t('全部', 'All')} name={t('全部替换', 'Replace All')}
-            onPress={() => f.replace(true)} />
+          <View class="ml-auto shrink-0 flex-row items-center gap-1">
+            <Action compact id="replace" label={t('替换', 'Replace')} onPress={() => f.replace(false)} />
+            <Action compact id="replace-all" label={t('全部', 'All')} name={t('全部替换', 'Replace All')}
+              onPress={() => f.replace(true)} />
+          </View>
         </View>
       </If>
     </View>
@@ -649,38 +924,57 @@ export function Sidebar() {
 const web = (url: string) => /^(?:https?|mailto):/i.test(url.trim())
 const copyLink = (url: string) => w.invoke(async () => {
   await w.copy(url.trim()); w.notify(t('已复制链接地址', 'Link address copied')) })
-export function LinkCard() {
-  const editor = w.active().editor()!
-  const initial = (editor.getAttributes('link') as { href?: string }).href ?? ''
-  const hadLink = !!initial || editor.isActive('link')
-  const url = signal(initial), close = () => w.showPanel(null)
+const morphMarks: IconName[] = ['bold', 'italic', 'underline', 'strike', 'highlight', 'code']
+export function LinkCard(p: { leaving?: () => boolean } = {}) {
+  const leaving = p.leaving ?? (() => false)
+  const editor = w.active().editor()
+  const initial = editor ? ((editor.getAttributes('link') as { href?: string }).href ?? '') : ''
+  const hadLink = !!editor && (!!initial || editor.isActive('link'))
+  const url = signal(initial || (untracked(w.linkPrefill) ?? '')), close = () => w.showPanel(null)
+  let edited = false, inputRef: InputRef | undefined
+  effect(() => {
+    const prefill = w.linkPrefill()
+    if (prefill && !hadLink && !edited && !untracked(url)) {
+      url.set(prefill)
+      inputRef?.setSelection(0, prefill.length)
+    }
+  })
   const apply = () => { if (!hadLink && !url().trim()) return; w.invoke(() => w.link(url())) }
   const remove = () => w.invoke(() => w.link(''))
-  // Arm outside-click dismissal after the opening pointer event settles so clicking the link icon in SelectionBar
-  // never causes the same mouse-up to dismiss the freshly mounted Overlay immediately.
   let armed = false
   const armTimer = setTimeout(() => { armed = true }, 0)
   cleanup(() => clearTimeout(armTimer))
-  // Anchor directly to the active selection / caret box in window coordinates, flipping top/bottom automatically
-  // so the link card appears right beside the edited text instead of jumping to the top-right corner.
-  const anchor = (() => {
+  const morphing = untracked(w.linkFromBar)
+  const openMs = () => w.linkOrigin() === 'keyboard' ? LINK_MORPH_KEYBOARD : LINK_MORPH_POINTER
+  const hasSelection = () => {
+    if (!editor) return false
+    try {
+      const s = editor.selection
+      return s.type === 'text' && s.anchor != null && s.head != null && s.anchor !== s.head
+    } catch { return false }
+  }
+  const anchorInfo = (() => {
+    if (!editor) return { anchor: null, preferTop: false }
     try {
       const { anchor: a = 0, head: h = 0 } = editor.selection
       const from = Math.min(a ?? 0, h ?? 0), to = Math.max(a ?? 0, h ?? 0)
       const start = editor.pageCoordsAtPos(from) as { x: number; y: number; height?: number } | null
-      if (!start) return null
+      if (!start) return { anchor: null, preferTop: false }
       const end = to > from ? editor.pageCoordsAtPos(to) as { x: number; y: number; height?: number } | null : null
       const x = end && Math.abs(end.y - start.y) < 4 ? Math.min(start.x, end.x) : start.x
       const width = end && Math.abs(end.y - start.y) < 4 ? Math.max(1, Math.abs(end.x - start.x)) : 1
-      return { origin: { x, y: start.y }, size: { width, height: Math.max(18, start.height ?? 20) } }
-    } catch { return null }
+      const pageTop = mac ? 40 : 36
+      return {
+        anchor: { origin: { x, y: start.y }, size: { width, height: Math.max(18, start.height ?? 20) } },
+        preferTop: morphing && start.y - pageTop >= 54,
+      }
+    } catch { return { anchor: null, preferTop: false } }
   })()
-  const up = signal(false)
-  const content = <Rise id="link-card" up={up} class={card + ' w-[440px] max-w-[94%] flex-row items-center gap-1 p-1.5'}>
-    <Image src={icons.link} class="mx-1 size-4 tint-muted-foreground" />
+  const up = signal(anchorInfo.preferTop)
+  const fields = <>
     <Input testID="url" class={field} autoFocus selectTextOnFocus autoCorrect={false} autoCapitalize="none"
-      placeholder="https://" value={url()} onChange={e => url.set(e.value)} onSubmit={apply}
-      ref={ref => { if (initial) ref.setSelection(0, initial.length) }} />
+      placeholder="https://" value={url()} onChange={e => { edited = true; url.set(e.value) }} onSubmit={apply}
+      ref={ref => { inputRef = ref; const cur = untracked(url); if (cur) ref.setSelection(0, cur.length) }} />
     <If when={url().trim()}>
       <Tool icon="copy" id="link-copy" label={t('复制链接地址', 'Copy Link Address')} onPress={() => copyLink(url())} />
     </If>
@@ -694,35 +988,104 @@ export function LinkCard() {
     <Action id="link-apply" primary disabled={!hadLink && !url().trim()}
       label={hadLink && !url().trim() ? t('移除链接', 'Remove') : t('应用', 'Apply')} onPress={apply} />
     <Tool icon="x" id="link-close" label={t('关闭', 'Close')} onPress={close} />
+  </>
+  let morphBox: ViewRef | undefined
+  const expanded = signal(!morphing || untracked(reduceMotion))
+  const morph = morphing ? linkMorphMotion(leaving, openMs) : undefined
+  if (morphing) {
+    let frame = 0
+    cleanup(() => cancelAnimationFrame(frame))
+    if (!untracked(reduceMotion)) {
+      frame = requestAnimationFrame(() => {
+        if (untracked(leaving)) return
+        if (!untracked(reduceMotion)) morphBox?.animateLayout(morphLayout(untracked(openMs)))
+        expanded.set(true)
+      })
+    }
+    let wasLeaving = untracked(leaving)
+    effect(() => {
+      const goes = leaving()
+      if (goes === wasLeaving) return
+      wasLeaving = goes
+      untracked(() => {
+        const target = !goes || !hasSelection()
+        if (target === expanded()) return
+        if (!untracked(reduceMotion)) morphBox?.animateLayout(morphLayout(goes ? LINK_MORPH_EXIT : openMs()))
+        expanded.set(target)
+      })
+    })
+  }
+  const targetWidth = () => expanded() ? Math.min(440, Math.floor(windowSize().width * 0.94)) : 224
+  const targetHeight = () => expanded() ? 40 : 36
+  const dropFade = morphing ? popoverMotion(() => leaving() && !hasSelection(), up, true) : undefined
+  const content = morphing ? <View testID="link-card" ref={node => { morphBox = node }}
+    accessibilityElementsHidden={leaving()}
+    style={{ width: targetWidth(), height: targetHeight(), ...(leaving() && !hasSelection() ? dropFade!.style() : {}),
+      pointerEvents: leaving() ? 'none' : 'auto' }}
+    class={card + ' relative flex-row items-center gap-1 overflow-hidden px-1.5'}>
+    <Image src={icons.link} class="mx-1 size-4 shrink-0 tint-muted-foreground" />
+    <View style={{ opacity: morph!.toolsOpacity, pointerEvents: 'none' }} accessibilityElementsHidden
+      class="absolute inset-y-0 left-8 right-1 flex-row items-center gap-0.5">
+      {morphMarks.map(icon => <View class="size-7 items-center justify-center rounded-lg">
+        <Image src={icons[icon]} class="size-4 tint-muted-foreground" />
+      </View>)}
+    </View>
+    <View style={{ opacity: morph!.fieldsOpacity }} class="min-w-0 flex-1 flex-row items-center gap-1">
+      {fields}
+    </View>
+  </View> : <Rise id="link-card" up={up} leaving={leaving}
+    class={card + ' w-[440px] max-w-[94%] flex-row items-center gap-1 p-1.5'}>
+    <Image src={icons.link} class="mx-1 size-4 shrink-0 tint-muted-foreground" />
+    {fields}
   </Rise>
-  if (!anchor) return <View class="absolute inset-x-0 top-2 items-center" style={{ pointerEvents: 'box-none' }}>{content}</View>
-  return <Overlay anchor={anchor} placement="bottom" align="start" offset={8} margin={12}
+  if (!anchorInfo.anchor) {
+    return <View class="absolute inset-x-0 top-2 items-center"
+      style={{ pointerEvents: leaving() ? 'none' : 'box-none' }}>{content}</View>
+  }
+  return <Overlay anchor={anchorInfo.anchor} placement={anchorInfo.preferTop ? 'top' : 'bottom'}
+    align={morphing ? 'center' : 'start'} offset={8} margin={morphing ? 8 : 12}
+    closing={leaving()} style={through(leaving)}
     onPosition={({ placement }) => up.set(placement === 'top')}
     onCancel={close} onPressOutside={() => { if (armed) close() }}>{content}</Overlay>
 } // A link followed with ⌘ or Ctrl that is not opened at once: adaptive compact card with its address, inline copy,
 // and browser open for web/mail links. Escape or a press beside it puts it away.
-export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPeek.set(undefined)
-  const outward = web(peek.href), open = () => { close(); w.invoke(() => w.openLink(peek.href)) }
+export function LinkPeek(p: { peek?: () => Peek; leaving?: () => boolean } = {}) {
+  const leaving = p.leaving ?? (() => false)
+  const current = () => p.peek?.() ?? w.linkPeek()!
+  const close = () => w.linkPeek.set(undefined)
+  const outward = () => web(current().href), open = () => { const href = current().href; close(); w.invoke(() => w.openLink(href)) }
   const up = signal(false)
-  return <Overlay anchor={peek.at ?? null} placement="bottom" align="start" offset={10} margin={8}
+  return <Overlay anchor={current().at ?? null} placement="bottom" align="start" offset={10} margin={8}
+    closing={leaving()} style={through(leaving)}
     onPosition={({ placement }) => up.set(placement === 'top')} onCancel={close}
     onPressOutside={close}>
-    <Rise id="link-peek" up={up} class={card + ' min-w-[180px] max-w-[440px] flex-row items-center gap-1.5 py-1 pl-2.5 pr-1'}>
+    <Rise id="link-peek" up={up} leaving={leaving}
+      class={card + ' min-w-[180px] max-w-[440px] flex-row items-center gap-1.5 py-1 pl-2.5 pr-1'}>
       <Image src={icons.link} class="size-3.5 shrink-0 tint-muted-foreground" />
       <View class="min-w-0 flex-1" tooltip={<Tooltip class="max-w-[420px] rounded-lg border border-border
-        bg-popover px-2 py-1 shadow-md"><Text class="text-xs text-popover-foreground">{peek.href}</Text></Tooltip>}>
-        <Text testID="link-peek-url" class="text-xs leading-[18px] text-foreground line-clamp-2">{peek.href}</Text>
+        bg-popover px-2 py-1 shadow-md"><Text class="text-xs text-popover-foreground">{current().href}</Text></Tooltip>}>
+        <Text testID="link-peek-url" class="text-xs leading-[18px] text-foreground line-clamp-2">{current().href}</Text>
       </View>
       <View class="shrink-0 flex-row items-center gap-0.5">
         <Tool icon="copy" id="link-peek-copy" label={t('复制链接地址', 'Copy Link Address')}
-          onPress={() => { copyLink(peek.href); close() }} />
-        <If when={outward}>
+          onPress={() => { copyLink(current().href); close() }} />
+        <If when={outward()}>
           <Tool icon="externalLink" id="link-peek-open" label={t('在浏览器中打开', 'Open in Browser')}
             onPress={open} />
         </If>
       </View>
     </Rise>
   </Overlay>
+}
+// Renders `<parent-folder> / <filename>` with the parent prefix in muted ink for disambiguated Quick Open entries.
+function QuickOpenLabel(p: { text: string; active: boolean }) {
+  const sep = p.active ? p.text.indexOf(' / ') : -1
+  if (sep < 0) return <Text style={p.active ? middleEllipsis : undefined} class={label + ' shrink line-clamp-1'}>{p.text}</Text>
+  return <View class="min-w-0 shrink flex-row items-center gap-1">
+    <Text style={middleEllipsis} class="max-w-[46%] shrink text-[13px] text-muted-foreground line-clamp-1">
+      {p.text.slice(0, sep) + ' /'}</Text>
+    <Text style={middleEllipsis} class={label + ' min-w-0 shrink line-clamp-1'}>{p.text.slice(sep + 3)}</Text>
+  </View>
 }; function Chooser() {
   const kind = w.panel(), query = signal(''), hits = signal<Hits>([])
   const busy = signal(false); let request = 0, timer: ReturnType<typeof setTimeout> | undefined
@@ -748,10 +1111,10 @@ export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPee
     typed().map(path => ({ id: path, label: nameOf(path), group: parentPath(path) })) :
     // Any other query narrows the documents open in the window and the notes, wherever they are in the folder, to
     // the names and paths that hold it, the open ones first, and the lines that hold it come after them.
-    [...w.tabs().filter(doc => holds(doc.title(), inside(doc.path()))).map(doc => ({ id: 'doc:' + doc.id,
-      label: doc.title(), group: t('已打开文稿', 'Open Documents') })),
-    ...[...new Set([...w.recent(), ...listed(), ...hits().names ?? []])].filter(path => holds(inside(path)) &&
-      !w.tabs().some(doc => doc.path() === path)).map(path => ({ id: path, label: nameOf(path),
+    [...w.tabs().filter(doc => holds(doc.title(), w.displayTitle(doc).label, inside(doc.path()))).map(doc => ({ id: 'doc:' + doc.id,
+      label: w.displayTitle(doc).label, group: t('已打开文稿', 'Open Documents') })),
+    ...[...new Set([...w.recent(), ...listed(), ...hits().names ?? []])].filter(path => holds(inside(path), w.displayPath(path).label) &&
+      !w.tabs().some(doc => doc.path() === path)).map(path => ({ id: path, label: w.displayPath(path).label,
       group: at(parentPath(path)) })), ...lines()]
   const found = (id: string) => id.startsWith('hit:') ? hits()[+id.slice(4)] : undefined
   const ask = kind === 'commands' ? t('搜索命令', 'Search commands') : kind === 'versions' ?
@@ -787,8 +1150,8 @@ export function LinkPeek() { const peek = w.linkPeek()!, close = () => w.linkPee
       t('查找范围：', 'Looking in ') + w.folder() : t('没有匹配项', 'No matches')}</Text>}
     renderItem={e => { const hit = found(e.id)
       return <View class="flex-1 flex-row items-center gap-2">
-        <If when={hit} else={<View class="flex-1 flex-row items-center gap-2">
-          <Text style={kind === 'open' ? middleEllipsis : undefined} class={label + ' shrink line-clamp-1'}>{e.label}</Text>
+        <If when={hit} else={<View class="min-w-0 flex-1 flex-row items-center gap-2">
+          <QuickOpenLabel text={e.label} active={kind === 'open'} />
           <If when={e.checked}><Image src={icons.check} class="size-3.5 tint-foreground" /></If></View>}>
           <Text class="w-9 text-right text-[11px] tabular-nums text-muted-foreground" style={{ fontFamily: mono }}>
             {String((hit?.line ?? 0) + 1)}</Text>
