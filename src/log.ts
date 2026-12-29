@@ -51,45 +51,103 @@ const QUERY_SECRET_RE = new RegExp(
 const URL_USERINFO_RE = /\b(https?:\/\/)([^\s/@]+@)/gi
 const TOKEN_PREFIX_RE = /\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|(?:sk|rk)-(?:live-|test-|proj-|ant-)?[A-Za-z0-9_-]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g
 
+// Directory segments may contain single internal spaces (e.g. `Alice Smith`, `My Notes`, `Program Files (x86)`),
+// but never end with whitespace right before `/` or `\`, so `note.md and /home/bob` never bridges across two paths.
+const DIR_CHAR = String.raw`[^\s\\/"'\`<>|*?:]`
+const LEAF_CHAR = String.raw`[^\s\\/"'\`<>|*?:()]`
+const DIR_SEG = String.raw`${DIR_CHAR}+(?: ${DIR_CHAR}+){0,4}`
+const LEAF_SEG = String.raw`(?:${LEAF_CHAR}+(?: ${LEAF_CHAR}+){0,4}\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?)?|${LEAF_CHAR}+(?: ${LEAF_CHAR}+){0,4}(?=$|[\r\n),;:]|  )|${LEAF_CHAR}+(?::\d+(?::\d+)?)?)`
+
+const QUOTED_FILE_URL_RE = /(['"`])file:\/\/(?:localhost)?([^'"`\r\n]+)\1/gi
+const FILE_URL_RE = new RegExp(String.raw`\bfile:\/\/(?:localhost)?(?:\/${DIR_SEG})*\/${LEAF_SEG}`, 'gi')
 const QUOTED_ABS_PATH_RE = /(['"`])((?:[A-Za-z]:[\\/]|\\\\[A-Za-z0-9_.-]+[\\/]|\/(?:Users|home|root|private|var|tmp|opt|mnt|Volumes|media|run|etc|usr|srv)\/)[^'"`\r\n]*)\1/g
-const FILE_URL_RE = /\bfile:\/\/[^\s"'`<>|*?)]+/gi
-const WIN_DRIVE_PATH_RE = /\b[A-Za-z]:[\\/][^\s"'`<>|*?)]*/g
-const WIN_UNC_PATH_RE = /\\\\[A-Za-z0-9_.-]+[\\/][^\s"'`<>|*?)]*/g
-const UNIX_ABS_PATH_RE = /(?<![A-Za-z0-9_.:/-])\/(?:Users|home|root|private|var|tmp|opt|mnt|Volumes|media|run|etc|usr|srv|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?:\/[^\s"'`<>|*?():]+)*/g
+const WIN_UNC_PATH_RE = new RegExp(String.raw`\\\\${DIR_SEG}[\\/](?:${DIR_SEG}[\\/])*${LEAF_SEG}[\\/]?`, 'g')
+const WIN_DRIVE_PATH_RE = new RegExp(String.raw`\b[A-Za-z]:[\\/](?:${DIR_SEG}[\\/])*${LEAF_SEG}[\\/]?|\b[A-Za-z]:[\\/]`, 'g')
+const UNIX_ROOTS = String.raw`(?:Users|home|root|private|var|tmp|opt|mnt|Volumes|media|run|etc|usr|srv)`
+const UNIX_ABS_PATH_RE = new RegExp(
+  String.raw`(?<![A-Za-z0-9_.:/>-])\/(?:${UNIX_ROOTS}(?:\/${DIR_SEG})*\/${LEAF_SEG}|[A-Za-z0-9_.-]+(?:\/${DIR_SEG})*\/${LEAF_SEG})\/?`,
+  'g')
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 function safeLeaf(rawPath: string): string {
-  const lineSuffix = /(:\d+(?::\d+)?)$/.exec(rawPath)?.[1] ?? ''
-  const clean = lineSuffix ? rawPath.slice(0, -lineSuffix.length) : rawPath
+  const trimmed = rawPath.replace(/[\\/]+$/, '')
+  const lineSuffix = /(:\d+(?::\d+)?)$/.exec(trimmed)?.[1] ?? ''
+  const clean = lineSuffix ? trimmed.slice(0, -lineSuffix.length) : trimmed
+  if (/^[A-Za-z]:$/.test(clean)) return '<path>'
   let decoded = clean
   try { if (decoded.includes('%')) decoded = decodeURIComponent(decoded) } catch { /* Keep raw leaf. */ }
   const leaf = named(decoded)
   return leaf ? `<path>/${leaf}${lineSuffix}` : '<path>'
 }
 
-// Redacts API credentials, auth tokens, query secrets, URL userinfo, and user absolute file paths.
-export function redactLog(input: string): string {
-  let out = input
-  out = out.replace(URL_USERINFO_RE, '$1[REDACTED]@')
-  out = out.replace(QUERY_SECRET_RE, '$1[REDACTED]')
-  out = out.replace(JSON_SECRET_RE, '$1"[REDACTED]"')
-  out = out.replace(AUTH_SCHEME_RE, '$1 [REDACTED]')
-  out = out.replace(KV_SECRET_RE, '$1[REDACTED]')
-  out = out.replace(CLI_SECRET_RE, '$1[REDACTED]')
-  out = out.replace(TOKEN_PREFIX_RE, '[REDACTED]')
-  out = out.replace(FILE_URL_RE, m => safeLeaf(m.replace(/^file:\/\/(?:localhost)?/i, '')))
-  out = out.replace(QUOTED_ABS_PATH_RE, (_, q: string, p: string) => `${q}${safeLeaf(p)}${q}`)
-  out = out.replace(WIN_UNC_PATH_RE, m => safeLeaf(m))
-  out = out.replace(WIN_DRIVE_PATH_RE, m => safeLeaf(m))
-  out = out.replace(UNIX_ABS_PATH_RE, m => safeLeaf(m))
-  const envRoots: [string | null | undefined, string][] = [
-    [process.dataDir, '<dataDir>'],
-    [process.cacheDir, '<cacheDir>'],
-    [process.env?.USERPROFILE, '<home>'],
-    [process.env?.HOME, '<home>'],
+type EnvRootRule = { variant: string; subPathRe: RegExp; bareRe: RegExp; tag: string }
+let envCacheKey = ''
+let envCacheRules: EnvRootRule[] = []
+
+function getEnvRules(): EnvRootRule[] {
+  const home = process.env?.HOME ?? '', userProfile = process.env?.USERPROFILE ?? ''
+  const data = process.dataDir ?? '', cache = process.cacheDir ?? ''
+  const key = `${data}\0${cache}\0${userProfile}\0${home}`
+  if (key === envCacheKey) return envCacheRules
+  envCacheKey = key
+  const pairs: [string, string][] = [
+    [data, '<dataDir>'],
+    [cache, '<cacheDir>'],
+    [userProfile, '<home>'],
+    [home, '<home>'],
   ]
-  for (const [dir, tag] of envRoots) {
-    if (dir && dir.length > 3 && out.includes(dir)) out = out.split(dir).join(tag)
+  const rules: EnvRootRule[] = []
+  const seen = new Set<string>()
+  for (const [rawDir, tag] of pairs) {
+    const cleanRoot = rawDir.replace(/[\\/]+$/, '')
+    if (cleanRoot.length <= 3) continue
+    for (const variant of [cleanRoot, cleanRoot.replace(/\\/g, '/')]) {
+      if (seen.has(variant)) continue
+      seen.add(variant)
+      rules.push({
+        variant,
+        subPathRe: new RegExp(`${escapeRegExp(variant)}(?:[\\\\/]${DIR_SEG})*[\\\\/](${LEAF_SEG})[\\\\/]?`, 'g'),
+        bareRe: new RegExp(`${escapeRegExp(variant)}[\\\\/]?`, 'g'),
+        tag,
+      })
+    }
   }
+  rules.sort((a, b) => b.variant.length - a.variant.length)
+  envCacheRules = rules
+  return rules
+}
+
+// Redacts API credentials, auth tokens, query secrets, URL userinfo, and user absolute file paths (quoted or unquoted).
+export function redactLog(input: string): string {
+  if (!input) return ''
+  let out = input
+  if (out.includes('://')) out = out.replace(URL_USERINFO_RE, '$1[REDACTED]@')
+  if (out.includes('?') || out.includes('&')) out = out.replace(QUERY_SECRET_RE, '$1[REDACTED]')
+  if (out.includes('"') && out.includes(':')) out = out.replace(JSON_SECRET_RE, '$1"[REDACTED]"')
+  if (out.includes(' ') || out.includes('\t')) out = out.replace(AUTH_SCHEME_RE, '$1 [REDACTED]')
+  if (out.includes(':') || out.includes('=')) out = out.replace(KV_SECRET_RE, '$1[REDACTED]')
+  if (out.includes('--')) out = out.replace(CLI_SECRET_RE, '$1[REDACTED]')
+  if (out.includes('_') || out.includes('-') || out.includes('A') || out.includes('e'))
+    out = out.replace(TOKEN_PREFIX_RE, '[REDACTED]')
+  const hasSlash = out.includes('/') || out.includes('\\')
+  if (!hasSlash) return out
+  if (out.includes('://')) {
+    if (out.includes("'") || out.includes('"') || out.includes('`'))
+      out = out.replace(QUOTED_FILE_URL_RE, (_, q: string, p: string) => `${q}${safeLeaf(p)}${q}`)
+    out = out.replace(FILE_URL_RE, m => safeLeaf(m.replace(/^file:\/\/(?:localhost)?/i, '')))
+  }
+  if (out.includes("'") || out.includes('"') || out.includes('`'))
+    out = out.replace(QUOTED_ABS_PATH_RE, (_, q: string, p: string) => `${q}${safeLeaf(p)}${q}`)
+  for (const rule of getEnvRules()) {
+    if (!out.includes(rule.variant)) continue
+    out = out.replace(rule.subPathRe, m => safeLeaf(m))
+    if (out.includes(rule.variant)) out = out.replace(rule.bareRe, rule.tag)
+  }
+  if (out.includes('\\\\')) out = out.replace(WIN_UNC_PATH_RE, m => safeLeaf(m))
+  if (out.includes(':') && (out.includes('\\') || out.includes('/')))
+    out = out.replace(WIN_DRIVE_PATH_RE, m => safeLeaf(m))
+  if (out.includes('/')) out = out.replace(UNIX_ABS_PATH_RE, m => safeLeaf(m))
   return out
 }
 
@@ -165,21 +223,32 @@ export async function pruneLogs(base = process.dataDir, today = now()) {
   }
 }
 
+type LogEntry = { text: string; bytes: number; session: boolean }
 let on = false, currentBase: string | null = process.dataDir, currentDay = '', target = ''
-let lines: string[] = [], size = 0, timer: ReturnType<typeof setTimeout> | undefined, loaded = false, sessionSeq = 0
+let entries: LogEntry[] = [], size = 0, timer: ReturnType<typeof setTimeout> | undefined, loaded = false, sessionSeq = 0
 let writing: Promise<unknown> = Promise.resolve()
+const prunedBases = new Set<string>()
 
 function isSessionLine(line: string) { return /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}  INFO  session  /.test(line) }
 
 function pushLine(rawLine: string) {
-  let line = rawLine.slice(0, LOG_LINE_LIMIT)
-  while (utf8Bytes(line) > LOG_DAY_LIMIT - 2) line = line.slice(0, Math.floor(line.length * 0.8))
-  lines.push(line)
-  size += utf8Bytes(line) + 1
-  while (size > LOG_DAY_LIMIT && lines.length > 1) {
-    const dropAt = isSessionLine(lines[0]) && lines.length > 2 ? 1 : 0
-    const removed = lines.splice(dropAt, 1)[0]
-    size -= utf8Bytes(removed) + 1
+  let line = rawLine.length > LOG_LINE_LIMIT ? rawLine.slice(0, LOG_LINE_LIMIT) : rawLine
+  let bytes = utf8Bytes(line)
+  while (bytes > LOG_DAY_LIMIT - 2) {
+    line = line.slice(0, Math.floor(line.length * 0.8))
+    bytes = utf8Bytes(line)
+  }
+  entries.push({ text: line, bytes, session: entries.length === 0 && isSessionLine(line) })
+  size += bytes + 1
+  if (size > LOG_DAY_LIMIT && entries.length > 1) {
+    const keepHead = entries[0].session
+    let dropCount = 0
+    const startIdx = keepHead ? 1 : 0
+    for (let i = startIdx; i < entries.length - 1 && size > LOG_DAY_LIMIT; i++) {
+      size -= entries[i].bytes + 1
+      dropCount++
+    }
+    if (dropCount > 0) entries.splice(startIdx, dropCount)
   }
 }
 
@@ -194,10 +263,12 @@ function enqueueWrite(to: string, text: string) {
     .catch(() => {})
 }
 
+const serializeEntries = () => entries.map(e => e.text).join('\n') + '\n'
+
 function flush() {
   timer = undefined
-  if (!target || !lines.length) return
-  enqueueWrite(target, lines.join('\n') + '\n')
+  if (!target || !entries.length) return
+  enqueueWrite(target, serializeEntries())
 }
 
 function inferLevel(what: string): LogLevel {
@@ -210,10 +281,10 @@ function rollDayIfNeeded(d: Date) {
   const day = dayStamp(d)
   if (day === currentDay && target) return
   if (timer) { clearTimeout(timer); timer = undefined }
-  if (target && lines.length) enqueueWrite(target, lines.join('\n') + '\n')
+  if (target && entries.length) enqueueWrite(target, serializeEntries())
   currentDay = day
   target = logPath(currentBase, d)
-  lines = []; size = 0; loaded = true
+  entries = []; size = 0; loaded = true
   pushLine(`${timeStamp(d)}  INFO  session  ${sessionHeader()}`)
 }
 
@@ -231,33 +302,42 @@ export const logWarn = (what: string, ...details: unknown[]) => record('WARN', w
 export const logError = (what: string, ...details: unknown[]) => record('ERROR', what, details)
 export function log(what: string, ...details: unknown[]) { record(inferLevel(what), what, details) }
 
-// Turned on, prunes logs > 14 days old, loads any earlier lines from today's daily log, and emits a session header;
-// turned off, flushes pending lines and stops recording.
+// Turned on, prunes logs > 14 days old once per base, loads any earlier lines from today's daily log, and emits a
+// session header; turned off, flushes pending lines and returns immediately on repeated off calls without disk scans.
 export async function setLogging(next: boolean, base = process.dataDir) {
   const d = now(), nextTarget = logPath(base, d)
-  if (next === on && nextTarget === target && base === currentBase) return
-  const seq = ++sessionSeq
+  const needsStartupPrune = !!base && !prunedBases.has(base)
   if (!next || !nextTarget) {
+    const wasOn = on
     on = false
-    if (timer) { clearTimeout(timer); flush() }
-    loaded = false; lines = []; size = 0; currentDay = ''; target = ''; currentBase = base
-    if (base) await pruneLogs(base, d)
+    if (wasOn && timer) { clearTimeout(timer); flush() }
+    if (wasOn) { loaded = false; entries = []; size = 0; currentDay = ''; target = '' }
+    currentBase = base
+    if (needsStartupPrune) {
+      prunedBases.add(base!)
+      await pruneLogs(base, d)
+    }
     return writing
   }
+  if (on && nextTarget === target && base === currentBase) return
+  const seq = ++sessionSeq
   if (on && target && target !== nextTarget) {
     if (timer) { clearTimeout(timer); flush() }
-    loaded = false; lines = []; size = 0
+    loaded = false; entries = []; size = 0
   }
   currentBase = base; currentDay = dayStamp(d); target = nextTarget; on = true
   if (!loaded) {
     loaded = true
-    lines = []; size = 0
-    await pruneLogs(base, d)
+    entries = []; size = 0
+    if (needsStartupPrune) {
+      prunedBases.add(base!)
+      await pruneLogs(base, d)
+    }
     await writing
     const old = await readFile(nextTarget).then(bytes => new TextDecoder().decode(bytes), () => '')
     if (!on || seq !== sessionSeq) return writing
-    const arrived = lines
-    lines = []; size = 0
+    const arrived = entries.map(e => e.text)
+    entries = []; size = 0
     for (const oldLine of old.split('\n').filter(Boolean)) pushLine(oldLine)
     pushLine(`${timeStamp(now())}  INFO  session  ${sessionHeader()}`)
     for (const item of arrived) pushLine(item)

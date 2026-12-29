@@ -117,6 +117,32 @@ test('#167 prunes typedown-*.log files older than 14 days on startup while keepi
       'typedown-2026-04-19.log',
       'typedown-2026-04-20.log',
     ])
+
+    // Turning logging off and calling setLogging(false, root) repeatedly (as configure() does on every preference edit)
+    // does NOT re-scan or re-prune disk after initial startup pruning for that dataDir.
+    await setLogging(false, root)
+    await writeFile(join(dir, 'typedown-2020-01-01.log'), 'late\n')
+    await setLogging(false, root)
+    await setLogging(false, root)
+    expect((await readdir(dir)).includes('typedown-2020-01-01.log')).toBe(true)
+  }))
+
+test('#167 startup setLogging(false) prunes stale logs once and never re-scans on subsequent off calls', () =>
+  inFolder(async root => {
+    const dir = logsDir(root)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'typedown-2026-03-01.log'), 'old\n')
+    await writeFile(join(dir, 'typedown-2026-04-18.log'), 'recent\n')
+    setLogClockForTest(() => new Date(2026, 3, 20, 10, 0, 0, 0))
+
+    // Initial startup call with logging disabled prunes >14d log once without creating today's log file.
+    await setLogging(false, root)
+    expect((await readdir(dir)).sort()).toEqual(['typedown-2026-04-18.log'])
+
+    // Subsequent setLogging(false, root) calls return immediately without touching disk.
+    await writeFile(join(dir, 'typedown-2025-01-01.log'), 'untouched\n')
+    await setLogging(false, root)
+    expect((await readdir(dir)).sort()).toEqual(['typedown-2025-01-01.log', 'typedown-2026-04-18.log'])
   }))
 
 test('#167 strictly redacts API credentials, user absolute paths, and document contents', () => inFolder(async root => {
@@ -140,7 +166,10 @@ test('#167 strictly redacts API credentials, user absolute paths, and document c
     },
     Error("ENOENT: open 'C:\\Users\\Alice Smith\\My Notes\\PrivateProject\\diary.md'"),
     new RangeError('`C:\\Users\\alice\\Desktop\\.typedown-abc.tmp` write is 16098649 bytes'),
-    'at /Users/alice/Documents/SecretVault/note.md and /home/bob/.config/typedown/key.pem and \\\\corp-fs\\finance\\q4\\report.md and file:///Users/alice/Notes/plan.md')
+    'cannot stat C:\\Users\\Alice Smith\\My Notes\\SecretVault\\my draft.md: Permission denied',
+    'unquoted macOS /Users/Alice Smith/My Notes/SecretVault/mac note.md and Linux /home/Bob Jones/Private Docs/linux todo.md',
+    'unquoted UNC \\\\corp-fs\\Finance Team\\Q4 Folder\\budget 2026.md failed',
+    'at /Users/alice/Documents/SecretVault/note.md and /home/bob/.config/typedown/key.pem and \\\\corp-fs\\finance\\q4\\report.md and file:///Users/Alice%20Smith/My%20Notes/plan.md')
 
   const joined = (await readLines(logPath(root, new Date(2026, 3, 20)))).join('\n')
   for (const forbidden of [
@@ -149,12 +178,14 @@ test('#167 strictly redacts API credentials, user absolute paths, and document c
     'ghp_1234567890abcdef', 'sk-proj-abcdefghijklmnop', 'AKIAIOSFODNN7EXAMPLE',
     'SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c', 'YWRtaW46cGFzc3dvcmQ=', 'json_secret_key_321',
     'Confidential Diary', 'private markdown prose', 'Secret note text', 'Unpublished draft body',
-    'Alice Smith', 'PrivateProject', 'SecretVault', 'Users\\alice', '/Users/alice', '/home/bob', 'corp-fs', 'finance',
+    'Alice Smith', 'Alice', 'Bob Jones', 'My Notes', 'Private Docs', 'Finance Team', 'Q4 Folder',
+    'PrivateProject', 'SecretVault', 'Users\\alice', '/Users/alice', '/home/bob', 'corp-fs', 'finance',
   ]) expect(joined).not.toContain(forbidden)
 
-  // Filenames and non-sensitive diagnostics remain intact for debugging.
+  // Filenames (including space-containing filenames) and non-sensitive diagnostics remain intact for debugging.
   for (const kept of [
-    'diary.md', '.typedown-abc.tmp', 'note.md', 'report.md', 'plan.md', '"code":"EACCES"', 'ok=1', '[REDACTED]',
+    'diary.md', '.typedown-abc.tmp', 'my draft.md', 'mac note.md', 'linux todo.md', 'budget 2026.md',
+    'note.md', 'report.md', 'plan.md', '"code":"EACCES"', 'ok=1', '[REDACTED]',
   ]) expect(joined).toContain(kept)
   expect(redactLog('plain message without secrets')).toBe('plain message without secrets')
 }))

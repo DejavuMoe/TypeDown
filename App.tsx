@@ -3,7 +3,7 @@ import { appInfo, cleanup, mount } from 'nsh'; import { Scrollbar } from 'nsh/ba
 import { Application, Window } from 'nsh/desktop'
 import { chrome, startChrome } from './src/chrome'; import { installCommands, mac } from './src/commands'
 import { log } from './src/log'; import { Shell } from './src/shell'
-import { updates } from './src/updates'
+import { watchReopen } from './src/tray'; import { updates } from './src/updates'
 import { w } from './src/workspace'; import './LICENSE?url'; import './resources/LICENSE-NSH?url'
 import './resources/lucide/LICENSE?url'; import './resources/pele/LICENSE?url'
 // The window opens once its chrome is known. macOS and Windows 11 keep the system's hidden title bar; an older
@@ -45,7 +45,7 @@ startChrome().then(() => mount(() => { const started = w.start(), launch = Appli
     if (visible && !minimized && w.ready()) w.look() }, 1500); cleanup(() => clearInterval(files))
   receive(appArgs(launch.args), launch.cwd); cleanup(Application.on('secondInstance', e => receive(appArgs(e.args), e.cwd)))
   cleanup(Application.on('openFiles', e => receive(e.paths.filter(p => !ownData(p)))))
-  cleanup(Application.on('reopen', () => Window.get('main')?.focus()))
+  cleanup(watchReopen())
   cleanup(Application.on('quitRequest', () => w.quit()))
   Application.setQuitRequestOptions({ system: true })
   const custom = chrome.custom()

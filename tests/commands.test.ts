@@ -840,6 +840,8 @@ test('#166 system tray logic and unused resources/tray.svg asset are completely 
   await expect(lstat(resolve('resources/tray.svg'))).rejects.toThrow()
   const traySrc = await readFile(resolve('src/tray.ts'), 'utf8')
   const appSrc = await readFile(resolve('App.tsx'), 'utf8')
+  expect(appSrc).toContain("from './src/tray'")
+  expect(appSrc).toContain('watchReopen()')
   for (const gone of ['Tray', 'tray.svg', 'trayOptions', 'stays', 'closeWindow', 'whenClosed']) {
     expect(traySrc).not.toContain(gone)
     expect(appSrc).not.toContain(gone)
