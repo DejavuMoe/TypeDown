@@ -1275,7 +1275,7 @@ function Vacant() {
   const shutting = lingers(w.menuState, SHUTS), menu = computed(() => [shutting()].filter(Boolean))
   const toastShown = lingers(w.toast, POPOVER_EXIT), busyShown = lingers(w.busyTask, POPOVER_EXIT)
   const settingsShown = lingers(() => w.settings() ?? undefined, SHEET_EXIT)
-  const stageBack = sheetStepBack(() => !!w.settings())
+  const stageBack = sheetStepBack(() => !!w.settings(), () => !!(w.settings() || settingsShown()))
   effect(() => { const state = windowState(); if (state) chrome.mode.set(state.mode) })
   // A frame the app draws has a soft border all round; rounded corners stay on Linux's transparent frame, while
   // Windows 10's opaque custom frame keeps crisp square corners so DWM can paint its native drop shadow.
@@ -1283,7 +1283,7 @@ function Vacant() {
   // The edges to resize by lie over the border, so they stand outside the bordered shell, in a view of its size.
   return <View class="flex-1"><View testID="shell" class={`flex-1 flex-row bg-background ${frame()}`}>
     <View testID="shell-stage" class="min-h-0 min-w-0 flex-1 flex-row" accessibilityElementsHidden={!!w.settings()}
-      style={stageBack.style()}>
+      style={stageBack.stageStyle()}>
       <If when={there.files()}>
         {/* The files lie on the page's own paper, held off it by a hairline as the outline is. On their way out they take
             no room, and lie over the page until they are gone. Their bar has its place at once: ≡ never moves. */}
@@ -1323,7 +1323,7 @@ function Vacant() {
           </View>} />
         <View class="min-h-0 min-w-0 flex-1" onLayout={e => { const width = Math.round(e.bounds.size.width),
           height = Math.round(e.bounds.size.height), now = untracked(pane)
-          if (width !== now.width || height !== now.height) pane.set({ width, height }) }}
+          if (width > 0 && height > 0 && (width !== now.width || height !== now.height)) pane.set({ width, height }) }}
           onFileDrop={e => w.invoke(() => w.drop(e.uris))}>
           <View class="flex-1" style={{ ...shifts.page(railWidth), ...shifts.ink() }}>
             <View testID="page" class="flex-1" style={page.style}>

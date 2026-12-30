@@ -45,21 +45,55 @@ export function sheetMotion(leaving: () => boolean) {
 }
 // Composite step-back for the underlying writing workspace while a full-window sheet (Preferences) rises over it:
 // scales 1 → 0.985 and dims 1 → 0.72 in lockstep with SHEET_OPEN / SHEET_CLOSE, snapping in 0ms under reduced motion.
-export function sheetStepBack(open: () => boolean) {
-  const progress = new AnimatedValue(untracked(open) ? 1 : 0)
+// Once the entrance settles behind the opaque sheet, `occluded()` flips true so `#shell-stage` suspends rendering
+// (`display: 'none'`), unhiding synchronously on the frame `open()` clears so the step-forward reveal has zero blank frames.
+// At rest (`!active()`), `stageStyle()` returns `undefined` so `#shell-stage` carries no animated style bindings.
+export function sheetStepBack(open: () => boolean, active: () => boolean = open) {
+  const initial = untracked(open)
+  const progress = new AnimatedValue(initial ? 1 : 0)
   const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.985] })
   const opacity = progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.72] })
-  let was = untracked(open)
+  const settledGen = signal(initial ? 1 : -1)
+  let gen = initial ? 1 : 0, was = initial, calmSettled = initial
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const clear = () => { clearTimeout(timer); timer = undefined }
+  cleanup(clear)
   effect(() => {
     const now = open(), still = reduceMotion()
-    if (now === was && !still) return
+    if (now === was) {
+      if (still) {
+        clear()
+        calmSettled = now
+        untracked(() => progress.set(now ? 1 : 0))
+      }
+      return
+    }
     was = now
+    clear()
+    gen++
     untracked(() => {
-      if (still) { progress.set(now ? 1 : 0); return }
-      progress.timing(now ? 1 : 0, now ? SHEET_OPEN : SHEET_CLOSE)
+      if (still) {
+        calmSettled = now
+        progress.set(now ? 1 : 0)
+        return
+      }
+      calmSettled = false
+      if (now) {
+        const current = gen
+        progress.timing(1, SHEET_OPEN)
+        timer = setTimeout(() => {
+          timer = undefined
+          if (current === gen && untracked(open)) settledGen.set(current)
+        }, SHEET_OPEN.duration)
+      } else {
+        progress.timing(0, SHEET_CLOSE)
+      }
     })
   })
-  return { progress, style: () => ({ opacity, transform: [{ scale }] }) }
+  const occluded = () => open() && (reduceMotion() || calmSettled || settledGen() === gen)
+  const style = () => ({ opacity, transform: [{ scale }] })
+  const stageStyle = () => occluded() ? { display: 'none' as const } : active() ? style() : undefined
+  return { progress, occluded, style, stageStyle }
 }
 // Two-stage inner cross-dissolve for morphing SelectionBar (224×36) ↔ LinkCard (440×40): non-link format buttons fade
 // out in the first 25%, the leading link icon stays anchored throughout, and URL input + actions reveal after 45%.

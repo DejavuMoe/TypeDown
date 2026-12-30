@@ -448,3 +448,104 @@ test('#175 dialogMotion scales 0.96 -> 1 with lift, accelerates for keyboard tri
   expect(relativeTime(new Date(2026, 5, 14, 23, 50, 0).getTime(), base)).toBe('Yesterday')
   configure({ language: 'system' })
 })
+
+test('#182 sheetStepBack omits resting stageStyle, suspends once SHEET_OPEN settles (0ms under reducedMotion), and unhides synchronously on close', async () => {
+  const realInterp = AnimatedValue.prototype.interpolate
+  const realTiming = AnimatedValue.prototype.timing
+  const timings: { to: number; duration?: number }[] = []
+  AnimatedValue.prototype.interpolate = ((range: unknown) => range) as unknown as typeof realInterp
+  AnimatedValue.prototype.timing = (function (this: AnimatedValue, to: number, opts?: { duration?: number }) {
+    timings.push({ to, duration: opts?.duration })
+    this.set(to)
+    return Promise.resolve({ finished: true })
+  }) as unknown as typeof realTiming
+  try {
+    const openSig = signal(false), activeSig = signal(false)
+    const step = sheetStepBack(openSig, activeSig)
+    // At rest: stageStyle is undefined (no AnimatedValue opacity or transform bindings) and not occluded.
+    expect([step.occluded(), step.stageStyle()]).toEqual([false, undefined])
+
+    // Opening under normal motion: animates over SHEET_OPEN (200ms) while visible.
+    openSig.set(true); activeSig.set(true)
+    expect(timings.at(-1)).toEqual({ to: 1, duration: SHEET_OPEN.duration })
+    expect(step.occluded()).toBe(false)
+    expect(step.stageStyle()).toEqual(step.style())
+
+    // Closing mid-open cancels the settle timer so a late timeout never hides the stage.
+    await new Promise<void>(done => setTimeout(done, 60))
+    expect(step.occluded()).toBe(false)
+    openSig.set(false)
+    expect(timings.at(-1)).toEqual({ to: 0, duration: SHEET_CLOSE.duration })
+    expect([step.occluded(), step.stageStyle()]).toEqual([false, step.style()])
+    await new Promise<void>(done => setTimeout(done, SHEET_OPEN.duration + 40))
+    expect(step.occluded()).toBe(false)
+    activeSig.set(false)
+    expect(step.stageStyle()).toBeUndefined()
+
+    // Full open -> settles after SHEET_OPEN (200ms) -> suspends with display: 'none' (no opacity/transform).
+    openSig.set(true); activeSig.set(true)
+    expect([step.occluded(), step.stageStyle()]).toEqual([false, step.style()])
+    await new Promise<void>(done => setTimeout(done, SHEET_OPEN.duration + 40))
+    expect(step.occluded()).toBe(true)
+    expect(step.stageStyle()).toEqual({ display: 'none' })
+
+    // Synchronous unhide on the exact frame open clears while active lingers for SHEET_EXIT.
+    openSig.set(false)
+    expect(step.occluded()).toBe(false)
+    expect(step.stageStyle()).toEqual(step.style())
+    expect(timings.at(-1)).toEqual({ to: 0, duration: SHEET_CLOSE.duration })
+
+    // Re-opening mid-close restarts SHEET_OPEN without flashing hidden, then settles again after 200ms.
+    openSig.set(true)
+    expect(step.occluded()).toBe(false)
+    expect(step.stageStyle()).toEqual(step.style())
+    expect(timings.at(-1)).toEqual({ to: 1, duration: SHEET_OPEN.duration })
+    await new Promise<void>(done => setTimeout(done, SHEET_OPEN.duration + 40))
+    expect(step.occluded()).toBe(true)
+    expect(step.stageStyle()).toEqual({ display: 'none' })
+
+    // Closing completely returns stageStyle to undefined once active clears.
+    openSig.set(false)
+    expect([step.occluded(), step.stageStyle()]).toEqual([false, step.style()])
+    activeSig.set(false)
+    expect([step.occluded(), step.stageStyle()]).toEqual([false, undefined])
+  } finally {
+    AnimatedValue.prototype.interpolate = realInterp
+    AnimatedValue.prototype.timing = realTiming
+  }
+
+  // Shell binds stageStyle() (not unconditional style()) onto #shell-stage.
+  const shellSrc = await readFile(resolve('src/shell.tsx'), 'utf8')
+  expect(shellSrc).toContain('style={stageBack.stageStyle()}')
+  expect(shellSrc).not.toContain('style={stageBack.style()}')
+
+  // Under reducedMotion: true, stageStyle snaps straight to { display: 'none' } at 0ms on open and undefined at 0ms on close.
+  await inFolder({
+    'step-back-calm.tsx': `
+import { Text, View, mount, signal } from 'nsh'
+import { sheetStepBack } from '../src/motion'
+const open = signal(false), active = signal(false), told = signal('')
+mount(() => {
+  const step = sheetStepBack(open, active)
+  const describe = () => {
+    const s = step.stageStyle()
+    return s === undefined ? 'none-style' : 'display' in s ? 'display:' + s.display : 'animated'
+  }
+  const run = () => {
+    const a = step.occluded() + '|' + describe()
+    open.set(true); active.set(true)
+    const b = step.occluded() + '|' + describe()
+    open.set(false); active.set(false)
+    const c = step.occluded() + '|' + describe()
+    told.set([a, b, c].join(' -> '))
+  }
+  return <View><View testID="run" role="button" onPress={run}><Text>run</Text></View><Text>{told()}</Text></View>
+})
+`,
+  }, async dir => {
+    const calm = await open('../' + basename(dir) + '/step-back-calm.tsx', { reducedMotion: true })
+    await calm.press('id:run')
+    await calm.waitUntil(() => calm.texts().some(t => t.includes('->')))
+    expect(calm.texts()).toContain('false|none-style -> true|display:none -> false|none-style')
+  })
+})
