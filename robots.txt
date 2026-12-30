@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /download/
+
+Sitemap: https://typedown.wz.io/sitemap.xml

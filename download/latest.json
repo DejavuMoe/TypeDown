@@ -1,0 +1,85 @@
+{
+  "id": "com.packr2.typedown",
+  "version": "0.2.13",
+  "notes": "- NSH 0.12.0 runtime & TypeScript 7.1.2 upgrade: Upgraded the pinned NSH runtime across all six platform architectures to 0.12.0 and TypeScript to 7.1.2, bringing native Markdown CJK emphasis (**注意：**请看), bare URLs before CJK punctuation, and blank-line round-trips (#49), faster layout for documents with many short paragraphs or line breaks (#61), sharper Windows .ico rendering (#180), Linux glibc 2.39 weak-needed compatibility (#47) and automatic nsh run development .desktop entry cleanup (#46), macOS layout focus restoration (#29), plugin hook safety (#48), Windows dev-host startup argument handling (#82), and serialized preference writes with resilient Storage error handling (#49).\n- Window-wide smooth wheel scrolling & accessible splitter role: Enabled window-wide native smooth wheel scrolling via <Window smoothWheel> across the entire application instead of per-pane flags, and assigned the semantic role=\"splitter\" to the resizable sidebar and outline splitters (#188).\n- Raised export (64 MiB) & local/clipboard image (48 MiB) write limits: Raised the built-in export write ceiling from 8 MiB to 64 MiB with updated five-locale guidance (#169), and raised the local and clipboard image write limit from 8 MiB to 48 MiB while removing the > 8 MiB link-only fallback so large local images and pasted bitmaps save cleanly into assets/, Note.assets, or temp-images/ (#180).\n- Windows Inno Setup delta updates & safer uninstall cleanup: Fixed Windows Inno Setup incremental delta updates (#170) and aligned TypeDown's custom uninstall registry cleanup with NSH 0.12.0 so cleanup runs strictly after closing any running instance and passing the cancel check (Abort), while deduplicating entries already cleaned by NSH's NshForget.\n- Code language picker placement & faster Preferences → Shortcuts: Anchored the CodeLanguage language-picker overlay below the bottom-right chip (auto-flipping above near the bottom edge) so it no longer pokes above the titlebar on tall Windows displays and mounts without a 1-frame height flash; avoided redundant Shortcuts list re-filtering during recording, conflict checks, and keymap edits while lazily mounting conflict drawers (#185).\n- Resolved upstream workaround & dead-code cleanup: Removed retired upstream workarounds (Linux absent glibc symbol stubbing, nsh run development entry cleanup in scripts/linux-start.c, macOS onLayout focus deferral, and Windows dev-host flag stripping) along with unused legacy code including src/tray.ts (#189).\n",
+  "localizedNotes": {
+    "ja": {
+      "url": "https://typedown.wz.io/download/notes.ja.md",
+      "sha256": "2d1628f90aea20af701d6c21156748f09a45a324cbe7e589d97af589300cd8cd"
+    },
+    "ko": {
+      "url": "https://typedown.wz.io/download/notes.ko.md",
+      "sha256": "d0698c7ea1b716ea3426e61e2e1179a40cd6e0615fb97cedfbc9a9872730a760"
+    },
+    "zh": {
+      "url": "https://typedown.wz.io/download/notes.zh.md",
+      "sha256": "ec2111633822c466c28d4fb66d75dfff01c9a8e6206950add22abba560e88079"
+    },
+    "zh-Hant": {
+      "url": "https://typedown.wz.io/download/notes.zh-Hant.md",
+      "sha256": "e97d70b7e4c6e4d19554234308be5f1d373364fb94c2faa9186616d7ebde1c79"
+    }
+  },
+  "platforms": {
+    "linux-x86_64": {
+      "url": "https://typedown.wz.io/download/TypeDown-0.2.13-linux-x86_64.tar.gz",
+      "sha256": "03db6a744d850b892a6261e29e303e981dc743431d6550cda203d2e4542a6930",
+      "size": 21384109,
+      "deltas": [
+        {
+          "from": "0.2.12",
+          "base": "8ecdb8a3720353511273adee46d6898fba4e51b9b65dab9cf8b9337ebe154a4b",
+          "url": "https://typedown.wz.io/download/TypeDown-0.2.13-linux-x86_64.from-0.2.12.patch",
+          "sha256": "31e72713ccf573390ac6feacf2092fe2669c67b9e64b6668621540cea3229d62",
+          "size": 7427700,
+          "result": "3e529204fead0a236ce7e8f216a4daa838cc9ab49c1cade372a916d0eed90d44"
+        }
+      ]
+    },
+    "macos-aarch64": {
+      "url": "https://typedown.wz.io/download/TypeDown-0.2.13-macos-aarch64.tar.gz",
+      "sha256": "2e77e0c379720a9dd6f3f13438ce8de7ad6dfd9c2c527c3ccb52f35ab827fd28",
+      "size": 12796571,
+      "deltas": [
+        {
+          "from": "0.2.12",
+          "base": "d1c9ac5f7b6ebe421bd679610e1f6b4cab062d572c09cb10782701ae33b8fc1d",
+          "url": "https://typedown.wz.io/download/TypeDown-0.2.13-macos-aarch64.from-0.2.12.patch",
+          "sha256": "bfcd1854fbfaf8af13b854d50e6a19d7847a9d0986cce533711030db28b10dab",
+          "size": 6322566,
+          "result": "71f6f67d87d632e8def88e4d07e2ac320a2b70504d4f8f31b25e4e52348385aa"
+        }
+      ]
+    },
+    "macos-x86_64": {
+      "url": "https://typedown.wz.io/download/TypeDown-0.2.13-macos-x86_64.tar.gz",
+      "sha256": "9ad66d7f3ec9faff6e445ccb6f59b44c86f52be782247a177e0770770ee1adb5",
+      "size": 13913157,
+      "deltas": [
+        {
+          "from": "0.2.12",
+          "base": "f15a7115b019b76a91fda67dad7ea646bb116d042b60eba3ac0ad98d71900d60",
+          "url": "https://typedown.wz.io/download/TypeDown-0.2.13-macos-x86_64.from-0.2.12.patch",
+          "sha256": "73ee0ce59f3831be5dcfea9dcd59a16e4d6d813ffbd31712693deb8c1a11936b",
+          "size": 4602512,
+          "result": "82d396b6264ad913bf87ea9d65950070d61dbbb605b4ae76a73838fd5455719e"
+        }
+      ]
+    },
+    "windows-x86_64": {
+      "url": "https://typedown.wz.io/download/TypeDown-0.2.13-windows-x86_64.zip",
+      "sha256": "ee7610da35e421811fdac80ad8663a3094b687a0904ed069ee31111d2d4832ad",
+      "size": 14766045,
+      "deltas": [
+        {
+          "from": "0.2.12",
+          "base": "c87d593878ef1e3caa6b33e6d61fce226e2c3e8f659bccae740330272eb491f3",
+          "url": "https://typedown.wz.io/download/TypeDown-0.2.13-windows-x86_64.from-0.2.12.patch",
+          "sha256": "e58fcaf5e0d5fa8d753341a272c1fe952cf60d96f3734ed01062a68a2bae9aa4",
+          "size": 5290747,
+          "result": "cd2de89cb741d6b5c24e2e9a0fa687c4600cb08f7e81cbf069b5c2c4c8ecbf01"
+        }
+      ]
+    }
+  }
+}
