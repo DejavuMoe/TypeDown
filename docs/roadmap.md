@@ -1,6 +1,18 @@
-# TypeDown 0.2.11 功能与验证清单
+# TypeDown 0.2.12 功能与验证清单
 
-这是 `0.2.11`（build 40）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.12`（build 41）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.12 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 常见图片格式扩展、扩展名别名与缺失系统解码器回退（[#183](https://github.com/DejavuMoe/TypeDown/issues/183)） | 将 `pictureKinds`、`MIME_BY_EXT`、`safeSrc` 与 `localPictures` 扩展至 `.jfif`、`.jpe`、`.pjpeg`、`.pjp`、`.dib`、`.svgz`、`.apng`、`.ico`、`.avif`、`.heic` 与 `.heif`（上限 48 MiB，全链路原字节 1:1 保留，`.jxl` 因缺少系统默认解码器不列入 `pictureKinds` 但在既有文稿中仍识别缺失解码器提示）；新增 RFC 1952 `.svgz` 头校验与 16 MiB 有界 `gunzipSync` 解压（HTML 导出内嵌 `data:image/svg+xml;base64,...` 且不修改原文件）、`.ico`（PNG `IHDR` 与 40B DIB 最大帧）及 ISOBMFF `.avif`/`.heic`/`.heif`（`ftyp`/`meta`/`ispe`/`irot`，拦截 MP4/MOV 视频）严格魔数与仅读头尺寸解析；`PictureView` 与 `HtmlCard` 在 Windows NSH 0.11.1 `Image.getSize` 先行解析后 `<Image onError>` 触发时同步切换至五语缺失解码器／文件缺失标签（零重试循环，保留点击编辑）；保留 PDF `/DCTDecode` 与不透明 PNG/APNG `/FlateDecode` 快速直嵌通道，在 Canvas 导出遇到缺少系统解码器的图片时通过像素探针优雅降级并记入未嵌入提示，并在 `src/disk.ts` 中抽离 `copyOrLinkPicture` 准备后续 `copyFile` 切换（[#180](https://github.com/DejavuMoe/TypeDown/issues/180)） |
+| 侧栏悬停与键盘聚焦操作渐变贴合行底色（[#181](https://github.com/DejavuMoe/TypeDown/issues/181)、PR [#186](https://github.com/DejavuMoe/TypeDown/pull/186)，由 `@catouse` 贡献） | 在 `src/panels.tsx` 新增响应式的 `tintedRow = computed(...)` 预合成非激活行 `0.45 × sidebar-accent + 0.55 × background`（暖纸 `#F1F0EA`、和纸 `#EDEBE1`、炭墨 `#1A1C21`，`ΔRGB = 0`），`rowActionsBg(live)` 为当前激活行保留 100% `sidebar-accent`、为文件夹与非当前文件行使用预合成色值，消除右缘操作浮层在空白处露出的深浅色带；同时为 `Documents` 与 `Files` 非激活行补齐 `focus-within:bg-sidebar-accent/45` / `group-focus-visible:bg-sidebar-accent/45`，使键盘 Tab 聚焦与鼠标悬停底色一致且不挪动中间省略长文件名 |
+| 偏好设置遮挡下的 `#shell-stage` 生命周期优化（[#182](https://github.com/DejavuMoe/TypeDown/issues/182)） | 扩展 `src/motion.ts` 的 `sheetStepBack(open, active)` 增加 `occluded()` 与 `stageStyle()` 并以代际计数管理定时器与中断：偏好设置关闭的静止态 `stageStyle()` 返回 `undefined`（`#shell-stage` 零动画 `opacity`/`transform` 绑定）；偏好设置完成入场（`200 ms`，减少动态效果下 `0 ms`）并完全遮盖窗口后返回 `{ display: 'none' }` 挂起底层重绘、`0.72` 不透明度整窗离屏层与 `<Dock>` 模糊合成；关闭偏好设置的首帧同步恢复显示并保护正文 `pane` `onLayout` 不塌陷至 `0×0` |
+| 「偏好设置 → 快捷键」直接列出未绑定命令（[#185](https://github.com/DejavuMoe/TypeDown/issues/185)，由 `@sekokin` 反馈） | 保持「添加中西文间距」等低频命令默认无快捷键（不破坏既有默认键位契约），且保持 7 枚 `shortcut-filters` 筛选标签以兼容 `680 pt` 窄窗；`src/preferences.tsx` 新增 `shortcutGroupOf`、`orderShortcuts` 与 `shortcutVisible`，在「全部」与各分类标签下无需搜索即可浏览并绑定全部命令（含「格式」下的「添加中西文间距」），按默认有键在前、默认无键在后稳定排序，录制或清除快捷键时行序不跳动，「已自定义」仍只列已修改项 |
+| 中性灰 RGBA PDF/PNG 原地无损折叠为 `/DeviceGray`（PR [#178](https://github.com/DejavuMoe/TypeDown/pull/178)，由 `@volkan-creator` 共同贡献） | 在 `src/pdf.ts` 的 `opaque`、`opaqueAsync`、`preparePdfImage` 与 `preparePdfImageAsync`（`isAlphaAllOpaque` 之后）中，对全部五种 PNG 扫描行滤波（`0`–`4`）下 `R = G = B` 的纯中性灰 RGBA 行执行原地无损折叠（零额外像素缓冲分配，异步路径保留 `STRIP_ROWS` 分片让出与 `alive()` 取消检查），减小灰度 PDF 与紧凑 PNG 导出体积以缓解 NSH 8 MiB `fs.writeFile` 上限（[#169](https://github.com/DejavuMoe/TypeDown/issues/169)） |
+| 构建与 CI Node.js 工具链升级至 `26.15.1` LTS（[#184](https://github.com/DejavuMoe/TypeDown/issues/184)） | 将 `mise.toml`、`.github/workflows/{ci,release,site}.yml`、`flake.nix`（`pkgs.nodejs-slim_26.out`）、`README.md`、`README_CN.md` 与 `docs/manual.md` 中的构建期 Node.js 版本升级至 `26.15.1` LTS；全套打包、官网与测试脚本在 Node 26 下零告警通过，桌面应用运行期仍无 Node 依赖 |
+| 验证范围 | Node `v26.15.1` 下类型检查、`tests/packaging.test.mjs`、全量无界面测试（含五语 100% 覆盖、Lucide 69/69 图标与文档/链接/孤图/快捷键校验）、官网 `site/system.test.mjs`（21/21）与 `scripts/site.mjs --preview`（5 语 `0.2.12`），以及 Windows 原生界面测试（含 `#181`/`#186` 侧栏渐变、`#182` 舞台挂起、`#183` 图片格式与缺失解码器回退、`#185` 快捷键可见性）均已验证；三平台完整测试、基准与打包由 CI 验证 |
 
 ## 0.2.11 新增
 
@@ -517,7 +529,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 要做的事都在 GitHub 的 issue 里，由[里程碑](https://github.com/DejavuMoe/TypeDown/milestones)排期：一个版本一个里程碑，还没有定下版本的放在 `Backlog`，开工前再决定放进哪一版。绕开的 NSH 问题带 [`upstream`](https://github.com/DejavuMoe/TypeDown/labels/upstream) 标签，各记一条。这份文件只记方向和已经完成的内容，不再列待办。
 
-每版的版本号平时只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的四种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
+每版的版本号平时只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的五种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`、`.ko.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
 
 每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。到 0.2.1 完工时最新的正式版仍是 0.11.0，这些 issue 都放在 `Backlog`，等下一个正式版。
 
