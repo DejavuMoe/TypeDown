@@ -111,7 +111,7 @@ More: [docs/design.md](docs/design.md) (Chinese) covers every module, the Markdo
 TypeDown is NSH, TypeScript and TSX. Node is only the build-time bootstrap for the checksum-verified [NSH](https://nsh.dev/) CLI; the app needs neither Node nor a browser.
 
 ```sh
-mise install        # Node 24.22.1
+mise install        # Node 26.15.1
 mise run setup      # download and verify the pinned NSH tools
 mise run dev        # run the app
 mise run check      # type check + headless tests + docs consistency checks

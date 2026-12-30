@@ -111,7 +111,7 @@ macOS 和 Linux 的包由 CI 构建。每个版本都在真机上手工验证 Wi
 TypeDown 用 NSH、TypeScript 和 TSX 写成。Node 只用来启动校验过的 [NSH](https://nsh.dev/) 工具，应用本身不需要 Node 或浏览器。
 
 ```sh
-mise install        # Node 24.22.1
+mise install        # Node 26.15.1
 mise run setup      # 下载并校验固定版本的 NSH 工具
 mise run dev        # 运行应用
 mise run check      # 类型检查、无界面测试与文档一致性校验

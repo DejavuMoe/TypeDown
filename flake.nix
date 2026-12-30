@@ -23,7 +23,7 @@
             nsh = pkgs.callPackage ./nix/nsh.nix { };
             tools = {
               nativeBuildInputs = [
-                pkgs.nodejs-slim_24.out
+                pkgs.nodejs-slim_26.out
                 nsh
               ];
               TYPEDOWN_NSH = "${nsh}/bin/nsh";

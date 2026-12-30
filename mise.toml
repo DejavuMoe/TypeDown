@@ -1,6 +1,6 @@
 # Node only bootstraps the verified NSH CLI in scripts/nsh.mjs.
 [tools]
-node = "24.22.1"
+node = "26.15.1"
 
 [tasks.setup]
 run = "node scripts/nsh.mjs --version"
