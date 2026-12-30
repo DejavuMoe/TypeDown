@@ -1,6 +1,18 @@
-# TypeDown 0.2.12 功能与验证清单
+# TypeDown 0.2.13 功能与验证清单
 
-这是 `0.2.12`（build 41）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+这是 `0.2.13`（build 42）的实际功能边界。日常操作见[用户手册](manual.md)和其中的[快捷键表](manual.md#常用快捷键)，实现与基准见[桌面设计](design.md)。以下按实际操作说明覆盖范围，参考 [Typora 公开快捷键](https://raw.githubusercontent.com/typora/support.typora.io/gh-pages/_posts/basic/2019-01-05-Shortcut%20Keys.md)。目前仍有部分语法、排版和系统交互差异。
+
+## 0.2.13 新增
+
+| 项目 | 说明 |
+| --- | --- |
+| 升级至 NSH 0.12.0 与 TypeScript 7.1.2（[#49](https://github.com/DejavuMoe/TypeDown/issues/49)、[#29](https://github.com/DejavuMoe/TypeDown/issues/29)、[#46](https://github.com/DejavuMoe/TypeDown/issues/46)、[#47](https://github.com/DejavuMoe/TypeDown/issues/47)、[#48](https://github.com/DejavuMoe/TypeDown/issues/48)、[#61](https://github.com/DejavuMoe/TypeDown/issues/61)、[#82](https://github.com/DejavuMoe/TypeDown/issues/82)） | 六大平台架构固定运行时升级至 NSH `0.12.0`（同步六平台官方 SHA-256 与 `THIRD_PARTY_NOTICES.md`）、TypeScript 升级至 `7.1.2`；获得原生 Markdown 中文强调（如 `**注意：**请看`）、中文标点前裸链接与段内空行往返（`markdown.ts` 保留边缘换行剥离与多段嵌套脚注展开 `noteParagraphs()`）、大量短段落/换行排版提速（`#61`）、更清晰的 Windows `.ico` 渲染、插件钩子安全修复（`#48`），并串行化 `persistPreferences()` 与加固 `Storage.setItem`/`removeItem` 异常处理；移除已由上游原生解决的四处绕行：Linux `absent` glibc 符号桩（改由 `verifyLinux` 解析 ELF64 `.gnu.version_r` 断言必需 glibc 2.35 并允许弱需求 2.39，`#47`）、`scripts/linux-start.c` 中的 `nsh run` 开发启动项清理（保留已删除 AppImage 清理、`cairo` 回退与 AppImage `readlink`/环境清理，`#46`）、macOS `onLayout` 焦点延迟（`#29`）与 Windows 开发宿主启动参数过滤（`#82`）；核对 Linux `.deb`（`#27`）：NSH 0.12.0 已去除 WebKitGTK 并补齐 GTK 4.14 与 glibc 2.35 依赖，但因 xz 压缩控在 Cloudflare Pages 25 MiB 限额、与 AppImage 单遍复用 AppDir、保留 `Section: editors`、`copyright` 与包名，继续沿用 `scripts/nsh.mjs` 的 `debian()` |
+| 整窗平滑滚轮与分栏无障碍语义（[#188](https://github.com/DejavuMoe/TypeDown/issues/188)） | 在 `App.tsx` 主窗口启用 `<Window smoothWheel>` 接管全应用平滑滚轮滚动（移除 5 处零散单视图 `smoothWheel`），并为 `src/shell.tsx` 左右可调 `<Splitter>` 标注标准 `role="splitter"` |
+| 导出（64 MiB）与图片（48 MiB）写入上限提升（[#169](https://github.com/DejavuMoe/TypeDown/issues/169)、[#180](https://github.com/DejavuMoe/TypeDown/issues/180)） | 将内置导出写入上限由 8 MiB 提升至 64 MiB（`EXPORT_LIMIT`）并更新五语超限指引与 `friendlyError` 匹配；将本地与剪贴板图片写入上限由 8 MiB 提升至 48 MiB（`PICTURE_BOUNDS.write === PICTURE_LIMIT`），移除 `copyOrLinkPicture` 的 `> 8 MiB` 仅链接回退与 8 MiB 剪贴板写入截断，文本文稿仍保持 8 MiB 上限 |
+| Windows Inno Setup 增量更新修复与安全卸载清理（[#170](https://github.com/DejavuMoe/TypeDown/issues/170)） | 修复 Windows Inno Setup 增量补丁更新；重构 `scripts/nsh.mjs` 的 `patchWindowsIssContent()` 对齐 NSH 0.12.0 卸载模板，使 TypeDown 自定义清理严格在 `while not NshClose(Exe) ... Abort;` 之后与 `Run` 早退之前执行，并与 NSH 原生 `NshForget` 去重 |
+| 代码语言选择器定位修复与「偏好设置 → 快捷键」筛选提速（[#185](https://github.com/DejavuMoe/TypeDown/issues/185)） | `src/shell.tsx` 的 `CodeLanguage` `<Overlay>` 改用 `placement="bottom"` 与 `computed` `lastList`，修复高分辨率 Windows 屏幕上列表顶出标题栏（`y = -4`）及首帧 `tall = 10` 闪烁（近底边自动向上翻转）；`src/preferences.tsx` 避免在「全部」与各分类下因录制/冲突/改键重复过滤数组，并将冲突确认 `<Collapsible>` 改为仅在当前激活行懒挂载 |
+| 冗余旧代码与死导出清理（[#189](https://github.com/DejavuMoe/TypeDown/issues/189)） | 删除不再使用的 `src/tray.ts`（将 `Application.on('reopen', ...)` 内联至 `App.tsx`），移除未使用的 `isLocale`、`cjkFaces`、`TEMPLATE_MONO`、`lastTemplate`、`opens`/`closes` 与 `<Grow>` 无用属性 |
+| 验证范围 | `mise run check`（`typedown-secrets` + TS `7.1.2` 0 类型错误、`tests/packaging.test.mjs` 8/8、无界面测试 39/39 文件 0 失败）、官网 `site/system.test.mjs`（21/21）与 `scripts/site.mjs`（5 语 `0.2.13`）、Windows 原生界面测试 `mise run native`（9/9 文件、166/166 项全部通过）、发布模式基准 `mise run bench`（5/5 通过：`editP50 0.171 ms` / `P95 0.329 ms`、`syntaxMoveP50 0.32 ms`、`syntaxTypeP50 0.13 ms`）、Windows 打包（`TypeDown.exe` 34,723,840 字节、`verifyPackage`/`verifyUnwinds`/`verifyRunner`、便携 ZIP 80 项 SHA-256 零 `fileTypes`、`.iss` 补丁核对）及隔离实机窗口冒烟测试（平滑滚轮、DPI 布局与零注册表残留）全部通过；macOS 与 Linux 由 CI 验证 |
 
 ## 0.2.12 新增
 
@@ -417,7 +429,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 | 公式和元数据 | 行内公式与 `$$` 公式块排版成 SVG，点一下显示源码，键入即写回，点按别处或 `Esc` 收起，输入 `$…$` 或在空行输入 `$$` 后回车即可创建。支持上下标、分式、根式、大型运算符、定界符、重音、常用字体命令和矩阵、`cases`、`aligned` 等环境。插入 YAML 文稿头，文件开头 `---` 或 `+++` 包住的 YAML、TOML 元数据是一块安静的等宽文字（键名带色），点按即可就地编辑 | 只实现常用的 TeX 数学子集，不支持宏定义、`\href`、图片和颜色以外的扩展包命令，写不出来的公式显示原文和原因。单个公式源码 8 KiB。货币和数学分隔符按上下文区分 |
 | 脚注和目录 | 插入脚注时自动分配未用的编号并跳到定义，在定义里再执行一次返回引用。引用是上浮的小标签，悬停预览、点按跳到脚注；点按脚注定义就地修改；脚注里的链接可点，`↩` 回到引用。可插入独占一段的 `[TOC]` 标记 | `[TOC]` 只作为标记保留，不展开成目录。脚注只认段首的 `[^标签]: `，引用和列表里的也一样；写在列表项第一段的保持原文。脚注文字里的图片显示成说明文字。正文中多次引用同一脚注时，返回首个匹配处 |
 | Mermaid 与 Pele | pele 支持的 22 类图都能显示，`mermaid` 和 `pele` 两种围栏都画成图表卡片，跟随明暗主题，点按卡片编辑源码并实时预览，键入即写回正文。pele 在第一次需要画图时才载入 | 交互指令、链接、图片和自定义样式表不生效，颜色固定为纸色调色板。每篇文稿前 32 个图表围栏绘制成图，其余保留为代码块。源码超过 32 KiB 或画面超过 4096 × 4096 时保留源码。pele 载入失败时卡片写「图表引擎无法载入」，源码照常可编辑 |
-| 图片 | 本地和 `http`、`https` 图片在正文里显示，支持 PNG、JPEG、GIF 和 WebP，按原图宽度、最宽与正文相同，读到尺寸后才挂载。点按图片，下方的小卡片里是它的 Markdown，可直接改写 | 网络图片只用 `GET` 读取，不存进 `assets/`，离线或读不到时显示「图片无法加载」的标签。关掉「允许加载远程图片」后不再请求。导出、搜索和 AI 上下文不读取网络图片 |
+| 图片 | 本地和 `http`、`https` 图片在正文里显示，支持 PNG/APNG、JPEG/JFIF、GIF、WebP、BMP/DIB、本地 SVG/SVGZ、TIFF、ICO、AVIF 与 HEIC/HEIF，按原图宽度、最宽与正文相同，读到尺寸后才挂载。点按独立图片在正上方流内展开单行 Markdown 编辑条，与文字混排的行内图片按行高基线对齐并提供悬停预览与浮动编辑浮层 | 网络图片只用 `GET` 读取，不存进 `assets/`，离线、缺少系统解码器或读不到时显示清晰的五语回退标签。关掉「偏好设置 → 图片 → 网络图片」后不再请求。导出、搜索和 AI 上下文不读取网络图片 |
 | 链接 | 悬停显示地址或解析后的目标文件。按住 `⌘` 或 `Ctrl` 点按：`http`、`https`、`mailto` 交给系统浏览器，`#标题` 平滑滚到本文的标题，相对文稿所在文件夹的 `.md` 在 TypeDown 里打开并滚到 `#标题`，其他存在的本地文件在系统文件管理器中显示。`⌘K` 或 `Ctrl+K` 的卡片可修改、复制或在浏览器中打开 | 其他协议、找不到的标题和不存在的文件只在卡片里显示地址。关掉外部链接时点按只复制地址。按住修饰键点按的手势只在 Windows 打包应用里实测过；跟随链接的判断和链接卡片有无界面测试，手势本身没有，因为测试宿主无法带修饰键点按 RichEditor |
 | 阅读、专注和排版 | `F7` 阅读、`F8` 专注、`F9` 打字机、选区和全文的字数、估算阅读时长、手动添加中西文间距，偏好设置里调字号、正文宽度和行高 | 打字机居中限正文，阅读时歇着 |
 
@@ -425,11 +437,11 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 | 场景 | 可以完成的操作 | 当前边界 |
 | --- | --- | --- |
-| 桌面操作 | 多篇文稿（点文稿名、`Ctrl+Tab` 或文件侧栏的「已打开文稿」切换）、重开关闭的文稿、最近文件、快速打开、在文件树里移动、留在托盘、命令面板，确认和菜单都在 TypeDown 自己的卡片里。两条侧栏各自开合，左上角是菜单和文件侧栏的开关，右上角是大纲的开关，左下角的玻璃胶囊放着阅读、源码、专注、打字机和设置，字数是右下角的一行小字，查找用 `Ctrl+F` 或菜单打开，支持字号缩放、可调分栏、中英文、明暗主题、减少动态效果 | 关闭后重开读取磁盘版本。拖入和系统文件关联只接收 Markdown 文件。移动文件不会改写别的文稿里指向它的链接。选文件、文件夹和保存位置用系统的对话框 |
-| 偏好设置与快捷键 | 窗口内的偏好设置页，通用、外观、导出、快捷键、关于五个分类。「通用」的「网络与隐私」里有远程图片和外部链接两个开关（默认开），「更新」里有自动检查更新（默认关）、检查频率和更新来源，「诊断」里有记录运行日志。「导出」里检测本机 `pandoc` 与 `weavon` 并管理自定义外部导出条目。「关于」里有「检查更新」。所有命令的快捷键都能搜索、录制、清除和恢复默认，冲突时先确认再从另一条命令上拿走组合 | 录制的组合需包含 `⌘`、`⌃`、`⌥`（Windows 和 Linux 上是 `Ctrl` 或 `Alt`），或是 F1 至 F12。录制一次只设一个组合，有多个默认组合的命令恢复默认后找回全部。系统保留的组合（如 `⌘Q`、`Alt+F4`）和系统编辑操作的组合不能占用。设置里无法识别的按键在载入时丢弃 |
+| 桌面操作 | 多篇文稿（点文稿名、`Ctrl+Tab` 或文件侧栏的「已打开文稿」切换）、重开关闭的文稿、最近文件、快速打开、在文件树里移动、命令面板，确认和菜单都在 TypeDown 自己的卡片里。两条侧栏各自开合，左上角是菜单和文件侧栏的开关，右上角是设置按钮和大纲的开关，左下角的玻璃胶囊放着阅读、源码、专注、打字机四枚模式开关，字数是右下角的一行小字，查找用 `Ctrl+F` 或菜单打开，支持字号缩放、可调分栏（`role="splitter"`）、整窗平滑滚轮、五种界面语言、明暗与和纸主题、减少动态效果 | 关闭窗口直接退出（有未保存编辑时先确认）；关闭后重开读取磁盘版本。拖入和系统文件关联只接收 Markdown 文件。移动文件不会改写别的文稿里指向它的链接。选文件、文件夹和保存位置用系统的对话框 |
+| 偏好设置与快捷键 | 窗口内的偏好设置页，通用、外观、图片、导出、快捷键、更新、关于七个分类。「通用」里有界面语言、自动保存、回车键、本地版本、便携 JSON 配置备份与按日轮转运行日志；「图片」里有本地保存、远程图片开关与可选图床上传（`关闭 / Pail / 自定义 API`）；「导出」里配置五套内置版式参数、检测本机 `pandoc` 与 `weavon` 并管理自定义外部导出条目；「更新」里有自动检查更新（默认关）、检查频率、更新来源与「检查更新」。所有命令（含默认未绑定命令）的快捷键都能直接浏览、搜索、录制、清除和恢复默认，冲突时先确认再从另一条命令上拿走组合 | 录制的组合需包含 `⌘`、`⌃`、`⌥`（Windows 和 Linux 上是 `Ctrl` 或 `Alt`），或是 F1 至 F12。录制一次只设一个组合，有多个默认组合的命令恢复默认后找回全部。系统保留的组合（如 `⌘Q`、`Alt+F4`）和系统编辑操作的组合不能占用。设置里无法识别的按键在载入时丢弃 |
 | 当前文稿 | 大纲导航、整词、大小写、正则、选区内查找和替换。全部替换可一次撤销 | 替换文本中的 `$1` 等按字面插入。命中超过 10000 条时限制批量替换。其他编辑导致选区失效时关闭受限查找 |
 | 当前文件夹 | 逐层展开目录树，默认只列 Markdown 文稿和装着 Markdown 的文件夹，用文件夹标题行的按钮改为列出全部文件，纯文本文件只在源码模式里打开；过滤隐藏项、Windows 配置目录和构建目录，可在文件夹标题行的菜单里显示隐藏与构建目录。上次打开着的文件夹在启动时连同文件树一起回来，可随时退出文件夹。文件树可就地新建文稿和文件夹、重命名、移到回收站、复制路径、复制为 AI 上下文和在系统文件管理器中显示。在文件夹中查找按文稿分组列出带行号的命中行，未保存的编辑按当前内容搜索，选中结果后打开文稿、定位并短暂亮起 | 重命名拒绝覆盖已有的同名项，正在打开的根目录不能重命名或移走。移到回收站依赖系统回收站，删除后在系统里恢复。快速打开查整个文件夹的文稿名和内容。跨文件搜索按字面匹配，忽略大小写，不支持正则，跳过隐藏项、构建目录和符号链接，达到上限时提示结果不完整 |
-| 文稿和图片 | 保留 UTF-8 BOM、换行和未修改块。支持保存、另存、选择或拖入、粘贴本地 PNG、JPEG、GIF 与 WebP，并按内容去重，粘贴截图不必先保存。点按文稿名就地改名 | 单个文件的读写上限为 8 MiB。导入图片：文稿在所开文件夹里时按「文件夹内图片」放进 `assets/`、同名 `.assets/` 或保持原路径；草稿、单独打开的和文件夹以外的文稿，粘贴的截图存进 TypeDown 的 `temp-images/`（不自动清理），已有图片文件保留原路径。另存为不搬运附件，网络图片不下载到本地 |
+| 文稿和图片 | 保留 UTF-8 BOM、换行和未修改块。支持保存、另存、选择或拖入、粘贴本地 PNG/APNG、JPEG/JFIF、GIF、WebP、BMP/DIB、SVG/SVGZ、TIFF、ICO、AVIF 与 HEIC/HEIF，并按内容去重，粘贴截图不必先保存。点按文稿名就地改名 | 单个文本文稿的读写上限为 8 MiB，本地与剪贴板图片单张读写上限为 48 MiB，内置导出写入上限为 64 MiB。导入图片：文稿在所开文件夹里时按「文件夹内图片」放进 `assets/`、同名 `.assets/` 或保持原路径；草稿、单独打开的和文件夹以外的文稿，粘贴的截图存进 TypeDown 的 `temp-images/`（不自动清理），已有图片文件保留原路径。另存为不搬运附件，网络图片不下载到本地 |
 | 恢复和版本 | 可选自动保存、本地草稿、退出补写、重启恢复、冲突检测、重载确认、历史副本。重启后每篇文稿回到上次的光标和阅读位置，略过已删除且没有草稿的文件，原文件不在的草稿恢复为未命名草稿，起过名的草稿带着名字回来。可比较历史或磁盘与当前稿，用原生差异视图查看行内改动 | 没有未保存编辑的文稿跟随它的文件，光标和阅读位置不动，原来的内容留在本地版本里；有编辑的由提示条说明，尚无自动三方合并。休眠的文稿撤销记录清空 |
 
 ## 导出和打印
@@ -477,7 +489,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 ## 大文稿限制
 
-- 单个文件读取和写入都不超过 8 MiB。
+- 单个文本文稿读取和写入都不超过 8 MiB；内置导出写入上限为 64 MiB；本地与剪贴板图片写入上限为 48 MiB。
 - 单张表格超过 6,000 格、单个列表超过 15,000 项、整篇约 40 万个条目（约 40,000 个段落），或单个段落、代码块过长（每行 72 个字符时约 25,000 行，Linux 上约 4,500 行）的文稿用源码视图打开；超过 20,000 格、30,000 项、150 万个条目或上述长度的两倍，就不再切到正文。
 - 文件树每一层最多显示 1000 项，并从至多 4096 个候选项里选取。跨文件搜索限制为 12 层、128 个目录、512 份文稿，单份 2 MiB，合计 32 MiB。查询上限为 256 个 UTF-16 单位，最多显示 200 个命中。已开始的单次文件读取结束后才能取消。
 - 文稿内查找的查询上限为 1024 个 UTF-16 单位，最多收集 10000 条结果，同时高亮 500 处。
@@ -485,10 +497,10 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 - 单张图表源码不超过 32 KiB，画面不超过 4096 × 4096，每篇文稿最多绘制 32 张图。公式源码不超过 8 KiB。画好的图表最多缓存 12 张、合计 8 MiB，排好的公式最多缓存 96 个、合计 2 MiB。
 - 正文里的图片最宽与正文相同。
 - 一个 HTML 块最多解析 4000 个元素，其余省略。文件树判断文件夹里有没有 Markdown 时最多往下看 6 层，一次列目录合计最多读取 4000 项，没看完的文件夹照常显示。
-- 不在眼前的文稿按最近使用的顺序保留编辑会话，一共约 48 MB（约 22 篇 9 KB 的笔记），其余的干净文稿休眠；有未保存编辑、冲突、正在保存或组字的文稿不受此限。共享的 Markdown 编解码会话闲置 30 秒后释放。
+- 不在眼前的文稿按最近使用的顺序保留编辑会话，一共约 48 MB（约 22 篇 9 KB 的笔记），其余的干净文稿休眠；有未保存编辑、冲突、正在保存或组字的文稿不受此限。共享的 Markdown 编解码会话闲置 10 秒后释放。
 - 代码着色跳过超过 64 KiB 的块，一次最多扫描 256 KiB 代码，同时最多 600 个着色记号，记号缓存最近 256 个块。
 - PDF 最多 60 页，长图最高 16384 像素。导出时嵌入的本地图片最多 32 张，单张 16 MiB，合计 64 MiB。
-- 一次最多选择 16 张图片导入，单张 8 MiB。同名而内容不同的图片最多编号到 99。
+- 一次最多选择 16 张图片导入，单张 48 MiB。同名而内容不同的图片最多编号到 99。
 
 ## 已完成的里程碑
 
@@ -524,6 +536,18 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 | 0.1.27 | 阅读模式，跟随窗口的正文宽度，左下角一排图标，同步滑动的两栏，表示文稿状态的圆点，重启后回到原处，显示多余的空行，PDF 里的文字和链接 |
 | 0.2.0 | 界面从一个样子连续地变成另一个样子：查找、文件夹、菜单、切换文稿、各种卡片和列表 |
 | 0.2.1 | 外部导出工具（Pandoc / Weavon）与独立「导出」设置页，关闭最后一篇文稿不再自动新建无标题草稿，拖放或命令行传入文件夹打开，CI 缓存按 Rust 版本区分 |
+| 0.2.2 | 标题行首 `# ` 就地展开与图片流内编辑条，克制状态圆点与干净文稿自动清理，代码悬停复制与紧凑留白，统一合成层菜单动效与模式胶囊，偏好设置六分类与独立「更新」页，性能与运行器瘦身，macOS 模态菜单拦截 |
+| 0.2.3 | 滚动与图片/卡片编辑的大纲跟踪修复，源码模式暂停打字机，跨版本更新日志渲染与外观字体预设说明，Nix Linux 构建修复 |
+| 0.2.4 | 便携 JSON 配置导出导入，显示非 Markdown 文件与防卡顿重扫，异步不阻塞可取消 PDF 导出与 216 DPI/导出参数设置，就近锚定链接卡片、浮动条边界与格式/弹层互斥，文档一致性检查与离线截图 |
+| 0.2.5 | 源自 Kami 排版的五套内置导出模板（含 3:4 社媒卡片与专刊封面），统一「导出其他格式…」面板与外部导出 WebP 本机转码/容器校验，界面与正文字体分离，Windows 10 原生 DWM 阴影，表格安全两步删除，更新页布局优化 |
+| 0.2.6 | 升级至 NSH 0.11.1 并清理五处上游绕行，右下角双槽通知卡片与 2.5px 精细进度条，齐线数字衬线导出与本机中文衬线自动回退，「和纸・印刷」色系统一，精简更新进度条与「关于」页 |
+| 0.2.7 | 石灰色引用细线与方向感知合成动效，代码块悬停复制与右下角语言标签，图表与编辑卡片对比度提升，独立模板短代码保留，视觉化导出设置重构与三联开源「关于」页，滚动条滑入淡出与平滑滚轮 |
+| 0.2.8 | 纯粹 4 模式胶囊、右上角设置按钮与 5 组菜单，严格内部行内语法展开与平滑打字机居中，行内嵌字图片，五类 GFM 告警块、双层水彩荧光高亮与块级对齐，按需懒加载与内存治理，零注册表 Windows 便携包与安装程序可选项 |
+| 0.2.9 | 可选本机 CLI 图床上传，打字时大纲零闪烁，上下文感知纯文本粘贴与短代码 URL 保护，源码粗体标题光标对齐，大目录折叠动效与超长文件名中间省略，更新重启前置确认、偏好设置过渡与连续进度条 |
+| 0.2.10 | 独立「偏好设置 → 图片」分页与移除多余外链开关，多图床独立配置、自定义 HTTP API 图床上传与六套预设，单行独立块级公式（`$$...$$`），有界缓存 `<Canvas>` 公式与 HiDPI Mermaid 预览，macOS 查找键清空修复 |
+| 0.2.11 | 五语本地化与分系统/语言原生矢量字体预设，原生 BMP/SVG/TIFF 图片、48 MiB 粘贴上限与源码模式贴图，自定义 API 系统凭据库/AES-256-GCM 加密保险库与三段上传菜单，大目录侧栏性能与同名路径消歧，连续形变浮动条与 `HtmlCard` 弹簧抽屉，本地版本↔比较连续过渡，紧凑 PDF/PNG、按日轮转日志与移除系统托盘 |
+| 0.2.12 | 扩展 `.jfif`/`.dib`/`.svgz`/`.apng`/`.ico`/`.avif`/`.heic`/`.heif` 等图片格式与五语缺失解码器回退，侧栏悬停/聚焦渐变色匹配，`#shell-stage` 遮挡挂起，快捷键直接列出未绑定命令，中性灰 PDF/PNG 原地折叠为 `/DeviceGray`，构建与 CI Node.js 26.15.1 LTS 升级 |
+| 0.2.13 | 升级至 NSH 0.12.0 与 TypeScript 7.1.2 并移除四处已解决上游绕行，整窗平滑滚轮与分栏无障碍 `role="splitter"`，导出 64 MiB 与图片 48 MiB 写入上限提升，Windows Inno Setup 增量更新修复与安全卸载清理，代码语言选择器定位修复与快捷键重筛优化，冗余旧代码清理 |
 
 ## 接下来的版本
 
@@ -531,13 +555,7 @@ NSH 仍是 0.10.1，2026-12-21 核对时它是最新的正式版（之后只有 
 
 每版的版本号平时只递增末位，`nsh.json` 的 `version` 与 `build` 一起改。发布顺序固定：先只推 `master`，等[三端 CI](../.github/workflows/ci.yml) 在 macOS、Windows 和 Linux 上全部通过，再创建并推送带注释的标签，由[标签发布工作流](../.github/workflows/release.yml)发布；标签之前先写好 `release/<版本>` 的五种语言（`.md`、`.zh.md`、`.zh-Hant.md`、`.ja.md`、`.ko.md`）。发布成功后同一工作流更新官网，再关闭这一版的 issue 和里程碑。
 
-每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。2026-12-23 发布的 0.11.0 用在 0.1.22：它带来输入法和 Alt 快捷键（Linux）、嵌套提示三处修复，对应的绕行已删除；排版时给出的焦点（macOS，[#29](https://github.com/DejavuMoe/TypeDown/issues/29)，上游 [#7616](https://github.com/longbridge/nsh/issues/7616)）没有完全修好，仍然绕开；圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）和 deb 的依赖（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）在它之后才修好，仍然绕开。到 0.2.1 完工时最新的正式版仍是 0.11.0，这些 issue 都放在 `Backlog`，等下一个正式版。
-
-2026-12-24 用 12 月 23 日的 nightly（b57d470）逐条核对过一遍，换到下一个正式版要做的事列在 [#49](https://github.com/DejavuMoe/TypeDown/issues/49)：
-
-- **已经修好，等正式版**　圆角外的底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)，在 Ubuntu 24.04 的 X11 和合成器上核对过）、deb 不再依赖 WebKitGTK（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)）、macOS 测试宿主的双击（[#32](https://github.com/DejavuMoe/TypeDown/issues/32)，没有在 macOS 上核对）。排版时给出的焦点（[#29](https://github.com/DejavuMoe/TypeDown/issues/29)）和 `Ctrl+End`（[#40](https://github.com/DejavuMoe/TypeDown/issues/40)）、用户目录里的 GTK 主题（[#45](https://github.com/DejavuMoe/TypeDown/issues/45)，上游 [#7662](https://github.com/longbridge/nsh/issues/7662)）和插件钩子里读编辑器会卡死（[#48](https://github.com/DejavuMoe/TypeDown/issues/48)，上游 [#7723](https://github.com/longbridge/nsh/issues/7723)）的修复比这个 nightly 还新，没有核对。
-- **还没有修**　`nsh run` 留下的启动项盖住已安装的应用（[#46](https://github.com/DejavuMoe/TypeDown/issues/46)，上游 [#7724](https://github.com/longbridge/nsh/issues/7724)）、deb 没有写明需要的 GTK 版本（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)，上游 [#7725](https://github.com/longbridge/nsh/issues/7725)）和多要求了 glibc 2.39（0.1.26 已经绕开，[#47](https://github.com/DejavuMoe/TypeDown/issues/47)，上游 [#7726](https://github.com/longbridge/nsh/issues/7726)），三条都有等合入的 PR；还有解析器遇到列表里没有结束的注释会出错（[#67](https://github.com/DejavuMoe/TypeDown/issues/67)，上游 [#7804](https://github.com/longbridge/nsh/issues/7804)）、换掉分隔线的空标题变成段落（[#68](https://github.com/DejavuMoe/TypeDown/issues/68)，上游 [#7805](https://github.com/longbridge/nsh/issues/7805)），两条都已经绕开。
-- **要跟着改的**　图片默认变成独立的块，正文行内的图片要写明 `inline: true`（[#51](https://github.com/DejavuMoe/TypeDown/issues/51)），0.1.24 已经写上，0.11.0 不受影响。加上它以后，类型检查、无界面测试和 Windows 的界面测试在这个 nightly 上通过。
+每版开工前核对一次 NSH，有新的正式版就按 `AGENTS.md` 同步六个平台架构的摘要与接口测试。`0.1.22` 升级至 NSH `0.11.0`，移除了 Linux 输入法、Alt 快捷键与嵌套提示三处绕行；`0.2.6` 升级至 NSH `0.11.1`，移除了 Linux 透明圆角外底色（[#26](https://github.com/DejavuMoe/TypeDown/issues/26)）、用户 `gtk.css` 主题覆盖（[#45](https://github.com/DejavuMoe/TypeDown/issues/45)）、`Ctrl+End` `followCaret`（[#40](https://github.com/DejavuMoe/TypeDown/issues/40)）、列表未闭合注释崩溃（[#67](https://github.com/DejavuMoe/TypeDown/issues/67)）与分隔线后空标题重试（[#68](https://github.com/DejavuMoe/TypeDown/issues/68)）五处绕行；`0.2.13` 升级至 NSH `0.12.0`（含 TypeScript `7.1.2`），带来了原生中文强调与标点前裸链接、大量短段落排版提速（[#61](https://github.com/DejavuMoe/TypeDown/issues/61)）、64 MiB 导出与 48 MiB 图片写入上限（[#169](https://github.com/DejavuMoe/TypeDown/issues/169)、[#180](https://github.com/DejavuMoe/TypeDown/issues/180)）、Windows Inno Setup 增量更新修复（[#170](https://github.com/DejavuMoe/TypeDown/issues/170)）和插件钩子安全修复（[#48](https://github.com/DejavuMoe/TypeDown/issues/48)），并移除了 Linux glibc `absent`（[#47](https://github.com/DejavuMoe/TypeDown/issues/47)）、`nsh run` 开发启动项清理（[#46](https://github.com/DejavuMoe/TypeDown/issues/46)）、macOS `onLayout` 焦点延迟（[#29](https://github.com/DejavuMoe/TypeDown/issues/29)）与 Windows 开发参数过滤（[#82](https://github.com/DejavuMoe/TypeDown/issues/82)）四处绕行；Linux `.deb` 的上游 WebKitGTK 与 GTK 4.14 / glibc 依赖也已由 NSH `0.12.0` 解决（[#27](https://github.com/DejavuMoe/TypeDown/issues/27)），TypeDown 因 xz 压缩（25 MiB 镜像限额）、单遍复用 AppDir、`Section: editors` 与 `copyright` 继续保留自建 `debian()`。
 
 ### 方向
 
