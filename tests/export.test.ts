@@ -1,6 +1,6 @@
 import { lstat, readFile, readdir, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
-import { gzipSync, inflateSync } from 'zlib'
+import { deflateSync, gzipSync, inflateSync } from 'zlib'
 import { expect, test } from 'nsh/test'
 import { loadPele, renderMermaidSvg } from '../src/diagram'
 import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes, type Asking } from '../src/export'
@@ -977,4 +977,140 @@ test('#183 exports handle .jfif/.dib/.svgz/.apng/.ico/.avif/.heic/.heif, direct 
       if (canvasAssets) await releaseAssets(canvasAssets)
     }
   })
+})
+
+function filteredRgbaPng(width: number, height: number,
+  pixelAt: (x: number, y: number) => [number, number, number, number]) {
+  const bpp = 4, stride = width * bpp, raw = new Uint8Array(height * (1 + stride))
+  const plain = new Uint8Array(height * stride)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [r, g, b, a] = pixelAt(x, y), o = y * stride + x * bpp
+      plain[o] = r; plain[o + 1] = g; plain[o + 2] = b; plain[o + 3] = a
+    }
+  }
+  const px = (y: number, i: number) => y < 0 || i < 0 ? 0 : plain[y * stride + i]
+  for (let y = 0; y < height; y++) {
+    const kind = y % 5, rowAt = y * (1 + stride)
+    raw[rowAt] = kind
+    for (let i = 0; i < stride; i++) {
+      const a = px(y, i - bpp), b = px(y - 1, i), c = px(y - 1, i - bpp)
+      const p = a + b - c, da = Math.abs(p - a), db = Math.abs(p - b), dc = Math.abs(p - c)
+      const guess = [0, a, b, (a + b) >> 1, da <= db && da <= dc ? a : db <= dc ? b : c][kind]
+      raw[rowAt + 1 + i] = (plain[y * stride + i] - guess) & 0xff
+    }
+  }
+  const idat = new Uint8Array(deflateSync(raw, { level: 6 }))
+  const u32b = (n: number) => [n >>> 24, n >> 16 & 0xff, n >> 8 & 0xff, n & 0xff]
+  const chunk = (type: string, data: Uint8Array | number[]) => {
+    const body = new Uint8Array(4 + data.length)
+    for (let i = 0; i < 4; i++) body[i] = type.charCodeAt(i)
+    body.set(data, 4)
+    const out = new Uint8Array(12 + data.length)
+    out.set(u32b(data.length), 0); out.set(body, 4); out.set(u32b(crc(body)), 4 + body.length)
+    return out
+  }
+  const sig = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const ihdr = chunk('IHDR', [...u32b(width), ...u32b(height), 8, 6, 0, 0, 0])
+  const dataChunk = chunk('IDAT', idat)
+  const iend = chunk('IEND', [])
+  const bytes = new Uint8Array(sig.length + ihdr.length + dataChunk.length + iend.length)
+  bytes.set(sig, 0); bytes.set(ihdr, sig.length)
+  bytes.set(dataChunk, sig.length + ihdr.length)
+  bytes.set(iend, sig.length + ihdr.length + dataChunk.length)
+  return { bytes, plain }
+}
+
+test('#178 grayscale RGBA PNGs collapse losslessly in-place to DeviceGray across all 5 filters while non-gray and semi-transparent RGBA stay safe', async () => {
+  const width = 48, height = 300 // > STRIP_ROWS (256) so async paths exercise mid-strip yields & cancellation.
+  const gray = filteredRgbaPng(width, height, (x, y) => {
+    const v = (x * 7 + y * 13) & 0xff
+    return [v, v, v, 255]
+  })
+  const expectedGray = Array.from({ length: width * height }, (_, i) => gray.plain[i * 4])
+
+  // 1. buildPdf and buildPdfAsync collapse neutral-gray RGBA to 1-channel DeviceGray losslessly with identical size.
+  const meta = { title: 'Gray', width: A4.width, height: A4.height, date: new Date(Date.UTC(2026, 11, 20, 0, 0, 0)) }
+  const syncPdf = buildPdf([gray.bytes], meta)
+  const asyncPdf = await buildPdfAsync([gray.bytes], meta)
+  for (const pdf of [syncPdf, asyncPdf]) {
+    const text = latin(pdf)
+    expect(text).toContain(`/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns ${width} >>`)
+    expect(text).not.toContain('/ColorSpace /DeviceRGB')
+    const head = text.indexOf(`/Width ${width} /Height ${height} `)
+    const at = text.indexOf('stream\n', head) + 7
+    const length = Number(/\/Length (\d+) >>\nstream\n/.exec(text.slice(head))?.[1])
+    const rows = inflateSync(pdf.subarray(at, at + length))
+    expect(rows.length).toBe((1 + width) * height)
+    expect(unfilter(rows, width, height, 1)).toEqual(expectedGray)
+  }
+  expect(asyncPdf.length).toBe(syncPdf.length)
+
+  // 2. compactPngAsync emits a valid 1-channel grayscale PNG (color type 0) with pixel-exact reconstruction.
+  const compactedGray = await compactPngAsync(gray.bytes)
+  const parsedGray = readPng(compactedGray)
+  expect([parsedGray.width, parsedGray.height, parsedGray.colors]).toEqual([width, height, 1])
+  expect(unfilter(inflateSync(parsedGray.data), width, height, 1)).toEqual(expectedGray)
+
+  // 3. preparePdfImage & preparePdfImageAsync collapse opaque grayscale RGBA XObjects after isAlphaAllOpaque.
+  const prepSync = preparePdfImage('image/png', gray.bytes)
+  const prepAsync = await preparePdfImageAsync('image/png', gray.bytes)
+  for (const prep of [prepSync, prepAsync]) {
+    expect(prep).toMatchObject({ kind: 'png', width, height, colors: 1 })
+    const rows = inflateSync(prep!.data)
+    expect(rows.length).toBe((1 + width) * height)
+    expect(unfilter(rows, width, height, 1)).toEqual(expectedGray)
+  }
+  expect(prepAsync!.data.length).toBe(prepSync!.data.length)
+
+  // 4. Async grayscale collapse respects alive() cancellation mid-collapse (> STRIP_ROWS) in both paths.
+  for (const run of [
+    (alive: () => boolean) => preparePdfImageAsync('image/png', gray.bytes, alive),
+    (alive: () => boolean) => buildPdfAsync([gray.bytes], meta, undefined, { alive }),
+  ]) {
+    let checks = 0, cancelled: unknown
+    try {
+      await run(() => ++checks <= 4)
+    } catch (e) { cancelled = e }
+    expect(cancelled instanceof Cancelled).toBe(true)
+    expect(checks).toBe(5)
+  }
+
+  // 5. Negative test: even a 1-LSB color tint on the very last pixel keeps /DeviceRGB /Colors 3 everywhere.
+  const tinted = filteredRgbaPng(width, height, (x, y) => {
+    const v = (x * 7 + y * 13) & 0xff
+    const b = x === width - 1 && y === height - 1 ? (v + 1) & 0xff : v
+    return [v, v, b, 255]
+  })
+  const expectedRgb = Array.from({ length: width * height * 3 }, (_, i) => {
+    const px = Math.floor(i / 3), ch = i % 3
+    return tinted.plain[px * 4 + ch]
+  })
+  for (const pdf of [buildPdf([tinted.bytes], meta), await buildPdfAsync([tinted.bytes], meta)]) {
+    const text = latin(pdf)
+    expect(text).toContain(`/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns ${width} >>`)
+    expect(text).not.toContain('/ColorSpace /DeviceGray')
+    const head = text.indexOf(`/Width ${width} /Height ${height} `)
+    const at = text.indexOf('stream\n', head) + 7
+    const length = Number(/\/Length (\d+) >>\nstream\n/.exec(text.slice(head))?.[1])
+    const rows = inflateSync(pdf.subarray(at, at + length))
+    expect(rows.length).toBe((1 + width * 3) * height)
+    expect(unfilter(rows, width, height, 3)).toEqual(expectedRgb)
+  }
+  const compactedRgb = await compactPngAsync(tinted.bytes)
+  const parsedRgb = readPng(compactedRgb)
+  expect(parsedRgb.colors).toBe(3)
+  expect(unfilter(inflateSync(parsedRgb.data), width, height, 3)).toEqual(expectedRgb)
+  for (const prep of [preparePdfImage('image/png', tinted.bytes), await preparePdfImageAsync('image/png', tinted.bytes)]) {
+    expect(prep).toMatchObject({ kind: 'png', width, height, colors: 3 })
+    expect(unfilter(inflateSync(prep!.data), width, height, 3)).toEqual(expectedRgb)
+  }
+
+  // 6. Semi-transparent neutral-gray RGBA still fails isAlphaAllOpaque and never drops transparency.
+  const semiGray = filteredRgbaPng(16, 16, (x, y) => {
+    const v = (x * 11 + y * 5) & 0xff
+    return [v, v, v, x === 7 && y === 7 ? 254 : 255]
+  })
+  expect(preparePdfImage('image/png', semiGray.bytes)).toBeUndefined()
+  expect(await preparePdfImageAsync('image/png', semiGray.bytes)).toBeUndefined()
 })

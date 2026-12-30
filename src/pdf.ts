@@ -137,16 +137,65 @@ function isAlphaAllOpaque(rows: Uint8Array, width: number, height: number, color
   return true
 }
 
-function stripAlphaRows(rows: Uint8Array, width: number, height: number, colors: number): Uint8Array {
-  const keep = colors - 1, out = new Uint8Array((1 + width * keep) * height)
-  let to = 0, at = 0
-  for (let y = 0; y < height; y++) {
-    out[to++] = rows[at++]
-    if (keep === 3) for (let x = 0; x < width; x++, at += 4, to += 3) {
-      out[to] = rows[at]; out[to + 1] = rows[at + 1]; out[to + 2] = rows[at + 2]
-    } else for (let x = 0; x < width; x++, at += 2) out[to++] = rows[at]
+const STRIP_ROWS = 256
+
+// When every RGBA pixel has identical filtered R, G, and B bytes across all rows (mathematically iff R == G == B
+// before PNG row filtering across filters 0..4), collapse the stripped RGB rows in-place to 1-channel DeviceGray.
+// Safe in-place because dstStride (1 + width) <= srcStride (1 + width * 3), so dst <= src for every byte written.
+function collapseRgbToGrayInPlace(rows: Uint8Array, width: number, height: number): Uint8Array {
+  const srcStride = 1 + width * 3, dstStride = 1 + width
+  for (let y = 0, src = 0, dst = 0; y < height; y++, src += srcStride, dst += dstStride) {
+    rows[dst] = rows[src]
+    for (let x = 0; x < width; x++) rows[dst + 1 + x] = rows[src + 1 + x * 3]
   }
-  return out
+  return rows.subarray(0, dstStride * height)
+}
+
+async function collapseRgbToGrayInPlaceAsync(rows: Uint8Array, width: number, height: number,
+  alive: () => boolean): Promise<Uint8Array> {
+  const srcStride = 1 + width * 3, dstStride = 1 + width
+  for (let y = 0, src = 0, dst = 0; y < height; y++, src += srcStride, dst += dstStride) {
+    if (y > 0 && y % STRIP_ROWS === 0) { await yieldTurn(); if (!alive()) throw new Cancelled() }
+    rows[dst] = rows[src]
+    for (let x = 0; x < width; x++) rows[dst + 1 + x] = rows[src + 1 + x * 3]
+  }
+  return rows.subarray(0, dstStride * height)
+}
+
+// Strips alpha from filtered PNG rows in-place (dst <= src always) and collapses neutral-gray RGBA to 1-channel gray.
+function stripAlphaRows(rows: Uint8Array, width: number, height: number, colors: number): { colors: 1 | 3; rows: Uint8Array } {
+  const keep = (colors - 1) as 1 | 3
+  let to = 0, at = 0, isGray = keep === 3
+  for (let y = 0; y < height; y++) {
+    rows[to++] = rows[at++]
+    if (keep === 3) for (let x = 0; x < width; x++, at += 4, to += 3) {
+      const r = rows[at], g = rows[at + 1], b = rows[at + 2]
+      if (isGray && (r !== g || r !== b)) isGray = false
+      rows[to] = r; rows[to + 1] = g; rows[to + 2] = b
+    } else for (let x = 0; x < width; x++, at += 2) rows[to++] = rows[at]
+  }
+  if (isGray) return { colors: 1, rows: collapseRgbToGrayInPlace(rows, width, height) }
+  return { colors: keep, rows: rows.subarray(0, to) }
+}
+
+async function stripAlphaRowsAsync(rows: Uint8Array, width: number, height: number, colors: number,
+  alive: () => boolean): Promise<{ colors: 1 | 3; rows: Uint8Array }> {
+  const keep = (colors - 1) as 1 | 3
+  let to = 0, at = 0, isGray = keep === 3
+  for (let y = 0; y < height; y++) {
+    if (y > 0 && y % STRIP_ROWS === 0) { await yieldTurn(); if (!alive()) throw new Cancelled() }
+    rows[to++] = rows[at++]
+    if (keep === 3) for (let x = 0; x < width; x++, at += 4, to += 3) {
+      const r = rows[at], g = rows[at + 1], b = rows[at + 2]
+      if (isGray && (r !== g || r !== b)) isGray = false
+      rows[to] = r; rows[to + 1] = g; rows[to + 2] = b
+    } else for (let x = 0; x < width; x++, at += 2) rows[to++] = rows[at]
+  }
+  if (isGray) {
+    await yieldTurn(); if (!alive()) throw new Cancelled()
+    return { colors: 1, rows: await collapseRgbToGrayInPlaceAsync(rows, width, height, alive) }
+  }
+  return { colors: keep, rows: rows.subarray(0, to) }
 }
 
 // Async zlib wrappers so multi-page high-DPI PDF assembly never blocks the main UI thread.
@@ -154,33 +203,25 @@ const inflateAsync = (input: Uint8Array) => new Promise<Uint8Array>((resolve, re
   inflate(input, (err, res) => err ? reject(err) : resolve(new Uint8Array(res))))
 const deflateAsync = (input: Uint8Array) => new Promise<Uint8Array>((resolve, reject) =>
   deflate(input, { level: 6 }, (err, res) => err ? reject(err) : resolve(new Uint8Array(res))))
-const STRIP_ROWS = 256
-async function opaqueAsync(png: Png, alive: () => boolean) {
-  const { width, height, colors } = png, stride = 1 + width * colors, keep = colors - 1
+async function opaqueAsync(png: Png, alive: () => boolean): Promise<{ colors: 1 | 3; data: Uint8Array }> {
+  const { width, height, colors } = png, stride = 1 + width * colors
   const rows = await inflateAsync(png.data)
   if (!alive()) throw new Cancelled()
   if (rows.length !== stride * height) fail('The PNG image does not match its size.')
-  const out = new Uint8Array((1 + width * keep) * height); let to = 0, at = 0
-  for (let y = 0; y < height; y++) {
-    if (y > 0 && y % STRIP_ROWS === 0) { await yieldTurn(); if (!alive()) throw new Cancelled() }
-    out[to++] = rows[at++]
-    if (keep === 3) for (let x = 0; x < width; x++, at += 4, to += 3) {
-      out[to] = rows[at]; out[to + 1] = rows[at + 1]; out[to + 2] = rows[at + 2] }
-    else for (let x = 0; x < width; x++, at += 2) out[to++] = rows[at]
-  }
+  const stripped = await stripAlphaRowsAsync(rows, width, height, colors, alive)
   await yieldTurn(); if (!alive()) throw new Cancelled()
-  const data = await deflateAsync(out)
+  const data = await deflateAsync(stripped.rows)
   if (!alive()) throw new Cancelled()
-  return { colors: keep, data }
+  return { colors: stripped.colors, data }
 }
 // The rows of a PNG without their alpha. A row's filter works on each channel by itself, a byte against the
 // bytes one pixel before and one row above, so the bytes of the other channels stand as they are, filtered, and
 // only the alpha's leave: nothing is unfiltered, and the rows are compressed again as they were.
-function opaque(png: Png) {
+function opaque(png: Png): { colors: 1 | 3; data: Uint8Array } {
   const { width, height, colors } = png, stride = 1 + width * colors, rows = inflateSync(png.data)
   if (rows.length !== stride * height) fail('The PNG image does not match its size.')
-  const out = stripAlphaRows(rows, width, height, colors)
-  return { colors: colors - 1, data: new Uint8Array(deflateSync(out, { level: 6 })) }
+  const stripped = stripAlphaRows(rows, width, height, colors)
+  return { colors: stripped.colors, data: new Uint8Array(deflateSync(stripped.rows, { level: 6 })) }
 }
 
 // Prepares an image file for direct PDF XObject embedding when safe (JPEG /DCTDecode, or 100%-opaque 8-bit PNG).
@@ -197,8 +238,9 @@ export function preparePdfImage(mime: string, bytes: Uint8Array): PdfImage | und
       }
       const rows = inflateSync(png.data)
       if (!isAlphaAllOpaque(rows, png.width, png.height, png.colors)) return undefined
-      const data = new Uint8Array(deflateSync(stripAlphaRows(rows, png.width, png.height, png.colors), { level: 6 }))
-      return { kind: 'png', width: png.width, height: png.height, colors: (png.colors - 1) as 1 | 3, data }
+      const stripped = stripAlphaRows(rows, png.width, png.height, png.colors)
+      const data = new Uint8Array(deflateSync(stripped.rows, { level: 6 }))
+      return { kind: 'png', width: png.width, height: png.height, colors: stripped.colors, data }
     } catch { return undefined }
   }
   return undefined
@@ -219,10 +261,11 @@ export async function preparePdfImageAsync(mime: string, bytes: Uint8Array, aliv
       const rows = await inflateAsync(png.data)
       if (!alive()) throw new Cancelled()
       if (!isAlphaAllOpaque(rows, png.width, png.height, png.colors)) return undefined
-      const stripped = stripAlphaRows(rows, png.width, png.height, png.colors)
-      const data = await deflateAsync(stripped)
+      const stripped = await stripAlphaRowsAsync(rows, png.width, png.height, png.colors, alive)
+      await yieldTurn(); if (!alive()) throw new Cancelled()
+      const data = await deflateAsync(stripped.rows)
       if (!alive()) throw new Cancelled()
-      return { kind: 'png', width: png.width, height: png.height, colors: (png.colors - 1) as 1 | 3, data }
+      return { kind: 'png', width: png.width, height: png.height, colors: stripped.colors, data }
     } catch (e) {
       if (e instanceof Cancelled) throw e
       return undefined
