@@ -83,6 +83,11 @@ test('a card opens over its picture, which stays the same one, and a press on it
   const settled = () => app.waitUntil(() => !app.shows('id:diagram-input') && box(app, 'diagram-card').height === card)
   await app.press('id:diagram-view')
   await app.waitFor('id:diagram-input')
+  // Wait for the Collapsible reveal spring to settle so diagram-preview stands fully below diagram-input (#8245).
+  await app.waitUntil(() => {
+    const open = app.layout('id:diagram-preview'), field = app.layout('id:diagram-input')
+    return !!open && !!field && open.y > field.y + field.height
+  })
   const open = box(app, 'diagram-preview'), field = box(app, 'diagram-input')
   // It is as large as it was and stands where it stood from side to side, under the source.
   expect([open.x, open.width, open.height, open.y > field.y + field.height, app.count('id:diagram-image')])

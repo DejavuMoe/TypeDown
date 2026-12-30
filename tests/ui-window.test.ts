@@ -675,9 +675,13 @@ test('the window is quiet: the menu above, the title, Settings beside Outline, f
   expect([rows[1].y - rows[0].y, rows[2].y - rows[1].y]).toEqual([32, 32])
   const pill = () => box(app, 'outline-pill'), fill = (i: number) => app.viewStyle('id:heading-' + i)?.backgroundColor
   for (const i of [0, 1, 2]) expect(app.viewStyle('id:heading-' + i)?.borderWidths ?? [0, 0, 0, 0]).toEqual([0, 0, 0, 0])
-  // The pill is laid at the head of the list and moved down by the rows above the marked one, 30 points each; no
-  // row has a fill of its own. A host that reports a view where it is drawn has it on the marked row, one that
-  // reports where it is laid out on the first.
+  // The pill is laid at the head of the list and moved down by the rows above the marked one, 32 points each; no
+  // row has a fill of its own. Wait for the 200ms translate glide to settle on hosts that report transformed bounds
+  // (#8245), while still allowing hosts that report static layout bounds at row 0.
+  await app.waitUntil(() => {
+    const at = app.layout('id:outline-pill')
+    return !!at && Math.abs(at.y - rows[1].y) < 0.5
+  }, { timeout: 1500 }).catch(() => {})
   expect([app.count('id:outline-pill'), pill().height, Math.abs(pill().x - rows[0].x) < 0.5,
     [0, 1].some(i => Math.abs(pill().y - rows[i].y) < 0.5), Math.abs(pill().width - rows[0].width) < 0.5])
     .toEqual([1, 30, true, true, true])
