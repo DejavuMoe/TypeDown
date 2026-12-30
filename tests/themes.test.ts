@@ -5,6 +5,7 @@ import { bodyFont, configure, headingFont, look, loadPreferences, prefs } from '
 import { diagramPalettes, formula, loadPele, renderMermaidSvg } from '../src/diagram'
 import { codeColors, codeInk, createHighlighter, kamiColors, monoColors } from '../src/highlight'
 import { renderMathSvg } from '../src/math'
+import { rowActionsBg } from '../src/panels'
 import { isSocialPalette, isTemplate, looking, looks, palettes, paperOf, schemeOf, socialPaletteIds,
   socialPalettes, swatches, templateIds, templates, themeOf, type Appearance } from '../src/themes'
 import { BODY, MONO, SERIF, canvasFontList, cleanFont, fontFor, fontPresets, monoStackFor, presetOf, sansStackFor,
@@ -138,6 +139,20 @@ test('choosing a paper puts its tokens on the window, and gives the built ones b
   expect([prefs().appearance, look(), background()]).toEqual(['kami', 'kami', '#f5f4ed'])
   loadPreferences('{}')
   expect([prefs().appearance, background()]).toEqual(['system', colorScheme() === 'dark' ? '#16181c' : '#faf9f5'])
+})
+
+test('the sidebar action gradient ends in the row color on every paper', () => {
+  const previous = prefs().appearance
+  try {
+    for (const [appearance, hover] of [['light', '#f1f0ea'], ['kami', '#edebe1'], ['dark', '#1a1c21']] as const) {
+      configure({ appearance }, false)
+      for (const live of [false, true]) {
+        const hex = live ? rgb(palettes[appearance]['sidebar-accent']) : hover
+        expect(rowActionsBg(live).backgroundImage.toLowerCase())
+          .toBe(`linear-gradient(90deg, ${hex}00 0%, ${hex}e6 24%, ${hex}ff 44%)`)
+      }
+    }
+  } finally { configure({ appearance: previous }, false) }
 })
 
 test('swatches show each paper as its own palette, and only the Kami paper is serif', () => {

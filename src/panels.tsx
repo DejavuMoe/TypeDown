@@ -420,10 +420,17 @@ export const Dot = (p: { level: number; id?: string; class?: string }) =>
 // Per-level sidebar tree indentation: 14pt up to depth 6, gently compressed to 10pt past depth 6 so deeply nested
 // files remain readable.
 export const treeIndent = (depth: number) => depth <= 6 ? depth * 14 : 84 + (depth - 6) * 10
-// Right-aligned hover/focus action overlay background: soft horizontal fade into opaque `sidebar-accent` so full-width
-// resting row labels never jump or collide under revealed action icons.
-const rowActionsBg = () => {
-  const hex = token('sidebar-accent').slice(0, 7)
+// The fade must hide the end of a long name. Only the active row has a solid Fill, so blend the other
+// rows' 45% tint with the paper before making the stop opaque.
+const tintedRow = computed(() => {
+  const accent = token('sidebar-accent'), paper = token('background')
+  return '#' + [1, 3, 5].map(i => {
+    const channel = (hex: string) => parseInt(hex.slice(i, i + 2), 16)
+    return Math.round(channel(accent) * 0.45 + channel(paper) * 0.55).toString(16).padStart(2, '0')
+  }).join('')
+})
+export const rowActionsBg = (live: boolean) => {
+  const hex = live ? token('sidebar-accent').slice(0, 7) : tintedRow()
   return { backgroundImage: `linear-gradient(90deg, ${hex}00 0%, ${hex}E6 24%, ${hex}FF 44%)` }
 }
 // Auto-fit width for a double press on `#splitter`, bounded between `224` and the window's proportional `sideCap()`.
@@ -496,7 +503,7 @@ function Documents(p: { below: () => ViewRef | undefined }) {
           onPress={() => w.activate(doc())} onContextMenu={e => menu(doc(), e.pagePosition)}
           tooltip={doc().path() ? tip(doc().path()) : undefined}
           class={`group relative h-[30px] min-w-0 cursor-pointer flex-row items-center gap-1.5 rounded-lg pl-1.5 pr-1.5
-            ${live() ? '' : 'hover:bg-sidebar-accent/45'} ${ring}`}>
+            ${live() ? '' : 'hover:bg-sidebar-accent/45 focus-within:bg-sidebar-accent/45'} ${ring}`}>
           {/* Only unsaved or conflicted documents wear a dot; the 12-point slot keeps the icons aligned with the tree. */}
           <View class="size-3 shrink-0 items-center justify-center">
             <If when={level()}><Dot level={level()} id={`doc-dot-${i()}`} /></If>
@@ -510,7 +517,7 @@ function Documents(p: { below: () => ViewRef | undefined }) {
             <Text style={middleEllipsis} class={`min-w-0 flex-1 text-[13px] line-clamp-1 ${live() ?
               'font-medium text-foreground' : 'text-sidebar-foreground'}`}>{info().name}</Text>
           </View>
-          <View style={{ ...rowActionsBg(), pointerEvents: 'box-none' }}
+          <View style={{ ...rowActionsBg(live()), pointerEvents: 'box-none' }}
             class="absolute inset-y-0 right-0 flex-row items-center rounded-r-lg pl-4 pr-0.5 opacity-0 transition
               duration-[130ms] motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100
               group-focus-within:opacity-100">
@@ -802,7 +809,8 @@ function Files() {
                   {e.label}</Text></Tooltip>}
                 class={`relative h-7 min-w-0 flex-row items-center gap-1.5 rounded-lg pr-1.5 ${taking() ?
                   'bg-primary/10 ring-[1.5px] ring-inset ring-primary/70' : live() || from() ? '' :
-                  'group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45'} ${away(e.id) ?
+                  `group-hover:bg-sidebar-accent/45 group-selected:bg-sidebar-accent/45
+                  group-focus-visible:bg-sidebar-accent/45 focus-within:bg-sidebar-accent/45`} ${away(e.id) ?
                   'group-data-dragging/tree:opacity-[.38]' : ''}`} onPress={pick}
                 style={{ paddingLeft: 6 + indent, width: wide(), ...slides.style(e.id) }}
                 onMouseEnter={() => carry.hover(e.disabled ? undefined : target)} onMouseLeave={() => carry.hover()}
@@ -826,7 +834,7 @@ function Files() {
                 <Text style={middleEllipsis} class={`min-w-0 flex-1 text-[13px] line-clamp-1 ${live() ? 'font-medium text-foreground' :
                   openable ? 'text-sidebar-foreground' : 'text-muted-foreground'}`}>{e.label}</Text>
                 <If when={!e.disabled}>
-                  <View style={{ ...rowActionsBg(), pointerEvents: from() ? 'none' : 'box-none' }}
+                  <View style={{ ...rowActionsBg(live()), pointerEvents: from() ? 'none' : 'box-none' }}
                     class={`absolute inset-y-0 right-0 flex-row items-center rounded-r-lg pl-4 pr-0.5 opacity-0
                       transition duration-[130ms] motion-reduce:transition-none ${from() ? '' :
                       'group-hover:opacity-100 group-focus-visible:opacity-100 focus-within:opacity-100'}`}>

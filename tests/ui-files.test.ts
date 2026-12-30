@@ -401,6 +401,45 @@ test('a file is opened by itself from a folder that is not opened with it, and t
     await app.waitUntil(() => app.texts().includes('一x'))
   }), 30000)
 
+test('sidebar actions show the same row tint on hover and keyboard focus without moving long names', () => {
+  const other = 'Other notes for the quarterly review and the next planning meeting.md'
+  return inFolder({ 'Shelf/Inside.md': 'Inside', 'Note.md': 'Note', [other]: 'Other' }, async root => {
+    const app = await launch({ reducedMotion: true, storage: { preferences: JSON.stringify({ appearance: 'light' }) } })
+    await app.type('id:rich', 'Draft')
+    await openPath(app, root)
+    await app.waitFor('id:file-Note.md')
+    await app.press('id:file-Note.md')
+    await app.waitUntil(() => app.accessibility('id:file-Note.md')?.selected === true)
+    const rows = [['file-Shelf', 'file-new-Shelf', 'tab'], ['file-' + other, 'file-menu-' + other, 'tab'],
+      ['doc-0', 'doc-close-0', 'shift+tab']] as const
+    const style = (id: string) => app.viewStyle('id:' + id)
+    const label = () => {
+      const { x, width, height } = app.layout('id:file-' + other + ' >> text:' + other)!
+      return [x, width, height]
+    }
+    const resting = label()
+    const check = (row: string, button: string) => {
+      expect(style(button)?.effectiveOpacity).toBe(1)
+      expect(style(row)?.backgroundColor).toBe('#e6e4dc73')
+      if (row === 'file-' + other) expect(label()).toEqual(resting)
+    }
+    for (const [row, button] of rows) {
+      await app.hover('id:' + row)
+      check(row, button)
+    }
+    // Leave the pointer off the sidebar and the tree selection inside Shelf, away from the buttons we visit.
+    await app.press('id:file-Shelf')
+    await app.waitFor('id:file-Inside.md')
+    await app.hover('id:rich')
+    await app.keyboard.press('down')
+    for (const [row, button, key] of rows) {
+      expect(style(button)?.effectiveOpacity).toBe(0)
+      for (let n = 0; n < 16 && style(button)?.effectiveOpacity !== 1; n++) await app.keyboard.press(key)
+      check(row, button)
+    }
+  })
+}, 30000)
+
 test('a row of the tree is as wide as the pane: a long name ends before the ⋯ at its end, at any width of the sidebar',
   async () => inFolder(async root => {
     const names = ['2026 年度产品路线图与季度复盘（完整长标题版本，用于检查文件树的行宽）.md', '短.md']
