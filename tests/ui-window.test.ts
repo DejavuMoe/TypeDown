@@ -190,7 +190,7 @@ test('#106 Preferences → Updates places Automatic Updates above the update sta
   expect(app.texts().some(text => text.includes('下方的自动检查'))).toBe(false)
 }, 20000)
 
-test('Preferences keep every control of the right column on one grid, and the shortcuts list only what has keys', async () => {
+test('Preferences keep every control of the right column on one grid, and Shortcuts lists all commands with keyed rows first', async () => {
   const app = await launch()
   await app.press('id:do-settings')
   await app.waitFor('id:preferences')
@@ -233,14 +233,16 @@ test('Preferences keep every control of the right column on one grid, and the sh
   await app.press('id:fontSize-minus')
   await app.press('id:width-window')
   await app.waitUntil(() => app.accessibility('id:width-window')?.selected === true)
-  // Shortcuts: the keys of what has them, one search box and one button of the same height, group filter chips, no wall of "None".
+  // Shortcuts: all commands are discoverable without searching (default-keyed rows stably above unassigned rows),
+  // with one search box and one button of the same height and 7 clean group filter chips.
   await app.press('id:prefs-shortcuts')
   await app.waitFor('id:shortcut-row-bold')
-  for (const id of ['save', 'find', 'source', 'palette', 'heading1']) expect(app.shows('id:shortcut-row-' + id)).toBe(true)
-  for (const id of ['exportPdf', 'exportPng', 'exportHtml', 'exportText', 'exportOther', 'versions', 'compare', 'reload', 'closeFolder',
-    'zoomReset']) expect(app.shows('id:shortcut-row-' + id)).toBe(false)
+  for (const id of ['save', 'find', 'source', 'palette', 'heading1', 'spacing', 'math', 'exportPdf', 'versions', 'zoomReset'])
+    expect(app.shows('id:shortcut-row-' + id)).toBe(true)
   expect(app.shows('id:shortcut-reset-bold')).toBe(false)
-  expect(app.texts()).not.toContain('未设置')
+  expect(app.texts()).toContain('未设置')
+  expect(box(app, 'shortcut-row-save').y).toBeLessThan(box(app, 'shortcut-row-exportPdf').y)
+  expect(box(app, 'shortcut-row-clearFormat').y).toBeLessThan(box(app, 'shortcut-row-spacing').y)
   const search = box(app, 'shortcut-search'), reset = box(app, 'shortcuts-reset-all')
   expect([reset.height, app.viewStyle('id:shortcuts-reset-all')?.cornerRadii?.[0]]).toEqual([30, 7])
   expect(Math.abs(search.y + search.height / 2 - (reset.y + reset.height / 2))).toBeLessThan(1)
@@ -254,18 +256,19 @@ test('Preferences keep every control of the right column on one grid, and the sh
     app.shows('id:shortcut-row-addRowAfter'), app.shows('id:shortcut-row-deleteRow')]).toEqual([true, true, true, true])
   await app.press('id:shortcut-filter-file')
   await app.waitUntil(() => !app.shows('id:shortcut-group-paragraph'))
-  expect([app.shows('id:shortcut-group-file'), app.shows('id:shortcut-row-save')]).toEqual([true, true])
+  expect([app.shows('id:shortcut-group-file'), app.shows('id:shortcut-row-save'), app.shows('id:shortcut-row-exportPdf')])
+    .toEqual([true, true, true])
   await app.press('id:shortcut-filter-custom')
   await app.waitUntil(() => !app.shows('id:shortcut-group-file'))
   expect(app.texts()).toContain('尚未自定义任何快捷键')
-  // Typing finds any command across all groups, including those without keys, to give them keys of their own.
+  // Typing narrows across all groups, and clearing + returning to All restores every group.
   await app.type('id:shortcut-search', '导出')
   await app.waitFor('id:shortcut-row-exportPdf')
-  expect(app.texts()).toContain('未设置')
+  expect([app.shows('id:shortcut-row-bold'), app.texts().includes('未设置')]).toEqual([false, true])
   await app.clear('id:shortcut-search')
   await app.press('id:shortcut-filter-all')
   await app.waitFor('id:shortcut-row-bold')
-  expect(app.shows('id:shortcut-row-exportPdf')).toBe(false)
+  expect([app.shows('id:shortcut-row-exportPdf'), app.shows('id:shortcut-row-spacing')]).toEqual([true, true])
   // About: info-only, clickable version release tag, author + MIT license row, balanced 3-link footer, no NSH runtime (#126).
   await app.press('id:prefs-about')
   await app.waitFor('id:about-link')
@@ -1752,3 +1755,78 @@ test('#182 Preferences omits resting #shell-stage style, suspends occluded stage
   await calm.keyboard.press('z')
   expect(await source(calm)).toContain('静z')
 }, 40000)
+
+test('#185 Add CJK-Latin Spacing is visible in Preferences → Shortcuts without searching across all 5 locales, stays stably ordered, and can be bound', async () => {
+  const app = await launch({ reducedMotion: true })
+  await app.type('id:rich', '中文English')
+  await app.press('id:do-settings')
+  await app.waitFor('id:preferences')
+  await app.press('id:prefs-shortcuts')
+  await app.waitFor('id:shortcut-row-bold')
+
+  // Visible in All without searching, positioned cleanly below default-keyed Format rows.
+  expect(app.shows('id:shortcut-row-spacing')).toBe(true)
+  expect(box(app, 'shortcut-row-clearFormat').y).toBeLessThan(box(app, 'shortcut-row-spacing').y)
+
+  // Visible in Format chip without searching, showing localized label + None, with no per-row reset yet.
+  await app.press('id:shortcut-filter-format')
+  await app.waitUntil(() => !app.shows('id:shortcut-group-file'))
+  expect([app.shows('id:shortcut-row-spacing'), app.shows('id:shortcut-reset-spacing')]).toEqual([true, false])
+  expect(app.texts()).toContain('添加中西文间距')
+  expect(app.texts()).toContain('未设置')
+
+  // Still searchable by English/Chinese query.
+  await app.type('id:shortcut-search', 'CJK-Latin')
+  await app.waitUntil(() => !app.shows('id:shortcut-row-bold'))
+  expect(app.shows('id:shortcut-row-spacing')).toBe(true)
+  await app.clear('id:shortcut-search')
+  await app.press('id:shortcut-filter-format')
+  await app.waitFor('id:shortcut-row-bold')
+
+  // Recording a custom shortcut binds spacing without shifting its relative row position, surfaces it under Custom, and runs in the editor.
+  const gapBefore = box(app, 'shortcut-row-spacing').y - box(app, 'shortcut-row-clearFormat').y
+  await app.press('id:shortcut-keys-spacing')
+  await app.waitFor('id:shortcut-recording')
+  await app.keyboard.press('mod+shift+y')
+  await app.waitFor('id:shortcut-recording', { state: 'gone' })
+  expect(app.shows('id:shortcut-reset-spacing')).toBe(true)
+  expect(Math.abs((box(app, 'shortcut-row-spacing').y - box(app, 'shortcut-row-clearFormat').y) - gapBefore)).toBeLessThan(1.5)
+  expect(box(app, 'shortcut-row-math').y).toBeLessThan(box(app, 'shortcut-row-spacing').y)
+  await app.press('id:shortcut-filter-custom')
+  await app.waitUntil(() => !app.shows('id:shortcut-row-bold'))
+  expect(app.shows('id:shortcut-row-spacing')).toBe(true)
+
+  // Close Preferences and run the newly bound shortcut directly on the document.
+  await app.keyboard.press('escape')
+  await app.waitFor('id:preferences', { state: 'gone' })
+  await app.keyboard.press('mod+shift+y')
+  await app.waitUntil(() => app.texts().includes('中文 English'))
+
+  // Reset and verify visibility without searching across the remaining 4 locales (en, zh-Hant, ja, ko).
+  await app.keyboard.press('mod+,')
+  await app.waitFor('id:shortcut-filter-custom')
+  await app.press('id:shortcut-filter-custom')
+  await app.waitFor('id:shortcut-reset-spacing')
+  await app.press('id:shortcut-reset-spacing')
+  await app.waitUntil(() => !app.shows('id:shortcut-reset-spacing'))
+  const localeChecks: [string, string, string][] = [
+    ['en', 'Add CJK-Latin Spacing', 'None'],
+    ['zh-Hant', '新增中西文間距', '未設定'],
+    ['ja', '和欧間のスペースを追加', 'なし'],
+    ['ko', '한영 간격 추가', '없음'],
+  ]
+  for (const [code, label, none] of localeChecks) {
+    await app.press('id:prefs-general')
+    await app.waitFor('id:lang')
+    await app.press('id:lang')
+    await app.waitFor('id:lang-' + code)
+    await app.press('id:lang-' + code)
+    await app.waitFor('id:lang-' + code, { state: 'gone' })
+    await app.press('id:prefs-shortcuts')
+    await app.waitFor('id:shortcut-filter-format')
+    await app.press('id:shortcut-filter-format')
+    await app.waitUntil(() => !app.shows('id:shortcut-group-file'))
+    expect([code, app.shows('id:shortcut-row-spacing'), app.texts().includes(label), app.texts().includes(none)])
+      .toEqual([code, true, true, true])
+  }
+}, 35000)

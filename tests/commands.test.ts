@@ -5,14 +5,15 @@ import { keymap } from 'nsh'
 import { command, setNodeAttribute, setNodeSelection, setTextSelection, undo } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
 import { NSH_VERSION, PREFERENCES_IMPORT_LIMIT, PREFERENCES_SCHEMA, bodyFont, canonical, commands, configure,
-  exportPreferencesJson, externalCommandId, fileMenu, follows, friendlyError, insertBlock, keysOf, loadPreferences,
-  mac, menu, menuGroups, menus, openMenu, ownerOf, palette, paperMenu, parsePreferencesJson, prefs, recording,
-  reserved, resetShortcut, rowOf, run, setShortcut, slashMatches, t, tableMenu, uiFont, windows, type Item } from '../src/commands'
+  defaultKeys, exportPreferencesJson, externalCommandId, fileMenu, follows, friendlyError, insertBlock, keysOf,
+  loadPreferences, mac, menu, menuGroups, menus, openMenu, ownerOf, palette, paperMenu, parsePreferencesJson, prefs,
+  recording, reserved, resetShortcut, rowOf, run, setShortcut, slashMatches, t, tableMenu, uiFont, windows,
+  type Item } from '../src/commands'
 import { BODY, SERIF, fontFor, fontPresets, presetOf, systemStackFor } from '../src/fonts'
 import { removeRecovery } from '../src/disk'
 import { icons } from '../src/icons'
 import { createDocument } from '../src/markdown'; import { findNote } from '../src/notes'
-import { splitKeyLabel } from '../src/preferences'
+import { orderShortcuts, shortcutGroupOf, shortcutVisible, splitKeyLabel } from '../src/preferences'
 import { clipboardUrl, createWorkspace, type Workspace } from '../src/workspace'
 
 const table = '| A | B |\n| --- | --- |\n| a | b |'
@@ -1158,4 +1159,60 @@ test('#101 Tier 3 docs consistency: every docs image is referenced, every relati
       .toEqual([key, true, true, true, true])
   }
   expect([winKeys.has('alt+shift+5'), section.includes('Alt+Shift+5')]).toEqual([true, true])
+})
+
+test('#185 Preferences Shortcuts lists unassigned commands including Add CJK-Latin Spacing without search, stably ordered across all 5 locales', () => {
+  const spacing = rowOf('spacing')
+  expect(defaultKeys(spacing)).toEqual([])
+  expect(keysOf(spacing)).toEqual([])
+  expect(shortcutGroupOf(spacing)).toBe('format')
+
+  // Every command maps into one of the 5 shortcut groups, with default-keyed rows stably preceding default-unassigned rows.
+  const ordered = orderShortcuts(commands)
+  expect(ordered.length).toBe(commands.length)
+  expect(new Set(ordered.map(r => r[1])).size).toBe(commands.length)
+  const groupIds = new Set(menuGroups().map(g => g.id))
+  for (const row of ordered) expect(groupIds.has(shortcutGroupOf(row))).toBe(true)
+  for (const g of menuGroups()) {
+    const groupRows = ordered.filter(r => shortcutGroupOf(r) === g.id)
+    const firstBare = groupRows.findIndex(r => defaultKeys(r).length === 0)
+    if (firstBare >= 0) {
+      expect(groupRows.slice(0, firstBare).every(r => defaultKeys(r).length > 0)).toBe(true)
+      expect(groupRows.slice(firstBare).every(r => defaultKeys(r).length === 0)).toBe(true)
+    }
+  }
+  const formatIds = ordered.filter(r => shortcutGroupOf(r) === 'format').map(r => r[1])
+  expect(formatIds.indexOf('spacing')).toBeGreaterThan(formatIds.indexOf('clearFormat'))
+
+  // Without search: spacing and other unassigned commands are visible in All and their own group, hidden in other groups and Custom until customized.
+  expect([
+    shortcutVisible(spacing, 'all', '', false),
+    shortcutVisible(spacing, 'format', '', false),
+    shortcutVisible(spacing, 'file', '', false),
+    shortcutVisible(spacing, 'custom', '', false),
+    shortcutVisible(spacing, 'custom', '', true),
+  ]).toEqual([true, true, false, false, true])
+
+  // Binding a custom shortcut keeps ordering stable (no row jumping while editing).
+  setShortcut('spacing', 'mod+shift+y')
+  expect(orderShortcuts(commands).filter(r => shortcutGroupOf(r) === 'format').map(r => r[1])).toEqual(formatIds)
+  resetShortcut('spacing')
+
+  // Localized labels and search work across all 5 locales.
+  const expected: Record<string, [string, string]> = {
+    'zh-Hans': ['添加中西文间距', '未设置'],
+    'zh-Hant': ['新增中西文間距', '未設定'],
+    en: ['Add CJK-Latin Spacing', 'None'],
+    ja: ['和欧間のスペースを追加', 'なし'],
+    ko: ['한영 간격 추가', '없음'],
+  }
+  for (const [loc, [label, none]] of Object.entries(expected)) {
+    configure({ language: loc as 'en' }, false)
+    expect([t(spacing[2], spacing[3]), t('未设置', 'None')]).toEqual([label, none])
+    expect(shortcutVisible(spacing, 'all', '', false)).toBe(true)
+    expect(shortcutVisible(spacing, 'format', '', false)).toBe(true)
+    expect(shortcutVisible(spacing, 'all', label, false)).toBe(true)
+    expect(shortcutVisible(spacing, 'all', 'cjk-latin', false)).toBe(true)
+  }
+  configure({ language: 'system' }, false)
 })

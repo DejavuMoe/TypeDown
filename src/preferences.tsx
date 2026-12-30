@@ -2,8 +2,8 @@ import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, platform, 
   type JSX, type Signal } from 'nsh'
 import { Collapsible, Input, Select, Switch, Tab, Tabs } from 'nsh/base'
 import mark from '../resources/icon.png'
-import { TEXT, activeLocale, canonical, commands, configure, keysOf, mac, menuGroups, mono, ownerOf, prefs, recording,
-  replacingSecret, reserved, resetShortcut, setShortcut, t, type ExportDpi, type ExportLongScale,
+import { TEXT, activeLocale, canonical, commands, configure, defaultKeys, keysOf, mac, menuGroups, mono, ownerOf,
+  prefs, recording, replacingSecret, reserved, resetShortcut, setShortcut, t, type ExportDpi, type ExportLongScale,
   type ExportPageSize, type Preferences as Prefs } from './commands'
 import { listVersions } from './disk'; import { logsDir, openLogsFolder } from './log'; import { icons, type IconName } from './icons'
 import { EXTERNAL_PRESETS, EXTERNAL_TOOLS, cleanExtension, makeExporterId, probeTool, validateExporter,
@@ -798,23 +798,33 @@ const candidates = [...chords.flatMap(m => [...plain, ...named, ...fkeys, 'backs
   .filter(key => !reserved.includes(canonical(key)))
 export const modifierHint = () => mac ? t('快捷键需包含 ⌘、⌃ 或 ⌥，或使用 F1–F12', 'Use ⌘, ⌃ or ⌥, or a key from F1–F12') :
   t('快捷键需包含 Ctrl 或 Alt，或使用 F1–F12', 'Use Ctrl or Alt, or a key from F1–F12')
+export const shortcutGroupOf = (row: Command) => row[0] === 'table' ? 'paragraph' : row[0]
+// Orders default-keyed rows stably above default-unassigned rows so editing or clearing a binding never makes rows jump.
+export function orderShortcuts(rows: readonly Command[]) {
+  const keyed: Command[] = [], bare: Command[] = []
+  for (const row of rows) (defaultKeys(row).length > 0 ? keyed : bare).push(row)
+  return [...keyed, ...bare]
+}
+export function shortcutVisible(row: Command, filter: string, query: string, active: boolean) {
+  const q = query.trim().toLowerCase()
+  if (q) return [row[1], t(row[2], row[3]), row[2], row[3], ...keysOf(row).flatMap(k => [k, keymap.label(k)])]
+    .some(s => s.toLowerCase().includes(q))
+  if (filter === 'custom') return active
+  return filter === 'all' || shortcutGroupOf(row) === filter
+}
+const orderedShortcuts = orderShortcuts(commands)
 function Shortcuts() {
   const query = signal(''), filter = signal('all'), note = signal('')
   const clash = signal<{ id: string; key: string; label: string }>()
   const name = (row: Command) => t(row[2], row[3]).replace(/…$/, '')
   const customCount = () => Object.keys(prefs().keymap).length
-  const groupOf = (row: Command) => row[0] === 'table' ? 'paragraph' : row[0]
   const chips = () => [{ id: 'all', label: t('全部', 'All') }, ...menuGroups(),
     { id: 'custom', label: t('已自定义', 'Custom') }]
-  // By default the page lists the commands that have keys, or whose keys a person is changing: a wall of
-  // "None" rows says nothing. Group chips narrow the view; what is typed in the search finds any command.
-  const found = (row: Command) => { const q = query().trim().toLowerCase()
-    if (q) return [row[1], t(row[2], row[3]), row[2], row[3], ...keysOf(row).flatMap(k => [k, keymap.label(k)])]
-      .some(s => s.toLowerCase().includes(q))
-    const active = row[1] in prefs().keymap || recording() === row[1] || clash()?.id === row[1]
-    if (filter() === 'custom') return active
-    if (filter() !== 'all' && groupOf(row) !== filter()) return false
-    return keysOf(row).length > 0 || active }
+  // List all commands in All and each group chip so unassigned actions (such as Add CJK-Latin Spacing) are
+  // discoverable without searching; default-keyed rows stand stably above unassigned rows while Custom narrows
+  // to user-modified entries and search finds any command by id, localized label or key.
+  const found = (row: Command) => shortcutVisible(row, filter(), query(),
+    row[1] in prefs().keymap || recording() === row[1] || clash()?.id === row[1])
   function start(id: string) { clash.set(undefined); note.set(''); recording.set(id) }
   function stop() { recording.set(''); note.set('') }
   function capture(id: string, keys: string) { const key = canonical(keys)
@@ -907,7 +917,7 @@ function Shortcuts() {
     </Scroll>
     <Text class={hint + ' px-0.5'}>{t('点按录制 · Esc 取消 · Backspace 清除',
       'Click to record · Esc cancels · Backspace clears')}</Text>
-  </View>, ...menuGroups().map(group => { const rows = () => commands.filter(row => groupOf(row) === group.id && found(row))
+  </View>, ...menuGroups().map(group => { const rows = () => orderedShortcuts.filter(row => shortcutGroupOf(row) === group.id && found(row))
     return <If when={rows().length}>
       <View testID={'shortcut-group-' + group.id} class="gap-2">
         <Text class={sectionTitle}>{group.label}</Text>
