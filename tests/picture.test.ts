@@ -1,7 +1,12 @@
+import { writeFile } from 'fs/promises'
+import { join } from 'path'
 import { effect } from 'nsh'
 import { expect, test } from 'nsh/test'
 import { configure, loadPreferences, measured } from '../src/commands'
-import { PICTURE_SIZES, knownSize, pictureRoom, pictureSizes, rememberSize, textWidth } from '../src/picture'
+import { LOCALES } from '../src/i18n'
+import { PICTURE_SIZES, codecFormatOf, diagnosePictureFailure, initialPictureFailure, knownSize, pictureFailureReason,
+  pictureRoom, pictureSizes, rememberSize, textWidth } from '../src/picture'
+import { inFolder } from './kit'
 
 test('the size a picture loaded at is remembered by its address, so a card made again starts from it', () => {
   pictureSizes.clear()
@@ -54,3 +59,84 @@ test('a picture may be as wide as the text, and its room moves with the text and
   expect(seen.at(-1)).toBe(measured())
   loadPreferences(null)
 })
+
+function box(type: string, body: number[]): number[] {
+  const size = 8 + body.length
+  return [size >>> 24, size >> 16 & 0xff, size >> 8 & 0xff, size & 0xff, ...[...type].map(c => c.charCodeAt(0)), ...body]
+}
+function minimalIso(major: string, compat: string[], w = 32, h = 24): Uint8Array {
+  const str = (s: string) => [...s].map(c => c.charCodeAt(0))
+  const u32 = (n: number) => [n >>> 24, n >> 16 & 0xff, n >> 8 & 0xff, n & 0xff]
+  const ftyp = box('ftyp', [...str(major), 0, 0, 0, 0, ...compat.flatMap(str)])
+  const ispe = box('ispe', [0, 0, 0, 0, ...u32(w), ...u32(h)])
+  const ipco = box('ipco', ispe)
+  const iprp = box('iprp', ipco)
+  const meta = box('meta', [0, 0, 0, 0, ...iprp])
+  return Uint8Array.from([...ftyp, ...meta])
+}
+
+test('#183 picture failure diagnosis distinguishes missing file, unavailable OS codec, corrupt file, and disabled remote across all 5 locales', () =>
+  inFolder(async root => {
+    expect([
+      codecFormatOf('photo.heic'),
+      codecFormatOf('dir/photo.HEIF?v=1'),
+      codecFormatOf('hero.avif'),
+      codecFormatOf('favicon.ico'),
+      codecFormatOf('raw.jxl'),
+      codecFormatOf('data:image/heic;base64,AAAA'),
+      codecFormatOf('data:image/avif;base64,AAAA'),
+      codecFormatOf('data:image/x-icon;base64,AAAA'),
+      codecFormatOf('photo.png'),
+    ]).toEqual(['HEIC', 'HEIF', 'AVIF', 'ICO', 'JXL', 'HEIC', 'AVIF', 'ICO', undefined])
+
+    const heicPath = join(root, 'apple.heic')
+    const avifPath = join(root, 'modern.avif')
+    const jxlPath = join(root, 'next.jxl')
+    const corruptHeicPath = join(root, 'corrupt.heic')
+    const missingHeicPath = join(root, 'missing.heic')
+    await writeFile(heicPath, minimalIso('heic', ['mif1', 'heic']))
+    await writeFile(avifPath, minimalIso('avif', ['mif1', 'avif']))
+    await writeFile(jxlPath, Uint8Array.from([0x00, 0x00, 0x00, 0x0c, 0x4a, 0x58, 0x4c, 0x20, 0x0d, 0x0a, 0x87, 0x0a]))
+    await writeFile(corruptHeicPath, 'not actually a heic file')
+
+    // Missing local file (even with .heic extension) reports 'missing', not 'codec'.
+    expect(await diagnosePictureFailure(missingHeicPath, { message: 'failed' })).toEqual({ kind: 'missing' })
+    // Valid on-disk HEIC / AVIF / JXL report 'codec' with exact format label (including Windows WIC WINCODEC_ERR_COMPONENTNOTFOUND).
+    expect(await diagnosePictureFailure(heicPath, { message: 'WINCODEC_ERR_COMPONENTNOTFOUND' })).toEqual({ kind: 'codec', format: 'HEIC' })
+    expect(await diagnosePictureFailure(avifPath, { message: 'decode failed' })).toEqual({ kind: 'codec', format: 'AVIF' })
+    expect(await diagnosePictureFailure(jxlPath, { message: 'decode failed' })).toEqual({ kind: 'codec', format: 'JXL' })
+    // Corrupt file with .heic extension stays generic 'load' rather than blaming OS codecs.
+    expect(await diagnosePictureFailure(corruptHeicPath, { message: 'decode failed' })).toEqual({ kind: 'load' })
+    // Data URI for optional codec format reports 'codec' synchronously; remote URL stays 'load'.
+    expect(initialPictureFailure('data:image/heic;base64,AAAA')).toEqual({ kind: 'codec', format: 'HEIC' })
+    expect(initialPictureFailure('https://example.invalid/a.heic', { message: 'HTTP 404' })).toEqual({ kind: 'load' })
+
+    // Verify all 5 locales produce distinct non-empty localized reasons for missing / codec / remote-off / load.
+    const reasonsByLocale = new Map<string, string[]>()
+    for (const loc of LOCALES) {
+      configure({ language: loc }, false)
+      reasonsByLocale.set(loc, [
+        pictureFailureReason({ kind: 'remote-off' }),
+        pictureFailureReason({ kind: 'missing' }),
+        pictureFailureReason({ kind: 'codec', format: 'HEIC' }),
+        pictureFailureReason({ kind: 'load' }),
+      ])
+      expect(reasonsByLocale.get(loc)!.every(s => s.length > 0)).toBe(true)
+    }
+    expect(reasonsByLocale.get('zh-Hans')).toEqual([
+      '远程图片已在设置中关闭',
+      '图片文件不存在',
+      '当前系统缺少 HEIC 解码器',
+      '图片无法加载',
+    ])
+    expect(reasonsByLocale.get('en')).toEqual([
+      'Remote pictures are off',
+      'Picture file not found',
+      'System HEIC decoder unavailable',
+      'The picture did not load',
+    ])
+    expect(reasonsByLocale.get('zh-Hant')).not.toEqual(reasonsByLocale.get('zh-Hans'))
+    expect(reasonsByLocale.get('ja')).not.toEqual(reasonsByLocale.get('en'))
+    expect(reasonsByLocale.get('ko')).not.toEqual(reasonsByLocale.get('en'))
+    configure({ language: 'system' }, false)
+  }))

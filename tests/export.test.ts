@@ -1,19 +1,19 @@
-import { lstat, readdir, writeFile } from 'fs/promises'
+import { lstat, readFile, readdir, writeFile } from 'fs/promises'
 import { basename, join } from 'path'
-import { inflateSync } from 'zlib'
+import { gzipSync, inflateSync } from 'zlib'
 import { expect, test } from 'nsh/test'
 import { loadPele, renderMermaidSvg } from '../src/diagram'
 import { contextBundle, exportDocument, renderHtml, renderText, snapshotNodes, type Asking } from '../src/export'
 import { configure } from '../src/commands'
 import { codeColors, codeInk } from '../src/highlight'; import { noteContent } from '../src/notes'
-import { A4, Cancelled, LETTER, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, prepareAssets,
-  printOf, releaseAssets, type Assets, type Layer } from '../src/pages'
+import { A4, Cancelled, LETTER, LONG, PAGE_LIMIT, column, inInks, layout, localPictures, night, paginate, paint, pictureSize,
+  prepareAssets, printOf, releaseAssets, setExportImageProbeForTest, type Assets, type Layer } from '../src/pages'
 import { alertKinds, alertTone, highlightPalettes } from '../src/themes'
 import { boxFont, buildPdf, buildPdfAsync, compactPngAsync, pdfJpegInfo, preparePdfImage, preparePdfImageAsync,
   readPng } from '../src/pdf'
 import { plainToc } from '../src/toc'
 import { createTab } from '../src/workspace'
-import { inFolder } from './kit'
+import { inFolder, makeIsoImage, makeJpeg, solidApng, solidIco, solidPng } from './kit'
 
 const figure = (code: string) => '```mermaid\n' + code + '\n```'
 const source = '# A & B\n\n![local <b>picture</b>](https://invalid.test/a.png) and ![](b.png)\n\n- [x] done\n\n' +
@@ -875,6 +875,106 @@ test('#168 embeds JPEG photos directly as /DCTDecode XObjects (deduplicated acro
       expect(pageContents.match(/\/I2 Do\b/g)?.length).toBe(1)
     } finally {
       await releaseAssets(carried)
+    }
+  })
+})
+
+test('#183 exports handle .jfif/.dib/.svgz/.apng/.ico/.avif/.heic/.heif, direct PDF XObjects, inflated svgz HTML data URI, and graceful missing-codec degradation', async () => {
+  await inFolder(async root => {
+    const jfif = makeJpeg(320, 200)
+    const apng = solidApng(48, 32, 2)
+    const svgRaw = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60" viewBox="0 0 120 60"><script>badSvgz()</script><rect width="120" height="60" fill="#1b365d"/></svg>'
+    const svgz = new Uint8Array(gzipSync(new TextEncoder().encode(svgRaw)))
+    const svgzBomb = new Uint8Array(gzipSync(new Uint8Array(17 << 20)))
+    const ico = solidIco([
+      { kind: 'dib', w: 16, h: 16 },
+      { kind: 'png', png: new Uint8Array(solidPng(300, 300)), dirW: 0, dirH: 0 },
+    ])
+    const avif = makeIsoImage('avif', ['avif', 'mif1'], { width: 800, height: 450 })
+    const heic = makeIsoImage('heic', ['mif1', 'heic'], { width: 1600, height: 900, irot: 1 })
+    const heif = makeIsoImage('mif1', ['mif1', 'miaf'], { width: 640, height: 480 })
+
+    // Direct intrinsic size parsing without pixel decode.
+    expect(pictureSize(jfif)).toEqual({ mime: 'image/jpeg', width: 320, height: 200 })
+    expect(pictureSize(apng)).toEqual({ mime: 'image/apng', width: 48, height: 32 })
+    expect(pictureSize(svgz)).toEqual({ mime: 'image/svg+xml', width: 120, height: 60 })
+    expect(pictureSize(svgzBomb)).toBeUndefined()
+    expect(pictureSize(ico)).toEqual({ mime: 'image/x-icon', width: 300, height: 300 })
+    expect(pictureSize(avif)).toEqual({ mime: 'image/avif', width: 800, height: 450 })
+    expect(pictureSize(heic)).toEqual({ mime: 'image/heic', width: 900, height: 1600 })
+    expect(pictureSize(heif)).toEqual({ mime: 'image/heif', width: 640, height: 480 })
+
+    // Direct PDF XObject fast paths stay active for .jfif JPEG (/DCTDecode) and opaque APNG (/FlateDecode).
+    expect(preparePdfImage('image/jpeg', jfif)).toMatchObject({ kind: 'jpeg', width: 320, height: 200, colors: 3 })
+    expect(await preparePdfImageAsync('image/apng', apng)).toMatchObject({ kind: 'png', width: 48, height: 32, colors: 3 })
+
+    await writeFile(join(root, 'photo.jfif'), jfif)
+    await writeFile(join(root, 'anim.apng'), apng)
+    await writeFile(join(root, 'chart.svgz'), svgz)
+    await writeFile(join(root, 'bomb.svgz'), svgzBomb)
+    await writeFile(join(root, 'site.ico'), ico)
+    await writeFile(join(root, 'hero.avif'), avif)
+    await writeFile(join(root, 'apple.heic'), heic)
+    await writeFile(join(root, 'still.heif'), heif)
+
+    const md = [
+      '![J](photo.jfif)',
+      '![A](anim.apng)',
+      '![Z](chart.svgz)',
+      '![B](bomb.svgz)',
+      '![I](site.ico)',
+      '![V](hero.avif)',
+      '![H](apple.heic)',
+      '![F](still.heif)',
+    ].join('\n\n')
+    const nodes = snapshotNodes(md, join(root, 'doc.md'))
+    expect(localPictures(nodes).size).toBe(8)
+
+    // 1. Standalone HTML export (`files = false`) embeds exact `data:<mime>;base64,...` (inflated SVG for .svgz without mutating disk) and skips svgz bomb.
+    const htmlAssets = await prepareAssets(nodes, true, false)
+    try {
+      expect(htmlAssets.skipped).toBe(1) // bomb.svgz
+      expect(htmlAssets.images.size).toBe(7)
+      const page = renderHtml(nodes, 'T', htmlAssets.images)
+      expect(page).toContain(`src="data:image/jpeg;base64,${Buffer.from(jfif).toString('base64')}"`)
+      expect(page).toContain(`src="data:image/apng;base64,${Buffer.from(apng).toString('base64')}"`)
+      expect(page).toContain(`src="data:image/svg+xml;base64,${Buffer.from(svgRaw).toString('base64')}"`)
+      expect(page).toContain(`src="data:image/x-icon;base64,${Buffer.from(ico).toString('base64')}"`)
+      expect(page).toContain(`src="data:image/avif;base64,${Buffer.from(avif).toString('base64')}"`)
+      expect(page).toContain(`src="data:image/heic;base64,${Buffer.from(heic).toString('base64')}"`)
+      expect(page).toContain(`src="data:image/heif;base64,${Buffer.from(heif).toString('base64')}"`)
+      expect(page).not.toContain('badSvgz()')
+      // Original .svgz on disk remains untouched gzip bytes.
+      expect(await readFile(join(root, 'chart.svgz'))).toEqual(Buffer.from(svgz))
+    } finally {
+      await releaseAssets(htmlAssets)
+    }
+
+    // 2. Canvas-backed PDF/PNG export (`files = true`) degrades gracefully when OS lacks HEIC/AVIF/ICO codecs:
+    //    increments `assets.skipped` and lays out calm `▧ alt` placeholders instead of throwing or hanging.
+    setExportImageProbeForTest((_p, mime) => mime !== 'image/heic' && mime !== 'image/heif' && mime !== 'image/avif')
+    let canvasAssets: Assets | undefined
+    try {
+      canvasAssets = await prepareAssets(nodes, true, true)
+      expect(canvasAssets.skipped).toBe(4) // bomb.svgz + avif + heic + heif
+      expect([...canvasAssets.images.values()].map(p => p.mime).sort()).toEqual([
+        'image/apng', 'image/jpeg', 'image/svg+xml', 'image/x-icon',
+      ])
+      const print = printOf('editorial', 'pdf', { title: 'Codec Fallback' })
+      const laid = inInks(print.skin, () => layout(nodes, print.sheet, canvasAssets!))
+      const paged = paginate(laid.slabs, print.sheet)
+      const rec = recorder(print.sheet.width, print.sheet.height)
+      inInks(print.skin, () => {
+        for (const page of paged.pages) paint(rec.ctx, page, print.sheet)
+      })
+      const drawnTexts = rec.of('fillText').map(c => String(c[0])).join('\n')
+      expect(drawnTexts).toContain('▧ B')
+      expect(drawnTexts).toContain('▧ V')
+      expect(drawnTexts).toContain('▧ H')
+      expect(drawnTexts).toContain('▧ F')
+    } finally {
+      setExportImageProbeForTest(undefined)
+      if (canvasAssets) await releaseAssets(canvasAssets)
     }
   })
 })

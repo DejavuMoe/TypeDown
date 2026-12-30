@@ -1,17 +1,18 @@
 import { Buffer } from 'buffer'; import { mkdir, readFile, stat, unlink, writeFile } from 'fs/promises'
 import { isAbsolute, join } from 'path'; import process from 'process'; import { fileURLToPath } from 'url'
+import { inflateSync } from 'zlib'
 import { OffscreenCanvas, platform, type CanvasRenderingContext2D as Context } from 'nsh'
 import type { RichNodeJSON as Node } from 'nsh/base'
 import { activeLocale, bodyFont, headingFont, monoFont, t, type ExportPageSize } from './commands'
 import { canvasFontList, cjkSerifCandidatesFor, monoStackFor, sansStackFor, serifStackFor } from './fonts'
 import type { Locale } from './i18n'
 import { DIAGRAMS_PER_DOCUMENT, loadPele, renderMermaidSvg } from './diagram'
-import { PICTURE_LIMIT, local, pictureKind, uniqueId } from './disk'
+import { PICTURE_LIMIT, icoSize, inflateSvgz, isApng, isobmffImageInfo, local, pictureKind, uniqueId } from './disk'
 import { BLOCK_LIMIT, codeColors, codeInk, languageLabel, tokenize, type Kind } from './highlight'
 import { drawMath, layoutMath, type MathBox } from './math'; import { canvasRuler, guessTextWidth, measureRaw } from './measure'
 import { plainNotes } from './notes'; import { isInlineWithText } from './picture'
 import { depths, hasToc, headingOf, plainToc, titlesOf } from './toc'
-import { compactPngAsync, preparePdfImageAsync, type PdfImage } from './pdf'
+import { compactPngAsync, preparePdfImageAsync, readPng, type PdfImage } from './pdf'
 import { alertMeta, alertTone, highlightTone, isAlertKind, socialPalettes, type AlertKind, type EditorialGround,
   type ExportFontMode, type Look, type SocialLayout, type SocialPaletteId, type TemplateId } from './themes'
 // A document laid out on paper and drawn on a canvas: the pages of a PDF, a long picture, or 3:4 social cards.
@@ -299,9 +300,11 @@ function tiffSize(b: Uint8Array) {
   return width > 0 && height > 0 ? { mime: 'image/tiff', width, height } : undefined
 }
 export function pictureSize(b: Uint8Array) {
-  if (b[0] === 0x89 && b[1] === 0x50 && b.length > 24) return { mime: 'image/png',
-    width: (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0,
-    height: (b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]) >>> 0 }
+  if (b[0] === 0x89 && b[1] === 0x50 && b.length > 24) {
+    const width = (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0
+    const height = (b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]) >>> 0
+    return width > 0 && height > 0 ? { mime: isApng(b) ? 'image/apng' : 'image/png', width, height } : undefined
+  }
   if (tag(b, 0, 'GIF8') && b.length > 10) return { mime: 'image/gif', width: le(b, 6, 2), height: le(b, 8, 2) }
   if (tag(b, 0, 'RIFF') && tag(b, 8, 'WEBP') && b.length > 30) {
     if (tag(b, 12, 'VP8 ') && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a)
@@ -311,6 +314,14 @@ export function pictureSize(b: Uint8Array) {
     if (tag(b, 12, 'VP8X')) return { mime: 'image/webp', width: le(b, 24, 3) + 1, height: le(b, 27, 3) + 1 }
     return
   }
+  if (b[0] === 0x1f && b[1] === 0x8b) {
+    const inflated = inflateSvgz(b)
+    return inflated ? svgSize(inflated) : undefined
+  }
+  const ico = icoSize(b)
+  if (ico) return { mime: 'image/x-icon', width: ico.width, height: ico.height }
+  const iso = isobmffImageInfo(b)
+  if (iso) return { mime: iso.mime, width: iso.width, height: iso.height }
   const kind = b[0] === 0xff && b[1] === 0xd8 ? '.jpg' : pictureKind(b)
   if (kind === '.bmp') {
     const dib = le(b, 14, 4)
@@ -325,15 +336,47 @@ export function pictureSize(b: Uint8Array) {
     if (m === 0xff) { at++; continue }; if (m === 0xda || m === 0xd9) return
     if (m === 0xd8 || m === 0x01 || m >= 0xd0 && m <= 0xd7) { at += 2; continue }
     const size = b[at + 2] << 8 | b[at + 3]
+    if (size < 2) return
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc)
       return { mime: 'image/jpeg', height: b[at + 5] << 8 | b[at + 6], width: b[at + 7] << 8 | b[at + 8] }
     at += 2 + size }
+}
+const CODEC_GATED_MIMES = new Set(['image/avif', 'image/heic', 'image/heif', 'image/x-icon'])
+let exportImageProbeOverride: ((path: string, mime: string) => Promise<boolean> | boolean) | undefined
+// Injectable test hook to simulate host OS codec availability during canvas-backed PDF/PNG export preparation.
+export function setExportImageProbeForTest(fn: ((path: string, mime: string) => Promise<boolean> | boolean) | undefined) {
+  exportImageProbeOverride = fn
+}
+function pngHasDrawnPixels(bytes: Uint8Array): boolean {
+  const png = readPng(bytes), rows = inflateSync(png.data), stride = 1 + png.width * png.colors
+  if (rows.length !== stride * png.height) return false
+  // For an all-transparent (0,0,0,0) RGBA surface, every PNG filter (0..4) produces 0 for every channel byte.
+  for (let y = 0; y < png.height; y++) {
+    const start = y * stride + 1, end = start + png.width * png.colors
+    for (let i = start; i < end; i++) if (rows[i] !== 0) return true
+  }
+  return false
+}
+async function canDecodeForExport(filePath: string, mime: string): Promise<boolean> {
+  if (exportImageProbeOverride) return !!(await exportImageProbeOverride(filePath, mime))
+  if (!filePath) return true
+  try {
+    const canvas = new OffscreenCanvas(8, 8)
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(filePath, 0, 0, 8, 8)
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png', scale: 1 })).arrayBuffer())
+    return pngHasDrawnPixels(bytes)
+  } catch (e) {
+    // Headless test engines report ERR_FEATURE_UNAVAILABLE_ON_PLATFORM for OffscreenCanvas; keep unit tests deterministic.
+    if ((e as { code?: string } | null)?.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM') return true
+    return false
+  }
 }
 function walk(nodes: Node[] | undefined, visit: (n: Node) => void) { for (const n of nodes ?? []) {
   visit(n); walk(n.content, visit) } }
 export function localPictures(nodes: Node[]) { const found = new Set<string>()
   walk(nodes, n => { const src = String(n.attrs?.src ?? ''); if (n.type === 'image' &&
-    (picturePath(src) || /^data:image\/(?:png|jpe?g|gif|webp|bmp|svg\+xml|tiff);base64,/i.test(src))) found.add(src) }); return found
+    (picturePath(src) || /^data:image\/(?:png|apng|jpe?g|pjpeg|gif|webp|bmp|svg\+xml|tiff|x-icon|vnd\.microsoft\.icon|avif|heic|heif);base64,/i.test(src))) found.add(src) }); return found
 }
 export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
   dim: boolean | Look = false, svgScale = 1, alive = () => true): Promise<Assets> {
@@ -362,12 +405,20 @@ export async function prepareAssets(nodes: Node[], embed: boolean, files = true,
     try { const path = picturePath(src), data = /^data:/i.test(src) ? src.slice(src.indexOf(',') + 1) : ''
       const size = path ? (await stat(path)).size : data.length * 0.75
       if (size > IMAGE_LIMIT || size > budget) { assets.skipped++; continue }
-      const bytes = path ? new Uint8Array(await readFile(path)) : new Uint8Array(Buffer.from(data, 'base64'))
-      const found = pictureSize(bytes); if (!found || !found.width || !found.height) { assets.skipped++; continue }
-      budget -= bytes.length
+      const rawBytes = path ? new Uint8Array(await readFile(path)) : new Uint8Array(Buffer.from(data, 'base64'))
+      const inflated = rawBytes[0] === 0x1f && rawBytes[1] === 0x8b ? inflateSvgz(rawBytes) : undefined
+      if (rawBytes[0] === 0x1f && rawBytes[1] === 0x8b && !inflated) { assets.skipped++; continue }
+      const bytes = inflated ?? rawBytes
+      if (bytes.length > IMAGE_LIMIT || bytes.length > budget) { assets.skipped++; continue }
+      const found = inflated ? svgSize(inflated) : pictureSize(bytes)
+      if (!found || !found.width || !found.height) { assets.skipped++; continue }
       const ext = found.mime === 'image/svg+xml' ? 'svg' : found.mime === 'image/tiff' ? 'tif' :
-        found.mime.slice(6).replace('jpeg', 'jpg')
+        found.mime === 'image/x-icon' ? 'ico' : found.mime === 'image/jpeg' ? 'jpg' : found.mime.slice(6)
       const file = path ?? await keep(bytes, ext)
+      if (files && CODEC_GATED_MIMES.has(found.mime) && !(await canDecodeForExport(file, found.mime))) {
+        assets.skipped++; continue
+      }
+      budget -= bytes.length
       assets.images.set(src, { ...found, path: file, bytes })
     } catch { assets.skipped++ } }
   return assets

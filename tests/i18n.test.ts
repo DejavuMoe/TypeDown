@@ -288,6 +288,10 @@ describe('#164 five-locale i18n coverage & BCP 47 resolution', () => {
         'zh-Hant': '已複製 AI 上下文：1 個檔案，約 420 tokens', ja: 'AI コンテキストをコピーしました：1 件のファイル、約 420 トークン', ko: 'AI 컨텍스트 복사됨: 파일 1개, 약 420 토큰' }],
       ['将「note.md」移到휴지통？', 'Move “note.md” to the 휴지통?', {
         'zh-Hant': '將「note.md」移到휴지통？', ja: '「note.md」を휴지통に入れますか？', ko: '“note.md” 항목을 휴지통(으)로 이동할까요?' }],
+      ['当前系统缺少 HEIC 解码器', 'System HEIC decoder unavailable', {
+        'zh-Hant': '目前系統缺少 HEIC 解碼器', ja: 'このシステムには HEIC デコーダーがありません', ko: '시스템에 HEIC 디코더가 없습니다' }],
+      ['当前系统缺少 AVIF 解码器', 'System AVIF decoder unavailable', {
+        'zh-Hant': '目前系統缺少 AVIF 解碼器', ja: 'このシステムには AVIF デコーダーがありません', ko: '시스템에 AVIF 디코더가 없습니다' }],
     ]
     expect(PATTERNS.length).toBeGreaterThanOrEqual(45)
     for (const [zh, en, expected] of samples) {

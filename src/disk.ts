@@ -1,6 +1,6 @@
-import { Buffer } from 'buffer'
 import { lstat, mkdir, readFile, readdir, rename, rmdir, unlink, writeFile } from 'fs/promises'
 import { basename, dirname, isAbsolute, join, normalize } from 'path'; import process from 'process'
+import { gunzipSync } from 'zlib'
 import { Storage } from 'nsh'; import { FileDialog } from 'nsh/desktop'
 export { basename, dirname as parentPath }
 // What a folder is called: its last segment, or all of a root, which has none.
@@ -65,7 +65,17 @@ const folderShown = (name: string, all: boolean) => !hiddenFolders.has(name.toLo
 export const entryShown = (name: string, directory: boolean, all: boolean, every: boolean) => directory ?
   folderShown(name, all) : (all || !name.startsWith('.')) && (every || isMarkdownFile(name))
 // The pictures TypeDown takes into a document and shows on its page.
-export const pictureKinds = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'tif', 'tiff']
+// JPEG XL (.jxl) is intentionally omitted here because stock Windows and Linux lack built-in OS decoders
+// (macOS 14+ decodes via ImageIO); existing Markdown links to .jxl still surface the missing-codec badge on error.
+export const pictureKinds = [
+  'png', 'apng',
+  'jpg', 'jpeg', 'jfif', 'jpe', 'pjpeg', 'pjp',
+  'gif', 'webp',
+  'bmp', 'dib',
+  'svg', 'svgz',
+  'tif', 'tiff',
+  'ico', 'avif', 'heic', 'heif',
+]
 export const PICTURE_LIMIT = 48 << 20
 export const PICTURE_WRITE_LIMIT = max
 export const PICTURE_BOUNDS = { read: PICTURE_LIMIT, write: PICTURE_WRITE_LIMIT }
@@ -475,9 +485,29 @@ export async function searchFolder(root: string, query: string, alive = () => tr
 }; const ascii = (bytes: Uint8Array, at: number, text: string) =>
   at + text.length <= bytes.length && [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0))
 const u16le = (b: Uint8Array, at: number) => b[at] | (b[at + 1] << 8)
+const u16be = (b: Uint8Array, at: number) => (b[at] << 8) | b[at + 1]
 const u32le = (b: Uint8Array, at: number) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0
+const u32be = (b: Uint8Array, at: number) => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0
 const i32le = (b: Uint8Array, at: number) => b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)
+const fourcc = (b: Uint8Array, at: number) =>
+  String.fromCharCode(b[at], b[at + 1], b[at + 2], b[at + 3])
 const bmpDibs = new Set([12, 16, 40, 52, 56, 64, 108, 124])
+const icoDibBits = new Set([1, 4, 8, 16, 24, 32])
+const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const hasPngSignature = (b: Uint8Array, at = 0) =>
+  at + 8 <= b.length && PNG_SIG.every((v, i) => b[at + i] === v)
+// Whether PNG bytes carry an APNG `acTL` chunk before the first `IDAT`.
+export function isApng(b: Uint8Array): boolean {
+  if (!hasPngSignature(b)) return false
+  for (let at = 8, chunks = 0; at + 12 <= b.length && chunks < 64; chunks++) {
+    const size = u32be(b, at), type = fourcc(b, at + 4), next = at + 12 + size
+    if (next > b.length) return false
+    if (type === 'acTL') return size === 8 && u32be(b, at + 8) >= 1
+    if (type === 'IDAT' || type === 'IEND') return false
+    at = next
+  }
+  return false
+}
 function isBmp(b: Uint8Array): boolean {
   if (b.length < 26 || b[0] !== 0x42 || b[1] !== 0x4d) return false
   const offset = u32le(b, 10), dib = u32le(b, 14)
@@ -490,8 +520,261 @@ function isTiff(b: Uint8Array): boolean {
   const le = b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a && b[3] === 0x00
   const be = b[0] === 0x4d && b[1] === 0x4d && b[2] === 0x00 && b[3] === 0x2a
   if (!le && !be) return false
-  const ifd = le ? u32le(b, 4) : ((b[4] << 24) | (b[5] << 16) | (b[6] << 8) | b[7]) >>> 0
+  const ifd = le ? u32le(b, 4) : u32be(b, 4)
   return ifd >= 8 && ifd + 2 <= b.length
+}
+function hasGzipHeader(b: Uint8Array): boolean {
+  if (b.length < 18 || b.length > SVG_LIMIT + (1 << 16)) return false
+  if (b[0] !== 0x1f || b[1] !== 0x8b || b[2] !== 0x08) return false
+  const flg = b[3]
+  if (flg & 0xe0) return false
+  let pos = 10
+  const end = b.length - 8
+  if (flg & 0x04) {
+    if (pos + 2 > end) return false
+    pos += 2 + u16le(b, pos)
+    if (pos > end) return false
+  }
+  if (flg & 0x08) {
+    while (pos < end && b[pos] !== 0) pos++
+    if (pos >= end) return false
+    pos++
+  }
+  if (flg & 0x10) {
+    while (pos < end && b[pos] !== 0) pos++
+    if (pos >= end) return false
+    pos++
+  }
+  if (flg & 0x02) {
+    pos += 2
+    if (pos > end) return false
+  }
+  return pos <= end
+}
+// Validates a gzip header and inflates `.svgz` under a strict 16 MiB uncompressed ceiling before validating SVG XML.
+export function inflateSvgz(b: Uint8Array): Uint8Array | undefined {
+  if (!hasGzipHeader(b)) return undefined
+  try {
+    const raw = gunzipSync(b, { maxOutputLength: SVG_LIMIT })
+    if (raw.length > SVG_LIMIT) return undefined
+    const out = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+    return isSvg(out) ? out : undefined
+  } catch {
+    return undefined
+  }
+}
+// Validates a Windows ICO directory and every embedded PNG or DIB sub-image, returning the largest entry's dimensions.
+export function icoSize(b: Uint8Array): { width: number; height: number } | undefined {
+  if (b.length < 22 || b[0] !== 0 || b[1] !== 0 || b[2] !== 1 || b[3] !== 0) return undefined
+  const count = u16le(b, 4), dirEnd = 6 + count * 16
+  if (count < 1 || dirEnd > b.length) return undefined
+  let bestW = 0, bestH = 0, bestBpp = -1
+  for (let i = 0; i < count; i++) {
+    const entry = 6 + i * 16
+    const size = u32le(b, entry + 8), offset = u32le(b, entry + 12)
+    if (offset < dirEnd || offset > b.length || size > b.length - offset) return undefined
+    let w = 0, h = 0, bpp = u16le(b, entry + 6)
+    if (size >= 33 && hasPngSignature(b, offset) && u32be(b, offset + 8) === 13 && ascii(b, offset + 12, 'IHDR')) {
+      w = u32be(b, offset + 16); h = u32be(b, offset + 20)
+      if (!(w > 0 && h > 0 && w <= 65535 && h <= 65535)) return undefined
+    } else if (size >= 40 && u32le(b, offset) === 40) {
+      const biWidth = i32le(b, offset + 4), biHeight = i32le(b, offset + 8)
+      const biPlanes = u16le(b, offset + 12), biBitCount = u16le(b, offset + 14)
+      if (!(biWidth > 0 && biHeight !== 0 && biHeight !== -0x80000000 && biPlanes === 1 && icoDibBits.has(biBitCount)))
+        return undefined
+      w = b[entry] || 256; h = b[entry + 1] || 256; bpp = Math.max(bpp, biBitCount)
+    } else {
+      return undefined
+    }
+    const area = w * h, bestArea = bestW * bestH
+    if (area > bestArea || area === bestArea && (w > bestW || w === bestW && bpp > bestBpp)) {
+      bestW = w; bestH = h; bestBpp = bpp
+    }
+  }
+  return bestW > 0 && bestH > 0 ? { width: bestW, height: bestH } : undefined
+}
+type IsoBox = { type: string; dataStart: number; end: number }
+function readIsoBox(b: Uint8Array, pos: number, limit: number): IsoBox | undefined {
+  if (pos + 8 > limit) return undefined
+  const size32 = u32be(b, pos), type = fourcc(b, pos + 4)
+  let header = 8, boxSize = size32
+  if (size32 === 1) {
+    if (pos + 16 > limit) return undefined
+    const hi = u32be(b, pos + 8), lo = u32be(b, pos + 12)
+    if (hi > 0x1fffff) return undefined
+    boxSize = hi * 0x100000000 + lo; header = 16
+  } else if (size32 === 0) {
+    boxSize = limit - pos
+  }
+  if (boxSize < header || boxSize > limit - pos) return undefined
+  if (type === 'uuid') {
+    header += 16
+    if (header > boxSize) return undefined
+  }
+  return { type, dataStart: pos + header, end: pos + boxSize }
+}
+const AVIF_BRANDS = new Set(['avif', 'avis'])
+const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx'])
+const HEIF_BRANDS = new Set(['mif1', 'msf1'])
+const IMAGE_MAJOR_BRANDS = new Set([...AVIF_BRANDS, ...HEIC_BRANDS, ...HEIF_BRANDS])
+const VIDEO_BRANDS = new Set(['mp41', 'mp42', 'qt  ', 'M4V ', 'M4A ', '3gp4', '3gp5', '3gp6', '3g2a', 'avc1', 'f4v '])
+export type IsobmffImageInfo = {
+  kind: '.avif' | '.heic' | '.heif'
+  mime: 'image/avif' | 'image/heic' | 'image/heif'
+  width: number
+  height: number
+}
+function parseMetaExtents(b: Uint8Array, meta: IsoBox): { width: number; height: number } | undefined {
+  if (meta.dataStart + 4 > meta.end || b[meta.dataStart] !== 0) return undefined
+  let primaryId: number | undefined
+  const ispeByIdx = new Map<number, { width: number; height: number }>()
+  const irotByIdx = new Map<number, number>()
+  const allIspes: { width: number; height: number }[] = []
+  const allIrots: number[] = []
+  const itemProps = new Map<number, number[]>()
+  for (let pos = meta.dataStart + 4, boxes = 0; pos < meta.end && boxes < 128; boxes++) {
+    const child = readIsoBox(b, pos, meta.end)
+    if (!child) return undefined
+    pos = child.end
+    if (child.type === 'hdlr') {
+      if (child.dataStart + 12 > child.end || fourcc(b, child.dataStart + 8) !== 'pict') return undefined
+    } else if (child.type === 'pitm') {
+      if (child.dataStart + 6 > child.end) return undefined
+      const ver = b[child.dataStart]
+      if (ver === 0) primaryId = u16be(b, child.dataStart + 4)
+      else if (child.dataStart + 8 <= child.end) primaryId = u32be(b, child.dataStart + 4)
+      else return undefined
+    } else if (child.type === 'iprp') {
+      for (let ip = child.dataStart, sub = 0; ip < child.end && sub < 64; sub++) {
+        const inner = readIsoBox(b, ip, child.end)
+        if (!inner) return undefined
+        ip = inner.end
+        if (inner.type === 'ipco') {
+          for (let cp = inner.dataStart, idx = 1; cp < inner.end && idx <= 512; idx++) {
+            const prop = readIsoBox(b, cp, inner.end)
+            if (!prop) return undefined
+            cp = prop.end
+            if (prop.type === 'ispe' && prop.dataStart + 12 <= prop.end) {
+              const width = u32be(b, prop.dataStart + 4), height = u32be(b, prop.dataStart + 8)
+              if (width > 0 && height > 0 && width <= 65535 && height <= 65535) {
+                ispeByIdx.set(idx, { width, height })
+                allIspes.push({ width, height })
+              }
+            } else if (prop.type === 'irot' && prop.dataStart + 1 <= prop.end) {
+              const angle = b[prop.dataStart] & 0x03
+              irotByIdx.set(idx, angle)
+              allIrots.push(angle)
+            }
+          }
+        } else if (inner.type === 'ipma' && inner.dataStart + 8 <= inner.end) {
+          const ver = b[inner.dataStart], flags = (b[inner.dataStart + 1] << 16) | (b[inner.dataStart + 2] << 8) | b[inner.dataStart + 3]
+          const entries = u32be(b, inner.dataStart + 4)
+          let p = inner.dataStart + 8
+          for (let e = 0; e < entries && e < 4096 && p < inner.end; e++) {
+            const itemId = ver < 1
+              ? (p + 2 <= inner.end ? (p += 2, u16be(b, p - 2)) : -1)
+              : (p + 4 <= inner.end ? (p += 4, u32be(b, p - 4)) : -1)
+            if (itemId < 0 || p >= inner.end) return undefined
+            const assocCount = b[p++]
+            let list = itemProps.get(itemId)
+            if (!list) { list = []; itemProps.set(itemId, list) }
+            for (let a = 0; a < assocCount; a++) {
+              if (flags & 1) {
+                if (p + 2 > inner.end) return undefined
+                list.push(u16be(b, p) & 0x7fff); p += 2
+              } else {
+                if (p + 1 > inner.end) return undefined
+                list.push(b[p++] & 0x7f)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  let dim: { width: number; height: number } | undefined
+  let rot = 0
+  if (primaryId !== undefined && itemProps.has(primaryId)) {
+    for (const propIdx of itemProps.get(primaryId)!) {
+      const s = ispeByIdx.get(propIdx)
+      if (s) dim = s
+      const r = irotByIdx.get(propIdx)
+      if (r !== undefined) rot = (rot + r) & 0x03
+    }
+  }
+  if (!dim && allIspes.length) {
+    for (const s of allIspes) {
+      if (!dim || s.width * s.height > dim.width * dim.height) dim = s
+    }
+    if (allIrots.length) rot = allIrots[0]
+  }
+  if (!dim) return undefined
+  return (rot & 1) === 1 ? { width: dim.height, height: dim.width } : dim
+}
+function parseMoovTrackExtents(b: Uint8Array, moov: IsoBox): { width: number; height: number } | undefined {
+  for (let pos = moov.dataStart, boxes = 0; pos < moov.end && boxes < 64; boxes++) {
+    const child = readIsoBox(b, pos, moov.end)
+    if (!child) return undefined
+    pos = child.end
+    if (child.type !== 'trak') continue
+    for (let tp = child.dataStart, sub = 0; tp < child.end && sub < 32; sub++) {
+      const inner = readIsoBox(b, tp, child.end)
+      if (!inner) return undefined
+      tp = inner.end
+      if (inner.type !== 'tkhd' || inner.dataStart + 4 > inner.end) continue
+      const ver = b[inner.dataStart], off = inner.dataStart + (ver === 1 ? 88 : 76)
+      if (off + 8 > inner.end) continue
+      const width = u32be(b, off) >>> 16, height = u32be(b, off + 4) >>> 16
+      if (width > 0 && height > 0 && width <= 65535 && height <= 65535) return { width, height }
+    }
+  }
+  return undefined
+}
+// Validates ISOBMFF `ftyp` + `meta`/`iprp`/`ipco` (`ispe` + `irot`) for AVIF and HEIC/HEIF still images and sequences,
+// strictly rejecting MP4/MOV video containers and truncated headers without decoding pixels.
+export function isobmffImageInfo(b: Uint8Array): IsobmffImageInfo | undefined {
+  if (b.length < 24 || !ascii(b, 4, 'ftyp')) return undefined
+  const ftyp = readIsoBox(b, 0, b.length)
+  if (!ftyp || ftyp.type !== 'ftyp') return undefined
+  const payloadLen = ftyp.end - ftyp.dataStart
+  if (payloadLen < 8 || (payloadLen & 3) !== 0) return undefined
+  const major = fourcc(b, ftyp.dataStart)
+  if (!IMAGE_MAJOR_BRANDS.has(major)) return undefined
+  const compat: string[] = []
+  for (let p = ftyp.dataStart + 8; p + 4 <= ftyp.end && compat.length < 64; p += 4) compat.push(fourcc(b, p))
+  const all = [major, ...compat]
+  let kind: IsobmffImageInfo['kind'], mime: IsobmffImageInfo['mime']
+  if (all.some(tag => AVIF_BRANDS.has(tag))) {
+    kind = '.avif'; mime = 'image/avif'
+  } else if (all.some(tag => HEIC_BRANDS.has(tag))) {
+    kind = '.heic'; mime = 'image/heic'
+  } else {
+    if (compat.some(tag => VIDEO_BRANDS.has(tag))) return undefined
+    kind = '.heif'; mime = 'image/heif'
+  }
+  const sequence = major === 'avis' || major === 'msf1'
+  let metaDim: { width: number; height: number } | undefined
+  let moovDim: { width: number; height: number } | undefined
+  for (let pos = ftyp.end, boxes = 0; pos < b.length && boxes < 128; boxes++) {
+    const box = readIsoBox(b, pos, b.length)
+    if (!box) return undefined
+    pos = box.end
+    if (box.type === 'meta' && !metaDim) {
+      metaDim = parseMetaExtents(b, box)
+      if (!metaDim && !sequence) return undefined
+    } else if (box.type === 'moov' && sequence && !moovDim) {
+      moovDim = parseMoovTrackExtents(b, box)
+    }
+  }
+  const dim = metaDim ?? moovDim
+  return dim ? { kind, mime, width: dim.width, height: dim.height } : undefined
+}
+// Recognizes JPEG XL signatures solely for missing-OS-codec diagnostics when an existing Markdown file links `.jxl`.
+export function isJxl(b: Uint8Array): boolean {
+  if (b.length >= 12 && b[0] === 0 && b[1] === 0 && b[2] === 0 && b[3] === 0x0c &&
+      b[4] === 0x4a && b[5] === 0x58 && b[6] === 0x4c && b[7] === 0x20 &&
+      b[8] === 0x0d && b[9] === 0x0a && b[10] === 0x87 && b[11] === 0x0a) return true
+  return b.length >= 4 && b[0] === 0xff && b[1] === 0x0a
 }
 function afterDoctype(s: string, from: number): number {
   let subset = false
@@ -567,10 +850,25 @@ function isSvg(b: Uint8Array): boolean {
   return !!(attrs || inner.slice(0, inner.length - closeMatch[0].length).trim())
 }
 // What a picture's bytes say it is, as the extension it is stored under.
-export const pictureKind = (b: Uint8Array) => b[0] === 0x89 && ascii(b, 1, 'PNG') ? '.png' :
-  b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? '.jpg' : ascii(b, 0, 'GIF8') ? '.gif' :
-  ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP') ? '.webp' : isBmp(b) ? '.bmp' : isTiff(b) ? '.tif' :
-  isSvg(b) ? '.svg' : undefined
+export const pictureKind = (b: Uint8Array) =>
+  b[0] === 0x89 && ascii(b, 1, 'PNG') ? '.png' :
+  b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? '.jpg' :
+  ascii(b, 0, 'GIF8') ? '.gif' :
+  ascii(b, 0, 'RIFF') && ascii(b, 8, 'WEBP') ? '.webp' :
+  isBmp(b) ? '.bmp' :
+  isTiff(b) ? '.tif' :
+  isSvg(b) ? '.svg' :
+  inflateSvgz(b) ? '.svgz' :
+  icoSize(b) ? '.ico' :
+  isobmffImageInfo(b)?.kind
+// Resolves the stored extension from validated bytes, preserving `.apng` when the source carries it.
+export function storedPictureKind(b: Uint8Array, sourceName = ''): string | undefined {
+  const kind = pictureKind(b)
+  if (!kind) return undefined
+  if (kind === '.png' && extensionOf(sourceName).toLowerCase() === '.apng') return '.apng'
+  return kind
+}
+export const PICTURE_KIND_ERROR = 'Expected a PNG, JPEG, GIF, WebP, BMP, SVG, TIFF, ICO, AVIF or HEIC/HEIF image.'
 export type ImageStore = 'assets' | 'sibling' | 'original' | 'temp'
 // A picture as it is written in a Markdown link: its folders and name in the file's own spelling, with the
 // characters that would end a link (spaces, parentheses, `%`, `<` and `>`) percent-encoded, and the page decodes them.
@@ -583,9 +881,13 @@ export const tempImages = (base = process.dataDir ?? process.cacheDir) => base ?
 const stampOf = (when = new Date()) => `${when.getFullYear()}${String(when.getMonth() + 1).padStart(2, '0')}` +
   `${String(when.getDate()).padStart(2, '0')}-${String(when.getHours()).padStart(2, '0')}` +
   `${String(when.getMinutes()).padStart(2, '0')}${String(when.getSeconds()).padStart(2, '0')}`
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
 // Writes a picture into `dir` under the first name that is free or already holds these very bytes, and says which.
 async function place(dir: string, bytes: Uint8Array, stem: string, kind: string, what: string) {
-  const same = (other: Uint8Array) => Buffer.from(other).toString('base64') === Buffer.from(bytes).toString('base64')
   if (await lstat(dir).then(info => !info.isDirectory(), missing)) fail('ENOTDIR', `${what} is not a folder.`)
   await mkdir(dir, { recursive: true }); for (let n = 1; n < 100; n++) {
     const file = stem + (n > 1 ? '-' + n : '') + kind
@@ -595,14 +897,30 @@ async function place(dir: string, bytes: Uint8Array, stem: string, kind: string,
         fail('ERR_OUT_OF_RANGE', 'Clipboard picture exceeds 8 MiB local write limit.')
       await atomic(path, bytes, undefined, PICTURE_BOUNDS.write)
     }
-    if (!info || info.isFile() && info.size === bytes.length && same((await stable(path, PICTURE_BOUNDS.read)).bytes)) return file
+    if (!info || info.isFile() && info.size === bytes.length && sameBytes((await stable(path, PICTURE_BOUNDS.read)).bytes, bytes)) return file
   } return fail('EEXIST', 'Too many pictures share this name.')
+}
+// Copies or links a validated picture for `importImage`.
+// On NSH 0.11.1 `fs/promises` has no `copyFile` and caps `writeFile` at 8 MiB (#180 / longbridge/nsh#8890),
+// so local files in `(PICTURE_BOUNDS.write, PICTURE_BOUNDS.read]` fall back to `linkExisting` in place.
+// Once NSH ships `fs/promises.copyFile`, only this helper switches to direct copies up to `PICTURE_LIMIT`.
+async function copyOrLinkPicture(
+  doc: string,
+  source: Uint8Array | string,
+  bytes: Uint8Array,
+  stem: string,
+  kind: string,
+  folder: string,
+): Promise<string> {
+  if (typeof source === 'string' && bytes.length > PICTURE_BOUNDS.write) return linkExisting(doc, source)
+  const file = await place(join(dirname(doc), folder), bytes, stem, kind, folder)
+  return (folder === 'assets' ? folder : linkOf(folder)) + '/' + file
 }
 async function read(source: Uint8Array | string, name: string) {
   const from = typeof source === 'string' ? source : ''
   if (!from && (source as Uint8Array).length > PICTURE_BOUNDS.read) fail('ERR_OUT_OF_RANGE', 'Picture exceeds 48 MiB.')
   const bytes = from ? (await stable(from, PICTURE_BOUNDS.read)).bytes : source as Uint8Array
-  const kind = pictureKind(bytes) ?? fail('EINVAL', 'Expected a PNG, JPEG, GIF, WebP, BMP, SVG or TIFF image.')
+  const kind = storedPictureKind(bytes, from || name) ?? fail('EINVAL', PICTURE_KIND_ERROR)
   const stem = basename(from || name).replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 48) ||
     'image'
   return { bytes, kind, stem }
@@ -619,9 +937,8 @@ export async function verifyPicture(path: string): Promise<void> {
 // When an existing local file exceeds NSH's 8 MiB `fs.writeFile` limit (up to 48 MiB), links it directly in place.
 export async function importImage(document: string, source: Uint8Array | string, name = '', folder = 'assets') {
   const doc = check(document), { bytes, kind, stem } = await read(source, name)
-  if (typeof source === 'string' && bytes.length > PICTURE_BOUNDS.write) return linkExisting(doc, source)
-  const file = await place(join(dirname(doc), folder), bytes, stem, kind, folder)
-  return (folder === 'assets' ? folder : linkOf(folder)) + '/' + file }
+  return copyOrLinkPicture(doc, source, bytes, stem, kind, folder)
+}
 // Keeps a picture in TypeDown's own folder, for what has no folder of its own. Gives the path to write, in forward
 // slashes, under a name that carries the time so that no two shots meet.
 export async function stashImage(source: Uint8Array | string, name = '', base = process.dataDir ?? process.cacheDir) {
@@ -631,7 +948,7 @@ export async function stashImage(source: Uint8Array | string, name = '', base = 
     file.endsWith(kind) && /^\d{8}-\d{6}(-\d+)?$/.test(file.slice(stem.length + 1, -kind.length))).sort().slice(-8)
   for (const file of kept.reverse()) { const path = join(dir, file), info = await lstat(path).catch(missing)
     if (info?.isFile() && info.size === bytes.length &&
-      Buffer.from((await stable(path, PICTURE_BOUNDS.read)).bytes).toString('base64') === Buffer.from(bytes).toString('base64'))
+      sameBytes((await stable(path, PICTURE_BOUNDS.read)).bytes, bytes))
       return path.replace(/\\/g, '/') }
   const file = await place(dir, bytes, `${stem}-${stampOf()}`, kind, 'temp-images')
   return join(dir, file).replace(/\\/g, '/')

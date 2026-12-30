@@ -3,15 +3,17 @@ import { mkdir, readFile, readdir, unlink, writeFile } from "fs/promises";
 import { afterEach, beforeEach, expect, test } from "nsh/test";
 import { join, resolve } from "path";
 import process from "process";
+import { gzipSync } from "zlib";
 import {
   digest, basename, documentStamp, isConflict, isFolder, isMarkdownFile, isTextFile,
   listRecoveries, listVersions, readDocument, readVersion, recordVersion,
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
   collectMarkdown, createEntry, entryName, exists, isMissing, linkExisting, linkOf, moveVersions, nameOf,
   freeName, isTaken, listFolders, moveEntry, renameEntry, stashImage, tempImages,
-  EXPORT_LIMIT, PICTURE_BOUNDS, PICTURE_LIMIT, PICTURE_WRITE_LIMIT, exportStamp, pictureKind, pictureKinds,
+  EXPORT_LIMIT, PICTURE_BOUNDS, PICTURE_LIMIT, PICTURE_WRITE_LIMIT, exportStamp, icoSize, inflateSvgz,
+  isApng, isobmffImageInfo, pictureKind, pictureKinds, storedPictureKind,
 } from "../src/disk";
-import { makeFolder, removeFolder } from "./kit";
+import { makeFolder, makeIsoImage, makeJpeg, removeFolder, solidApng, solidIco, solidPng } from "./kit";
 
 let root: string;
 let path: string;
@@ -645,7 +647,11 @@ function makeTiff(little = true): Uint8Array {
 }
 
 test("#177 BMP, SVG and TIFF are detected accurately and stored byte-for-byte without format conversion, up to 48 MiB", async () => {
-  expect(pictureKinds).toEqual(["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "tif", "tiff"]);
+  expect(pictureKinds).toEqual([
+    "png", "apng", "jpg", "jpeg", "jfif", "jpe", "pjpeg", "pjp",
+    "gif", "webp", "bmp", "dib", "svg", "svgz", "tif", "tiff",
+    "ico", "avif", "heic", "heif",
+  ]);
   expect([PICTURE_LIMIT, PICTURE_WRITE_LIMIT]).toEqual([48 << 20, 8 << 20]);
 
   // BMP magic + header validation: INFO (40B), V4 (108B), V5 (124B), CORE (12B), top-down negative height, and >8 MiB 2K BMP.
@@ -741,4 +747,121 @@ test("#177 BMP, SVG and TIFF are detected accurately and stored byte-for-byte wi
     code: "ERR_OUT_OF_RANGE",
     message: "Picture exceeds 48 MiB.",
   });
+});
+
+test("#183 extension aliases (.jfif/.jpe/.pjpeg/.pjp/.dib/.apng), .svgz bomb ceiling, .ico, and ISOBMFF .avif/.heic/.heif validation & sizing", async () => {
+  const enc = (s: string) => new TextEncoder().encode(s);
+
+  // 1. JPEG & BMP extension aliases preserve exact bytes 1:1 with zero re-encoding.
+  const jfif = makeJpeg(64, 48);
+  const dib = makeBmp(8, 6);
+  for (const alias of ["web.jfif", "cam.jpe", "prog.pjpeg", "short.pjp"]) {
+    const rel = await importImage(path, jfif, alias);
+    expect(rel).toMatch(/^assets\/.+\.jpg$/);
+    expect(await readFile(join(root, rel))).toEqual(Buffer.from(jfif));
+  }
+  const dibRel = await importImage(path, dib, "capture.dib");
+  expect(dibRel).toBe("assets/capture.bmp");
+  expect(await readFile(join(root, dibRel))).toEqual(Buffer.from(dib));
+
+  // 2. Animated PNG (.apng) detects acTL before IDAT and preserves exact .apng extension + bytes 1:1.
+  const apng = solidApng(24, 18, 3);
+  const staticPng = new Uint8Array(solidPng(24, 18));
+  expect([isApng(apng), isApng(staticPng)]).toEqual([true, false]);
+  expect([storedPictureKind(apng, "sticker.apng"), storedPictureKind(apng, "sticker.png")]).toEqual([".apng", ".png"]);
+  expect(await importImage(path, apng, "sticker.apng")).toBe("assets/sticker.apng");
+  expect(await readFile(join(root, "assets", "sticker.apng"))).toEqual(Buffer.from(apng));
+  const stashedApng = await stashImage(apng, "anim.apng", root);
+  expect(stashedApng).toMatch(/\/anim-\d{8}-\d{6}(?:-\d+)?\.apng$/);
+  expect(await readFile(stashedApng)).toEqual(Buffer.from(apng));
+
+  // 3. Compressed SVG (.svgz): validates gzip header + bounded <= 16 MiB inflation + SVG XML; rejects bombs & non-SVG gzip.
+  const rawSvg = enc('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="48" viewBox="0 0 96 48"><rect width="96" height="48" fill="#1b365d"/></svg>');
+  const svgz = new Uint8Array(gzipSync(rawSvg));
+  expect(pictureKind(svgz)).toBe(".svgz");
+  expect(inflateSvgz(svgz)).toEqual(rawSvg);
+  expect(await importImage(path, svgz, "vector.svgz")).toBe("assets/vector.svgz");
+  expect(await readFile(join(root, "assets", "vector.svgz"))).toEqual(Buffer.from(svgz));
+  // Non-SVG gzipped content (HTML, plain text, trailing <script>), truncated gzip, and > 16 MiB decompression bomb all reject.
+  const gzHtml = new Uint8Array(gzipSync(enc("<html><body><svg viewBox='0 0 10 10'/></body></html>")));
+  const gzText = new Uint8Array(gzipSync(enc("plain text compressed")));
+  const gzBadTail = new Uint8Array(gzipSync(enc("<svg viewBox='0 0 10 10'></svg><script>x()</script>")));
+  const bomb = new Uint8Array(gzipSync(new Uint8Array(17 << 20)));
+  for (const bad of [gzHtml, gzText, gzBadTail, bomb, svgz.subarray(0, 12), Uint8Array.from([0x1f, 0x8b, 0x08, 0xe0, ...new Array(20).fill(0)])]) {
+    expect([inflateSvgz(bad), pictureKind(bad)]).toEqual([undefined, undefined]);
+  }
+
+  // 4. Windows ICO: validates 00 00 01 00 header, count >= 1, bounds, PNG & DIB sub-images; selects largest entry (0 => 256, PNG IHDR > 256).
+  const icoMulti = solidIco([
+    { kind: "dib", w: 16, h: 16, bpp: 32 },
+    { kind: "dib", w: 48, h: 48, bpp: 32 },
+    { kind: "png", png: new Uint8Array(solidPng(256, 256)), dirW: 0, dirH: 0 },
+  ]);
+  const icoHiResPng = solidIco([
+    { kind: "dib", w: 32, h: 32 },
+    { kind: "png", png: new Uint8Array(solidPng(512, 384)), dirW: 0, dirH: 0 },
+  ]);
+  const ico256Dib = solidIco([{ kind: "dib", w: 256, h: 256 }]);
+  expect(pictureKind(icoMulti)).toBe(".ico");
+  expect(icoSize(icoMulti)).toEqual({ width: 256, height: 256 });
+  expect(icoSize(icoHiResPng)).toEqual({ width: 512, height: 384 });
+  expect(icoSize(ico256Dib)).toEqual({ width: 256, height: 256 });
+  expect(await importImage(path, icoMulti, "favicon.ico")).toBe("assets/favicon.ico");
+  expect(await readFile(join(root, "assets", "favicon.ico"))).toEqual(Buffer.from(icoMulti));
+  // Reject .cur (type=2), count=0, truncated directory, out-of-bounds offset, overflow offset, and garbage sub-image payload.
+  const curBytes = icoMulti.slice(); curBytes[2] = 2;
+  const zeroCount = icoMulti.slice(); zeroCount[4] = 0; zeroCount[5] = 0;
+  const oobOffset = icoMulti.slice(); new DataView(oobOffset.buffer).setUint32(18, 0xfffffff0, true);
+  const badSub = icoMulti.slice(); badSub.fill(0x41, 6 + 3 * 16);
+  for (const bad of [curBytes, zeroCount, icoMulti.subarray(0, 18), oobOffset, badSub]) {
+    expect([icoSize(bad), pictureKind(bad)]).toEqual([undefined, undefined]);
+  }
+
+  // 5. ISOBMFF .avif / .heic / .heif: brand classification, ispe + irot 90/270 axis swap, pitm + ipma primary selection, 64-bit largesize & EOF boxes.
+  const avif = makeIsoImage("avif", ["avif", "mif1", "miaf"], { width: 1200, height: 800 });
+  const avis = makeIsoImage("avis", ["avif", "avis", "msf1"], { width: 640, height: 360 });
+  const heicRot90 = makeIsoImage("heic", ["mif1", "heic"], { width: 1600, height: 900, irot: 1 });
+  const heicRot180 = makeIsoImage("heic", ["mif1", "heic"], { width: 1600, height: 900, irot: 2 });
+  const heicMultiItem = makeIsoImage("mif1", ["mif1", "heic"], {
+    width: 4032, height: 3024, irot: 3, primaryId: 49, extraIspes: [[512, 512], [320, 240]], ipmaFlags: 1,
+  });
+  const heifPure = makeIsoImage("mif1", ["mif1", "miaf"], { width: 800, height: 600, largeMeta: true });
+  const heifEof = makeIsoImage("msf1", ["msf1"], { width: 320, height: 240, toEofMeta: true });
+  expect(isobmffImageInfo(avif)).toEqual({ kind: ".avif", mime: "image/avif", width: 1200, height: 800 });
+  expect(isobmffImageInfo(avis)).toEqual({ kind: ".avif", mime: "image/avif", width: 640, height: 360 });
+  expect(isobmffImageInfo(heicRot90)).toEqual({ kind: ".heic", mime: "image/heic", width: 900, height: 1600 });
+  expect(isobmffImageInfo(heicRot180)).toEqual({ kind: ".heic", mime: "image/heic", width: 1600, height: 900 });
+  expect(isobmffImageInfo(heicMultiItem)).toEqual({ kind: ".heic", mime: "image/heic", width: 3024, height: 4032 });
+  expect(isobmffImageInfo(heifPure)).toEqual({ kind: ".heif", mime: "image/heif", width: 800, height: 600 });
+  expect(isobmffImageInfo(heifEof)).toEqual({ kind: ".heif", mime: "image/heif", width: 320, height: 240 });
+  expect([pictureKind(avif), pictureKind(heicMultiItem), pictureKind(heifPure)]).toEqual([".avif", ".heic", ".heif"]);
+  expect(await importImage(path, avif, "hero.avif")).toBe("assets/hero.avif");
+  expect(await importImage(path, heicMultiItem, "IMG_0001.HEIC")).toBe("assets/IMG_0001.heic");
+  expect(await importImage(path, heifPure, "photo.heif")).toBe("assets/photo.heif");
+  expect(await readFile(join(root, "assets", "hero.avif"))).toEqual(Buffer.from(avif));
+  expect(await readFile(join(root, "assets", "IMG_0001.heic"))).toEqual(Buffer.from(heicMultiItem));
+  expect(await readFile(join(root, "assets", "photo.heif"))).toEqual(Buffer.from(heifPure));
+
+  // Reject MP4/MOV video containers (even if compatible brands mention hevc/mif1), non-pict hdlr, bare ftyp, and zero ispe.
+  const mp4Video = makeIsoImage("mp42", ["isom", "mp42", "hevc"], { width: 1920, height: 1080 });
+  const movVideo = makeIsoImage("qt  ", ["qt  ", "heic"], { width: 1920, height: 1080 });
+  const isomVideo = makeIsoImage("isom", ["isom", "mp41", "avif"], { width: 1280, height: 720 });
+  const mifMp4 = makeIsoImage("mif1", ["mp42"], { width: 1280, height: 720 });
+  const videHdlr = makeIsoImage("heic", ["mif1", "heic"], { width: 100, height: 100, hdlr: "vide" });
+  const bareFtyp = avif.subarray(0, 28);
+  const zeroIspe = makeIsoImage("avif", ["avif"], { width: 0, height: 0 });
+  for (const bad of [mp4Video, movVideo, isomVideo, mifMp4, videHdlr, bareFtyp, zeroIspe]) {
+    expect([isobmffImageInfo(bad), pictureKind(bad)]).toEqual([undefined, undefined]);
+  }
+
+  // 6. Local > 8 MiB (up to 48 MiB) .heic file on disk links via copyOrLinkPicture -> linkExisting without fs.writeFile crash.
+  const bigHeicPath = join(root, "raw apple.heic");
+  await writeFile(bigHeicPath, makeIsoImage("heic", ["mif1", "heic"], { width: 4032, height: 3024, extraBytes: 48 << 10 }));
+  PICTURE_BOUNDS.write = 16 << 10;
+  try {
+    expect(await importImage(path, bigHeicPath)).toBe("raw%20apple.heic");
+    expect(await exists(join(root, "assets", "raw-apple.heic"))).toBe(false);
+  } finally {
+    PICTURE_BOUNDS.write = PICTURE_WRITE_LIMIT;
+  }
 });

@@ -838,7 +838,8 @@ const RAW_DICTIONARY: readonly (readonly [zh: string, en: string, zhHant: string
   ["加密保险库", "Encrypted Vault", "加密保險庫", "暗号化ボールト", "암호화 볼트"],
   ["插入图片", "Insert Image", "插入圖片", "画像を挿入", "이미지 삽입"],
   ["图片超过 48 MiB，无法导入", "Picture exceeds 48 MiB and cannot be imported", "圖片超過 48 MiB，無法匯入", "画像が 48 MiB を超えているため読み込めません", "이미지가 48 MiB를 초과하여 가져올 수 없습니다"],
-  ["仅支持 PNG、JPEG、GIF、WebP、BMP、SVG 或 TIFF 图片", "Only PNG, JPEG, GIF, WebP, BMP, SVG and TIFF pictures are supported", "僅支援 PNG、JPEG、GIF、WebP、BMP、SVG 或 TIFF 圖片", "PNG、JPEG、GIF、WebP、BMP、SVG、TIFF 画像のみ対応しています", "PNG, JPEG, GIF, WebP, BMP, SVG, TIFF 이미지만 지원합니다"],
+  ["仅支持 PNG、JPEG、GIF、WebP、BMP、SVG、TIFF、ICO、AVIF 或 HEIC/HEIF 图片", "Only PNG, JPEG, GIF, WebP, BMP, SVG, TIFF, ICO, AVIF and HEIC/HEIF pictures are supported", "僅支援 PNG、JPEG、GIF、WebP、BMP、SVG、TIFF、ICO、AVIF 或 HEIC/HEIF 圖片", "PNG、JPEG、GIF、WebP、BMP、SVG、TIFF、ICO、AVIF、HEIC/HEIF 画像のみ対応しています", "PNG, JPEG, GIF, WebP, BMP, SVG, TIFF, ICO, AVIF, HEIC/HEIF 이미지만 지원합니다"],
+  ["图片文件不存在", "Picture file not found", "圖片檔案不存在", "画像ファイルが見つかりません", "이미지 파일을 찾을 수 없습니다"],
   ["剪贴板图片超过 8 MiB 本地写入上限，请先保存为文件再插入或启用自定义 HTTP 上传", "Clipboard picture exceeds the 8 MiB local write limit; save it as a file first or use Custom HTTP upload", "剪貼簿圖片超過 8 MiB 本機寫入上限，請先儲存為檔案再插入或啟用自訂 HTTP 上傳", "クリップボード画像が 8 MiB のローカル書き込み上限を超えています。先にファイルとして保存してから挿入するか、カスタム HTTP アップロードをご利用ください", "클립보드 이미지가 8 MiB 로컬 쓰기 한도를 초과했습니다. 먼저 파일로 저장한 뒤 삽입하거나 사용자 지정 HTTP 업로드를 사용해 주세요"],
   ["图片超过 48 MiB，无法处理", "Picture exceeds 48 MiB", "圖片超過 48 MiB，無法處理", "画像が 48 MiB を超えているため処理できません", "이미지가 48 MiB를 초과하여 처리할 수 없습니다"],
 ]
@@ -1350,6 +1351,15 @@ export const PATTERNS: readonly PatternRule[] = [
       `未找到表單欄位「${m[1]}」的已儲存憑證，請在「偏好設定 → 圖片」中重新填寫`,
       `フィールド「${m[1]}」の保存済み認証情報が見つかりません。「環境設定 → 画像」で置き換えてください`,
       `필드 “${m[1]}”의 저장된 자격 증명을 찾을 수 없습니다. ‘환경설정 → 이미지’에서 교체해 주세요`,
+    ],
+  },
+  {
+    zh: /^当前系统缺少 ([A-Za-z0-9/._-]+) 解码器$/,
+    en: /^System ([A-Za-z0-9/._-]+) decoder unavailable$/,
+    format: m => [
+      `目前系統缺少 ${m[1]} 解碼器`,
+      `このシステムには ${m[1]} デコーダーがありません`,
+      `시스템에 ${m[1]} 디코더가 없습니다`,
     ],
   },
 ]

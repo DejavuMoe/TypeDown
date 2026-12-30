@@ -1,8 +1,9 @@
 import { randomUUID } from 'crypto'
-import { lstat, readFile, readdir } from 'fs/promises'
+import { lstat, readFile, readdir, writeFile } from 'fs/promises'
 import { join, resolve } from 'path'
 import process from 'process'
 import { pathToFileURL } from 'url'
+import { gzipSync } from 'zlib'
 import { Storage } from 'nsh'
 import { setTextSelection } from 'nsh/base'
 import { afterEach, expect, test } from 'nsh/test'
@@ -21,7 +22,7 @@ import { CUSTOM_UPLOAD_DEFAULTS, IMAGE_UPLOAD_DEFAULTS, UPLOAD_EXECUTE, UPLOAD_H
   uploadConfigOf, uploadImage, validateCustomUploadConfig, validateImageUrl,
   type UploadFetcher, type UploadRunner } from '../src/upload'
 import { createWorkspace, type Workspace } from '../src/workspace'
-import { inFolder, launch } from './kit'
+import { inFolder, launch, makeIsoImage, makeJpeg, solidApng, solidIco, solidPng } from './kit'
 
 const png = (byte: number) => Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, byte])
 
@@ -1110,4 +1111,93 @@ test('#177 uploadImage preserves authentic .bmp, .svg, and .tif bytes/MIME/exten
       { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: binaryCfg },
       { fetcher: binFetcher },
     )).rejects.toMatchObject({ code: 'ERR_OUT_OF_RANGE', message: 'Picture exceeds 48 MiB.' })
+  }))
+
+test('#183 uploadImage supports .jfif/.dib/.svgz/.apng/.ico/.avif/.heic/.heif byte-for-byte via Custom HTTP & Pail up to 48 MiB and rejects video/svgz bombs', () =>
+  inFolder({}, async tempBase => {
+    const jfif = makeJpeg(64, 48)
+    const dib = (() => {
+      const buf = new Uint8Array(54 + 12), dv = new DataView(buf.buffer)
+      buf[0] = 0x42; buf[1] = 0x4d
+      dv.setUint32(2, buf.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
+      dv.setInt32(18, 2, true); dv.setInt32(22, 2, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
+      buf[54] = 0x33; buf[buf.length - 1] = 0x77
+      return buf
+    })()
+    const svgz = new Uint8Array(gzipSync(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>')))
+    const apng = solidApng(16, 16, 2)
+    const ico = solidIco([{ kind: 'dib', w: 32, h: 32 }, { kind: 'png', png: new Uint8Array(solidPng(64, 64)), dirW: 64, dirH: 64 }])
+    const avif = makeIsoImage('avif', ['avif', 'mif1'], { width: 800, height: 600 })
+    const heic = makeIsoImage('heic', ['mif1', 'heic'], { width: 1200, height: 900, irot: 1 })
+    const heif = makeIsoImage('mif1', ['mif1', 'miaf'], { width: 640, height: 480 })
+    const bigHeic = makeIsoImage('heic', ['mif1', 'heic'], { width: 4032, height: 3024, extraBytes: 10 << 20 })
+
+    const seen: { url: string; ct: string; bytes: Uint8Array }[] = []
+    const binaryCfg = {
+      ...cloneCustomUploadConfig(),
+      url: 'https://cdn.example.com/put/{filename}?ext={ext}',
+      method: 'PUT' as const,
+      bodyMode: 'binary' as const,
+      responseMode: 'template' as const,
+      urlTemplate: 'https://cdn.example.com/{filename}',
+    }
+    const binFetcher: UploadFetcher = async (url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      seen.push({ url, ct: headers['Content-Type'] ?? '', bytes: new Uint8Array(await (init?.body as Blob).arrayBuffer()) })
+      return new Response('', { status: 201 })
+    }
+    const cfg = { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom' as const, autoUpload: true, customUpload: binaryCfg }
+
+    const cases: [string, Uint8Array, string, string][] = [
+      ['photo.jfif', jfif, 'photo.jpg', 'image/jpeg'],
+      ['win.dib', dib, 'win.bmp', 'image/bmp'],
+      ['chart.svgz', svgz, 'chart.svgz', 'image/svg+xml'],
+      ['anim.apng', apng, 'anim.apng', 'image/apng'],
+      ['site.ico', ico, 'site.ico', 'image/x-icon'],
+      ['banner.avif', avif, 'banner.avif', 'image/avif'],
+      ['iphone.heic', heic, 'iphone.heic', 'image/heic'],
+      ['still.heif', heif, 'still.heif', 'image/heif'],
+    ]
+    for (const [name, bytes, outName, mime] of cases) {
+      expect(await uploadImage({ name, data: bytes }, cfg, { fetcher: binFetcher })).toBe(`https://cdn.example.com/${outName}`)
+      const rec = seen.at(-1)!
+      expect([rec.ct, rec.bytes.length]).toEqual([mime, bytes.length])
+      expect(rec.bytes).toEqual(bytes)
+    }
+
+    // Large > 8 MiB HEIC uploads via Custom HTTP API in memory AND via Pail CLI directly from disk path without temp writeFile.
+    expect(await uploadImage({ name: 'big.heic', data: bigHeic }, cfg, { fetcher: binFetcher })).toBe('https://cdn.example.com/big.heic')
+    expect(seen.at(-1)!.bytes.length).toBe(bigHeic.length)
+
+    const diskAvif = join(tempBase, 'disk.avif')
+    await writeFile(diskAvif, avif)
+    const cliSeen: { path: string; dest: string; bytes: Uint8Array }[] = []
+    const cliRunner: UploadRunner = async (_cmd, args) => {
+      if (args[0] === 'version') return { code: 0, stdout: 'pail 0.9.6', stderr: '' }
+      if (args[0] === 'cp') {
+        const srcPath = args.at(-2)!, dest = args.at(-1)!
+        cliSeen.push({ path: srcPath, dest, bytes: new Uint8Array(await readFile(srcPath)) })
+        return { code: 0, stdout: JSON.stringify({ type: 'summary', uploaded: 1 }), stderr: '' }
+      }
+      return { code: 0, stdout: `https://img.example.com/${cliSeen.at(-1)!.dest.replace(/^.*\//, '')}\n`, stderr: '' }
+    }
+    const pailCfg = { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'pail' as const, pailBucket: 'media', autoUpload: true }
+    expect(await uploadImage({ name: '', data: diskAvif }, pailCfg, { runner: cliRunner, os: 'windows', tempBase }))
+      .toBe('https://img.example.com/disk.avif')
+    expect(await uploadImage({ name: 'anim.apng', data: apng }, pailCfg, { runner: cliRunner, os: 'windows', tempBase }))
+      .toBe('https://img.example.com/anim.apng')
+    expect(await uploadImage({ name: 'site.ico', data: ico }, pailCfg, { runner: cliRunner, os: 'windows', tempBase }))
+      .toBe('https://img.example.com/site.ico')
+    expect(cliSeen.map(c => c.dest)).toEqual(['s3://media/disk.avif', 's3://media/anim.apng', 's3://media/site.ico'])
+    expect([cliSeen[0].bytes, cliSeen[1].bytes, cliSeen[2].bytes]).toEqual([avif, apng, ico])
+
+    // MP4 video container and > 16 MiB svgz bomb reject with EINVAL before calling fetcher/CLI.
+    const mp4 = makeIsoImage('mp42', ['isom', 'mp42', 'hevc'], { width: 1280, height: 720 })
+    const svgzBomb = new Uint8Array(gzipSync(new Uint8Array(17 << 20)))
+    const countBefore = seen.length
+    for (const bad of [mp4, svgzBomb]) {
+      await expect(uploadImage({ name: 'bad.heic', data: bad }, cfg, { fetcher: binFetcher }))
+        .rejects.toMatchObject({ code: 'EINVAL' })
+    }
+    expect(seen.length).toBe(countBefore)
   }))

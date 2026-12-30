@@ -64,8 +64,19 @@ test("nothing that runs, loads a frame, styles the page or leaves by a script ad
   expect(safeSrc("data:image/bmp;base64,Qk0=")).toBe("data:image/bmp;base64,Qk0=");
   expect(safeSrc("data:image/svg+xml;base64,PHN2Zz4=")).toBe("data:image/svg+xml;base64,PHN2Zz4=");
   expect(safeSrc("data:image/tiff;base64,SUkqAA==")).toBe("data:image/tiff;base64,SUkqAA==");
+  expect(safeSrc("data:image/apng;base64,AAAA")).toBe("data:image/apng;base64,AAAA");
+  expect(safeSrc("data:image/pjpeg;base64,/9j/")).toBe("data:image/pjpeg;base64,/9j/");
+  expect(safeSrc("data:image/x-icon;base64,AAABAAE=")).toBe("data:image/x-icon;base64,AAABAAE=");
+  expect(safeSrc("data:image/vnd.microsoft.icon;base64,AAABAAE=")).toBe("data:image/vnd.microsoft.icon;base64,AAABAAE=");
+  expect(safeSrc("data:image/avif;base64,AAAA")).toBe("data:image/avif;base64,AAAA");
+  expect(safeSrc("data:image/heic;base64,AAAA")).toBe("data:image/heic;base64,AAAA");
+  expect(safeSrc("data:image/heif;base64,AAAA")).toBe("data:image/heif;base64,AAAA");
   expect(safeSrc("data:image/svg+xml,<svg onload=alert(1)>")).toBe(undefined);
   expect(safeSrc("diagram.svg")).toBe("diagram.svg");
+  expect(safeSrc("vector.svgz")).toBe("vector.svgz");
+  expect(safeSrc("photo.avif")).toBe("photo.avif");
+  expect(safeSrc("apple.heic")).toBe("apple.heic");
+  expect(safeSrc("favicon.ico")).toBe("favicon.ico");
   expect(safeSrc("https://example.com/a.webp")).toBe("https://example.com/a.webp");
 });
 

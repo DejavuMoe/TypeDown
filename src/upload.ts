@@ -2,7 +2,7 @@ import { lstat, mkdir, readFile, rmdir, unlink, writeFile } from 'fs/promises'
 import { homedir } from 'os'
 import { join } from 'path'
 import process from 'process'
-import { PICTURE_BOUNDS, PICTURE_LIMIT, basename, local, pictureKind, uniqueId } from './disk'
+import { PICTURE_BOUNDS, PICTURE_KIND_ERROR, PICTURE_LIMIT, basename, local, storedPictureKind, uniqueId } from './disk'
 import { log } from './log'
 import { isSecretSlotRef, isUnsetSensitiveValue, resolveSecret, stageSecret } from './secrets'
 
@@ -300,12 +300,25 @@ const PROBE_PNG = Uint8Array.from([
 
 const MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
+  '.apng': 'image/apng',
   '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.jfif': 'image/jpeg',
+  '.jpe': 'image/jpeg',
+  '.pjpeg': 'image/jpeg',
+  '.pjp': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.bmp': 'image/bmp',
+  '.dib': 'image/bmp',
   '.svg': 'image/svg+xml',
+  '.svgz': 'image/svg+xml',
   '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
 }
 
 export const isLegacyPicGoUploader = (v: unknown): v is 'picgo' | 'piclist' =>
@@ -1067,8 +1080,8 @@ async function prepareImageFile(
         { code: info.isFile() ? 'ERR_OUT_OF_RANGE' : 'EINVAL' })
     }
     const bytes = new Uint8Array(await readFile(filePath))
-    const kind = pictureKind(bytes)
-    if (!kind) throw Object.assign(Error('Expected a PNG, JPEG, GIF, WebP, BMP, SVG or TIFF image.'), { code: 'EINVAL' })
+    const kind = storedPictureKind(bytes, filePath)
+    if (!kind) throw Object.assign(Error(PICTURE_KIND_ERROR), { code: 'EINVAL' })
     const remoteName = cleanFileName(filePath, kind)
     return {
       filePath,
@@ -1082,8 +1095,8 @@ async function prepareImageFile(
   }
   const bytes = picture.data
   if (bytes.length > MAX_IMAGE_BYTES) throw Object.assign(Error('Picture exceeds 48 MiB.'), { code: 'ERR_OUT_OF_RANGE' })
-  const kind = pictureKind(bytes)
-  if (!kind) throw Object.assign(Error('Expected a PNG, JPEG, GIF, WebP, BMP, SVG or TIFF image.'), { code: 'EINVAL' })
+  const kind = storedPictureKind(bytes, picture.name)
+  if (!kind) throw Object.assign(Error(PICTURE_KIND_ERROR), { code: 'EINVAL' })
   const remoteName = cleanFileName(picture.name, kind)
   const stem = remoteName.slice(0, remoteName.length - kind.length)
   const ext = kind.slice(1)

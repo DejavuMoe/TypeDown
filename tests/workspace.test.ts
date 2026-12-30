@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto'
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'fs/promises'
 import { dirname, join, resolve } from 'path'
 import { pathToFileURL } from 'url'
+import { gzipSync } from 'zlib'
 import { afterEach, beforeEach, expect, open, test } from 'nsh/test'
 import { Storage, effect } from 'nsh'
 import { insertContentAt, redo, setTextSelection, undo } from 'nsh/base'
@@ -11,7 +12,7 @@ import { editorKey, pageHooks } from '../src/diagram'
 import { PICTURE_BOUNDS, PICTURE_LIMIT, PICTURE_WRITE_LIMIT, basename, listRecoveries, listVersions, readDocument, readVersion, removeRecovery, searchFolder, stashImage, writeRecovery } from '../src/disk'
 import { footprint } from '../src/weight'
 import { AWAKE, SETTLES, createTab, createWorkspace, isGenericBasename, splitDisplayPath, type Workspace } from '../src/workspace'
-import { box, launch, makeFolder, menu, remove, removeFolder } from './kit'
+import { box, launch, makeFolder, makeIsoImage, makeJpeg, menu, remove, removeFolder, solidApng, solidIco, solidPng } from './kit'
 
 let root: string, file: string
 let w: Workspace
@@ -2607,4 +2608,62 @@ test('#171/#172 O(1) entryOf & hasInTree, bounded ahead() prefetch, collapseAll,
   await w.open(betaNote)
   expect(w.displayTitle()).toEqual({ parent: 'beta', name: 'same.md', label: 'beta / same.md' })
   expect(w.displayPath(alphaNote)).toEqual({ parent: 'alpha', name: 'same.md', label: 'alpha / same.md' })
+})
+
+test('#183 workspace drop and FileDialog pick accept .jfif/.dib/.svgz/.apng/.ico/.avif/.heic/.heif byte-for-byte and link >8 MiB local files', async () => {
+  const pickedQueue: string[][] = []
+  w = make({ pickFiles: async () => pickedQueue.shift() ?? [] })
+  const note = join(root, 'gallery.md')
+  const jfif = makeJpeg(80, 60)
+  const dib = (() => {
+    const buf = new Uint8Array(54 + 12), dv = new DataView(buf.buffer)
+    buf[0] = 0x42; buf[1] = 0x4d
+    dv.setUint32(2, buf.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
+    dv.setInt32(18, 2, true); dv.setInt32(22, 2, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
+    return buf
+  })()
+  const svgz = new Uint8Array(gzipSync(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>')))
+  const apng = solidApng(16, 16, 2)
+  const ico = solidIco([{ kind: 'dib', w: 32, h: 32 }, { kind: 'png', png: new Uint8Array(solidPng(64, 64)), dirW: 64, dirH: 64 }])
+  const avif = makeIsoImage('avif', ['avif', 'mif1'], { width: 640, height: 480 })
+  const heic = makeIsoImage('heic', ['mif1', 'heic'], { width: 1200, height: 800, irot: 1 })
+  const heif = makeIsoImage('mif1', ['mif1', 'miaf'], { width: 400, height: 300 })
+
+  const files: [string, Uint8Array, string][] = [
+    ['web.jfif', jfif, 'assets/web.jpg'],
+    ['win.dib', dib, 'assets/win.bmp'],
+    ['vec.svgz', svgz, 'assets/vec.svgz'],
+    ['anim.apng', apng, 'assets/anim.apng'],
+    ['fav.ico', ico, 'assets/fav.ico'],
+    ['hero.avif', avif, 'assets/hero.avif'],
+    ['apple.heic', heic, 'assets/apple.heic'],
+    ['still.heif', heif, 'assets/still.heif'],
+  ]
+  await writeFile(note, '')
+  for (const [name, bytes] of files) await writeFile(join(root, name), bytes)
+  await w.browse(root, true)
+  await w.open(note)
+  configure({ language: 'zh-Hans', imageStore: 'assets', imageUploader: 'none', imageAutoUpload: false }, false)
+
+  await w.drop(files.slice(0, 4).map(([name]) => pathToFileURL(join(root, name)).href))
+  pickedQueue.push(files.slice(4).map(([name]) => join(root, name)))
+  await w.image()
+
+  const snap = w.active().snapshot()
+  for (const [, bytes, expectedRel] of files) {
+    expect(snap).toContain(`![](${expectedRel})`)
+    expect(await readFile(join(root, expectedRel))).toEqual(Buffer.from(bytes))
+  }
+
+  // > 8 MiB local .avif links directly via copyOrLinkPicture -> linkExisting without writeFile crash.
+  const bigAvif = join(root, 'big-photo.avif')
+  await writeFile(bigAvif, makeIsoImage('avif', ['avif', 'mif1'], { width: 3840, height: 2160, extraBytes: 48 << 10 }))
+  PICTURE_BOUNDS.write = 16 << 10
+  try {
+    await w.drop([pathToFileURL(bigAvif).href])
+    expect(w.active().snapshot()).toContain('![](big-photo.avif)')
+    expect(await lstat(join(root, 'assets', 'big-photo.avif')).then(() => true, () => false)).toBe(false)
+  } finally {
+    PICTURE_BOUNDS.write = PICTURE_WRITE_LIMIT
+  }
 })

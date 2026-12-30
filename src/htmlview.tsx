@@ -4,7 +4,8 @@ import { bodyFont, monoFont, pictureRoom, prefs, t } from './commands'
 import { cardLook, pageHooks, useLiveSource } from './diagram'
 import { htmlText, inlineTags, isElement, parseHtml, type HElement, type HNode } from './html'
 import { alive } from './live'; import { SPRING } from './motion'
-import { knownSize, rememberSize, type Natural } from './picture'
+import { diagnosePictureFailure, initialPictureFailure, knownSize, pictureFailureReason, pictureLabelOf, rememberSize,
+  type Natural, type PictureFailure } from './picture'
 // A block of HTML drawn as a reader of the file on the web would see it, with native views: paragraphs keep their
 // alignment, pictures their sizes, tables their rows, a disclosure opens and closes. Nothing in it runs or loads
 // but its pictures, which follow the same preference as the page's. A press unrolls its source drawer above it.
@@ -46,7 +47,10 @@ const headScale = [1.75, 1.45, 1.22, 1.08, 1, 0.92]
 // otherwise the size it loads at, never wider than the room.
 function Picture(p: { node: HElement; c: Context }): JSX.Element {
   const raw = p.node.attrs.src ?? '', alt = p.node.attrs.alt ?? '', at = raw ? p.c.place(raw) : ''
-  const loaded = signal<Natural | undefined>(at ? knownSize(at) : undefined), failed = signal(false)
+  const loaded = signal<Natural | undefined>(at ? knownSize(at) : undefined)
+  const failed = signal<PictureFailure | null>(null)
+  let failSeq = 0, gone = false
+  cleanup(() => { gone = true })
   const remote = /^https?:\/\//i.test(at)
   const size = () => { const room = Math.max(24, p.c.room()), given = p.node.attrs.width ?? ''
     const tall = p.node.attrs.height ?? '', own = loaded(), ratio = own ? own.width / own.height : 0
@@ -58,12 +62,27 @@ function Picture(p: { node: HElement; c: Context }): JSX.Element {
     if (!height) height = ratio ? width / ratio : 0
     return width && height ? { width: Math.max(1, width), height: Math.max(1, height) } : { width: 16, height: 16 }
   }
+  const failLoad = (error?: { message?: string; code?: string }) => {
+    if (!at) return
+    const seq = ++failSeq
+    failed.set(initialPictureFailure(at, error))
+    diagnosePictureFailure(at, error).then(next => {
+      if (gone || seq !== failSeq) return
+      const cur = untracked(failed)
+      if (cur && (cur.kind !== next.kind || cur.format !== next.format)) failed.set(next)
+    }).catch(() => {})
+  }
+  const offText = () => {
+    const name = alt || (raw ? pictureLabelOf(raw) : '') || t('图片', 'Picture')
+    const why = !at ? null : remote && !prefs().remoteImages ? { kind: 'remote-off' as const } : failed()
+    return why ? `▧ ${name} · ${pictureFailureReason(why)}` : `▧ ${name}`
+  }
   return <If when={at && !(remote && !prefs().remoteImages) && !failed()} else={<Text testID="html-picture-off"
-    class="text-xs text-muted-foreground">{'▧ ' + (alt || t('图片', 'Picture'))}</Text>}>
+    accessibilityLabel={offText()} class="text-xs text-muted-foreground">{offText()}</Text>}>
     <Image testID="html-picture" src={at} accessibilityLabel={alt} style={{ ...size(), objectFit: 'contain' }}
       onLoad={e => { rememberSize(at, e.size); const l = loaded()
         if (!l || l.width !== e.size.width || l.height !== e.size.height) loaded.set({ width: e.size.width,
-          height: e.size.height }) }} onError={() => failed.set(true)} />
+          height: e.size.height }) }} onError={e => failLoad(e)} />
   </If>
 }
 // A span of text with its marks, its link pressable.

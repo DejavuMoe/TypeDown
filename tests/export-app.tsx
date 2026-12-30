@@ -24,11 +24,13 @@ async function draw(name: string, kind: 'pdf' | 'png', id: TemplateId, file: str
       const bytes = await buildPdfAsync(drawn.pictures, { title: name, width: print.sheet.width,
         height: print.sheet.height }, drawn.layers)
       await writeFile(join(folder(), file + '.pdf'), bytes)
-      return { pages: drawn.pages, truncated: drawn.truncated, omitted: drawn.omitted }
+      return { pages: drawn.pages, truncated: drawn.truncated, omitted: drawn.omitted, skipped: assets.skipped,
+        embedded: [...assets.images.values()].map(p => p.mime).sort() }
     }
     const drawn = await drawLong(nodes, assets, print.sheet, false, print)
     await writeFile(join(folder(), file + '.png'), drawn.bytes)
-    return { width: drawn.width, height: drawn.height, truncated: drawn.truncated, omitted: drawn.omitted }
+    return { width: drawn.width, height: drawn.height, truncated: drawn.truncated, omitted: drawn.omitted,
+      skipped: assets.skipped, embedded: [...assets.images.values()].map(p => p.mime).sort() }
   } finally { await releaseAssets(assets) }
 }
 async function drawSocialCards(name: string, palette: SocialPaletteId, file: string, embed = false) {
@@ -48,6 +50,13 @@ async function drawSocialCards(name: string, palette: SocialPaletteId, file: str
 async function run() {
   status.set('working')
   try {
+    const hasFormats = await readFile(join(folder(), 'formats.md')).then(() => true, () => false)
+    if (hasFormats) {
+      const pdf = await draw('formats', 'pdf', 'editorial', 'formats', { embed: true })
+      const png = await draw('formats', 'png', 'editorial', 'formats', { embed: true })
+      status.set('done ' + JSON.stringify({ pdf, png }))
+      return
+    }
     const result: Record<string, unknown> = { pdf: await draw('doc', 'pdf', 'editorial', 'doc', { embed: true }),
       pdf216: await draw('doc', 'pdf', 'editorial', 'doc-216', { dpi: 216, embed: true }),
       pdfLetter: await draw('doc', 'pdf', 'editorial', 'doc-letter', { dpi: 144, pageSize: 'letter', embed: true }),

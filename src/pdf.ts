@@ -189,7 +189,7 @@ export function preparePdfImage(mime: string, bytes: Uint8Array): PdfImage | und
     const info = pdfJpegInfo(bytes)
     return info && { kind: 'jpeg', width: info.width, height: info.height, colors: info.colors, data: bytes }
   }
-  if (mime === 'image/png' && !hasPngTransparencyChunk(bytes)) {
+  if ((mime === 'image/png' || mime === 'image/apng') && !hasPngTransparencyChunk(bytes)) {
     try {
       const png = readPng(bytes)
       if (png.colors === 1 || png.colors === 3) {
@@ -210,7 +210,7 @@ export async function preparePdfImageAsync(mime: string, bytes: Uint8Array, aliv
     const info = pdfJpegInfo(bytes)
     return info && { kind: 'jpeg', width: info.width, height: info.height, colors: info.colors, data: bytes }
   }
-  if (mime === 'image/png' && !hasPngTransparencyChunk(bytes)) {
+  if ((mime === 'image/png' || mime === 'image/apng') && !hasPngTransparencyChunk(bytes)) {
     try {
       const png = readPng(bytes)
       if (png.colors === 1 || png.colors === 3) {

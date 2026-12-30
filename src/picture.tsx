@@ -1,7 +1,12 @@
+import { lstat, readFile } from 'fs/promises'
+import { isAbsolute } from 'path'
+import { fileURLToPath } from 'url'
 import { Clipboard, Image, Overlay, Text, View, cleanup, effect, keymap, signal, untracked, type ViewRef } from 'nsh'
 import { Collapsible, Input, Tooltip, setTextSelection, type RichNodeJSON, type RichNodeViewProps } from 'nsh/base'
 import { mono, pictureRoom, prefs, t } from './commands'; import { icons } from './icons'
-import { keyOf, pageHooks } from './diagram'; import { through } from './grow'; import { alive, holdKeys } from './live'
+import { keyOf, pageHooks } from './diagram'
+import { PICTURE_LIMIT, extensionOf, isJxl, isMissing, local, pictureKind } from './disk'
+import { through } from './grow'; import { alive, holdKeys } from './live'
 import { POPOVER_EXIT, SPRING, lingers, popoverMotion } from './motion'
 // A picture of the page. Its box takes the picture's own proportions once the picture has loaded, up to the width
 // of the text, and keeps a quiet placeholder of the same width meanwhile. A remote picture is loaded only while
@@ -42,13 +47,83 @@ export function isInlineWithText(parentContent?: readonly RichNodeJSON[] | null)
 // The Markdown of a picture: its description, its address (in angle brackets when it holds a space or a
 // bracket) and its title.
 const written = /^!\[((?:[^\[\]\\]|\\.)*)\]\(\s*(?:<([^<>\n]*)>|([^\s()]*))(?:\s+"((?:[^"\\]|\\.)*)")?\s*\)$/
-const nameOf = (src: string) => { const last = src.split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).at(-1) ?? src
+export const pictureLabelOf = (src: string) => { const last = src.split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).at(-1) ?? src
   try { return decodeURIComponent(last) } catch { return last } }
+const nameOf = pictureLabelOf
+export type PictureFailKind = 'remote-off' | 'missing' | 'codec' | 'load'
+export type PictureFailure = { kind: PictureFailKind; format?: string }
+const CODEC_EXTS: Record<string, string> = {
+  '.avif': 'AVIF', '.heic': 'HEIC', '.heif': 'HEIF', '.ico': 'ICO', '.jxl': 'JXL',
+}
+const CODEC_MIMES: Record<string, string> = {
+  'image/avif': 'AVIF', 'image/heic': 'HEIC', 'image/heif': 'HEIF',
+  'image/x-icon': 'ICO', 'image/vnd.microsoft.icon': 'ICO', 'image/jxl': 'JXL',
+}
+const MISSING_ERR_RE = /\b(?:ENOENT|ENOTDIR)\b|no such file|cannot find|not found|os error (?:2|3)\b/i
+const CODEC_ERR_RE = /componentnotfound|0x88982f50|codec|decoder|not supported|unsupported|unrecognized|cannot decode|failed to decode/i
+export function codecFormatOf(src: string): string | undefined {
+  const data = /^data:(image\/[a-z0-9.+-]+);/i.exec(src)
+  if (data) return CODEC_MIMES[data[1].toLowerCase()]
+  return CODEC_EXTS[extensionOf(src.split(/[?#]/)[0]).toLowerCase()]
+}
+export function pictureFailureReason(failure: PictureFailure): string {
+  if (failure.kind === 'remote-off') return t('远程图片已在设置中关闭', 'Remote pictures are off')
+  if (failure.kind === 'missing') return t('图片文件不存在', 'Picture file not found')
+  if (failure.kind === 'codec' && failure.format) {
+    return t(`当前系统缺少 ${failure.format} 解码器`, `System ${failure.format} decoder unavailable`)
+  }
+  return t('图片无法加载', 'The picture did not load')
+}
+function localFileOf(src: string): string {
+  if (/^file:/i.test(src)) try { const p = fileURLToPath(src); return local(p) ? p : '' } catch { return '' }
+  return isAbsolute(src) && local(src) ? src : ''
+}
+export function initialPictureFailure(src: string, error?: { message?: string; code?: string }): PictureFailure {
+  if (/^https?:\/\//i.test(src)) return { kind: 'load' }
+  const msg = `${error?.code ?? ''} ${error?.message ?? ''}`
+  if (MISSING_ERR_RE.test(msg)) return { kind: 'missing' }
+  const fmt = codecFormatOf(src)
+  if (fmt && (/^data:/i.test(src) || CODEC_ERR_RE.test(msg))) return { kind: 'codec', format: fmt }
+  return { kind: 'load' }
+}
+// Distinguishes a missing local file from an existing image whose format lacks an OS decoder (e.g. HEIC/AVIF on
+// Windows without Microsoft Store WIC extensions or Linux without gdk-pixbuf loaders, or unsupported ICO/JXL).
+export async function diagnosePictureFailure(
+  src: string,
+  error?: { message?: string; code?: string },
+): Promise<PictureFailure> {
+  const initial = initialPictureFailure(src, error)
+  if (/^(?:https?|data):/i.test(src)) return initial
+  const filePath = localFileOf(src)
+  if (!filePath) return initial
+  let info: Awaited<ReturnType<typeof lstat>>
+  try {
+    info = await lstat(filePath)
+  } catch (e) {
+    if (isMissing(e)) return { kind: 'missing' }
+    return initial
+  }
+  if (!info.isFile()) return { kind: 'missing' }
+  if (info.size > 0 && info.size <= PICTURE_LIMIT) {
+    try {
+      const bytes = new Uint8Array(await readFile(filePath))
+      const kind = pictureKind(bytes)
+      if (kind && CODEC_EXTS[kind]) return { kind: 'codec', format: CODEC_EXTS[kind] }
+      if (isJxl(bytes)) return { kind: 'codec', format: 'JXL' }
+      return { kind: 'load' }
+    } catch { /* Fall back to error inspection. */ }
+  }
+  const fmt = codecFormatOf(filePath)
+  return fmt && CODEC_ERR_RE.test(`${error?.code ?? ''} ${error?.message ?? ''}`)
+    ? { kind: 'codec', format: fmt }
+    : initial
+}
 export function PictureView(props: RichNodeViewProps, place: (src: string) => string, docKey = '') {
-  const failed = signal(''), learned = signal(0), copied = signal(false); let rendered: Natural | undefined
+  const failed = signal<{ src: string; failure: PictureFailure } | null>(null)
+  const learned = signal(0), copied = signal(false); let rendered: Natural | undefined
   // The address whose size was asked for, and the one that would not tell it and is drawn to find out.
-  const unsized = signal(''); let asked = ''
-  let timer: ReturnType<typeof setTimeout> | undefined; cleanup(() => clearTimeout(timer))
+  const unsized = signal(''); let asked = '', failSeq = 0, gone = false
+  let timer: ReturnType<typeof setTimeout> | undefined; cleanup(() => { gone = true; clearTimeout(timer) })
   // Its Markdown, expanded in flow above the picture at a press and read again when the bar closes. A source that
   // reads as no picture leaves the picture as it was; an empty one takes it out.
   const open = signal(false), draft = signal(''), times = signal(0)
@@ -81,8 +156,23 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
   const at = () => place(raw())
   const remote = () => /^https?:\/\//i.test(at())
   const label = () => String(attrs().alt ?? '')
-  const bad = () => remote() && !prefs().remoteImages || at() === failed()
+  const failedHere = () => failed()?.src === at()
+  const bad = () => remote() && !prefs().remoteImages || failedHere()
   const known = () => { learned(); return knownSize(at()) }
+  function failLoad(src: string, error?: { message?: string; code?: string }) {
+    if (!src || src !== at()) return
+    const seq = ++failSeq
+    // Transition synchronously to the badge so <Image> unmounts immediately with zero retry loop
+    // (including on NSH 0.11.1 Windows where Image.getSize resolves via imagesize before WIC onError fires).
+    failed.set({ src, failure: initialPictureFailure(src, error) })
+    diagnosePictureFailure(src, error).then(next => {
+      if (gone || seq !== failSeq || at() !== src) return
+      const cur = untracked(failed)
+      if (cur?.src === src && (cur.failure.kind !== next.kind || cur.failure.format !== next.format)) {
+        failed.set({ src, failure: next })
+      }
+    }).catch(() => {})
+  }
   const box = () => {
     const k = rendered = known(), room = pictureRoom()
     const w = Number(attrs().width) || k?.width || 0, h = Number(attrs().height) || k?.height || 0
@@ -119,8 +209,9 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
     try { const pos = props.getPos()
       if (!text) props.deleteNode()
       else if (text !== spell()) { const m = written.exec(text), next = m ? m[2] ?? m[3] ?? '' : ''
-        if (m) props.updateAttributes({ alt: m[1], title: m[4] ? m[4].replace(/\\"/g, '"') : null,
-          markdownSrc: next, src: place(next) }) }
+        if (m) { failed.set(null); asked = ''
+          props.updateAttributes({ alt: m[1], title: m[4] ? m[4].replace(/\\"/g, '"') : null,
+            markdownSrc: next, src: place(next) }) } }
       if (back && pos != null) { props.editor.run(setTextSelection(text ? pos + 1 : pos)); props.editor.focus() }
     } catch { /* The picture is gone. */ } }
   const press = () => { if (open()) done(); else if (!held) begin() }
@@ -143,8 +234,13 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
     const src = at(); if (!src || bad()) return
     const k = knownSize(src), w = Number(attrs().width) || k?.width || 0, h = Number(attrs().height) || k?.height || 0
     if (!(w && h) && asked !== src) { asked = src
-      Image.getSize(src).then(size => { if (rememberSize(src, size)) learned.update(n => n + 1)
-        else if (!knownSize(src)) unsized.set(src) }, () => unsized.set(src)) }
+      Image.getSize(src).then(size => {
+        if (gone || at() !== src || untracked(failed)?.src === src) return
+        if (rememberSize(src, size)) learned.update(n => n + 1)
+        else if (!knownSize(src)) unsized.set(src)
+      }, () => {
+        if (!gone && at() === src && untracked(failed)?.src !== src) unsized.set(src)
+      }) }
   })
   function Source() {
     effect(() => { if (open()) keymap.bind('escape', () => done(true), { scope: 'app', when: 'always', overFocused: true }) })
@@ -205,8 +301,9 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
     if (await Clipboard.writeText(url) === 'failed') return
     copied.set(true); clearTimeout(timer); timer = setTimeout(() => copied.set(false), 1500)
   }
-  const why = () => remote() && !prefs().remoteImages ? t('远程图片已在设置中关闭', 'Remote pictures are off') :
-    t('图片无法加载', 'The picture did not load')
+  const why = () => remote() && !prefs().remoteImages
+    ? pictureFailureReason({ kind: 'remote-off' })
+    : pictureFailureReason(failedHere() ? failed()!.failure : { kind: 'load' })
   const ready = () => { const k = known(); return !!(Number(attrs().width) || k?.width) &&
     !!(Number(attrs().height) || k?.height) || unsized() === at() }
   return <If when={inline()} else={<View class="max-w-full self-start">
@@ -214,7 +311,8 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
       content={<Each of={[times()].filter(Boolean)}>{() => <Source />}</Each>} />
     <If when={at()} else={<Text onTouchStart={touchStart} onPress={press}
       class={`text-muted-foreground ${pageHooks.reading() ? '' : 'cursor-pointer'}`}>{'▧ ' + (label() || 'Image')}</Text>}>
-      <If when={!bad()} else={<View testID="picture-badge" onTouchStart={touchStart} onPress={press}
+      <If when={!bad()} else={<View testID="picture-badge" role={pageHooks.reading() ? 'image' : 'button'}
+        onTouchStart={touchStart} onPress={press}
         tooltip={<Tooltip class="max-w-[420px] rounded-lg border border-border
         bg-popover px-2 py-1 shadow-md"><Text class="text-xs text-popover-foreground">{raw()}</Text></Tooltip>}
         accessibilityLabel={`${label() || nameOf(raw())}: ${why()}`} class={`max-w-full flex-row items-center gap-2
@@ -238,7 +336,7 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
             <Image src={at()} accessibilityLabel={label()} style={{ width: '100%', height: '100%', objectFit: 'contain' }}
               onLoad={e => { const src = at(); rememberSize(src, e.size); const r = rendered
                 if (!r || r.width !== e.size.width || r.height !== e.size.height) learned.update(n => n + 1) }}
-              onError={() => failed.set(at())} />
+              onError={e => failLoad(at(), e)} />
           </If>
         </View>
       </If>
@@ -255,15 +353,16 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
       </If>
       <If when={at()} else={<Text testID="inline-picture-badge" onTouchStart={touchStart} onPress={press}
         class={`text-muted-foreground ${pageHooks.reading() ? '' : 'cursor-pointer'}`}>{'▧ ' + (label() || 'Image')}</Text>}>
-        <If when={!bad()} else={<View testID="inline-picture-badge" onTouchStart={touchStart} onPress={press}
+        <If when={!bad()} else={<View testID="inline-picture-badge" role={pageHooks.reading() ? 'image' : 'button'}
+          onTouchStart={touchStart} onPress={press}
           tooltip={<Tooltip class="max-w-[420px] rounded-lg border border-border bg-popover px-2 py-1 shadow-md">
             <Text class="text-xs text-popover-foreground">{`${raw()} · ${why()}`}</Text></Tooltip>}
           accessibilityLabel={`${label() || nameOf(raw())}: ${why()}`}
           style={{ height: Math.round(prefs().fontSize * 1.4) }}
-          class={`max-w-[180px] flex-row items-center gap-1 rounded border border-border bg-card px-1.5 ${
+          class={`max-w-[260px] flex-row items-center gap-1 rounded border border-border bg-card px-1.5 ${
             pageHooks.reading() ? '' : 'cursor-pointer'} ${props.selected || open() ? 'border-primary/50' : ''}`}>
           <Image src={icons.imageOff} class="size-3.5 tint-muted-foreground" />
-          <Text class="shrink text-xs text-muted-foreground line-clamp-1">{label() || nameOf(raw())}</Text>
+          <Text class="shrink text-xs text-muted-foreground line-clamp-1">{(label() || nameOf(raw())) + ' · ' + why()}</Text>
         </View>}>
           <View testID="inline-picture" role={pageHooks.reading() ? 'image' : 'button'}
             accessibilityLabel={label() || nameOf(raw())}
@@ -277,7 +376,7 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
               <Image src={at()} accessibilityLabel={label()} style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                 onLoad={e => { const src = at(); rememberSize(src, e.size); const r = rendered
                   if (!r || r.width !== e.size.width || r.height !== e.size.height) learned.update(n => n + 1) }}
-                onError={() => failed.set(at())} />
+                onError={e => failLoad(at(), e)} />
             </If>
           </View>
         </If>

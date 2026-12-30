@@ -3,11 +3,12 @@
 import { readFile, readdir, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { gzipSync } from 'zlib'
 import { expect, open, test } from 'nsh/test'
 import { cardPaths } from '../src/export'
 import { readPng } from '../src/pdf'
 import { templateIds } from '../src/themes'
-import { box, inFolder, launch, openPath, solidPng, source, taken } from './kit'
+import { box, inFolder, launch, makeIsoImage, openPath, solidApng, solidIco, solidPng, source, taken } from './kit'
 
 test('a picture stays within the text of a narrow window, where both sidebars leave less than its 640 points', () =>
   inFolder(async root => {
@@ -103,6 +104,128 @@ test('#177 Rich Mode and Source Mode paste BMP screenshots and local SVG images,
     await app.waitUntil(() => (app.value('id:source') ?? '').includes('![](assets/icon.svg)'))
     expect(await readFile(join(root, 'assets', 'icon.svg'), 'utf8')).toBe(svg)
   }), 30000)
+
+test('#183 .svgz/.dib/.apng/.ico paste/render cleanly, and missing-OS-codec vs missing-file badges render calmly in PictureView & HtmlCard without retry loops', () =>
+  inFolder(async root => {
+    const dib = (() => {
+      const row = 12, pix = row * 3, buf = new Uint8Array(54 + pix), dv = new DataView(buf.buffer)
+      buf[0] = 0x42; buf[1] = 0x4d
+      dv.setUint32(2, buf.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true)
+      dv.setInt32(18, 4, true); dv.setInt32(22, 3, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true)
+      dv.setUint32(34, pix, true); buf.fill(0x55, 54)
+      return buf
+    })()
+    const svgz = new Uint8Array(gzipSync(new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40" viewBox="0 0 80 40">' +
+      '<rect width="80" height="40" rx="6" fill="#1b365d"/></svg>')))
+    const apng = solidApng(24, 24, 2)
+    const ico = solidIco([{ kind: 'dib', w: 32, h: 32 }, { kind: 'png', png: new Uint8Array(solidPng(64, 64)), dirW: 64, dirH: 64 }])
+    const heic = makeIsoImage('heic', ['mif1', 'heic'], { width: 1200, height: 800, irot: 1 })
+    const avif = makeIsoImage('avif', ['avif', 'mif1'], { width: 640, height: 480 })
+
+    const dibPath = join(root, 'win.dib'), svgzPath = join(root, 'vec.svgz'), apngPath = join(root, 'anim.apng')
+    const icoPath = join(root, 'fav.ico'), heicPath = join(root, 'apple.heic'), avifPath = join(root, 'inline.avif')
+    const note = join(root, 'formats.md')
+    await writeFile(dibPath, dib)
+    await writeFile(svgzPath, svgz)
+    await writeFile(apngPath, apng)
+    await writeFile(icoPath, ico)
+    await writeFile(heicPath, heic)
+    await writeFile(avifPath, avif)
+    await writeFile(note, [
+      '![矢量](vec.svgz)',
+      '![苹果照片](apple.heic)',
+      '![缺失](missing.heic)',
+      '行内 ![现代图](inline.avif) 文字',
+      '<div align="center">\n<img src="apple.heic" alt="HTML照片">\n</div>',
+    ].join('\n\n') + '\n')
+
+    const app = await launch()
+    // Headless test engine stubs local image errors; on native hosts, header-only heic/avif & missing file fire real onError.
+    const stubbed = await taken(app.failImages('*apple.heic*'))
+    if (stubbed) {
+      await taken(app.failImages('*missing.heic*'))
+      await taken(app.failImages('*inline.avif*'))
+    }
+    await openPath(app, root)
+    await openPath(app, note)
+
+    // Valid local .svgz renders cleanly as a picture; header-only .heic/.avif & missing.heic transition cleanly to badges.
+    await app.waitUntil(() => app.shows('id:picture') || app.shows('id:picture-pending'))
+    await app.waitUntil(() => app.texts().includes('苹果照片 · 当前系统缺少 HEIC 解码器'))
+    await app.waitUntil(() => app.texts().includes('缺失 · 图片文件不存在'))
+    await app.waitUntil(() => app.texts().includes('▧ HTML照片 · 当前系统缺少 HEIC 解码器'))
+    await app.waitFor('id:inline-picture-badge')
+    await app.waitUntil(() => app.texts().includes('现代图 · 当前系统缺少 AVIF 解码器'))
+
+    // Click-to-edit Markdown source remains intact on the missing-codec badge.
+    await app.press('id:picture-badge >> nth=0')
+    await app.waitFor('id:picture-source')
+    expect(app.value('id:picture-source')).toBe('![苹果照片](apple.heic)')
+    await app.keyboard.press('escape')
+    await app.waitFor('id:picture-source', { state: 'gone' })
+
+    // Source Mode file URI pastes preserve .dib (as .bmp), .svgz, .apng, and .ico bytes 1:1.
+    await app.keyboard.press('mod+/')
+    await app.waitFor('id:source')
+    for (const file of [dibPath, svgzPath, apngPath, icoPath]) {
+      await app.paste('id:source', { uris: [pathToFileURL(file).href] })
+    }
+    await app.waitUntil(() => {
+      const val = app.value('id:source') ?? ''
+      return val.includes('assets/win.bmp') && val.includes('assets/vec.svgz') &&
+        val.includes('assets/anim.apng') && val.includes('assets/fav.ico')
+    })
+    expect(await readFile(join(root, 'assets', 'win.bmp'))).toEqual(Buffer.from(dib))
+    expect(await readFile(join(root, 'assets', 'vec.svgz'))).toEqual(Buffer.from(svgz))
+    expect(await readFile(join(root, 'assets', 'anim.apng'))).toEqual(Buffer.from(apng))
+    expect(await readFile(join(root, 'assets', 'fav.ico'))).toEqual(Buffer.from(ico))
+
+    // Verify English locale renders localized missing-codec and missing-file reasons cleanly.
+    const enApp = await launch({ locale: 'en-US' })
+    const enStubbed = await taken(enApp.failImages('*apple.heic*'))
+    if (enStubbed) {
+      await taken(enApp.failImages('*missing.heic*'))
+      await taken(enApp.failImages('*inline.avif*'))
+    }
+    await openPath(enApp, note)
+    await enApp.waitUntil(() => enApp.texts().includes('苹果照片 · System HEIC decoder unavailable'))
+    await enApp.waitUntil(() => enApp.texts().includes('缺失 · Picture file not found'))
+    await enApp.waitUntil(() => enApp.texts().includes('现代图 · System AVIF decoder unavailable'))
+    await enApp.waitUntil(() => enApp.texts().includes('▧ HTML照片 · System HEIC decoder unavailable'))
+
+    // Native OffscreenCanvas export degrades gracefully on undecodable HEIC/AVIF while keeping .svgz/.dib/.apng intact.
+    await writeFile(note, [
+      '![矢量](vec.svgz)',
+      '![位图](win.dib)',
+      '![动图](anim.apng)',
+      '![苹果照片](apple.heic)',
+      '![现代图](inline.avif)',
+    ].join('\n\n') + '\n')
+    const opts: NonNullable<Parameters<typeof open>[1]> = { width: 640, height: 360, locale: 'zh-CN', localeSettings: { languages: ['zh-CN'] } }
+    let native = false
+    const exp = await open('./export-app.tsx', { ...opts, modules: { nsh: {} } }).catch(e => {
+      if ((e as { code?: string })?.code !== 'ERR_NSH_TEST_UNSUPPORTED') throw e
+      native = true; return open('./export-app.tsx', opts)
+    })
+    const st = () => exp.texts().find(text => /^(?:working|done|unavailable|error)/.test(text)) ?? ''
+    await exp.type('id:folder', root)
+    await exp.press('id:run')
+    await exp.waitUntil(() => /^(?:done|unavailable|error)/.test(st()), { timeout: 60000 })
+    if (native) {
+      expect(st()).toMatch(/^done /)
+      const res = JSON.parse(st().slice(5))
+      expect(res.pdf.pages).toBeGreaterThanOrEqual(1)
+      expect(res.pdf.skipped).toBe(2) // undecodable apple.heic + inline.avif skipped gracefully
+      expect(res.pdf.embedded).toEqual(['image/apng', 'image/bmp', 'image/svg+xml'])
+      expect(res.png.skipped).toBe(2)
+      expect(res.png.embedded).toEqual(['image/apng', 'image/bmp', 'image/svg+xml'])
+      const pdfBytes = new Uint8Array(await readFile(join(root, 'formats.pdf')))
+      expect(latin(pdfBytes).startsWith('%PDF-1.4\n')).toBe(true)
+      const pngInfo = readPng(new Uint8Array(await readFile(join(root, 'formats.png'))))
+      expect(pngInfo.width).toBe(1560)
+    }
+  }), 90000)
 
 test('a picture from the web loads only while Preferences allow it, and a blocked one is a badge with its address',
   async () => {
