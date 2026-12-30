@@ -1,4 +1,4 @@
-import { Image, Scroll, Text, View, appInfo, cleanup, effect, keymap, platform, signal, untracked, windowSize,
+import { Image, Scroll, Text, View, appInfo, cleanup, computed, effect, keymap, platform, signal, untracked, windowSize,
   type JSX, type Signal } from 'nsh'
 import { Collapsible, Input, Select, Switch, Tab, Tabs } from 'nsh/base'
 import mark from '../resources/icon.png'
@@ -814,7 +814,7 @@ export function shortcutVisible(row: Command, filter: string, query: string, act
 }
 const orderedShortcuts = orderShortcuts(commands)
 function Shortcuts() {
-  const query = signal(''), filter = signal('all'), note = signal('')
+  const query = signal(''), filter = signal('all'), note = signal(''), armed = signal('')
   const clash = signal<{ id: string; key: string; label: string }>()
   const name = (row: Command) => t(row[2], row[3]).replace(/…$/, '')
   const customCount = () => Object.keys(prefs().keymap).length
@@ -823,9 +823,13 @@ function Shortcuts() {
   // List all commands in All and each group chip so unassigned actions (such as Add CJK-Latin Spacing) are
   // discoverable without searching; default-keyed rows stand stably above unassigned rows while Custom narrows
   // to user-modified entries and search finds any command by id, localized label or key.
-  const found = (row: Command) => shortcutVisible(row, filter(), query(),
-    row[1] in prefs().keymap || recording() === row[1] || clash()?.id === row[1])
-  function start(id: string) { clash.set(undefined); note.set(''); recording.set(id) }
+  const isCustomRow = (row: Command) => row[1] in prefs().keymap || recording() === row[1] || clash()?.id === row[1]
+  const hasAny = computed(() => {
+    const q = query().trim()
+    if (q) return orderedShortcuts.some(row => shortcutVisible(row, filter(), q, false))
+    return filter() !== 'custom' || orderedShortcuts.some(isCustomRow)
+  })
+  function start(id: string) { clash.set(undefined); note.set(''); armed.set(id); recording.set(id) }
   function stop() { recording.set(''); note.set('') }
   function capture(id: string, keys: string) { const key = canonical(keys)
     if (!/^(?:(?:mod|ctrl|alt)\+|(?:shift\+)?f\d+$)/.test(key)) return note.set(modifierHint())
@@ -873,16 +877,18 @@ function Shortcuts() {
       <If when={recording() === id && note()}>
         <Text testID="shortcut-note" role="alert" class="px-4 pb-2 text-right text-xs text-warning">{note()}</Text>
       </If>
-      <Collapsible open={clash()?.id === id} reveal revealSpring={SPRING}
-        content={<If when={rowClash()}>{c => <View testID="shortcut-conflict"
-          class="mx-4 mb-2.5 flex-row flex-wrap items-center gap-2 rounded-lg bg-warning/10 px-3 py-2">
-          <Text role="alert" class="min-w-[160px] flex-1 text-xs leading-[18px] text-foreground">
-            {t(`${keymap.label(c().key)} 已被「${c().label}」使用。替换后，它将不再有这个快捷键。`,
-              `${keymap.label(c().key)} belongs to ${c().label}, which loses it if you replace.`)}</Text>
-          <Action id="shortcut-replace" primary label={t('替换', 'Replace')} onPress={() => {
-            const cur = clash(); if (cur) { clash.set(undefined); setShortcut(cur.id, cur.key) } }} />
-          <Action id="shortcut-cancel" label={t('取消', 'Cancel')} onPress={() => clash.set(undefined)} />
-        </View>}</If>} />
+      <If when={armed() === id || clash()?.id === id}>
+        <Collapsible open={clash()?.id === id} reveal revealSpring={SPRING}
+          content={<If when={rowClash()}>{c => <View testID="shortcut-conflict"
+            class="mx-4 mb-2.5 flex-row flex-wrap items-center gap-2 rounded-lg bg-warning/10 px-3 py-2">
+            <Text role="alert" class="min-w-[160px] flex-1 text-xs leading-[18px] text-foreground">
+              {t(`${keymap.label(c().key)} 已被「${c().label}」使用。替换后，它将不再有这个快捷键。`,
+                `${keymap.label(c().key)} belongs to ${c().label}, which loses it if you replace.`)}</Text>
+            <Action id="shortcut-replace" primary label={t('替换', 'Replace')} onPress={() => {
+              const cur = clash(); if (cur) { clash.set(undefined); setShortcut(cur.id, cur.key) } }} />
+            <Action id="shortcut-cancel" label={t('取消', 'Cancel')} onPress={() => clash.set(undefined)} />
+          </View>}</If>} />
+      </If>
     </View>
   }
   return [<View class="gap-2.5">
@@ -917,15 +923,23 @@ function Shortcuts() {
     </Scroll>
     <Text class={hint + ' px-0.5'}>{t('点按录制 · Esc 取消 · Backspace 清除',
       'Click to record · Esc cancels · Backspace clears')}</Text>
-  </View>, ...menuGroups().map(group => { const rows = () => orderedShortcuts.filter(row => shortcutGroupOf(row) === group.id && found(row))
-    return <If when={rows().length}>
+  </View>, ...menuGroups().map(group => {
+    const groupRows = orderedShortcuts.filter(row => shortcutGroupOf(row) === group.id)
+    const rows = computed(() => {
+      const q = query().trim()
+      if (q) return groupRows.filter(row => shortcutVisible(row, filter(), q, false))
+      const f = filter()
+      if (f === 'custom') return groupRows.filter(isCustomRow)
+      return f === 'all' || f === group.id ? groupRows : []
+    })
+    return <If when={rows().length > 0}>
       <View testID={'shortcut-group-' + group.id} class="gap-2">
         <Text class={sectionTitle}>{group.label}</Text>
         <View class={`overflow-hidden ${paperCard}`}>
           <Each of={rows()}>{(row, i) => line(row(), i() === 0)}</Each>
         </View>
       </View>
-    </If> }), <If when={!commands.some(found)}>
+    </If> }), <If when={!hasAny()}>
     <Text class="px-1 py-6 text-center text-[13px] text-muted-foreground">
       {!query().trim() && filter() === 'custom' ? t('尚未自定义任何快捷键', 'No customized shortcuts yet') :
         t('没有匹配的命令', 'No matching commands')}</Text>

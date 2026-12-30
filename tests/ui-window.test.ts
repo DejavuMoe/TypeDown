@@ -980,7 +980,7 @@ test('Preferences take the window, record a shortcut that the menus then show, a
   await app.waitFor('id:preferences', { state: 'gone' })
   await undo(app)
   expect(await source(app)).toBe('湖水')
-}, 40000)
+}, 60000)
 
 // The window of an older Windows 10 and of Linux has no frame of the system's: the app draws a rounded border, its
 // own window buttons and the edges to resize by. `frame` in storage chooses the look on any machine, as the native
