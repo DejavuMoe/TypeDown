@@ -1,4 +1,4 @@
-import { Image, Scroll, Text, View, appInfo, cleanup, computed, effect, keymap, platform, signal, untracked, windowSize,
+import { Image, Scroll, Text, View, appInfo, batch, cleanup, computed, effect, keymap, platform, signal, untracked, windowSize,
   type JSX, type Signal } from 'nsh'
 import { Collapsible, Input, Select, Switch, Tab, Tabs } from 'nsh/base'
 import mark from '../resources/icon.png'
@@ -415,7 +415,7 @@ function ImageUploadSection() {
                     masked={sensitive()} autoCorrect={false} autoCapitalize="none"
                     accessibilityLabel={p.valuePlaceholder} placeholder={p.valuePlaceholder}
                     onChange={e => {
-                      if (sensitive()) { row().secretDraft.set(e.value); if (row().value()) row().value.set('') }
+                      if (sensitive()) batch(() => { if (row().value()) row().value.set(''); row().secretDraft.set(e.value) })
                       else row().value.set(e.value)
                       feedback.set(null)
                     }}
@@ -1423,7 +1423,7 @@ export function Preferences(p: { section?: () => Section; leaving?: () => boolea
     <View class="min-w-0 flex-1">
       <ChromeBar><View class="flex-1" /><If when={chrome.custom()}><WindowControls /></If></ChromeBar>
       <View class="flex-1" style={turn.style}>
-        <Each of={[section()]}>{page => <Scroll testID="preferences-content" smoothWheel class="flex-1"
+        <Each of={[section()]}>{page => <Scroll testID="preferences-content" class="flex-1"
           contentClass={`items-center ${compact() ? 'px-5' : 'px-8'} pb-16 pt-2`}>
           <View class="w-full max-w-[620px] gap-6">
             <View class="flex-row items-center justify-between gap-4">

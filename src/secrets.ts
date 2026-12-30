@@ -215,8 +215,8 @@ async function probeSecretBackend(slotId: string): Promise<SecretBackend> {
   return fallback
 }
 
-// Ephemeral encrypted vault storage used only in headless `nsh/test` runs where `process.dataDir` is `null`
-// (never touching `Storage` / `storage.json`). On every real desktop host `process.dataDir` is a directory on disk.
+// Ephemeral in-memory encrypted vault fallback used only when no `baseDir` is available (`baseDir === null`),
+// never touching `Storage` / `storage.json`. Desktop hosts and headless `nsh test` (NSH 0.12.0+) provide a directory.
 let memoryMasterKey: Uint8Array | null = null
 let memoryVaultBlob: Uint8Array | null = null
 

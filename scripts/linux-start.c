@@ -139,9 +139,9 @@ void __wrap_gtk_widget_add_controller(void *widget, void *controller) {
 }
 
 // The entry in a person's own folder goes before the one a package installs, and NSH leaves it alone when it starts
-// another program. Two of those have no use to an installed TypeDown, and hide its name and icon from the dock: the
-// one `nsh run` writes to run the source, which has no icon and is not to be shown, and the one an AppImage wrote
-// (scripts/AppRun) that is not there any more. NSH writes the right one a moment later. Any other entry stays.
+// another program. One written by an AppImage (scripts/AppRun) that is not there any more has no use to an installed
+// TypeDown, and hides its name and icon from the dock. NSH removes leftover `nsh run` entries itself from 0.12.0 on,
+// and writes the right entry a moment later. Any other entry stays.
 __attribute__((constructor)) static void clear_entry(void) {
   char path[4096], text[8192], program[4096];
   const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME"), *of = data && *data ? data : home;
@@ -152,18 +152,15 @@ __attribute__((constructor)) static void clear_entry(void) {
   size_t length = fread(text, 1, sizeof text - 1, file);
   fclose(file);
   text[length] = 0;
-  int stale = strstr(text, "\nX-NSH-Development=true") != NULL;
   const char *try = strstr(text, "\nX-TypeDown-AppImage=true") ? strstr(text, "\nTryExec=") : NULL;
-  if (try) {
-    size_t size = strcspn(try += 9, "\n");
-    // A path with a backslash is written escaped: such an entry stays.
-    if (size < sizeof program && !memchr(try, '\\', size)) {
-      memcpy(program, try, size);
-      program[size] = 0;
-      stale |= access(program, F_OK) != 0;
-    }
+  if (!try) return;
+  size_t size = strcspn(try += 9, "\n");
+  // A path with a backslash is written escaped: such an entry stays.
+  if (size < sizeof program && !memchr(try, '\\', size)) {
+    memcpy(program, try, size);
+    program[size] = 0;
+    if (access(program, F_OK) != 0) unlink(path);
   }
-  if (stale) unlink(path);
 }
 
 // scripts/nsh.mjs looks for this in the finished runner.

@@ -350,7 +350,7 @@ export function Outline() {
       focused.set(true) }}
     onFocusOut={() => focused.set(false)}
     class="min-h-0 min-w-0 flex-1" onContextMenu={e => { if (rows().some(row => row.parent))
-    w.showMenu({ kind: 'outline', at: e.pagePosition }) }}><List testID="outline" smoothWheel ref={node => { ref = node }}
+    w.showMenu({ kind: 'outline', at: e.pagePosition }) }}><List testID="outline" ref={node => { ref = node }}
     accessibilityLabel={t('大纲', 'Outline')}
     onLayout={e => { listHeight.set(e.bounds.size.height); ready.set(true) }}
     header={<View class="h-0">

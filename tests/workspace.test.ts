@@ -883,7 +883,9 @@ test('a document too heavy for the page opens in its source and says so, and its
   w.toggleSource()
   expect([tab.view().kind, tab.snapshot() === text]).toEqual(['rich', true])
   expect(tab.hibernate()).toBe(true)
+  await pause(0)
   expect(tab.view().kind).toBe('rich')
+  await pause(0)
   tab.reload(text + '\nMore.\n', tab.stamp!)
   expect([tab.view().kind, w.toast()]).toEqual(['rich', undefined])
   // Grown past what any page holds, it is its source again.
@@ -2484,7 +2486,7 @@ test('#177 Source Mode pastes clipboard screenshots & SVG/BMP files without form
   await until(() => !!w.toast())
   expect(w.toast()).toEqual({ text: 'Picture exceeds 48 MiB and cannot be pasted', warning: true })
 
-  // 8..48 MiB (~10 MiB) in-memory clipboard BMP local paste produces a clear localized toast instead of raw English fs.writeFile error.
+  // > 8 MiB (~10 MiB) in-memory clipboard BMP pastes cleanly into assets under NSH 0.12.0's 48 MiB write limit.
   clipQuotaExceeded = false
   const bmp10M = (() => {
     const row = 12, pix = row * 2, extra = 10 << 20
@@ -2498,22 +2500,14 @@ test('#177 Source Mode pastes clipboard screenshots & SVG/BMP files without form
   clipImage = { url: 'blob:nsh/shot-10m', bytes: bmp10M }
   configure({ language: 'zh' }, false)
   w.toast.set(undefined)
+  const beforeBigClip = tab.snapshot()
   w.perform('paste')
-  await until(() => !!w.toast())
-  expect(w.toast()).toEqual({
-    text: '剪贴板图片超过 8 MiB 本地写入上限，请先保存为文件再插入或启用自定义 HTTP 上传',
-    warning: true,
-  })
-  configure({ language: 'en' }, false)
-  w.toast.set(undefined)
-  w.perform('paste')
-  await until(() => !!w.toast())
-  expect(w.toast()).toEqual({
-    text: 'Clipboard picture exceeds the 8 MiB local write limit; save it as a file first or use Custom HTTP upload',
-    warning: true,
-  })
+  await until(() => tab.snapshot() !== beforeBigClip)
+  expect(w.toast()).toBeUndefined()
+  expect(tab.snapshot()).toContain('![](assets/image-2.bmp)')
+  expect((await readFile(join(root, 'assets', 'image-2.bmp'))).length).toBe(bmp10M.length)
 
-  // 8..48 MiB local .bmp file on disk dropped or picked via FileDialog (`system.pickFiles`) into a folder note (`assets` mode) links directly without writeFile crash, and >48 MiB picked file warns cleanly.
+  // > 8 MiB local .bmp file on disk dropped or picked via FileDialog (`system.pickFiles`) into a folder note (`assets` mode) copies cleanly into assets, and >48 MiB picked file warns cleanly.
   const pickedQueue: string[][] = []
   for (const t2 of w.tabs()) t2.dispose()
   w = make({
@@ -2521,21 +2515,17 @@ test('#177 Source Mode pastes clipboard screenshots & SVG/BMP files without form
   }, (data, name) => stashImage(data, name, tempDir))
   await w.browse(root, true)
   const note2 = join(root, 'large-local.md'), diskBmp = join(root, 'uhd-screen.bmp')
-  const bigOnDisk = new Uint8Array(54 + 24 + (64 << 10))
-  bigOnDisk.set(bmp)
-  new DataView(bigOnDisk.buffer).setUint32(2, bigOnDisk.length, true)
   await writeFile(note2, '')
-  await writeFile(diskBmp, bigOnDisk)
+  await writeFile(diskBmp, bmp10M)
   await w.open(note2)
   configure({ language: 'zh', imageStore: 'assets', imageUploader: 'none', imageAutoUpload: false }, false)
-  PICTURE_BOUNDS.write = 16 << 10
   try {
     await w.drop([pathToFileURL(diskBmp).href])
-    expect(w.active().snapshot()).toBe('![](uhd-screen.bmp)')
+    expect(w.active().snapshot()).toBe('![](assets/uhd-screen.bmp)')
     pickedQueue.push([diskBmp])
     await w.image()
-    expect(w.active().snapshot()).toBe('![](uhd-screen.bmp)![](uhd-screen.bmp)')
-    expect(await lstat(join(root, 'assets', 'uhd-screen.bmp')).then(() => true, () => false)).toBe(false)
+    expect(w.active().snapshot()).toBe('![](assets/uhd-screen.bmp)![](assets/uhd-screen.bmp)')
+    expect((await readFile(join(root, 'assets', 'uhd-screen.bmp'))).length).toBe(bmp10M.length)
     PICTURE_BOUNDS.read = 32 << 10
     w.toast.set(undefined)
     pickedQueue.push([diskBmp])
@@ -2610,7 +2600,7 @@ test('#171/#172 O(1) entryOf & hasInTree, bounded ahead() prefetch, collapseAll,
   expect(w.displayPath(alphaNote)).toEqual({ parent: 'alpha', name: 'same.md', label: 'alpha / same.md' })
 })
 
-test('#183 workspace drop and FileDialog pick accept .jfif/.dib/.svgz/.apng/.ico/.avif/.heic/.heif byte-for-byte and link >8 MiB local files', async () => {
+test('#183 workspace drop and FileDialog pick accept .jfif/.dib/.svgz/.apng/.ico/.avif/.heic/.heif byte-for-byte and copy >8 MiB local files', async () => {
   const pickedQueue: string[][] = []
   w = make({ pickFiles: async () => pickedQueue.shift() ?? [] })
   const note = join(root, 'gallery.md')
@@ -2655,15 +2645,52 @@ test('#183 workspace drop and FileDialog pick accept .jfif/.dib/.svgz/.apng/.ico
     expect(await readFile(join(root, expectedRel))).toEqual(Buffer.from(bytes))
   }
 
-  // > 8 MiB local .avif links directly via copyOrLinkPicture -> linkExisting without writeFile crash.
+  // > 8 MiB local .avif copies cleanly into assets under the 48 MiB write limit.
+  const bigAvifBytes = makeIsoImage('avif', ['avif', 'mif1'], { width: 3840, height: 2160, extraBytes: 10 << 20 })
   const bigAvif = join(root, 'big-photo.avif')
-  await writeFile(bigAvif, makeIsoImage('avif', ['avif', 'mif1'], { width: 3840, height: 2160, extraBytes: 48 << 10 }))
-  PICTURE_BOUNDS.write = 16 << 10
+  await writeFile(bigAvif, bigAvifBytes)
+  await w.drop([pathToFileURL(bigAvif).href])
+  expect(w.active().snapshot()).toContain('![](assets/big-photo.avif)')
+  expect((await readFile(join(root, 'assets', 'big-photo.avif'))).length).toBe(bigAvifBytes.length)
+})
+
+test('#49 Storage.setItem flush rejections (#7703) never cause unhandled rejections, block putAway/quit, or corrupt dirty state', async () => {
+  await writeFile(file, '# Safe\n')
+  await w.start()
+  await w.open(file)
+  const tab = w.active()
+  tab.editor()!.insertContent('edit ')
+  w.changed(tab)
+  expect(tab.dirty()).toBe(true)
+
+  const realSet = Storage.setItem
+  let failWrites = true
+  ;(Storage as { setItem: typeof Storage.setItem }).setItem = async (k, v) => {
+    if (failWrites) throw Object.assign(Error('No space left on device'), { code: 'ENOSPC' })
+    return realSet.call(Storage, k, v)
+  }
   try {
-    await w.drop([pathToFileURL(bigAvif).href])
-    expect(w.active().snapshot()).toContain('![](big-photo.avif)')
-    expect(await lstat(join(root, 'assets', 'big-photo.avif')).then(() => true, () => false)).toBe(false)
+    // Failed session flush resolves cleanly, preserves dirty state, and allows putAway() to hide the window.
+    await w.remember(true)
+    expect(tab.dirty()).toBe(true)
+    let hidden = false
+    await w.putAway(() => { hidden = true })
+    expect([hidden, tab.dirty()]).toEqual([true, true])
+
+    // Saving a document still clears dirty state cleanly even when Storage.setItem fails.
+    expect(await w.save(tab)).toBe(true)
+    expect(tab.dirty()).toBe(false)
+
+    // Clean quit still completes even when Storage.setItem fails.
+    let left = false
+    await w.quit(() => { left = true })
+    expect(left).toBe(true)
+
+    // Subsequent session writes succeed once Storage recovers.
+    failWrites = false
+    await w.remember(true)
+    expect((await session()).active).toBe(file)
   } finally {
-    PICTURE_BOUNDS.write = PICTURE_WRITE_LIMIT
+    ;(Storage as { setItem: typeof Storage.setItem }).setItem = realSet
   }
 })

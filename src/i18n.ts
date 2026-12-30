@@ -13,10 +13,6 @@ export const LANGUAGE_AUTONYMS: Record<Locale, string> = {
   ko: '한국어',
 }
 
-export function isLocale(value: unknown): value is Locale {
-  return typeof value === 'string' && (LOCALES as readonly string[]).includes(value)
-}
-
 // Normalizes stored preference values, migrating legacy `language: 'zh'` seamlessly to `'zh-Hans'`.
 export function normalizeLanguagePreference(value: unknown): LanguagePreference {
   if (typeof value !== 'string') return 'system'
@@ -823,7 +819,7 @@ const RAW_DICTIONARY: readonly (readonly [zh: string, en: string, zhHant: string
   ["隐藏源码", "Hide Source", "隱藏原始碼", "ソースを隠す", "소스 숨기기"],
   ["收起", "Collapse", "收起", "折りたたむ", "접기"],
   ["打开日志文件夹", "Open Logs Folder", "開啟日誌資料夾", "ログフォルダを開く", "로그 폴더 열기"],
-  ["导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试", "The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again", "匯出檔案超過 8 MiB 寫入上限，請在匯出設定中調低 PDF 解析度（216 或 144 DPI）或長圖倍率（2×）後重試", "書き出しファイルが 8 MiB の書き込み上限を超えています。「書き出し設定」で PDF の解像度（216 または 144 DPI）か縦長画像の倍率（2×）を下げてからもう一度お試しください", "내보낸 파일이 8 MiB 쓰기 한도를 초과했습니다. 내보내기 설정에서 PDF 해상도(216 또는 144 DPI) 또는 긴 이미지 배율(2×)을 낮춘 뒤 다시 시도해 주세요"],
+  ["导出文件超过 64 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试", "The exported file exceeds the 64 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again", "匯出檔案超過 64 MiB 寫入上限，請在匯出設定中調低 PDF 解析度（216 或 144 DPI）或長圖倍率（2×）後重試", "書き出しファイルが 64 MiB の書き込み上限を超えています。「書き出し設定」で PDF の解像度（216 または 144 DPI）か縦長画像の倍率（2×）を下げてからもう一度お試しください", "내보낸 파일이 64 MiB 쓰기 한도를 초과했습니다. 내보내기 설정에서 PDF 해상도(216 또는 144 DPI) 또는 긴 이미지 배율(2×)을 낮춘 뒤 다시 시도해 주세요"],
   ["图片超过 48 MiB，无法粘贴", "Picture exceeds 48 MiB and cannot be pasted", "圖片超過 48 MiB，無法貼上", "画像が 48 MiB を超えているためペーストできません", "이미지가 48 MiB를 초과하여 붙여넣을 수 없습니다"],
   ["← 版本列表", "← Versions", "← 版本清單", "← 履歴一覧", "← 버전 목록"],
   ["尚未添加自定义导出", "No custom exports yet", "尚未新增自訂匯出", "カスタム書き出しはまだありません", "사용자 지정 내보내기가 없습니다"],
@@ -840,7 +836,6 @@ const RAW_DICTIONARY: readonly (readonly [zh: string, en: string, zhHant: string
   ["图片超过 48 MiB，无法导入", "Picture exceeds 48 MiB and cannot be imported", "圖片超過 48 MiB，無法匯入", "画像が 48 MiB を超えているため読み込めません", "이미지가 48 MiB를 초과하여 가져올 수 없습니다"],
   ["仅支持 PNG、JPEG、GIF、WebP、BMP、SVG、TIFF、ICO、AVIF 或 HEIC/HEIF 图片", "Only PNG, JPEG, GIF, WebP, BMP, SVG, TIFF, ICO, AVIF and HEIC/HEIF pictures are supported", "僅支援 PNG、JPEG、GIF、WebP、BMP、SVG、TIFF、ICO、AVIF 或 HEIC/HEIF 圖片", "PNG、JPEG、GIF、WebP、BMP、SVG、TIFF、ICO、AVIF、HEIC/HEIF 画像のみ対応しています", "PNG, JPEG, GIF, WebP, BMP, SVG, TIFF, ICO, AVIF, HEIC/HEIF 이미지만 지원합니다"],
   ["图片文件不存在", "Picture file not found", "圖片檔案不存在", "画像ファイルが見つかりません", "이미지 파일을 찾을 수 없습니다"],
-  ["剪贴板图片超过 8 MiB 本地写入上限，请先保存为文件再插入或启用自定义 HTTP 上传", "Clipboard picture exceeds the 8 MiB local write limit; save it as a file first or use Custom HTTP upload", "剪貼簿圖片超過 8 MiB 本機寫入上限，請先儲存為檔案再插入或啟用自訂 HTTP 上傳", "クリップボード画像が 8 MiB のローカル書き込み上限を超えています。先にファイルとして保存してから挿入するか、カスタム HTTP アップロードをご利用ください", "클립보드 이미지가 8 MiB 로컬 쓰기 한도를 초과했습니다. 먼저 파일로 저장한 뒤 삽입하거나 사용자 지정 HTTP 업로드를 사용해 주세요"],
   ["图片超过 48 MiB，无法处理", "Picture exceeds 48 MiB", "圖片超過 48 MiB，無法處理", "画像が 48 MiB を超えているため処理できません", "이미지가 48 MiB를 초과하여 처리할 수 없습니다"],
 ]
 

@@ -106,7 +106,7 @@ function run(...args) {
   if (result.status !== 0) process.exit(result.status ?? 1)
   if (packaging) {
     const log = result.stdout + result.stderr
-    if (!/Linked the runner without \d+ parts/.test(log) && /has the prebuilt one|untrimmed|using (?:the )?(?:prebuilt|full) runner/i.test(log)) {
+    if (!/linked the runner without \d+ parts/i.test(log) && /has the prebuilt one|untrimmed|using (?:the )?(?:prebuilt|full) runner/i.test(log)) {
       throw Error('NSH fell back to a generic runtime. Check the target linker before distributing this package.')
     }
     if (lean) {
@@ -178,7 +178,12 @@ function leanRunner(env, platform, arch) {
       for (const stamp of globSync(`${dir}/*${platform}-app*`)) {
         try {
           const data = JSON.parse(readFileSync(stamp, 'utf8'))
-          if (data.binary && !paths.has(resolve(data.binary))) continue
+          const bin = typeof data.binary === 'string'
+            ? data.binary.startsWith('$WORKSPACE')
+              ? resolve(dir, '..', data.binary.slice('$WORKSPACE'.length).replace(/^[/\\]+/, ''))
+              : resolve(data.binary)
+            : ''
+          if (bin && !paths.has(bin)) continue
         } catch {}
         rmSync(stamp, { force: true })
       }
@@ -192,12 +197,11 @@ function leanRunner(env, platform, arch) {
 
 // The Linux runner does three things of its own (scripts/linux-start.c says which and why). NSH links it from
 // the objects of its link kit; one more object and the linker's --wrap add them.
+// From NSH 0.12.0 on (`longbridge/nsh#7765`), NSH marks optional weak-symbol versions (such as glibc 2.39's
+// `pidfd_getpid` and `pidfd_spawnp`) with `VER_FLG_WEAK` in `.gnu.version_r` so older loaders run on glibc 2.35
+// while newer systems keep using those functions.
 const wrapped = ['gtk_widget_add_controller', 'gsk_gl_renderer_get_type',
-  'gsk_vulkan_renderer_get_type', 'readlink'].map(name => `"--wrap=${name}"`)
-// Rust's library asks for two functions of glibc 2.39 where they are, and does without them where they are not: they
-// start a program and hand back a descriptor of it, which nothing here wants. The loader refuses the whole app for
-// them on an older system. Said to be nowhere, they are not asked for, and 2.35 is enough.
-const absent = ['pidfd_getpid', 'pidfd_spawnp'].map(name => `"--defsym=${name}=0"`), GLIBC = '2.35'
+  'gsk_vulkan_renderer_get_type', 'readlink'].map(name => `"--wrap=${name}"`), GLIBC = '2.35'
 const START = 'typedown: linked with linux-start.c'
 function linuxStart() {
   // The store Nix keeps NSH in is read-only: the kit is added to in a copy, which NSH is told to take.
@@ -218,21 +222,75 @@ function linuxStart() {
   if (built.status !== 0) throw built.error ?? Error(`${compiler} did not compile ${source}`)
   const own = /^"(?:--wrap=(?:g[st]k_\w+|readlink)|--defsym=pidfd_\w+=0|.*linux-(?:ime|start)\.o)"$/
   const lines = readFileSync(kit, 'utf8').split('\n').filter(line => line && !own.test(line))
-  writeFileSync(kit, [...lines, ...wrapped, ...absent, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
+  writeFileSync(kit, [...lines, ...wrapped, `"${object.replaceAll('\\', '/')}"`, ''].join('\n'))
+}
+// Reads required and weak (`VER_FLG_WEAK`, 0x2) glibc versions from a 64-bit little-endian ELF executable's
+// `.gnu.version_r` (`SHT_GNU_VERNEED`), matching `readelf -V` and NSH's `crates/nsh-cli/src/elf.rs`.
+export function readElfGlibcVersions(buf) {
+  const SHT_GNU_VERNEED = 0x6ffffffe, VER_FLG_WEAK = 0x2
+  if (buf.length < 64 || buf[0] !== 0x7f || buf[1] !== 0x45 || buf[2] !== 0x4c || buf[3] !== 0x46 || buf[4] !== 2 || buf[5] !== 1)
+    throw Error('Not a 64-bit little-endian ELF executable.')
+  const shoff = Number(buf.readBigUInt64LE(0x28)), shentsize = buf.readUInt16LE(0x3a)
+  let shnum = buf.readUInt16LE(0x3c)
+  if (shnum === 0 && shoff > 0 && shoff + 0x28 <= buf.length) shnum = Number(buf.readBigUInt64LE(shoff + 0x20))
+  if (!shoff || shentsize < 64 || shoff + shnum * shentsize > buf.length)
+    throw Error('ELF section header table is out of range.')
+  let verneed = -1
+  for (let i = 0; i < shnum; i++) {
+    const hdr = shoff + i * shentsize
+    if (buf.readUInt32LE(hdr + 4) === SHT_GNU_VERNEED) { verneed = hdr; break }
+  }
+  if (verneed < 0) throw Error('ELF executable has no SHT_GNU_VERNEED (.gnu.version_r) section.')
+  const vnOff = Number(buf.readBigUInt64LE(verneed + 0x18)), vnSize = Number(buf.readBigUInt64LE(verneed + 0x20))
+  const shLink = buf.readUInt32LE(verneed + 0x28), shInfo = buf.readUInt32LE(verneed + 0x2c)
+  if (vnOff + vnSize > buf.length || shLink >= shnum) throw Error('ELF .gnu.version_r metadata is out of range.')
+  const strHdr = shoff + shLink * shentsize
+  const strOff = Number(buf.readBigUInt64LE(strHdr + 0x18)), strSize = Number(buf.readBigUInt64LE(strHdr + 0x20))
+  if (strOff + strSize > buf.length) throw Error('ELF .dynstr section is out of range.')
+  const required = [], weak = []
+  let lib = vnOff
+  for (let i = 0; i < shInfo; i++) {
+    if (lib + 16 > vnOff + vnSize) throw Error('ELF Elf64_Verneed entry is truncated.')
+    const cnt = buf.readUInt16LE(lib + 2), aux = buf.readUInt32LE(lib + 8), next = buf.readUInt32LE(lib + 12)
+    let at = lib + aux
+    for (let j = 0; j < cnt; j++) {
+      if (at + 16 > vnOff + vnSize) throw Error('ELF Elf64_Vernaux entry is truncated.')
+      const flags = buf.readUInt16LE(at + 4), nameOff = buf.readUInt32LE(at + 8), auxNext = buf.readUInt32LE(at + 12)
+      const start = strOff + nameOff, end = buf.indexOf(0, start)
+      if (start >= strOff + strSize || end < 0 || end > strOff + strSize) throw Error('ELF version string is out of range.')
+      const name = buf.subarray(start, end).toString('latin1')
+      const parsed = name === 'GLIBC_ABI_DT_RELR'
+        ? [2, 36]
+        : /^GLIBC_(\d+)\.(\d+)$/.exec(name)?.slice(1).map(Number)
+      if (parsed) {
+        const [major, minor] = parsed
+        const entry = { major, minor, code: major * 1000 + minor, label: `${major}.${minor}` }
+        ;(flags & VER_FLG_WEAK ? weak : required).push(entry)
+      }
+      if (!auxNext) break
+      at += auxNext
+    }
+    if (!next) break
+    lib += next
+  }
+  return { required, weak }
 }
 function verifyLinux(strictGlibc = true) {
   const runner = readFileSync(resolve('dist/linux/TypeDown/TypeDown'))
   if (!runner.includes(START)) throw Error('The Linux runner was linked without scripts/linux-start.c.')
-  const asked = [...runner.toString('latin1').matchAll(/\0GLIBC_(\d+)\.(\d+)(?=\0)/g)].map(([, a, b]) => a * 1000 + +b)
-  const newest = asked.length ? Math.max(...asked) : 0, label = `${Math.floor(newest / 1000)}.${newest % 1000}`
+  const { required, weak } = readElfGlibcVersions(runner)
+  const newest = required.length ? Math.max(...required.map(v => v.code)) : 0
+  const label = `${Math.floor(newest / 1000)}.${newest % 1000}`
+  const weakNewer = [...new Set(weak.filter(v => v.code > newest).sort((a, b) => a.code - b.code).map(v => v.label))]
+  const weakNote = weakNewer.length ? ` (weak: ${weakNewer.join(', ')})` : ''
   if (!strictGlibc) {
-    console.log(`TypeDown: linked with scripts/linux-start.c (glibc ${label}, portable ${GLIBC} check skipped)`)
+    console.log(`TypeDown: linked with scripts/linux-start.c (glibc ${label}${weakNote}, portable ${GLIBC} check skipped)`)
     return
   }
   const [major, minor] = GLIBC.split('.').map(Number)
   if (newest !== major * 1000 + minor)
-    throw Error(`TypeDown asks for glibc ${label}, and its Debian package for ${GLIBC}`)
-  console.log(`TypeDown: linked with scripts/linux-start.c, for glibc ${GLIBC} and later`)
+    throw Error(`TypeDown requires glibc ${label}${weakNote}, and its Debian package asks for ${GLIBC}`)
+  console.log(`TypeDown: linked with scripts/linux-start.c, for glibc ${GLIBC} and later${weakNote}`)
 }
 
 // The AppImage, one file to run on any Linux: NSH lays the package out for it and calls appimagetool, which on its own
@@ -319,9 +377,12 @@ function appImage() {
   } finally { rmSync(check, { recursive: true, force: true }) }
 }
 
-// The Debian package, from the files as they are laid out for the AppImage. NSH can write one too, but it asks for
-// WebKit, which TypeDown does not use. It goes into /usr, which only the package manager writes, so an installed
-// one sends its reader to the download page for an update.
+// The Debian package, built in one pass from `TypeDown.AppDir/usr` laid out for the AppImage. NSH 0.12.0's own
+// `--format deb` dropped WebKitGTK and now sets `libgtk-4-1 (>= 4.14), libc6 (>= 2.35)`, but only runs one format
+// per invocation, compresses `data.tar.gz` with gzip (TypeDown uses `xz` to stay well under Cloudflare Pages' 25 MiB
+// mirror limit), hardcodes `Section: misc`, omits `/usr/share/doc/typedown/copyright`, and names files
+// `typedown_<ver>_amd64.deb`. It goes into `/usr`, which only the package manager writes, so an installed copy sends
+// its reader to the download page for an update.
 function debian() {
   const { version, id, updater } = JSON.parse(readFileSync('nsh.json', 'utf8')), cwd = resolve('dist/linux')
   const root = mkdtempSync(resolve('.tools/deb-')), file = resolve(cwd, `TypeDown-${version}-linux-x86_64.deb`)
@@ -388,7 +449,9 @@ export function stripWindowsAppJson(appJsonPath = resolve('dist/windows/TypeDown
 // 2. Manage Windows associations natively via Inno Setup `[Registry]` entries (`com.packr2.typedown.0`,
 //    `OpenWithProgids`, and `Directory\shell\TypeDown` using `"%V"` so NSH's `linking.rs` never touches it on updates).
 // 3. Clean legacy `Directory\shell\com.packr2.typedown` (<= 0.2.7) and any unchecked task keys on `ssPostInstall`, and
-//    clean both new and legacy keys on `usUninstall` before the `Run` key early-Exit, strictly guarded to `{app}\TypeDown.exe`.
+//    clean TypeDown's custom keys (`com.packr2.typedown.0`, `Directory\shell\TypeDown`, plus any legacy keys not
+//    already handled by NSH 0.12.0's `NshForget`) on `usUninstall` AFTER NSH's `NshClose(Exe) ... Abort;` guard and
+//    BEFORE the `Run` key early-Exit, strictly guarded to `{app}\TypeDown.exe`.
 export function patchWindowsIssContent(issContent) {
   if (issContent.includes('Name: "assocmd"')) return issContent
   const eol = issContent.includes('\r\n') ? '\r\n' : '\n'
@@ -443,9 +506,17 @@ export function patchWindowsIssContent(issContent) {
     '  if not TypeDownMatchesExe(Command, Exe) then',
     '    Exit;',
     "  RegDeleteValue(HKEY_CURRENT_USER, 'Software\\Classes\\.md\\OpenWithProgids', ProgId);",
+    "  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\\Classes\\.md\\OpenWithProgids');",
+    "  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\\Classes\\.md');",
     "  RegDeleteValue(HKEY_CURRENT_USER, 'Software\\Classes\\.markdown\\OpenWithProgids', ProgId);",
+    "  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\\Classes\\.markdown\\OpenWithProgids');",
+    "  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\\Classes\\.markdown');",
     "  RegDeleteValue(HKEY_CURRENT_USER, 'Software\\Classes\\.mdown\\OpenWithProgids', ProgId);",
+    "  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\\Classes\\.mdown\\OpenWithProgids');",
+    "  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\\Classes\\.mdown');",
     "  RegDeleteValue(HKEY_CURRENT_USER, 'Software\\Classes\\.mkd\\OpenWithProgids', ProgId);",
+    "  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\\Classes\\.mkd\\OpenWithProgids');",
+    "  RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\\Classes\\.mkd');",
     "  RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\\Classes\\' + ProgId);",
     'end;',
     '',
@@ -480,20 +551,31 @@ export function patchWindowsIssContent(issContent) {
   ].join(eol)
   out = out.replace(uninstallHeader, helpers)
 
-  const uninstallGuard = `  if CurUninstallStep <> usUninstall then${eol}    Exit;${eol}`
-  if (!out.includes(uninstallGuard)) throw Error('TypeDown.iss CurUninstallStepChanged does not have the expected usUninstall guard')
-  const uninstallCleanup = [
-    '  if CurUninstallStep <> usUninstall then',
-    '    Exit;',
-    "  Exe := ExpandConstant('{app}') + '\\TypeDown.exe';",
+  const uninstallIdx = out.indexOf(uninstallHeader)
+  const uninstallBody = out.slice(uninstallIdx)
+  const exeAssign = "  Exe := ExpandConstant('{app}') + '\\TypeDown.exe';"
+  const closeLoop = '  while not NshClose(Exe) and NshRuns(Exe) do'
+  const abortStmt = '      Abort;'
+  const runAnchor = "  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'com.packr2.typedown', Command) then"
+  const exeIdx = uninstallBody.indexOf(exeAssign)
+  const closeIdx = uninstallBody.indexOf(closeLoop)
+  const abortIdx = closeIdx >= 0 ? uninstallBody.indexOf(abortStmt, closeIdx) : -1
+  const runIdx = uninstallBody.indexOf(runAnchor)
+  if (exeIdx < 0 || closeIdx < exeIdx || abortIdx < closeIdx)
+    throw Error('TypeDown.iss CurUninstallStepChanged does not have the expected NshClose/Abort guard')
+  if (runIdx < abortIdx)
+    throw Error('TypeDown.iss CurUninstallStepChanged does not have the expected Run-key check after Abort')
+
+  const cleanupLines = [
     "  TypeDownCleanProgId('com.packr2.typedown.0', Exe);",
-    "  TypeDownCleanProgId('com.packr2.typedown.1', Exe);",
+    ...(!uninstallBody.includes("NshForget('com.packr2.typedown.1',")
+      ? ["  TypeDownCleanProgId('com.packr2.typedown.1', Exe);"] : []),
     "  TypeDownCleanFolderKey('TypeDown', Exe);",
-    "  TypeDownCleanFolderKey('com.packr2.typedown', Exe);",
-    '',
-  ].join(eol)
-  out = out.replace(uninstallGuard, uninstallCleanup)
-  return out
+    ...(!uninstallBody.includes("NshForget('Directory\\shell\\com.packr2.typedown',")
+      ? ["  TypeDownCleanFolderKey('com.packr2.typedown', Exe);"] : []),
+  ]
+  const updatedUninstall = uninstallBody.slice(0, runIdx) + cleanupLines.join(eol) + eol + uninstallBody.slice(runIdx)
+  return out.slice(0, uninstallIdx) + updatedUninstall
 }
 
 export function patchWindowsIss(issPath = resolve('dist/windows/TypeDown.iss')) {

@@ -1,6 +1,5 @@
 import { View, cleanup, effect, reduceMotion, signal, untracked, type JSX, type ViewRef } from 'nsh'
 import { menuMotion, steady } from './motion'
-type Size = { width: number; height: number }
 // Whether a list is what another one was, with some of its rows gone.
 export const lessOf = (old: readonly unknown[], now: readonly unknown[]) => { let at = -1
   return now.every(row => (at = old.indexOf(row, at + 1)) >= 0) }
@@ -11,7 +10,7 @@ export const through = (leaving: () => boolean) => ({ pointerEvents: leaving() ?
 // that does not follow a motion, so round the card is a box that stays at the largest size while dynamic height changes
 // settle.
 export function Grow(p: { id: string; class: string; wide: number; tall: () => number; rows?: () => readonly unknown[]
-  from?: Size; up?: () => boolean; right?: () => boolean; leaving: () => boolean; sync?: boolean; back?: boolean; role?: 'menu'; label?: string
+  up?: () => boolean; right?: () => boolean; leaving: () => boolean; sync?: boolean; role?: 'menu'; label?: string
   children: JSX.Element }) {
   const size = signal(untracked(p.tall)), room = signal(untracked(size)), motion = menuMotion(p.leaving, p.up)
   let box: ViewRef | undefined, rows = untracked(() => p.rows?.()) ?? [], frame = 0

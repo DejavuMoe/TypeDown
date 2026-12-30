@@ -36,7 +36,7 @@ const railWidth = () => Math.min(prefs().railWidth,
 function Splitter(p: { id: string; label: string; class: string; at: (x: number) => void
   by: (points: number) => void; grows: 1 | -1; fit?: () => void }) {
   let pressed = 0, from = 0
-  return <View testID={p.id} role="adjustable" focusable accessibilityLabel={p.label}
+  return <View testID={p.id} role="splitter" focusable accessibilityLabel={p.label}
     accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
     onAccessibilityAction={e => p.by((e.actionName === 'increment' ? 12 : -12) * p.grows)}
     onStartShouldSetResponder={() => true} onResponderMove={e => { if (Math.abs(e.pageX - from) > 2) p.at(e.pageX) }}
@@ -372,7 +372,7 @@ function CodeLanguage(p: { badge: () => Badge; index: () => number; editor: Sess
   hovered: () => number; overLang: Signal<number>; typingPos: Signal<number>; focusedPos: Signal<number>
   autoFocusPos: Signal<number>; refocus: () => void }) {
   const value = signal(untracked(p.badge).language), focused = signal(false), activeIdx = signal(0)
-  const chip = signal<ViewRef | undefined>(undefined), listUp = signal(true)
+  const chip = signal<ViewRef | undefined>(undefined), listUp = signal(false)
   let timer: ReturnType<typeof setTimeout> | undefined, leave: ReturnType<typeof setTimeout> | undefined
   let pos = untracked(p.badge).pos, initial = untracked(p.badge).language
   const caretIn = () => { const head = p.caret(), b = p.badge(); return head != null && b.pos <= head && head <= b.end }
@@ -395,8 +395,8 @@ function CodeLanguage(p: { badge: () => Badge; index: () => number; editor: Sess
   const matches = computed(() => focused() ? languageMatches(value()) : [])
   const openList = () => matches().length > 0
   const keptList = lingers(() => openList() ? matches() : undefined, SHUTS)
-  const lastList = signal<string[]>([])
-  effect(() => { const now = keptList(); if (now) lastList.set(now) })
+  let lastShown: string[] = []
+  const lastList = computed(() => { const now = keptList(); return now ? lastShown = now : lastShown })
   effect(() => { matches(); activeIdx.set(0) })
   function commit(next = value()) { clearTimeout(timer); const lang = next.trim(), at = p.badge().pos - 1
     if (!alive(p.editor) || at < 0) return
@@ -424,7 +424,7 @@ function CodeLanguage(p: { badge: () => Badge; index: () => number; editor: Sess
   const tall = () => lastList().length * 24 + 10
   return <View style={{ pointerEvents: 'box-none' }}>
     <If when={keptList() && chip()}>
-      <Overlay anchor={chip()!} placement="top" align="end" offset={4} margin={8} closing={!openList()}
+      <Overlay anchor={chip()!} placement="bottom" align="end" offset={4} margin={8} closing={!openList()}
         style={through(() => !openList())} onPosition={({ placement }) => listUp.set(placement === 'top')}
         onCancel={() => close(false)}>
         <Grow id="code-language-list" class={card} wide={148} tall={tall} rows={lastList} up={listUp}
@@ -537,8 +537,8 @@ function useSlash(tab: Doc, view: Mode & { kind: 'rich' }, quiet: () => boolean)
       <Overlay anchor={line()!} placement={up() ? 'top' : 'bottom'} offset={6} closing={!shown()}
         style={through(() => !shown())} onPosition={e => up.set(e.placement === 'top')}>
         <Grow id="slash-menu" role="menu" label={t('插入块', 'Insert Block')} class={card} wide={248} tall={tall}
-          rows={last} up={up} from={{ width: 248, height: 42 }} leaving={() => !shown()}>
-          <Scroll class="flex-1" contentClass="p-1" smoothWheel>
+          rows={last} up={up} leaving={() => !shown()}>
+          <Scroll class="flex-1" contentClass="p-1">
             <View class={`absolute left-1 right-1 top-1 h-8 rounded-lg bg-accent ${glide}`}
               style={{ translate: [0, at() * 32], pointerEvents: 'none' }} />
             <Each of={last()}>{(b, i) => <View testID={'slash-' + b().id} ref={node => { refs.set(b().id, node) }}
@@ -992,8 +992,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size; linkMorphing: () =
   // Now, and in the next frame: a text set in another size tells its height before it tells where its lines are.
   const remeasure = () => { measure(); again ||= requestAnimationFrame(() => { again = 0; measure() }) }
   const relayout = () => { remeasure(); clearTimeout(settle); settle = setTimeout(measure, 420) }
-  // The page takes the keys once it is laid out, a turn later: NSH 0.11.0 on macOS still drops a focus given while a
-  // page with a field of its own (front matter) is being put in the window, and what is typed then goes nowhere.
+  // The page takes the keys once it is laid out.
   function takeKeys() {
     if (!gone && view === tab.view() && w.active() === tab && !w.held() && !typedIn()) view.ref?.focus()
   }
@@ -1044,7 +1043,7 @@ function Surface(p: { tab: Doc; view: Mode; pane: () => Size; linkMorphing: () =
               <Do id={id} icon={id} on={on().includes(id)} />)}
           </Rise>
         </View>
-      </If>} onLayout={() => setTimeout(takeKeys, 0)}
+      </If>} onLayout={takeKeys}
       onFocus={() => { w.editing.set(true); keyed.set(true); inspect() }}
       onBlur={() => { w.editing.set(false); keyed.set(false)
         setTimeout(() => { if (!gone && alive(editor) && typedIn() && !editor.composing) syntax.sync(false) }, 0) }}

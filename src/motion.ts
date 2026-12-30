@@ -256,9 +256,9 @@ export function hangs(leaving: () => boolean) {
   return { opacity: ink, transform: [{ translateY: way }] }
 }
 // The transitions of `animateLayout`. A column, or rows that close up: `steady`. An edge that follows what was typed:
-// `quick`. A mark that goes to another row: `glideTo`. A card that opens out of a button or a line, and goes back.
+// `quick`. A mark that goes to another row: `glideTo`.
 const curve = (duration: number, ...bezier: [number, number, number, number]) => ({ type: 'bezier', bezier, duration }) as const
 export const morphLayout = (duration: number) => curve(duration, ...LINK_MORPH_EASING)
 export const steady = { type: 'spring', ...SPRING } as const
-export const glideTo = curve(200, 0.4, 0, 0.2, 1), opens = curve(220, 0.22, 1, 0.36, 1), closes = curve(150, 0.4, 0, 1, 1)
+export const glideTo = curve(200, 0.4, 0, 0.2, 1)
 export const quick = { type: 'spring', stiffness: 1218, damping: 70, mass: 1 } as const

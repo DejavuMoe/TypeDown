@@ -1091,7 +1091,7 @@ test('#177 uploadImage preserves authentic .bmp, .svg, and .tif bytes/MIME/exten
     expect(cliSeen[1].path.endsWith('logo.svg')).toBe(true)
     expect(cliSeen[1].bytes).toEqual(svgBytes)
 
-    // 3. > 8 MiB uncompressed 2K BMP screenshot (12 MiB) uploads in memory via Custom HTTP API; CLI temp-file staging rejects before fs.writeFile; > 48 MiB rejects with ERR_OUT_OF_RANGE.
+    // 3. > 8 MiB uncompressed 2K BMP screenshot (12 MiB) uploads via both Custom HTTP API and Pail CLI temp staging; > 48 MiB rejects with ERR_OUT_OF_RANGE.
     const bmp12M = makeBmp(4, 4, 12 << 20)
     expect(await uploadImage(
       { name: 'uhd.bmp', data: bmp12M },
@@ -1099,17 +1099,24 @@ test('#177 uploadImage preserves authentic .bmp, .svg, and .tif bytes/MIME/exten
       { fetcher: binFetcher },
     )).toBe('https://cdn.example.com/uhd.bmp')
     expect(seen.at(-1)).toMatchObject({ ct: 'image/bmp', size: bmp12M.length, head: 0x42, tail: 0x55 })
-    await expect(uploadImage(
+    expect(await uploadImage(
       { name: 'uhd.bmp', data: bmp12M },
       { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'pail', pailBucket: 'media', autoUpload: true },
       { runner: cliRunner, os: 'windows', tempBase },
-    )).rejects.toMatchObject({ code: 'ERR_OUT_OF_RANGE', message: 'Clipboard picture exceeds 8 MiB local write limit.' })
+    )).toBe('https://img.example.com/uhd.bmp')
+    expect(cliSeen.at(-1)!.bytes.length).toBe(bmp12M.length)
+    expect(await readdir(join(tempBase, 'temp-upload'))).toEqual([])
 
     const over48M = makeBmp(2, 2, (48 << 20))
     await expect(uploadImage(
       { name: 'too-big.bmp', data: over48M },
       { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'custom', autoUpload: true, customUpload: binaryCfg },
       { fetcher: binFetcher },
+    )).rejects.toMatchObject({ code: 'ERR_OUT_OF_RANGE', message: 'Picture exceeds 48 MiB.' })
+    await expect(uploadImage(
+      { name: 'too-big.bmp', data: over48M },
+      { ...uploadConfigOf(IMAGE_UPLOAD_DEFAULTS), provider: 'pail', pailBucket: 'media', autoUpload: true },
+      { runner: cliRunner, os: 'windows', tempBase },
     )).rejects.toMatchObject({ code: 'ERR_OUT_OF_RANGE', message: 'Picture exceeds 48 MiB.' })
   }))
 

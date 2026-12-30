@@ -40,7 +40,6 @@ export const templateSans = (hostOs: string = platform.os, loc: Locale = activeL
 export const templateMono = (hostOs: string = platform.os, loc: Locale = activeLocale()) => monoStackFor(hostOs, loc)
 export const TEMPLATE_SERIF = serifStackFor(platform.os, 'zh-Hans')
 export const TEMPLATE_SANS = sansStackFor(platform.os, 'zh-Hans')
-export const TEMPLATE_MONO = monoStackFor(platform.os, 'zh-Hans')
 // Local CJK serif families carried in templateSerif; probed via OffscreenCanvas.measureText so systems
 // without a quality CJK serif cleanly fall back the whole template to templateSans (avoiding serif Latin + sans CJK).
 export const CJK_SERIF_CANDIDATES = cjkSerifCandidatesFor(platform.os, 'zh-Hans')

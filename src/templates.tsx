@@ -1,5 +1,5 @@
 import { Text, View } from 'nsh'
-import { configure, prefs, t } from './commands'; import { ring } from './panels'
+import { configure, t } from './commands'; import { ring } from './panels'
 import { socialPalettes, swatches, templateIds, templates, type EditorialGround, type Look,
   type SocialPaletteId, type TemplateId } from './themes'
 // Small sheets of paper drawn with views: what a theme or an export template looks like, before it is chosen.
@@ -177,4 +177,3 @@ export function TemplatePicker(p: { value: TemplateId; change: (id: TemplateId) 
   </View>
 }
 export const chooseTemplate = (id: TemplateId) => configure({ exportTemplate: id })
-export const lastTemplate = () => prefs().exportTemplate

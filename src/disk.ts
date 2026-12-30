@@ -77,7 +77,7 @@ export const pictureKinds = [
   'ico', 'avif', 'heic', 'heif',
 ]
 export const PICTURE_LIMIT = 48 << 20
-export const PICTURE_WRITE_LIMIT = max
+export const PICTURE_WRITE_LIMIT = PICTURE_LIMIT
 export const PICTURE_BOUNDS = { read: PICTURE_LIMIT, write: PICTURE_WRITE_LIMIT }
 const SVG_LIMIT = 16 << 20
 // A name's extension with its dot, as Node gives it, also for a hidden note (`.draft.md`): a leading dot alone
@@ -166,7 +166,7 @@ export async function saveFile(path: string, data: string | Uint8Array, expected
       (await Storage.keys()).filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length)),
     get: async (id: string) => dir ? stable(join(dir, id)).then(d => decode(d.bytes), missing) :
       Storage.getItem(prefix + id), async set(id: string, data?: string) {
-      if (data == null) return dir ? unlink(join(dir, id)).catch(missing) : Storage.removeItem(prefix + id)
+      if (data == null) return dir ? unlink(join(dir, id)).catch(missing) : Storage.removeItem(prefix + id).catch(missing)
       if (!dir) return Storage.setItem(prefix + id, data); await mkdir(dir, { recursive: true, mode: 0o700 })
       await atomic(join(dir, id), utf8.encode(data))
     }, } }; function recovery(id: string, text: string | undefined, base: string | null) {
@@ -893,28 +893,11 @@ async function place(dir: string, bytes: Uint8Array, stem: string, kind: string,
     const file = stem + (n > 1 ? '-' + n : '') + kind
     const path = join(dir, file), info = await lstat(path).catch(missing)
     if (!info) {
-      if (bytes.length > PICTURE_BOUNDS.write)
-        fail('ERR_OUT_OF_RANGE', 'Clipboard picture exceeds 8 MiB local write limit.')
+      if (bytes.length > PICTURE_BOUNDS.write) fail('ERR_OUT_OF_RANGE', 'Picture exceeds 48 MiB.')
       await atomic(path, bytes, undefined, PICTURE_BOUNDS.write)
     }
     if (!info || info.isFile() && info.size === bytes.length && sameBytes((await stable(path, PICTURE_BOUNDS.read)).bytes, bytes)) return file
   } return fail('EEXIST', 'Too many pictures share this name.')
-}
-// Copies or links a validated picture for `importImage`.
-// On NSH 0.11.1 `fs/promises` has no `copyFile` and caps `writeFile` at 8 MiB (#180 / longbridge/nsh#8890),
-// so local files in `(PICTURE_BOUNDS.write, PICTURE_BOUNDS.read]` fall back to `linkExisting` in place.
-// Once NSH ships `fs/promises.copyFile`, only this helper switches to direct copies up to `PICTURE_LIMIT`.
-async function copyOrLinkPicture(
-  doc: string,
-  source: Uint8Array | string,
-  bytes: Uint8Array,
-  stem: string,
-  kind: string,
-  folder: string,
-): Promise<string> {
-  if (typeof source === 'string' && bytes.length > PICTURE_BOUNDS.write) return linkExisting(doc, source)
-  const file = await place(join(dirname(doc), folder), bytes, stem, kind, folder)
-  return (folder === 'assets' ? folder : linkOf(folder)) + '/' + file
 }
 async function read(source: Uint8Array | string, name: string) {
   const from = typeof source === 'string' ? source : ''
@@ -934,10 +917,10 @@ export async function verifyPicture(path: string): Promise<void> {
   await read(path, '')
 }
 // Copies a picture into the folder beside a saved document: `assets`, or the document's own `Name.assets`.
-// When an existing local file exceeds NSH's 8 MiB `fs.writeFile` limit (up to 48 MiB), links it directly in place.
 export async function importImage(document: string, source: Uint8Array | string, name = '', folder = 'assets') {
   const doc = check(document), { bytes, kind, stem } = await read(source, name)
-  return copyOrLinkPicture(doc, source, bytes, stem, kind, folder)
+  const file = await place(join(dirname(doc), folder), bytes, stem, kind, folder)
+  return (folder === 'assets' ? folder : linkOf(folder)) + '/' + file
 }
 // Keeps a picture in TypeDown's own folder, for what has no folder of its own. Gives the path to write, in forward
 // slashes, under a name that carries the time so that no two shots meet.

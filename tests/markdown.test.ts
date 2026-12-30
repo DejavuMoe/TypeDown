@@ -46,7 +46,7 @@ for (const [name, source] of examples) {
 }
 
 // Blocks are read many at a time. What stands beside a block, open or ended, changes nothing in what it is read as.
-test("a block reads the same among others as alone", () => {
+test("a block reads the same among others as alone", async () => {
   const kinds = [
     "# *A* title", "Setext **title**\n===", "#", "a `code` b", "==marked **bold**== and <u>under</u>", "==open", "- a\n- b\n\n  c",
     "1. *one*\n2. two", "* star", "- [ ] open\n- [x] done\n- plain", "> quoted *text*\nlazy", "> - in\n>\n> - quote",
@@ -65,6 +65,8 @@ test("a block reads the same among others as alone", () => {
   const open = ["==open", "> ```\n> open", "- <!-- open", "[name]: https://example.com", "***", "*open"];
   const sources = [kinds.join("\n\n"), ...open.map(first => kinds.slice(0, -1).flatMap(kind => [first, kind]).join("\n\n"))];
   for (const source of sources) {
+    // One call may not run for longer than two seconds under debug runners.
+    await new Promise(done => setTimeout(done, 0));
     const doc = createDocument(source), blocks = blocksOf(source);
     expect(doc.snapshot()).toBe(source);
     const read = doc.editor.doc.content!;
@@ -899,7 +901,7 @@ test("a note that begins with a card opens with its caret after it, so what is t
   expect(doc.snapshot()).toBe("---\ntitle: 湖\n---\n");
 });
 
-test("a line break at the edge of a style, or an empty line in it, is written outside the style", () => {
+test("a line break at the edge of a style is written outside it, and a blank line inside one round-trips natively", () => {
   const styled = (text: string, from: number, to: number, name = "bold") => {
     const doc = createDocument("");
     doc.editor.run(insertText(text));
@@ -909,7 +911,14 @@ test("a line break at the edge of a style, or an empty line in it, is written ou
   };
   expect(styled("a\nb", 1, 3)).toBe("**a**\nb");
   expect(styled("a\nb", 2, 4)).toBe("a\n**b**");
-  expect(styled("a\n\nb", 1, 5)).toBe("**a**\n\n**b**");
+  // NSH 0.12.0 (#8953) encodes an empty line inside one styled paragraph via &#10; so re-opening keeps one styled paragraph.
+  const blankInside = styled("a\n\nb", 1, 5);
+  expect(blankInside).toBe("**a\n&#10;b**");
+  const reopened = createDocument(blankInside);
+  expect(reopened.editor.doc.content).toEqual([
+    { type: "paragraph", attrs: { sourceIndex: 0, textAlign: null }, content: [{ type: "text", text: "a\n\nb", marks: [{ type: "bold" }] }] },
+  ]);
+  reopened.dispose();
   expect(styled("a\nb", 1, 3, "code")).toBe("`a`\nb");
   // One between two styled words stays inside, as it is read.
   expect(styled("a\nb", 1, 4)).toBe("**a\nb**");
@@ -1356,4 +1365,56 @@ test("#137 blocks[] compacts dead replaced entries across repeated external adop
   expect(doc.snapshot().startsWith("Section 0: stable")).toBe(true);
   expect(doc.snapshot()).toContain("Section 9: version 200");
   doc.dispose();
+});
+
+test("#49 NSH 0.12.0 (#8596/#8582) handles CJK punctuation emphasis, bare URLs before CJK punctuation, and double-tilde-only strikethrough", () => {
+  // 1. CJK emphasis next to CJK punctuation parses as emphasis (not literal asterisks) and round-trips cleanly.
+  const cjkEmphasis = "**注意：**请看，点击**“保存”**继续，这是*（补充）*内容。\n";
+  const cjkDoc = createDocument(cjkEmphasis);
+  const cjkNodes = cjkDoc.editor.doc.content![0].content!;
+  expect(cjkNodes.filter(n => n.marks?.some(m => m.type === "bold")).map(n => n.text)).toEqual(["注意：", "“保存”"]);
+  expect(cjkNodes.filter(n => n.marks?.some(m => m.type === "italic")).map(n => n.text)).toEqual(["（补充）"]);
+  expect(cjkDoc.snapshot()).toBe(cjkEmphasis);
+  // Structural edit on the same paragraph preserves all CJK emphasis marks on re-open (#8582).
+  const keepHit = findMatches(buildIndex(cjkDoc.editor), "继续")[0];
+  cjkDoc.editor.run(setTextSelection(keepHit.from, keepHit.to));
+  cjkDoc.editor.run(command("toggleItalic"));
+  const cjkReopened = createDocument(cjkDoc.snapshot());
+  expect(cjkReopened.editor.getText()).toBe(cjkDoc.editor.getText());
+  expect(cjkReopened.editor.doc.content![0].content!.filter(n => n.marks?.some(m => m.type === "bold")).map(n => n.text))
+    .toEqual(["注意：", "“保存”"]);
+  expect(cjkReopened.editor.doc.content![0].content!.filter(n => n.marks?.some(m => m.type === "italic")).map(n => n.text))
+    .toEqual(["继续", "（补充）"]);
+  cjkReopened.dispose();
+  cjkDoc.dispose();
+
+  // 2. Bare URLs stop before CJK punctuation and CJK text.
+  const cjkUrl = "见 https://example.com。下一句，或访问 https://example.com/docs，然后继续。\n";
+  const urlDoc = createDocument(cjkUrl);
+  const urlNodes = urlDoc.editor.doc.content![0].content!;
+  const links = urlNodes.filter(n => n.marks?.some(m => m.type === "link"));
+  expect(links.map(n => [n.text, n.marks!.find(m => m.type === "link")!.attrs?.href])).toEqual([
+    ["https://example.com", "https://example.com"],
+    ["https://example.com/docs", "https://example.com/docs"],
+  ]);
+  expect(urlNodes.filter(n => !n.marks?.length).map(n => n.text).join("")).toBe("见 。下一句，或访问 ，然后继续。");
+  expect(urlDoc.snapshot()).toBe(cjkUrl);
+  urlDoc.dispose();
+
+  // 3. Single-tilde text stays literal (not strikethrough), while double-tilde stays strikethrough.
+  const tildes = "1~3天或5~7天，~obsolete~，1 ~ 3天 ~ 5天，以及 ~~obsolete~~。\n";
+  const tildeDoc = createDocument(tildes);
+  const tildeNodes = tildeDoc.editor.doc.content![0].content!;
+  expect(tildeNodes.filter(n => n.marks?.some(m => m.type === "strike")).map(n => n.text)).toEqual(["obsolete"]);
+  expect(tildeDoc.editor.getText()).toBe("1~3天或5~7天，~obsolete~，1 ~ 3天 ~ 5天，以及 obsolete。");
+  expect(tildeDoc.snapshot()).toBe(tildes);
+  // Editing in the same paragraph keeps single-tilde spans unescaped and double-tilde struck through.
+  tildeDoc.editor.run(setTextSelection(1, 2));
+  tildeDoc.editor.run(command("toggleBold"));
+  const tildeReopened = createDocument(tildeDoc.snapshot());
+  expect(tildeReopened.editor.getText()).toBe(tildeDoc.editor.getText());
+  expect(tildeReopened.editor.doc.content![0].content!.filter(n => n.marks?.some(m => m.type === "strike")).map(n => n.text))
+    .toEqual(["obsolete"]);
+  tildeReopened.dispose();
+  tildeDoc.dispose();
 });

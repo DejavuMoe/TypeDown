@@ -4,8 +4,9 @@ import process from 'process'
 import { appInfo, locale } from 'nsh'
 import { openPath, windowState } from 'nsh/desktop'
 // A trail of what the app did, for finding a fault afterwards: off until Preferences turn it on, rotated daily under
-// `${dataDir}/logs/typedown-YYYY-MM-DD.log` beside NSH's `app.log`, capped per day, pruned past 14 days, and sent
-// nowhere. Document contents, user absolute paths, and API credentials are strictly redacted before writing.
+// `${dataDir}/logs/typedown-YYYY-MM-DD.log` (on packaged Linux NSH 0.12.0+ writes its own `app.log` under
+// `$XDG_STATE_HOME/<app id>/logs`), capped per day, pruned past 14 days, and sent nowhere. Document contents, user
+// absolute paths, and API credentials are strictly redacted before writing.
 export const LOG_DAY_LIMIT = 2 * 1024 * 1024
 export const LOG_RETENTION_DAYS = 14
 export const LOG_LINE_LIMIT = 4000

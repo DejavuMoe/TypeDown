@@ -53,9 +53,6 @@ const shared: Record<Face, string[]> = { it: serif, rm: serif, bf: serif, bi: se
     'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei', 'Arial Unicode MS', 'sans-serif'] }
 const families = Object.fromEntries((Object.keys(shared) as Face[]).map(face =>
   [face, [...new Set([...own[face], ...shared[face]])]])) as Record<Face, string[]>
-// The faces with Chinese in them have Latin too. Text set in the first of them that is there keeps that face
-// throughout, so the SVG renderer never falls back to another face, which it reports glyph run by glyph run.
-export const cjkFaces = families.cjk.filter(name => name !== 'sans-serif')
 const italic = (f: Face) => f === 'it' || f === 'bi', bold = (f: Face) => f === 'bf' || f === 'bi'
 const faceFamilies = Object.fromEntries((Object.keys(families) as Face[]).map(face =>
   [face, families[face].map(n => n.includes(' ') ? `"${n}"` : n).join(', ')])) as Record<Face, string>

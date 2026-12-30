@@ -1,5 +1,6 @@
 import { readFile, readdir, unlink } from 'fs/promises'
 import { join } from 'path'
+import process from 'process'
 import { pathToFileURL } from 'url'
 import { expect, test } from 'nsh/test'
 import { type App, inFolder, launch, menu, openPath, source } from './kit'
@@ -143,16 +144,27 @@ test('a draft takes a picture without being saved first, and nothing is made bes
   await inFolder({ 'first.png': png(1) }, async root => {
     let asked = 0
     const first = join(root, 'first.png')
+    // Headless NSH 0.12.0+ provides a temp dataDir, so pasting into a draft stashes in temp-images without asking to save.
     const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': {
       'FileDialog.saveFile': () => { asked++; return null },
     } } })
     await app.type('id:rich', '新文稿')
     await app.paste('id:rich', { files: [first] })
-    // The simulated desktop has no data folder of its own to keep a screenshot in: the draft says so and stays as it
-    // was. It never asks to be saved, and it makes no `assets` anywhere.
-    await app.waitFor('text:没有可存放临时图片的位置')
-    expect([asked, await readdir(root), await source(app)]).toEqual([0, ['first.png'], '新文稿'])
+    await app.waitUntil(() => app.texts().some(text => text.includes('新文稿\ufffc')))
+    expect(asked).toBe(0)
+    expect(await readdir(root)).toEqual(['first.png'])
+    expect(await source(app)).toMatch(/^新文稿!\[\]\([^)]*\/temp-images\/first-\d{8}-\d{6}(?:-\d+)?\.png\)$/)
     expect(app.texts().includes('请先保存文稿，图片将存入它旁边的 assets 文件夹')).toBe(false)
+
+    // Without a data or cache directory, the draft reports the missing temp-images folder and stays untouched.
+    const headlessNoData = await launch({ platform: 'windows', modules: {
+      process: { default: { ...process, dataDir: null, cacheDir: null } },
+      'nsh/desktop': { 'FileDialog.saveFile': () => { asked++; return null } },
+    } })
+    await headlessNoData.type('id:rich', '新文稿')
+    await headlessNoData.paste('id:rich', { files: [first] })
+    await headlessNoData.waitFor('text:没有可存放临时图片的位置')
+    expect([asked, await readdir(root), await source(headlessNoData)]).toEqual([0, ['first.png'], '新文稿'])
   })
 }, 30000)
 
@@ -292,8 +304,9 @@ test('documents are copied for an assistant: the selection or the document, a fi
 }, 30000)
 
 test('a session whose files went away starts clean: no dead document, no warning, and unsaved words stay as a draft', async () => {
-  await inFolder({ 'gone.md': '# Gone\n', 'kept.md': '# Kept\n', 'lost.md': '# Lost\n' }, async root => {
-    const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': {
+  await inFolder(async dataDir => inFolder({ 'gone.md': '# Gone\n', 'kept.md': '# Kept\n', 'lost.md': '# Lost\n' }, async root => {
+    const ownProcess = { default: { ...process, dataDir } }
+    const app = await launch({ platform: 'windows', modules: { process: ownProcess, 'nsh/desktop': {
       'Application.launch': { args: ['gone.md', 'kept.md', 'lost.md'], cwd: root } } } })
     await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'lost.md')
     await app.waitUntil(() => app.texts().includes('Lost'))
@@ -306,7 +319,7 @@ test('a session whose files went away starts clean: no dead document, no warning
     await unlink(join(root, 'lost.md'))
     // The file that is gone is not listed, and nothing warns about it. The one with unsaved words is a draft now.
     const raw = (texts: string[]) => texts.filter(text => /os error|ENOENT|cannot stat|No such file|磁盘上的文件/i.test(text))
-    const next = await launch({ platform: 'windows', storage: app.storage() })
+    const next = await launch({ platform: 'windows', modules: { process: ownProcess }, storage: app.storage() })
     await next.waitFor('text:原文件已移动或删除，已为你保留未保存草稿')
     expect([0, 1, 2].map(i => next.accessibility(`id:doc-${i}`)?.label)).toEqual(['未命名', 'kept.md', undefined])
     expect([next.shows('id:conflict'), next.shows('id:doc-dot-0'), next.shows('id:dirty'), raw(next.texts())]).toEqual([false, true, false, []])
@@ -319,8 +332,8 @@ test('a session whose files went away starts clean: no dead document, no warning
     await next.keyboard.press('escape')
     await next.quitRequest()
     // Started once more, the draft is an untitled one like any other: nothing is said about a file.
-    const third = await launch({ platform: 'windows', storage: next.storage() })
+    const third = await launch({ platform: 'windows', modules: { process: ownProcess }, storage: next.storage() })
     await third.waitFor('text:已恢复上次未保存的编辑')
     expect([third.shows('id:conflict'), third.accessibility('id:doc-title')?.label, raw(third.texts())]).toEqual([false, '未命名', []])
-  })
+  }))
 }, 30000)

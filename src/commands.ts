@@ -32,7 +32,7 @@ export const follows = (held: { platform: boolean; control: boolean; shift: bool
 // Short labels in the app's own interface (keys, counts) in the code face's default list.
 export const mono = MONO
 // The NSH release TypeDown is built with, as `scripts/nsh-release.json` pins it.
-export const NSH_VERSION = '0.11.1'
+export const NSH_VERSION = '0.12.0'
 // The files sidebar at the left and the outline rail at the right open and close on their own. Remote pictures
 // are on until Preferences → Images turns them off; build and hidden folders stay out of the tree until asked for.
 // The last session always comes back, and the Export sheet always asks.
@@ -108,8 +108,13 @@ function dress(p: Preferences, loc: Locale = resolveLocale(p.language, localeSet
   if (key === dressed) return; dressed = key; setTheme(themeOf(next, fonts))
 }
 let timer: ReturnType<typeof setTimeout> | undefined
+let prefWrites: Promise<void> = Promise.resolve()
 export function persistPreferences() {
-  clearTimeout(timer); return Storage.setItem('preferences', JSON.stringify(prefs()))
+  clearTimeout(timer)
+  const data = JSON.stringify(prefs())
+  const write = prefWrites.then(() => Storage.setItem('preferences', data))
+  prefWrites = write.catch(() => {})
+  return write
 }; function sanitize(p: Preferences, normalizeLists = true) {
   if (!['system', 'light', 'dark', 'kami'].includes(p.appearance)) p.appearance = 'system'
   p.language = normalizeLanguagePreference(p.language)
@@ -152,7 +157,9 @@ export function configure(patch: PreferencesPatch, persist = true) { const p = {
   if ('exporters' in patch) p.exporters = cleanExporters(p.exporters)
   sanitize(p, false)
   dress(p); prefs.set(p); setColorScheme(schemeOf(p.appearance)); setLogging(p.log)
-  clearTimeout(timer); if (persist) timer = setTimeout(() => persistPreferences().catch(console.error), 150)
+  clearTimeout(timer); if (persist) timer = setTimeout(() => {
+    void persistPreferences().catch(e => console.error('persistPreferences', e))
+  }, 150)
 }; let loadSeq = 0
 export function loadPreferences(raw: string | null) {
   const seq = ++loadSeq
@@ -167,7 +174,9 @@ export function loadPreferences(raw: string | null) {
   for (const key in p) if (typeof saved[key] === typeof p[key]) p[key] = saved[key]
   configure(p as typeof defaults, false)
   if (migratedUpload) {
-    void flushPendingSecrets().then(() => { if (seq === loadSeq) return persistPreferences() }).catch(console.error)
+    void flushPendingSecrets()
+      .then(() => { if (seq === loadSeq) return persistPreferences() })
+      .catch(e => console.error('persistPreferences', e))
   }
 }
 // Portable preferences serialized as a versioned JSON snapshot (excluding machine-local runtime state and upload secrets).
@@ -217,15 +226,13 @@ const said: [RegExp, string, string][] = [
   [/assets is not a folder/, '文稿旁的 assets 不是文件夹，无法存放图片', 'The assets beside the document is no folder'],
   [/no place for temporary pictures/, '没有可存放临时图片的位置', 'There is no place to keep temporary pictures'],
   [/Too many pictures/, '同名图片过多，请改名后重试', 'Too many pictures share this name. Rename it and try again'],
-  [/8 MiB local write limit/, '剪贴板图片超过 8 MiB 本地写入上限，请先保存为文件再插入或启用自定义 HTTP 上传',
-    'Clipboard picture exceeds the 8 MiB local write limit; save it as a file first or use Custom HTTP upload'],
   [/48 MiB/, '图片超过 48 MiB，无法处理', 'Picture exceeds 48 MiB'],
   [/ERR_NAME/, '名称不可用：不能为空或以点开头，也不能包含 \\ / : * ? " < > |',
     'That name cannot be used: no \\ / : * ? " < > | and no leading dot'],
   [/ERR_CONFLICT/, '磁盘上的文件已更改，未覆盖', 'The file changed on disk. Nothing was overwritten'],
-  [/(?:8388608-byte\s+)?fs\.writeFile limit|write is \d+ bytes, over the \d+-byte|File exceeds 64 MiB/i,
-    '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
-    'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
+  [/(?:\d+-byte\s+)?fs\.writeFile limit|write is \d+ bytes, over the \d+-byte|File exceeds 64 MiB/i,
+    '导出文件超过 64 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+    'The exported file exceeds the 64 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
   [/ERR_OUT_OF_RANGE/, '文件超过 8 MiB，无法处理', 'The file is larger than 8 MiB'],
   [/ERR_TOO_MUCH|more than \d+ entries/, '内容太多或嵌套太深，页面放不下',
     'There is more here, or nested deeper, than the page can hold'],

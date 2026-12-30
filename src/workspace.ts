@@ -665,7 +665,8 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       active: active().path(), activeId: active().id, vacant: !tabs().length, folder: folder(), recent: recent(),
       folders: recentFolders(), expanded: expanded(), places: Object.fromEntries([...places].map(([key, p]) =>
         [key, [p.from, p.to, p.seen, p.size, +(p.kind === 'source')]])) })
-    return sessionWrites = sessionWrites.catch(() => {}).then(() => Storage.setItem('workspace', data))
+    return sessionWrites = sessionWrites.catch(() => {}).then(() =>
+      Storage.setItem('workspace', data).catch(e => { log('session save failed', e) }))
   }; function record(path: string) {
     recent.update(list => [path, ...list.filter(p => p !== path)].slice(0, 20)); remember()
   } // A restored tab whose file went away meanwhile leaves quietly. It never held anything unsaved.
@@ -1103,7 +1104,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
     if (tab.dirty() && !await confirm(title, path, t('重新载入', 'Reload'))) return
     const data = await readDocument(path); if (!current() || tab.saving()) return
     if (tab === active()) finder.close(false); tab.reload(data.source, data.stamp); explain(tab)
-    await tab.checkpoint(true)
+    await tab.checkpoint(true).catch(fail)
   }; function save(tab = active(), as = false): Promise<boolean> {
     if (tab.closed || tab.deferred() || tab.composing) return Promise.resolve(false)
     if (tab.saveTask) return tab.saveTask.then(saved => saved && (as || tab.dirty()) ? save(tab, as) : saved)
@@ -1236,15 +1237,15 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       }; const path = tab.path(); used = used.filter(other => other !== tab); tab.dispose()
       if (path) { savedPlaces.delete(path); closed.update(list => [path, ...list.filter(item => item !== path)].slice(0, 20)) }
       remember()
-      await tab.checkpoint(true) } finally { confirming = false } }
+      await tab.checkpoint(true).catch(fail) } finally { confirming = false } }
   // Every document but one closes, and that one is shown. One with edits asks, and Cancel leaves the rest open.
   async function closeOthers(tab: Tab) { await activate(tab)
     for (const other of tabs().filter(item => item !== tab)) { await close(other); if (!other.closed) return } }
   // What is not saved yet goes into the recovery drafts, and the documents open are remembered.
   const keep = async () => { await Promise.all(tabs().filter(tab => tab.dirty()).map(tab => tab.checkpoint()))
-    await Promise.all([remember(true), persistPreferences()]) }
+    await Promise.all([remember(true), persistPreferences().catch(e => { log('preferences save failed', e) })]) }
   // The window goes out of sight and TypeDown stays: nothing is asked, since nothing is closed.
-  async function putAway(hide: () => unknown) { if (!quitting && ready()) await keep(); hide() }
+  async function putAway(hide: () => unknown) { if (!quitting && ready()) await keep().catch(fail); hide() }
   // Before downloading & restarting into an update, confirm any unsaved documents upfront via TypeDown's paper card.
   async function confirmUpdateRestart(): Promise<'ok' | 'discard' | 'cancel'> {
     if (confirming || quitting) return 'cancel'
@@ -1288,7 +1289,7 @@ export function createWorkspace(own: Partial<typeof desktop> = {}, stash: typeof
       if (confirmed?.size) {
         await Promise.all(list.filter(tab => tab.dirty()).map(tab =>
           confirmed.get(tab.id) === tab.serial ? tab.checkpoint(true) : tab.checkpoint()))
-        await Promise.all([remember(true), persistPreferences()])
+        await Promise.all([remember(true), persistPreferences().catch(e => { log('preferences save failed', e) })])
       } else await keep()
       if (list !== tabs() || list.some((tab, i) => tab.serial !== serials[i] || tab.composing || tab.saving()))
         throw Error(t('文档仍在修改，请稍后再退出。', 'A document changed during quit. Try again.')); await leave()

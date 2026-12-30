@@ -10,7 +10,7 @@ import {
   removeRecovery, sameStamp, saveFile, listFolder, writeRecovery, searchFolder, importImage,
   collectMarkdown, createEntry, entryName, exists, isMissing, linkExisting, linkOf, moveVersions, nameOf,
   freeName, isTaken, listFolders, moveEntry, renameEntry, stashImage, tempImages,
-  EXPORT_LIMIT, PICTURE_BOUNDS, PICTURE_LIMIT, PICTURE_WRITE_LIMIT, exportStamp, icoSize, inflateSvgz,
+  EXPORT_LIMIT, PICTURE_LIMIT, PICTURE_WRITE_LIMIT, exportStamp, icoSize, inflateSvgz,
   isApng, isobmffImageInfo, pictureKind, pictureKinds, storedPictureKind,
 } from "../src/disk";
 import { makeFolder, makeIsoImage, makeJpeg, removeFolder, solidApng, solidIco, solidPng } from "./kit";
@@ -203,7 +203,7 @@ test("a screenshot that belongs to no folder is kept in TypeDown's own, under a 
   // What is no picture is refused and nothing is kept; a host with no folder of its own says so.
   await expect(stashImage(new TextEncoder().encode("<svg/>"), "x.png", root)).rejects.toMatchObject({ code: "EINVAL" });
   expect((await readdir(join(root, "temp-images"))).length).toBe(3);
-  await expect(stashImage(png(1), "a.png")).rejects.toMatchObject({ code: "ERR_UNAVAILABLE" });
+  await expect(stashImage(png(1), "a.png", null)).rejects.toMatchObject({ code: "ERR_UNAVAILABLE" });
   // A file named like the folder is never replaced by it.
   await writeFile(join(root, "other"), "mine");
   let refused = false;
@@ -212,7 +212,7 @@ test("a screenshot that belongs to no folder is kept in TypeDown's own, under a 
 });
 
 test("a picture that is no PNG or JPEG, too large, or without a place beside a saved document is refused", async () => {
-  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1]), big = new Uint8Array((8 << 20) + 1);
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1]), big = new Uint8Array(PICTURE_LIMIT + 1);
   big.set(png);
   for (const bytes of [new TextEncoder().encode("<svg/>"), new Uint8Array(0), Uint8Array.from([0x47, 0x49, 0x46])])
     await expect(importImage(path, bytes, "x.png")).rejects.toMatchObject({ code: "EINVAL" });
@@ -222,7 +222,7 @@ test("a picture that is no PNG or JPEG, too large, or without a place beside a s
   await expect(importImage(path, root)).rejects.toMatchObject({ code: "EINVAL" });
   expect(await readdir(root)).toEqual([]);
   await expect(importImage(path, big, "big.png")).rejects.toMatchObject({ code: "ERR_OUT_OF_RANGE" });
-  expect(await readdir(join(root, "assets"))).toEqual([]);
+  expect(await readdir(root)).toEqual([]);
   // A file named assets is never replaced by a folder.
   await mkdir(join(root, "other"));
   await writeFile(join(root, "other", "assets"), "mine");
@@ -652,7 +652,7 @@ test("#177 BMP, SVG and TIFF are detected accurately and stored byte-for-byte wi
     "gif", "webp", "bmp", "dib", "svg", "svgz", "tif", "tiff",
     "ico", "avif", "heic", "heif",
   ]);
-  expect([PICTURE_LIMIT, PICTURE_WRITE_LIMIT]).toEqual([48 << 20, 8 << 20]);
+  expect([PICTURE_LIMIT, PICTURE_WRITE_LIMIT]).toEqual([48 << 20, 48 << 20]);
 
   // BMP magic + header validation: INFO (40B), V4 (108B), V5 (124B), CORE (12B), top-down negative height, and >8 MiB 2K BMP.
   const bmp24 = makeBmp(4, 3, 40);
@@ -714,27 +714,20 @@ test("#177 BMP, SVG and TIFF are detected accurately and stored byte-for-byte wi
   expect(await readFile(stashedBmp)).toEqual(Buffer.from(bmpTopDown));
   expect(await readFile(stashedSvg)).toEqual(Buffer.from(svgProlog));
 
-  // In-memory 8..48 MiB clipboard bitmap (10 MiB) fails before fs.writeFile with distinct local-write-limit message.
+  // In-memory > 8 MiB clipboard bitmap (10 MiB) writes cleanly to assets and temp-images under the 48 MiB limit.
   const bmp10M = makeBmp(4, 3, 40, 10 << 20);
-  await expect(importImage(path, bmp10M, "clip.bmp")).rejects.toMatchObject({
-    code: "ERR_OUT_OF_RANGE",
-    message: "Clipboard picture exceeds 8 MiB local write limit.",
-  });
-  await expect(stashImage(bmp10M, "clip.bmp", root)).rejects.toMatchObject({
-    code: "ERR_OUT_OF_RANGE",
-    message: "Clipboard picture exceeds 8 MiB local write limit.",
-  });
+  expect(await importImage(path, bmp10M, "clip.bmp")).toBe("assets/clip.bmp");
+  expect((await readFile(join(root, "assets", "clip.bmp"))).length).toBe(bmp10M.length);
+  const stashed10M = await stashImage(bmp10M, "clip.bmp", root);
+  expect(stashed10M).toMatch(/\/clip-\d{8}-\d{6}(?:-\d+)?\.bmp$/);
+  expect((await readFile(stashed10M)).length).toBe(bmp10M.length);
 
-  // On-disk local image exceeding PICTURE_BOUNDS.write (up to PICTURE_BOUNDS.read) validates via readFile and links directly without writeFile.
+  // On-disk > 8 MiB local image (10 MiB) copies cleanly into assets byte-for-byte (no linkExisting fallback).
   const onDiskLarge = join(root, "uhd shot.bmp");
-  await writeFile(onDiskLarge, makeBmp(4, 3, 40, 64 << 10));
-  PICTURE_BOUNDS.write = 16 << 10;
-  try {
-    expect(await importImage(path, onDiskLarge)).toBe("uhd%20shot.bmp");
-    expect(await exists(join(root, "assets", "uhd-shot.bmp"))).toBe(false);
-  } finally {
-    PICTURE_BOUNDS.write = PICTURE_WRITE_LIMIT;
-  }
+  await writeFile(onDiskLarge, bmp10M);
+  expect(await importImage(path, onDiskLarge)).toBe("assets/uhd-shot.bmp");
+  expect(await exists(join(root, "assets", "uhd-shot.bmp"))).toBe(true);
+  expect((await readFile(join(root, "assets", "uhd-shot.bmp"))).length).toBe(bmp10M.length);
 
   // Images > 48 MiB reject cleanly with ERR_OUT_OF_RANGE ("Picture exceeds 48 MiB.").
   const over48 = new Uint8Array(PICTURE_LIMIT + 1);
@@ -854,14 +847,11 @@ test("#183 extension aliases (.jfif/.jpe/.pjpeg/.pjp/.dib/.apng), .svgz bomb cei
     expect([isobmffImageInfo(bad), pictureKind(bad)]).toEqual([undefined, undefined]);
   }
 
-  // 6. Local > 8 MiB (up to 48 MiB) .heic file on disk links via copyOrLinkPicture -> linkExisting without fs.writeFile crash.
+  // 6. Local > 8 MiB (up to 48 MiB) .heic file on disk copies cleanly into assets under the 48 MiB write limit.
+  const bigHeicBytes = makeIsoImage("heic", ["mif1", "heic"], { width: 4032, height: 3024, extraBytes: 10 << 20 });
   const bigHeicPath = join(root, "raw apple.heic");
-  await writeFile(bigHeicPath, makeIsoImage("heic", ["mif1", "heic"], { width: 4032, height: 3024, extraBytes: 48 << 10 }));
-  PICTURE_BOUNDS.write = 16 << 10;
-  try {
-    expect(await importImage(path, bigHeicPath)).toBe("raw%20apple.heic");
-    expect(await exists(join(root, "assets", "raw-apple.heic"))).toBe(false);
-  } finally {
-    PICTURE_BOUNDS.write = PICTURE_WRITE_LIMIT;
-  }
+  await writeFile(bigHeicPath, bigHeicBytes);
+  expect(await importImage(path, bigHeicPath)).toBe("assets/raw-apple.heic");
+  expect(await exists(join(root, "assets", "raw-apple.heic"))).toBe(true);
+  expect((await readFile(join(root, "assets", "raw-apple.heic"))).length).toBe(bigHeicBytes.length);
 });

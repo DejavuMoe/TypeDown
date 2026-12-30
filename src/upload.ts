@@ -1105,7 +1105,7 @@ async function prepareImageFile(
     return { filePath: '', remoteName, stem, ext, mime, bytes, cleanup: async () => {} }
   }
   if (bytes.length > PICTURE_BOUNDS.write) {
-    throw Object.assign(Error('Clipboard picture exceeds 8 MiB local write limit.'), { code: 'ERR_OUT_OF_RANGE' })
+    throw Object.assign(Error('Picture exceeds 48 MiB.'), { code: 'ERR_OUT_OF_RANGE' })
   }
   const base = tempBase ?? process.dataDir ?? process.cacheDir ?? docDir ?? ''
   if (!base) throw Object.assign(Error('No temporary folder is available for image upload.'), { code: 'ERR_UNAVAILABLE' })

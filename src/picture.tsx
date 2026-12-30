@@ -163,7 +163,8 @@ export function PictureView(props: RichNodeViewProps, place: (src: string) => st
     if (!src || src !== at()) return
     const seq = ++failSeq
     // Transition synchronously to the badge so <Image> unmounts immediately with zero retry loop
-    // (including on NSH 0.11.1 Windows where Image.getSize resolves via imagesize before WIC onError fires).
+    // (still needed on NSH 0.12.0 / #8909 when Image.getSize resolves from headers before OS decoding fails,
+    // e.g. HEIC/AVIF on Windows without Store WIC extensions).
     failed.set({ src, failure: initialPictureFailure(src, error) })
     diagnosePictureFailure(src, error).then(next => {
       if (gone || seq !== failSeq || at() !== src) return

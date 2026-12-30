@@ -498,11 +498,17 @@ function spans(nodes: Node[], saved: string[]) { let found = false
       } put(c.text.slice(last)) }
     if (paired) { n.content = out; found = true } }); return found
 } // Written again, the tags stand around their text as they were, set aside so nothing in them is escaped.
-// A line break at the edge of styled text, or an empty line inside it, is written without the style: Markdown closes
-// a style only right after a word, and none goes on past an empty line.
-const bare = (n: Node): Node[] => !n.marks?.length || !/^\s*\n|\n\s*$|\n[ \t]*\n/.test(n.text ?? '') ? [n] :
-  n.text!.split(/(^\s*\n\s*|\s*\n\s*$|[ \t]*\n(?:[ \t]*\n)+[ \t]*)/).filter(Boolean).map(text => text.trim() ?
+// Inline code turns a leading/trailing line break inside backticks into a space on re-read, so move edge breaks
+// outside marks (NSH 0.12.0 #8285/#8953 handles emphasis breaks and internal blank lines natively).
+const bare = (n: Node): Node[] => !n.marks?.length || !/^\s*\n|\n\s*$/.test(n.text ?? '') ? [n] :
+  n.text!.split(/(^\s*\n\s*|\s*\n\s*$)/).filter(Boolean).map(text => text.trim() ?
     { ...n, text } : { type: 'text', text })
+const noteParagraphs = (n: Node, mask: (s: string) => string): Node[] =>
+  noteSource(n).split('\n\n').map(part => {
+    const content = part.split('\n').map((line, i) => ({ type: 'text', text: (i ? '\n' : '') + (line && mask(line)) }))
+      .filter(c => c.text)
+    return content.length ? { type: 'paragraph', content } : { type: 'paragraph' }
+  })
 function tags(content: Node[], mask: (s: string) => string): Node[] {
   let hasHtml = false
   for (let i = 0; i < content.length; i++) if (hasMarkType(content[i], HTML)) { hasHtml = true; break }
@@ -660,8 +666,8 @@ function patchText(block: Block, nodes: Node[], parse: (raw: string) => Node[]) 
     if (plain && sameTree(plain, nodes[0])) return result
   }
   if (sameTree(parse(result), nodes)) return result
-}; // A picture is a part of its line of text, as Markdown has it. NSH 0.11 knows no other way; the next minor release
-// makes a picture a block of its own unless it is told, and `Text ![](a.png) more` would lose its picture.
+}; // A picture is a part of its line of text, as Markdown has it. NSH 0.12 makes a picture a block of its own unless
+// it is told, and `Text ![](a.png) more` would lose its picture.
 const settings = { image: { inline: true }, typography: false, trailingNode: false, codeBlockHighlight: false,
   subscript: false, superscript: false, textStyle: false, codeBlock: { enableTabIndentation: true } }
 // A table spans the text's width, its columns sharing the room. Markdown keeps no column widths, so none are dragged.
@@ -952,7 +958,7 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       const kind = n.attrs!.alert as AlertKind
       const title = typeof n.attrs?.alertTitle === 'string' && n.attrs.alertTitle.trim() ? n.attrs.alertTitle.trim() : ''
       const header = `[!${kind.toUpperCase()}]${title ? ' ' + title : ''}`
-      const children = (n.content ?? []).map(c => encodeNode(c, mask, table))
+      const children = (n.content ?? []).flatMap(c => c.type === 'footnoteDef' ? noteParagraphs(c, mask) : [encodeNode(c, mask, table)])
       const first = children[0]
       const emptyOnly = children.length === 1 && first?.type === 'paragraph' && !first.content?.length
       if (!children.length || emptyOnly)
@@ -969,8 +975,7 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       ...(n.marks?.length ? { marks: n.marks } : {}) }
     // A note in a list or a quote is written line by line, each behind the marks of what it is in. Front matter
     // moved into one is written as the text it is made of.
-    if (t === 'footnoteDef') return { type: 'paragraph', content: noteSource(n).split('\n').map((line, i) =>
-      ({ type: 'text', text: (i ? '\n' : '') + (line && mask(line)) })) }
+    if (t === 'footnoteDef') return noteParagraphs(n, mask)[0]
     if (t === 'frontmatter' || t === 'htmlBlock' || t === 'toc') return { type: 'paragraph',
       content: [{ type: 'text', text: mask(String(n.attrs?.source)) }] }
     // Inside a list or a quote a diagram or a formula is written as the code it is made of.
@@ -994,6 +999,10 @@ export function createDocument(source: string, path = '', readOnly = false, lock
       for (let i = 0; i < src.length; i++) {
         const c = src[i]
         if (c.type === 'mathInline' && !String(c.attrs?.tex ?? '').trim()) continue
+        if (c.type === 'footnoteDef') {
+          for (const p of noteParagraphs(c, mask)) encoded.push(p)
+          continue
+        }
         if (c.marks?.length && c.text != null && c.text.includes('\n')) {
           const split = bare(c)
           for (let j = 0; j < split.length; j++) encoded.push(encodeNode(split[j], mask, inTable))

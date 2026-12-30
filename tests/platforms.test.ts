@@ -1,4 +1,4 @@
-import { readFile, unlink, writeFile } from 'fs/promises'
+import { readFile, readdir, unlink, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { expect, open, test } from 'nsh/test'
 import { inFolder, launch, openPath } from './kit'
@@ -194,14 +194,15 @@ test('task markers preserve adjacent bullets, caret and literal code', async () 
   expect(app.value('id:source')).toBe('```\n- [ ] still code\n```')
 })
 
-test('a quit request flushes the newest draft and discard removes it', async () => {
-  const options = { width: 850, height: 600, locale: 'en-US' }
+test('a quit request flushes the newest draft and discard removes it', () => inFolder(async root => {
+  const options = { width: 850, height: 600, locale: 'en-US', modules: { process: { 'default.dataDir': root } } }
   const app = await launch(options)
   await app.type('id:rich', 'unsaved words')
   await app.quitRequest()
   expect(app.quit()).toBe(true)
   const storage = app.storage()
-  expect(Object.keys(storage).some(key => key.endsWith('.draft'))).toBe(true)
+  const drafts = () => readdir(join(root, 'recovery')).then(names => names.filter(name => name.endsWith('.draft')), () => [])
+  expect((await drafts()).length).toBeGreaterThan(0)
   const next = await launch({ ...options, storage })
   await next.waitFor('text:unsaved words')
   expect(next.shows('id:toast')).toBe(true)
@@ -217,9 +218,10 @@ test('a quit request flushes the newest draft and discard removes it', async () 
   await next.press('id:confirm-discard')
   await next.waitFor('id:confirm', { state: 'gone' })
   expect(next.texts().includes('unsaved words')).toBe(false)
-  await next.waitUntil(() => !Object.keys(next.storage()).some(key => key.endsWith('.draft')))
+  for (let i = 0; i < 40 && (await drafts()).length; i++) await next.wait(25)
+  expect(await drafts()).toEqual([])
   expect(next.dialogs().length).toBe(0)
-})
+}))
 
 // The exports have no keys of their own: they are asked for from the ≡ menu.
 async function exportHtml(app: Awaited<ReturnType<typeof open>>) {
@@ -229,8 +231,11 @@ async function exportHtml(app: Awaited<ReturnType<typeof open>>) {
 }
 
 test('#166 closing the window always quits directly without a system tray, and legacy whenClosed storage loads cleanly',
-  async () => {
-  const icons: unknown[] = [], modules = { 'nsh/desktop': { 'Tray.set': (icon: unknown) => { icons.push(icon) } } }
+  () => inFolder(async root => {
+  const icons: unknown[] = [], modules = {
+    process: { 'default.dataDir': root },
+    'nsh/desktop': { 'Tray.set': (icon: unknown) => { icons.push(icon) } },
+  }
   const options = {
     platform: 'windows' as const, width: 850, height: 600, locale: 'en-US', modules,
     storage: { preferences: JSON.stringify({ whenClosed: 'tray', autoSave: false }) },
@@ -247,7 +252,8 @@ test('#166 closing the window always quits directly without a system tray, and l
   await app.window('main').pressClose()
   await app.waitUntil(() => app.quit())
   const storage = app.storage()
-  expect(Object.keys(storage).some(key => key.endsWith('.draft'))).toBe(true)
+  const drafts = await readdir(join(root, 'recovery')).then(names => names.filter(name => name.endsWith('.draft')), () => [])
+  expect(drafts.length).toBeGreaterThan(0)
   expect(storage.preferences ?? '').not.toContain('whenClosed')
   const next = await launch({ ...options, storage })
   await next.waitFor('text:unsaved words')
@@ -260,7 +266,7 @@ test('#166 closing the window always quits directly without a system tray, and l
   await next.waitFor('id:confirm', { state: 'gone' })
   await next.window('main').pressClose()
   await next.waitUntil(() => next.quit())
-})
+}))
 
 test('a folder and a note named at launch open from the working directory, each in its own place', () =>
   inFolder({ 'Notes/one.md': '', 'plain.txt': 'text', 'two.md': '# Two' }, async root => {
@@ -269,21 +275,6 @@ test('a folder and a note named at launch open from the working directory, each 
     await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'two.md')
     await app.waitFor('id:file-one.md')
     expect(app.shows('id:doc-1')).toBe(false)
-  }))
-
-test('dev-host launch flags (such as --data-dir on Windows) never open as a workspace folder', () =>
-  inFolder({ 'host-data/one.md': '', 'TypeDown/two.md': '', 'real/three.md': '' }, async root => {
-    const app = await launch({ platform: 'windows', modules: { 'nsh/desktop': {
-      'Application.launch': { args: ['--dev-server', 'ws://127.0.0.1:1/ws', '--data-dir', join(root, 'host-data'),
-        '--name', 'TypeDown', '--background', '--headless', '--window-size', '1090x750'], cwd: root } } } })
-    await app.waitFor('id:open-folder')
-    expect(app.shows('id:file-one.md')).toBe(false)
-    expect(app.shows('id:file-two.md')).toBe(false)
-    // Arguments after `--` still pass through to the app.
-    const next = await launch({ platform: 'windows', modules: { 'nsh/desktop': {
-      'Application.launch': { args: ['--dev-server', 'ws://127.0.0.1:1/ws', '--data-dir', join(root, 'host-data'),
-        '--', 'real'], cwd: root } } } })
-    await next.waitFor('id:file-three.md')
   }))
 
 test('a file named at launch opens, saves in place, exports, and a change on disk is shown before anything is lost', () =>

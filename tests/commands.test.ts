@@ -805,24 +805,21 @@ test('errors of the system are said in the reader’s words, with none of its nu
     [coded('ERR_CONFLICT', 'The file changed on disk.'), '磁盘上的文件已更改，未覆盖',
       'The file changed on disk. Nothing was overwritten'],
     [coded('EILSEQ', 'Expected UTF-8 text.'), '这不是 UTF-8 纯文本文件', 'This is not a UTF-8 text file'],
-    [new RangeError('`C:\\Users\\alice\\Desktop\\.typedown-123.tmp` write is 16098649 bytes, over the 8388608-byte fs.writeFile limit'),
-      '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
-      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
-    [Object.assign(new RangeError('`/tmp/.typedown-1.tmp` write is 9000000 bytes, over the 8388608-byte fs.writeFile limit'), { code: 'ERR_OUT_OF_RANGE' }),
-      '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
-      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
-    [Error('`/Users/alice/out.tmp` write is 12000000 bytes, over the 8388608-byte fs.writeFile limit'),
-      '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
-      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
+    [new RangeError('`C:\\Users\\alice\\Desktop\\.typedown-123.tmp` write is 70000000 bytes, over the 67108864-byte fs.writeFile limit'),
+      '导出文件超过 64 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+      'The exported file exceeds the 64 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
+    [Object.assign(new RangeError('`/tmp/.typedown-1.tmp` write is 68000000 bytes, over the 67108864-byte fs.writeFile limit'), { code: 'ERR_OUT_OF_RANGE' }),
+      '导出文件超过 64 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+      'The exported file exceeds the 64 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
+    [Error('`/Users/alice/out.tmp` write is 72000000 bytes, over the 67108864-byte fs.writeFile limit'),
+      '导出文件超过 64 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+      'The exported file exceeds the 64 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
     [coded('ERR_OUT_OF_RANGE', 'File exceeds 64 MiB.'),
-      '导出文件超过 8 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
-      'The exported file exceeds the 8 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
+      '导出文件超过 64 MiB 写入上限，请在导出设置中调低 PDF 清晰度（216 或 144 DPI）或长图倍率（2×）后重试',
+      'The exported file exceeds the 64 MiB write limit. Lower PDF DPI (216 or 144 DPI) or Long Image scale (2×) in Export Settings and try again'],
     [coded('EINVAL', 'Expected a PNG, JPEG, GIF, WebP, BMP, SVG, TIFF, ICO, AVIF or HEIC/HEIF image.'),
       '仅支持 PNG、JPEG、GIF、WebP、BMP、SVG、TIFF、ICO、AVIF 或 HEIC/HEIF 图片',
       'Only PNG, JPEG, GIF, WebP, BMP, SVG, TIFF, ICO, AVIF and HEIC/HEIF pictures are supported'],
-    [coded('ERR_OUT_OF_RANGE', 'Clipboard picture exceeds 8 MiB local write limit.'),
-      '剪贴板图片超过 8 MiB 本地写入上限，请先保存为文件再插入或启用自定义 HTTP 上传',
-      'Clipboard picture exceeds the 8 MiB local write limit; save it as a file first or use Custom HTTP upload'],
     [coded('ERR_OUT_OF_RANGE', 'Picture exceeds 48 MiB.'), '图片超过 48 MiB，无法处理', 'Picture exceeds 48 MiB'],
     [coded('ERR_OUT_OF_RANGE', 'File exceeds 8 MiB.'), '文件超过 8 MiB，无法处理', 'The file is larger than 8 MiB'],
     [coded('ENOSPC'), '磁盘空间不足', 'The disk is full'],
@@ -840,18 +837,17 @@ test('errors of the system are said in the reader’s words, with none of its nu
     expect(friendlyError(error)).toBe(zh)
     configure({ language: 'en' }, false)
     expect(friendlyError(error)).toBe(en)
-    expect(friendlyError(error)).not.toMatch(/os error|cannot stat|No such file|lstat|is not a function|fs\.writeFile|8388608/)
+    expect(friendlyError(error)).not.toMatch(/os error|cannot stat|No such file|lstat|is not a function|fs\.writeFile|8388608|67108864/)
   }
 })
 
 test('#166 system tray logic and unused resources/tray.svg asset are completely removed', async () => {
   await expect(lstat(resolve('resources/tray.svg'))).rejects.toThrow()
-  const traySrc = await readFile(resolve('src/tray.ts'), 'utf8')
+  await expect(lstat(resolve('src/tray.ts'))).rejects.toThrow()
   const appSrc = await readFile(resolve('App.tsx'), 'utf8')
-  expect(appSrc).toContain("from './src/tray'")
-  expect(appSrc).toContain('watchReopen()')
-  for (const gone of ['Tray', 'tray.svg', 'trayOptions', 'stays', 'closeWindow', 'whenClosed']) {
-    expect(traySrc).not.toContain(gone)
+  expect(appSrc).toContain("Application.on('reopen'")
+  expect(appSrc).toContain("Window.get('main')?.focus()")
+  for (const gone of ['Tray', 'tray.svg', 'src/tray', 'trayOptions', 'stays', 'closeWindow', 'whenClosed']) {
     expect(appSrc).not.toContain(gone)
   }
 })

@@ -286,7 +286,7 @@ export function PaperMenu() {
           </Tab>)}
         </Tabs>
       </If>
-      <Scroll testID="menu-rows" role="menu" smoothWheel style={{ height: Math.min(tall(), room()) }}
+      <Scroll testID="menu-rows" role="menu" style={{ height: Math.min(tall(), room()) }}
         onMouseLeave={() => { if (!leaving()) at.set(-1) }}
         contentClass="overflow-hidden p-1.5">
         <View style={{ opacity: rowInk, transform: [{ translateX: slideX }] }}>
