@@ -870,10 +870,10 @@ export function storedPictureKind(b: Uint8Array, sourceName = ''): string | unde
 }
 export const PICTURE_KIND_ERROR = 'Expected a PNG, JPEG, GIF, WebP, BMP, SVG, TIFF, ICO, AVIF or HEIC/HEIF image.'
 export type ImageStore = 'assets' | 'sibling' | 'original' | 'temp'
-// A picture as it is written in a Markdown link: its folders and name in the file's own spelling, with the
-// characters that would end a link (spaces, parentheses, `%`, `<` and `>`) percent-encoded, and the page decodes them.
-export const linkOf = (path: string) => path.replace(/\\/g, '/').replace(/[\s()%<>]/g, c =>
-  '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
+// Keep local names readable, escaping Markdown and URL delimiters and encoding whitespace as UTF-8.
+// encodeURIComponent leaves parentheses alone, but they can close a Markdown link.
+export const linkOf = (path: string) => path.replace(/\\/g, '/').replace(/[\s()%<>?#]/g, c =>
+  c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c))
 // The place TypeDown keeps the pictures that belong to no folder: the screenshot pasted into a draft or into a note
 // outside the open folder. It is TypeDown's own, in its data folder, and no document is ever made to leave one.
 export const tempImages = (base = process.dataDir ?? process.cacheDir) => base ? join(base, 'temp-images') :
