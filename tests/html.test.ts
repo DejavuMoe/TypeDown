@@ -89,6 +89,14 @@ test("the reader tolerates broken HTML and stays within its element limit", () =
   expect(htmlText(parseHtml("<script>never</script><!-- note -->"))).toBe("");
 });
 
+test("nested dropped elements stay dropped until the outer tag closes, and empty tables are omitted", () => {
+  expect(htmlText(parseHtml("<svg><svg></svg>leaked</svg><p>kept</p>"))).toBe("kept");
+  expect(htmlText(parseHtml("<form><div><form><p>inner</p></form>still-dropped</div></form><p>kept</p>"))).toBe("kept");
+  expect(htmlText(parseHtml("<svg><svg/><text>dropped</text></svg><p>kept</p>"))).toBe("kept");
+  expect(htmlNodes(parseHtml("<table><tr></tr></table>"), raw => ({ src: raw }))).toEqual([]);
+  expect(htmlNodes(parseHtml("<table><thead><tr></tr></thead><tbody></tbody></table>"), raw => ({ src: raw }))).toEqual([]);
+});
+
 test("HTML becomes the blocks every export writes: aligned paragraphs, tables, pictures and disclosures", () => {
   const tree = parseHtml('<p align="center"><b>Bold</b> and <a href="https://e.com">link</a><br>next</p><hr>' +
     '<table><tr><th>H</th><th>I</th></tr><tr><td align="right">1</td><td>2</td></tr></table>' +

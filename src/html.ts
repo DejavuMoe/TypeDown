@@ -80,7 +80,7 @@ const attribute = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))
 // The tree of a piece of HTML, safe to draw: at most `limit` elements, the rest left out.
 export function parseHtml(source: string, limit = 4000): HNode[] {
   const root: HElement = { tag: '#root', attrs: {}, children: [] }, stack: HElement[] = [root]; let count = 0
-  let at = 0, skip = 0, match: RegExpExecArray | null
+  let at = 0, skip = 0, skipDepth = 0, match: RegExpExecArray | null
   const top = () => stack[stack.length - 1]
   const text = (s: string) => { if (!s || skip) return; const value = decodeEntities(s), list = top().children
     const last = list[list.length - 1]
@@ -91,7 +91,8 @@ export function parseHtml(source: string, limit = 4000): HNode[] {
     text(source.slice(at, match.index)); at = token.lastIndex
     const [, end, open, attrText = '', selfClosing] = match
     if (end) { const tag = end.toLowerCase()
-      if (skip) { if (tag === stack[skip]?.tag) { stack.length = skip; skip = 0 } continue }
+      if (skip) { if (tag === stack[skip]?.tag) { if (skipDepth > 0) skipDepth--; else { stack.length = skip; skip = 0 } }
+        continue }
       close(tag); continue }
     if (!open) continue; const tag = open.toLowerCase()
     // Raw text elements are skipped to their end tag, whatever they hold.
@@ -100,7 +101,7 @@ export function parseHtml(source: string, limit = 4000): HNode[] {
     const attrs: Record<string, string> = {}
     for (const a of attrText.matchAll(attribute)) { const name = a[1].toLowerCase()
       if (!(name in attrs)) attrs[name] = decodeEntities(a[2] ?? a[3] ?? a[4] ?? '') }
-    if (skip) { if (!voids.has(tag) && !selfClosing && dropped.has(tag)) { /* Nested drops end with the outer one. */ }
+    if (skip) { if (!voids.has(tag) && !selfClosing && tag === stack[skip]?.tag) skipDepth++
       continue }
     if (closesParagraph.has(tag) && stack.some(e => e.tag === 'p')) close('p')
     if (tag === 'li') { const i = stack.map(e => e.tag).lastIndexOf('li')
@@ -199,7 +200,7 @@ export function htmlNodes(list: HNode[], picture: (src: string) => Record<string
       return { type: cell.tag === 'th' ? 'tableHeader' : 'tableCell', attrs: { colspan: Number(cell.attrs.colspan) || 1,
         rowspan: Number(cell.attrs.rowspan) || 1 }, content: inner.length ? inner : [{ type: 'paragraph' }] } }) }))
       .filter(row => row.content.length)
-    return rows.length ? { type: 'table', content } : undefined
+    return content.length ? { type: 'table', content } : undefined
   }
   blocks(list, undefined, out); return out
 }
