@@ -1584,6 +1584,39 @@ test('a link from the page opens the browser, a note beside the document or a he
   expect(beside.outlineRow()).toBe(1)
 })
 
+test('a heading link prefers the first exact title over an earlier heading with the same slug', async () => {
+  await writeFile(file, '# Languages\n\n## C#\n\n## C++\n\n## C++')
+  await w.open(file)
+  const tab = w.active(), headings = tab.refresh().headings
+  for (const [link, row] of [['#C%2B%2B', 2], ['#c', 1], ['#C++', 2]] as const) {
+    await w.openLink(link)
+    expect(tab.editor()!.selection.head).toBe(headings[row].pos)
+  }
+})
+
+test('a heading link made of symbols only matches the title it names', async () => {
+  await writeFile(file, '# Fruit\n\n## 🍎\n\n## 🍐')
+  await w.open(file)
+  const tab = w.active(), pear = tab.refresh().headings[2].pos
+  await w.openLink('#🍐')
+  expect(tab.editor()!.selection.head).toBe(pear)
+  await w.openLink('#🍋')
+  expect(w.linkPeek()?.href).toBe('#🍋')
+})
+
+test('a heading link to another note finds the exact title after decoding the fragment', async () => {
+  const other = join(root, 'languages.md')
+  await writeFile(file, '# Index')
+  await writeFile(other, '# Languages\n\n## C++\n\n## C#')
+  await w.open(file)
+  await w.openLink('languages.md#C%23')
+  const tab = w.active()
+  expect(tab.path()).toBe(other)
+  const sharp = tab.refresh().headings[2].pos
+  await until(() => tab.position === sharp)
+  expect(tab.position).toBe(sharp)
+})
+
 test('folders opened before leave the list one at a time or all but the open one, and nothing on disk changes',
   async () => {
   const a = join(root, 'a'), b = join(root, 'b')
