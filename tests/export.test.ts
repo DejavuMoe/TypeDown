@@ -286,6 +286,13 @@ test('links of a PDF go to the web, to a heading and to a note and back, and not
   expect([Math.abs(left - note.x) < 0.1, Math.abs(right - note.x - note.width) < 0.5, bottom < note.y, top > note.y + 8])
     .toEqual([true, true, true, true])
 })
+test('a PDF heading link reaches C++ even when C# comes first', () => {
+  const { pages: [page] } = read('[TOC]\n\n[Go to C++](#C%2B%2B)\n\n## C#\n\n## C++')
+  const [sharp, plus, link] = page.links
+  expect(page.links.length).toBe(3)
+  expect(sharp).not.toBe(plus)
+  expect(link).toBe(plus)
+})
 test('the face of the unseen text is a font whose tables are where they say and add up', () => {
   const font = boxFont(), view = new DataView(font.buffer), count = view.getUint16(4), tables = new Map<string, number[]>()
   const total = (from: number, size: number) => { let sum = 0

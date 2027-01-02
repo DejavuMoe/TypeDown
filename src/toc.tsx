@@ -20,7 +20,11 @@ export function titlesOf(nodes: Node[]): Title[] {
 const slug = (s: string) => s.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '')
 export function headingOf(list: { title: string }[], anchor: string) { let name = anchor
   try { name = decodeURIComponent(anchor) } catch { /* It is taken as it stands. */ }
-  const want = slug(name); return list.findIndex(h => slug(h.title) === want || h.title === name) }
+  // C# and C++ share a slug. Prefer the title as written, even if it comes later.
+  const exact = list.findIndex(h => h.title === name)
+  if (exact >= 0) return exact
+  const want = slug(name)
+  return want ? list.findIndex(h => slug(h.title) === want) : -1 }
 export const hasToc = (nodes: Node[]): boolean => nodes.some(n => n.type === 'toc' || !!n.content && hasToc(n.content))
 // For paper and pictures, where nothing is pressed, the list is one of the document's own.
 export function plainToc(nodes: Node[]): Node[] { if (!hasToc(nodes)) return nodes
