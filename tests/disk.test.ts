@@ -186,6 +186,18 @@ test("links are written with what would end them encoded, and a picture that is 
   expect(linkExisting("", beside)).toBe(linkOf(beside));
 });
 
+test("local picture links encode whitespace as UTF-8 and keep query and fragment markers in the filename", () => {
+  for (const [name, link] of [
+    ["示例\u3000图.png", "示例%E3%80%80图.png"],
+    ["图\u00a01\u202f号.png", "图%C2%A01%E2%80%AF号.png"],
+    ["#封面.png", "%23封面.png"],
+    ["?100%.png", "%3F100%25.png"],
+  ]) {
+    expect(linkExisting(path, join(root, name))).toBe(link);
+  }
+  expect(linkOf("C:\\图\u3000片\\%20(1).png")).toBe("C:/图%E3%80%80片/%2520%281%29.png");
+});
+
 test("a screenshot that belongs to no folder is kept in TypeDown's own, under a name that carries the time", async () => {
   const png = (fill: number) => Uint8Array.from({ length: 48 }, (_, i) => [0x89, 0x50, 0x4e, 0x47][i] ?? fill);
   expect(tempImages("/data")).toBe(join("/data", "temp-images"));

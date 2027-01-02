@@ -8,7 +8,7 @@ import { expect, open, test } from 'nsh/test'
 import { cardPaths } from '../src/export'
 import { readPng } from '../src/pdf'
 import { templateIds } from '../src/themes'
-import { box, inFolder, launch, makeIsoImage, openPath, solidApng, solidIco, solidPng, source, taken } from './kit'
+import { box, inFolder, launch, makeIsoImage, menu, openPath, solidApng, solidIco, solidPng, source, taken } from './kit'
 
 test('a picture stays within the text of a narrow window, where both sidebars leave less than its 640 points', () =>
   inFolder(async root => {
@@ -23,6 +23,31 @@ test('a picture stays within the text of a narrow window, where both sidebars le
     expect(picture.width).toBeLessThanOrEqual(rich.width - 96)
     expect(picture.x + picture.width).toBeLessThanOrEqual(rich.x + rich.width - 48)
   }), 20000)
+
+test('reopening a pasted picture with an ideographic space loads the right file beside the note', () =>
+  inFolder({ 'note.md': '', '示例\u3000图.png': solidPng(320, 80), '示例000图.png': solidPng(80, 320) }, async root => {
+    const note = join(root, 'note.md')
+    const app = await launch({ reducedMotion: true, storage: { workspace: JSON.stringify({ paths: [note] }) } })
+    await app.waitUntil(() => app.accessibility('id:doc-title')?.label === 'note.md')
+    await app.waitFor('id:rich')
+    await app.paste('id:rich', { uris: [pathToFileURL(join(root, '示例\u3000图.png')).href] })
+    await app.waitFor('id:doc-dot-0')
+    await app.keyboard.press('mod+s')
+    await app.waitFor('id:doc-dot-0', { state: 'gone' })
+    await app.keyboard.press('mod+w')
+    await app.waitFor('id:vacant')
+    // The simulator doesn't decode images. Fail just the intended file to check which path it requests.
+    const stubbed = await taken(app.failImages('*示例\u3000图.png'))
+    await menu(app, 'file', 'reopen')
+    if (stubbed) await app.waitFor('id:picture-badge')
+    else {
+      // The old %3000 decoded to 000, silently loading the portrait PNG instead of the landscape one.
+      await app.waitFor('id:picture')
+      const picture = box(app, 'picture')
+      expect(picture.width).toBeGreaterThan(picture.height)
+    }
+    expect(await readFile(note, 'utf8')).toBe('![](示例%E3%80%80图.png)')
+  }), 30000)
 
 test('a picture keeps its place and size while the sidebar and the outline come and go', () =>
   inFolder(async root => {
